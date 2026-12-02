@@ -13,7 +13,7 @@ Review the licenses of all packages, map assets, and Scribe code before copying,
 
 ## Proposed technology
 
-Electron + React + TypeScript offers a consistent Chromium renderer across supported desktop operating systems and is familiar from Scribe. Tauri with Rust and a platform WebView can produce smaller packages, but introduces platform WebView differences and a second main implementation language; it is worth reconsidering only if packaging, memory, or security requirements cannot be met. A native GIS toolkit would impose a separate UI stack. No server, Python service, or Rust subsystem is needed initially.
+Electron + React + TypeScript offers a consistent Chromium renderer across supported desktop operating systems and is familiar from Scribe. Tauri with Rust and a platform WebView can produce smaller packages, but introduces platform WebView differences and a second main implementation language; it is worth reconsidering only if packaging, memory, or security requirements cannot be met. A native GIS toolkit would impose a separate UI stack. No server or cloud conversion is needed. CAD may require a bounded native helper; choose its language and SDK only after the local format and packaging trial.
 
 Use SQLite for durable catalog data and indexed queries; benchmark the Node SQLite driver in the Electron runtime before selection. Prefer SQLite R-tree for geographic ranges if supported by the chosen driver, with a tested fallback. Use MapLibre for the map and local overlays. Evaluate a local TypeScript metadata reader against [ExifTool](https://exiftool.org/) on representative files; ExifTool is a possible bundled fallback, with its platform binaries, license and process limits reviewed. Evaluate image decoding and thumbnail generation separately; do not assume that the ability to read metadata implies the ability to decode the image.
 
@@ -24,6 +24,8 @@ Use SQLite for durable catalog data and indexed queries; benchmark the Node SQLi
 - packages/catalog: SQLite migrations, transactions, search, spatial queries and projects.
 - packages/photos: safe metadata extraction, hashing, import/export and thumbnail generation.
 - packages/maps: provider capabilities and tile-request policy; renderer-local mapping and clustering.
+- packages/cad (proposed): native format adapter, model/layer inventory, local coordinate transforms, validated geometry and spatial indexing.
+- packages/print (proposed): immutable composition snapshot, provider print eligibility, preview and local output.
 - tests/fixtures: deterministic synthetic photographs and local basemap fixtures only.
 
 Start with the smallest runnable shell; split packages only when the separation supports an actual boundary or test. Use strict TypeScript, lockfiles, pinned supported runtimes, clear dependency direction and behavior-focused tests. Keep provider-specific code out of catalog operations.
@@ -33,6 +35,8 @@ Start with the smallest runnable shell; split packages only when the separation 
 Native file picker -> Electron main validates source paths -> bounded worker reads metadata and generates local thumbnails -> catalog transaction commits a photo record -> renderer receives typed summaries and local media handles -> MapLibre renders GPS overlay.
 
 Online map path is separate: renderer requests a permitted map tile through a restricted adapter -> main checks mode, endpoint, allowed request shape, and provider policy -> authorized map service -> tile response. The service never receives catalog objects or photo image URLs. Offline mode reads local tile archives instead.
+
+CAD picker -> bounded local reader -> validated entities and CRS -> local transformation -> indexed geometry cache -> MapLibre overlay. Print snapshot -> permitted map resources and local overlays -> local preview -> OS printer or PDF. Neither flow requires uploading a drawing or photo.
 
 The renderer cannot directly access the filesystem, shell, credentials or arbitrary HTTP destinations. Expose narrowly scoped preload operations; validate all arguments and IPC senders. Worker failure must not corrupt the catalog or stall navigation. No hidden backend service is required.
 
@@ -45,3 +49,7 @@ The renderer cannot directly access the filesystem, shell, credentials or arbitr
 - If the existing photo manager passes the agreed trial and privacy requirements, reconsider building a separate app before phase 1.
 
 References: [Scribe package setup](https://github.com/raisinbran/scrb/blob/main/package.json), [Electron security guidance](https://www.electronjs.org/docs/latest/tutorial/security/), [MapLibre cluster examples](https://maplibre.org/maplibre-gl-js/docs/examples/display-html-clusters-with-custom-properties/), [SQLite R-tree](https://sqlite.org/rtree.html), [ExifTool](https://exiftool.org/). Sources reviewed 2026-12-02; recheck dependency and provider terms at implementation.
+
+## Revised build-versus-adopt evaluation
+
+CAD overlay and map printing are mandatory. digiKam must demonstrate them before it qualifies as a complete solution; otherwise retain it as a photo UX reference. QGIS is a stronger GIS and print-layout reference and deserves a trial against the complete synthetic workflow. Its installed GDAL build must be tested for the required native drawing versions, fills and civil alignments; generic CAD support does not establish this. Run the CAD/CRS and print feasibility gates early. See [CAD overlays](08-cad-overlays.md) and [Map printing](09-map-print-and-pdf.md).

@@ -36,6 +36,8 @@ Evaluate PMTiles using licensed regional extracts derived from OpenStreetMap, wi
 | Data | Default handling |
 | --- | --- |
 | Original photos, thumbnails, EXIF/XMP and exact GPS | Local only; never part of map requests. |
+| CAD drawings, model/layer names, source geometry, control points and transforms | Local only; never send to conversion, geocoding, map or SDK diagnostic endpoints. |
+| Map prints and PDFs | Compose locally; warn about sensitive destinations, printer queues and network printers. |
 | Project names, tags, filenames, hashes, paths and filters | Local only. |
 | Map viewport, tile coordinates, session/key and IP | Only as required for the chosen explicitly enabled provider; disclose before enabling. |
 | Crash dumps, diagnostics, performance metrics and usage history | No automatic collection or transfer; local minimal operational logs only, with no photo paths or coordinates by default. |
@@ -56,3 +58,9 @@ Test offline with an egress-deny monitor on packaged applications and controlled
 - [Electron security](https://www.electronjs.org/docs/latest/tutorial/security/).
 
 Provider approval and any usage costs remain outstanding. These references are technical inputs, not legal or confidentiality clearance.
+
+## CAD and print controls
+
+Explicitly disable PROJ remote grids (`PROJ_NETWORK=OFF` and context-level disable); bundle/import permitted local grids and fail closed if a required resource is missing. CAD readers must not open remote references, execute embedded code or make runtime licensing/diagnostic requests. Assess SDK activation separately; reject unapproved runtime egress. No hosted CAD conversion or PDF rendering.
+
+Basemap display rights do not imply print rights. Track eligibility by provider and layer; unknown means blocked. Google Street View print is prohibited and other Google API reproduction rights require specific verification. Azure road/satellite print rights have attribution, screenshot alteration and usage restrictions; do not assume custom composition is authorized. Offer a permitted local or basemap-free print, chosen explicitly. See [print specification](09-map-print-and-pdf.md), [Google tile policies](https://developers.google.com/maps/documentation/tile/policies), [Azure product terms](https://www.microsoft.com/licensing/terms/product/MicrosoftAzure/all) and [PROJ settings](https://proj.org/en/stable/usage/environmentvars.html).

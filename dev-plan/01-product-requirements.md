@@ -19,6 +19,10 @@ A user may have several hundred photographs distributed over multiple sites and 
 | R11 | Preserve imported files and metadata across restart. Never change or delete a source photo merely because the user removes its library entry or deletes a project. |
 | R12 | Support hundreds of photos comfortably, with a proposed stress target of 10,000 cataloged items; see the acceptance plan for performance targets. |
 | R13 | Use Scribe's calm, tonal, keyboard-accessible visual language and shared interaction patterns. |
+| R14 | Import DWG and DGN locally and overlay lines, polylines, closed shapes, fills and native alignment objects. Validate actual format/custom-object support; never silently omit required geometry. |
+| R15 | Support multiple drawings, independent layer/level visibility and appropriate styling. Resolve CRS and units before plotting, including local coordinate registration; preserve original files. |
+| R16 | Print a map portion or save as PDF from the current view or a user-selected extent, with layout preview, page options and permitted basemap, CAD and photo content. |
+| R17 | Provide a standard right-hand photo list on Map, with All photos and In current view modes. Full filters apply to both modes, the map, cluster counts/previews and print output; filtered-out photos must be hidden. |
 
 ## Filters and sorting
 
@@ -27,12 +31,16 @@ A user may have several hundred photographs distributed over multiple sites and 
 - Camera make and model; project(s); tags; file format; filename; GPS available/missing; file availability. These additional metadata filters are proposed as the initial implementation of the requested broader filtering.
 - Proposed useful filters: orientation, focal length, dimensions and camera/lens model, if present. No image analysis or cloud tagging.
 - Sort by capture date, import date, filename and camera model. Stable sorting and visible active filters. A filter can be removed individually or cleared as a group.
-- The list includes items without GPS even when a map cannot plot them, unless a geographic filter specifically excludes them. Display total, filtered, plotted and unlocated counts without misleading double counting.
+- All photos lists every matching photo across the active project/library, including unlocated items when filters permit. In current view lists only matching located photo anchors inside the viewport, including individual cluster members. The scope toggle affects list scope only; the map always plots the located filtered set. An explicit geographic filter remains independent of the scope toggle. Display matching, in-view and unlocated counts separately.
 
 ## Non-goals
 
-No editing of image pixels, navigation or routing, remote photo hosting, user accounts, live collaboration, cloud synchronization, location tracking, face recognition, automatic AI analysis, commercial distribution or geocoding requests by default. See the separate decisions document for suggested enhancements.
+No editing of image pixels, CAD authoring or survey certification, navigation or routing, remote photo hosting, user accounts, live collaboration, cloud synchronization, location tracking, face recognition, automatic AI analysis, commercial distribution or geocoding requests by default. See the separate decisions document for suggested enhancements.
 
 ## Example acceptance workflow
 
 Import 500 fabricated photographs with mixed metadata. Organize 100 in two projects, filter by capture date and camera, select a geographic rectangle, zoom out until clusters appear, preview a cluster, then select three items and export their exact original bytes. Restart the app, reopen the project and repeat the filter. Disconnect the network: the list, projects, previews and offline map must remain usable under the proposed offline baseline.
+
+## Extended acceptance workflow
+
+Import synthetic DWG/DGN drawings, confirm CRS and units, check alignment against independent coordinates and toggle individual layers. Switch the right-hand list between All photos and In current view; pan, zoom and combine location, capture date, camera and project filters. Verify excluded photos are absent from map, clusters and output. Preview and save a PDF of both the current and custom extent using a permitted basemap. Check CAD styles and visible markers against the preview.

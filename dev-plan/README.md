@@ -4,7 +4,7 @@ Status: proposed product and technical specification, 2026-12-02. No implementat
 
 ## Goal
 
-A desktop application for organizing geographically tagged photographs and finding them on a map. The application is local-first, suitable for private collections, and intended for internal use rather than requiring a public service or account. It should remain useful when no map service is available.
+A desktop application for organizing geographically tagged photographs, viewing CAD drawing overlays and printing selected map areas or saving them as PDFs. The application is local-first, suitable for private collections, and intended for internal use rather than requiring a public service or account. It should remain useful when no map service is available.
 
 ## Documents
 
@@ -15,10 +15,12 @@ A desktop application for organizing geographically tagged photographs and findi
 - [Photo library and data model](05-library-and-data.md): import, export, metadata, local storage and portability.
 - [Delivery and acceptance](06-delivery-and-acceptance.md): phases, verification, packaging and development controls.
 - [Decisions for approval](07-decisions-for-approval.md): proposals and optional features, not authorization to implement them.
+- [CAD drawing overlays](08-cad-overlays.md): DWG/DGN geometry, coordinate systems and local import.
+- [Map print and PDF](09-map-print-and-pdf.md): extents, layout, composition and provider rights.
 
 ## Requirement ownership
 
-The requested capabilities are the product baseline: local desktop use, multiple map sources and layers, GPS plotting, thumbnail clustering, hover previews, a filterable photo list, batch import/export, projects and no unrelated telemetry. Scribe's design guide informs the UI. Cross-platform and portable operation are goals, subject to packaged-app verification.
+The requested capabilities are the product baseline: local desktop use, multiple map sources and layers, GPS plotting, thumbnail clustering, hover previews, a filterable photo list, batch import/export, projects, DWG/DGN overlays, map print/PDF, a persistent right-hand photo list with All photos and In current view modes, and no unrelated telemetry. Scribe's design guide informs the UI. Cross-platform and portable operation are goals, subject to packaged-app verification.
 
 Recommended choices, pending approval: Electron with TypeScript and React; SQLite; MapLibre GL JS; offline-first maps with optional authorized online providers; a referenced-original library by default with an optional managed library. The detailed documents distinguish these choices from requirements. Do not silently add optional features.
 
@@ -30,4 +32,4 @@ The repository initially contains only a README. These are product-level design 
 - [Development environment standards](https://github.com/henrico813/personal-dev-env/tree/main), especially [shared workflow defaults](https://github.com/henrico813/personal-dev-env/blob/main/ai/AGENTS.md).
 - See the research and privacy documents for provider and library sources.
 
-Keep photographs, thumbnails, location data, private paths and credentials out of the repository, issue tracker and CI artifacts. All development examples must be fabricated or explicitly authorized non-confidential fixtures.
+Keep photographs, thumbnails, CAD drawings, derived geometry, map exports, location data, private paths and credentials out of the repository, issue tracker and CI artifacts. All development examples must be fabricated or explicitly authorized non-confidential fixtures.

@@ -12,15 +12,17 @@ Before the first implementation push, install a repository-owned automated pre-p
 
 | Phase | Deliverable | Exit gate | Rough engineering hours |
 | --- | --- | --- | ---: |
-| 0 | Trial existing software; decide build vs adopt; approve data handling and providers; establish repository controls and synthetic fixtures | Document actual trial gaps; obtain owner decisions; validate privacy scanner | 8-16 |
+| 0 | Trial existing software and CAD/CRS/print feasibility; decide build vs adopt; approve data handling and providers; establish repository controls and fixtures | Demonstrate native alignment support or report blockers; prove printable source; obtain decisions; validate privacy scanner | 16-32 |
 | 1 | Secure desktop shell, Scribe-style theme/components, SQLite schema, library selection, basic packages | Open and reopen empty library, no unauthorized requests, verified build on target platforms | 20-36 |
 | 2 | Bulk local import, metadata, thumbnails, catalog and project membership | 500 mixed synthetic images; GPS accuracy; duplicate, invalid, missing file, cancellation and restart tests | 28-48 |
 | 3 | Offline/local maps, marker clustering, immediate preview, synchronized selection and project display | Filtered counts correct, co-located photos reachable, offline traffic zero, map responsive at load | 30-50 |
-| 4 | Filters, virtualized list, batch export and relink/portable library | Combined map/list filters, verified original export hashes, interrupted export/import recovery, moved library | 24-44 |
+| 4 | Shared filters, right-hand list with two scopes, Photos list, batch export and portable library | Correct matching/in-view counts, verified export hashes, interrupted import/export recovery, moved library | 32-60 |
+| 4A | DWG/DGN import, CAD styling, CRS registration and native alignments | Required format/entity matrix and known controls pass; unresolved drawings not plotted; omissions visible | 48-96 |
+| 4B | Map print/PDF layout, current/custom extent and local photo/CAD composition | Preview, PDF and OS print agree on extent, layers, filters and attribution | 20-36 |
 | 5 | Approved online adapters and layer picker | Actual provider credentials/terms approved, correct attribution, layer capability tests, billing/quota failures, egress allowlist verification | 20-40 |
 | 6 | Cross-platform packaging, accessibility, performance, privacy and release acceptance | Installed package passes gates with synthetic data, clean install/upgrade and offline/online checks | 20-36 |
 
-Total planning range: 150-270 engineering hours, excluding provider procurement, owner review wait, and optional features. These are provisional estimates before trial and implementation; revisit after phase 0. An existing-software adoption path may avoid much of this work.
+Revised planning range: 234-434 engineering hours, excluding provider/SDK procurement, owner review wait, and optional features. CAD estimates assume a suitable local reader; proprietary object decoder development is not included and would require re-estimation if feasibility fails. These are provisional estimates before trial and implementation; revisit after phase 0. An existing-software adoption path may avoid much of this work.
 
 ## Proposed measurable acceptance targets
 
@@ -31,6 +33,10 @@ Use a disclosed reference PC and laptop on each supported OS; capture exact buil
 | Import | 500 mixed representative synthetic files; each input gets a truthful outcome, original bytes unchanged, cancellation/restart consistent. Benchmark throughput; no fixed import SLA until codec/storage trial. |
 | Coordinate correctness | Known east/west, north/south, zero, invalid and missing GPS cases; plotted numeric position within 1e-6 degrees of normalized source coordinates, allowing visual projection/pixel rounding. |
 | Filters and clusters | Matching IDs and counts agree with expected fixture results; antimeridian bounds, coincident points, world wrap, date offsets and missing metadata included. |
+| Right-hand list | All photos includes matching offscreen/unlocated items; In current view equals matching located anchors in viewport. Pan/zoom/resize, cluster edges and filter changes do not retain stale photos/counts. |
+| CAD import and CRS | Generated DWG/DGN fixtures with lines, curves, fills, native alignments; missing CRS, axes, units, unresolved grids, unsupported entities, source hashes and independent control coordinates. Proposed synthetic residual <= 0.5 m where source precision/grids permit; no survey-accuracy claim. |
+| CAD render | Layer toggles, polygon holes and curves; stress proposed 100,000 primitive-equivalent entities plus 1,000 photos; measure memory and responsiveness. |
+| Print/PDF | Current/custom extent, page sizes/orientation, photo filters, CAD visibility, clipping, scale, attribution, provider denial and cancel/error handling; inspect rendered PDFs and OS print on each supported platform. |
 | Responsive map | 1,000 plotted photos; aim p95 frame interval <= 33 ms while panning/zooming on reference hardware after map initialization. 10,000 catalog stress test; no freeze or crash. |
 | Filter response | Warm indexed 10,000-photo catalog, p95 <= 250 ms from filter submission to updated list/counts, measured independently of online tile loading. |
 | Hover | Cached preview p95 <= 150 ms from pointer enter to display; no intentional delay; uncached preview shows thumbnail immediately and upgrades asynchronously. |
@@ -44,7 +50,7 @@ Use a disclosed reference PC and laptop on each supported OS; capture exact buil
 
 ## Automation and testing
 
-Set up lint, formatting, typecheck, unit tests, integration tests with real SQLite and filesystem temp directories, local mocked tile service, Electron end-to-end tests, platform package builds, automated privacy checks and dependency review. Test observable behavior at the narrowest credible boundary. No real photo/provider keys in CI. Native drivers, decoders and worker IPC need installed integration tests. Live provider tests with synthetic data and approved credentials must be separate from default CI, and must never upload private files. Network-deny tests should cover unexpected domains, redirects, remote style resources and offline fallback. Record which checks use mocks and which exercise real packaged behavior.
+Set up lint, formatting, typecheck, unit tests, integration tests with real SQLite and filesystem temp directories, local mocked tile service, Electron end-to-end tests, platform package builds, automated privacy checks and dependency review. Test observable behavior at the narrowest credible boundary. No real photos, CAD drawings, derived geometry, private map prints or provider keys in CI. Native drivers, decoders and worker IPC need installed integration tests. Live provider tests with synthetic data and approved credentials must be separate from default CI, and must never upload private files. Network-deny tests should cover unexpected domains, redirects, remote style resources and offline fallback. Record which checks use mocks and which exercise real packaged behavior.
 
 ## Release and handoff
 

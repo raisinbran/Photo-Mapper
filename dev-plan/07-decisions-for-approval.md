@@ -6,7 +6,7 @@ The items below are recommendations. No optional scope is approved by inclusion 
 
 | ID | Decision | Recommendation | Reason / consequence |
 | --- | --- | --- | --- |
-| D01 | Build new vs adopt existing software | Run a short digiKam trial, then build a focused app only if meaningful gaps remain. | Avoid unnecessary development; compare map clustering, previews, filtering, export, project workflow and actual egress behavior. |
+| D01 | Build new vs adopt existing software | Trial digiKam and QGIS against full photo, native CAD and print scope; build a focused app if meaningful gaps remain. | Avoid unnecessary development; compare map clustering, previews, filtering, export, project workflow and actual egress behavior. |
 | D02 | Technology | Electron/React/TypeScript, SQLite, MapLibre. | Reuses Scribe patterns and common desktop renderer; test package size, memory and native codec compatibility. |
 | D03 | Storage | Referenced originals by default; optional managed copy. | Avoid storage duplication while allowing a self-contained collection. Confirm whether both modes are needed in initial release. |
 | D04 | Online/offline policy | Default offline; user explicitly enables online maps per library. | Viewed tile areas can disclose sensitive geographic interests even without photo uploads. Local map packs or blank map always remain available. |
@@ -14,6 +14,10 @@ The items below are recommendations. No optional scope is approved by inclusion 
 | D06 | Platforms | Windows x64 and macOS arm64 first, Linux x64 in the same release gate if resources permit. | User wants OS-neutral design and portability; each needs packaging and installed verification. Confirm whether Intel Mac, Windows arm64 or Linux arm64 are also needed. |
 | D07 | Initial format support | JPEG/PNG, HEIC/HEIF if local decode is proven; evaluate TIFF and WebP. | Phone photos are common; avoid claiming RAW or HEIC coverage before codec tests. |
 | D08 | Performance targets | 1,000-photo working set, 10,000 stress target. | Provides headroom beyond several hundred. Targets are proposed pending benchmark and hardware definition. |
+| D09 | Native CAD reader and versions | Validate recent DWG/DGN V8 and native Civil 3D/OpenRoads alignments; compare local SDKs and conversion fallback. | Confirm actual versions, authoring products, required fill fidelity and SDK budget. Direct import is required, not merely a flattened fallback. |
+| D10 | Drawing coordinate systems | Embedded or selected EPSG/WKT, explicit units and local control points; verify before plotting. | Confirm common CRS, units and accuracy needs. |
+| D11 | Print sources | Licensed local maps and basemap-free output first; online only where exact composition is authorized. | Confirm satellite printing and page-size needs. |
+| D12 | Right-hand list | All photos default (proposed), remember last scope; shared filters in both modes. | The two modes and right-hand placement are required. |
 
 ## Suggested features not yet approved
 
@@ -31,7 +35,19 @@ The items below are recommendations. No optional scope is approved by inclusion 
 | F10 | Medium | Library-level encryption | Consider if OS/full-disk encryption is insufficient, especially portable media. Requires threat model, key recovery and encrypted cache/export strategy; no misleading lock icon. |
 | F11 | Medium | Local offline map pack management | Optional approved download/update process separate from browsing; user chooses broad region rather than sending a photo-derived extent. |
 | F12 | Low | Photo direction indicator | Show bearing only when reliable direction metadata exists, clearly distinguishing capture heading from location. |
-| F13 | Low | Report/contact sheet export | Optional local PDF with selected photos, timestamps and coordinates; no map screenshot unless allowed by provider terms. |
+| F13 | Low | Report/contact sheet export | Optional local photo report/contact sheet with selected photos, timestamps and coordinates. Distinct from required map print/PDF; no basemap reproduction unless authorized. |
 | F14 | Defer | Shared libraries, cloud sync, automatic image tagging, online address lookup | Do not implement absent an explicit privacy and scope decision. No background telemetry or upload is acceptable. |
 
 Suggested first-release additions: F01-F06 if approved; F02's integrity safeguards are already proposed in the library design. Defer the remaining items until the core map and photo workflow passes acceptance. No paid service, external data transfer, shared library, or direct modification of originals is authorized by this plan.
+
+## Additional CAD/print features for approval
+
+| ID | Priority | Feature | Recommendation |
+| --- | --- | --- | --- |
+| F15 | High | CAD revision replacement and comparison | Preserve registration/styles when replacing drawings; optionally compare two revisions. |
+| F16 | Medium | Alignment stationing and offsets | Show photo chainage and offset only when source alignment data supports it. |
+| F17 | Medium | DXF and GIS overlay import | Add DXF, GeoPackage, GeoJSON and KML interchange, not as a substitute for DWG/DGN. |
+| F18 | Medium | Print layout templates | Reusable title blocks, photo index and legends; basic map print/PDF is required. |
+| F19 | Medium | Local georeferenced raster overlays | Add raster plans/images with explicit CRS/registration. |
+
+Prior optional feature decisions remain pending until explicitly submitted.

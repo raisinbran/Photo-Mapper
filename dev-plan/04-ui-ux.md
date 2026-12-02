@@ -8,13 +8,13 @@ Use one tonal visual language, Light/Dark/System (System default), soft indigo f
 
 ## Shell and screens
 
-Sidebar: Map, Photos, Projects. Settings and Help in the footer. The active project and filter state are shared between Map and Photos. Use the familiar sidebar | optional list column | content panel pattern, independently scrolling where appropriate. Use shared Button, IconButton, Tooltip, Menu, Dialog, Progress, EmptyState, DataView and dismissible panel-anchored banners. Reserve banner space; no layout shift or hidden controls. Do not add a separate resizable inspector as the default.
+Sidebar: Map, Photos, Projects. Settings and Help in the footer. The active project and filter state are shared between Map and Photos. Use the familiar sidebar | optional list column | content panel pattern on ordinary screens. Map is an explicit exception: left navigation | central map | right-hand photo list, with independent scrolling. Use shared Button, IconButton, Tooltip, Menu, Dialog, Progress, EmptyState, DataView and dismissible panel-anchored banners. Reserve banner space; no layout shift or hidden controls. Do not add a separate resizable inspector as the default; the dedicated right-hand Map photo list is not an inspector.
 
 | Screen | Layout and actions |
 | --- | --- |
-| Map | Toolbar with import, project selector, filters, source/layer, fit matching photos, selection and export. Main map canvas with zoom controls, scale, attribution and mode; optional matching-photo list column. |
+| Map | Toolbar with photo import, project selector, full filters, basemap source/layer, CAD overlays, fit matching photos, selection, export and Print/PDF. Central map with zoom, scale, attribution and privacy mode. Required right-hand photo list with All photos / In current view, counts and synchronized selection. |
 | Photos | Search/filter bar and virtualized, sortable list with thumbnail, filename, date taken, camera, GPS availability, projects/tags and source status. Selected item shows larger image and metadata in the content panel. |
-| Projects | Project list and content panel; create/rename, count, view on map, assign/remove photos, export selected. Project deletion never deletes the originals. |
+| Projects | Project list and content panel; create/rename, count, view on map, assign/remove photos, associate drawings, export selected. Project deletion never deletes originals. |
 | Settings | Theme, library location and storage mode, map providers/layers, offline/online mode, offline map files, cache usage and cleanup. Changes use Scribe-style save feedback. |
 | Help | Local workflow help, privacy explanation, supported formats, third-party licenses, app version and local diagnostic guidance. |
 
@@ -27,6 +27,18 @@ Sidebar: Map, Photos, Projects. Settings and Help in the footer. The active proj
 - Click a single marker to select a photo and pin the detail view; keyboard and touch-equivalent click access are required. A transient hover is not the only way to view or select a photo. Click a list row or select Show on map to reveal the same item, preserving the active filter. If the photo is unlocated, explain why it cannot be shown. Avoid automatically recentering as the mouse moves.
 - Pan/zoom and provider changes retain filters, selected project and selection by ID. Preserve view extent when switching compatible providers, or explain if their bounds differ. Use user-initiated fit-to-results, not automatic fitting on every filter keystroke. Keep zoom/pan responsive while decoding images.
 - Use MapLibre's local clustered GeoJSON source or a spatial index with visible marker pooling; do not mount one large DOM/image component per catalog entry. Keep transient previews outside the expensive map render loop. Benchmark dense clusters and identical coordinates before settling marker size and clustering radius.
+
+## Right-hand photo list and shared filters
+
+Use a Scribe-style tonal panel on the right with pinned scope toggle, full shared filter controls/dialog, matching count, sort and independently scrolling virtualized rows. Proposed default: All photos; remember last scope locally. Allow collapse/reopen at narrow widths while preserving keyboard access. Validate layout at 1280x720 and 1000px widths.
+
+- All photos means every matching item across active project/library, including unlocated items when filters allow. In current view means the same set intersected with the true visible viewport, by photo anchor, including individual cluster members. Exclude outside anchors even if cluster markers overlap the edge. Count each photo once; handle map wrap, rotation and resize.
+- The toggle affects list scope only. All metadata/project/geographic filters apply to both modes and the map; filtered-out photos and their previews disappear and cluster counts recompute. No dimmed or stale markers. Explicit geographic filters remain separate from viewport movement.
+- Update In current view after camera settles with a short bounded debounce; All photos is independent of panning. Preserve matching selection by ID, provide Show on map for offscreen items, dismiss previews of excluded items. A cluster label may include matching members just outside the viewport; the list counts actual in-view anchors, not the sum of cluster labels.
+
+## CAD overlays and printing
+
+Map toolbar opens a layer menu with Import drawing, drawing/model/layer visibility, opacity and styling. During import review local CRS/units and show incomplete geometry warnings. Render CAD above the basemap and below photo markers by default. CAD visibility is independent of photo filters, but can follow project associations. Print/PDF opens a stable preview with Current view or Select area, paper/orientation, selected layers and marker options. See [CAD](08-cad-overlays.md) and [Print](09-map-print-and-pdf.md).
 
 ## Import and export interaction
 

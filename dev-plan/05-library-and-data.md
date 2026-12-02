@@ -4,7 +4,7 @@
 
 Keep referenced originals by default: this avoids duplicating hundreds of large photos and preserves existing file organization. Offer a separately chosen managed-copy library for users who need a self-contained portable collection. The latter is proposed, not a silent copy on import.
 
-A library is a user-selected folder containing the SQLite database, thumbnail cache, optional managed originals, a library manifest and optional local map references. It can live outside the installed application. An example with 1,000 originals averaging 5 MB is about 5 GB before caches, so copying everything is a meaningful storage decision. Show source versus managed storage clearly and estimate available disk space before copying.
+A library is a user-selected folder containing the SQLite database, thumbnail cache, optional managed originals, drawing references or copies, derived CAD cache, a library manifest and optional local map references. It can live outside the installed application. An example with 1,000 originals averaging 5 MB is about 5 GB before caches, so copying everything is a meaningful storage decision. Show source versus managed storage clearly and estimate available disk space before copying.
 
 For references inside the library or a registered root, use a normalized relative path with a root ID. For files elsewhere, store a root mapping and normalized relative location (absolute root path only in local configuration). Do not serialize arbitrary absolute paths as portable links. Moving a library or changing drive letters/mount points should prompt the user to relink a root once rather than every file. A referenced library does not make its originals portable: a moved library works fully only when the original roots are accessible or relinked. Offer managed mode for moving the entire collection. Never assume external paths exist on another OS.
 
@@ -44,3 +44,9 @@ Removing a photo removes library references, associations and app-owned cache; n
 ## Portability and durability
 
 Provide per-platform packages (portable Windows build and Linux AppImage candidate; macOS app bundle with signing/notarization assessment), not one binary for all OSes. A portable library is OS-neutral at the data level. Use an exclusive writer lock, SQLite backup API/checkpoint for a consistent copy, migration backup and transactional upgrade; no active multi-writer or network-drive sync assumption. Close the library before copying if no verified backup workflow exists. Reopen the copy on another OS, relink sources or load managed files, and check counts, hashes, metadata, projects and thumbnails. Cache can be rebuilt locally. Treat credentials as machine-specific; do not put them in the portable manifest.
+
+## CAD catalog and print state
+
+Store stable drawing ID, fingerprint, file format/version, root-relative source or managed copy, selected model/layers, source CRS/units, registration parameters and validation status, unsupported-entity counts, project-drawing membership and local derived geometry keyed by source hash, model, transform and parser version. Keep entity IDs, styles, source provenance and spatial bounds. Unresolved CRS remains unplotted. Reimport explicitly and atomically; retain last good overlay on failure with a stale warning. Relink by fingerprint; removing an overlay does not delete the source. Backups preserve drawing provenance/cache or rebuild instructions, not prohibited map content.
+
+Persist right-hand list scope and sort separately from shared filters. Freeze print extent, matching photo IDs, drawing visibility, provider/style and layout in a job snapshot; re-preview before changing them. Protect temporary files and PDF destinations, avoid retaining sensitive print history.
