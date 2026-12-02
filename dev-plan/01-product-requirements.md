@@ -1,0 +1,38 @@
+# Product requirements
+
+## Users and core workflow
+
+A user may have several hundred photographs distributed over multiple sites and dates. File names and folders alone do not answer where a picture was taken, which pictures cover a location, or which collection contains the relevant records. The application should let the user import a collection, inspect the plotted images, narrow the collection, organize it and export selected photographs without uploading it.
+
+| ID | Required behavior |
+| --- | --- |
+| R01 | Run on a local computer; no account or hosted photo service required. Target Windows, macOS and Linux, with platform-specific packages and portability tests. |
+| R02 | Import multiple photographs at once through native file selection. Show per-file results and keep successfully imported items when another file fails. |
+| R03 | Read embedded GPS and capture metadata locally. Plot valid coordinates accurately; preserve photos without usable GPS in the list and clearly identify them. |
+| R04 | Switch among supported map providers and street, satellite, terrain or hybrid layers where actually available and licensed. Do not imply every provider offers every layer. |
+| R05 | Show small photo thumbnails anchored at locations. Zooming out combines nearby photos into a thumbnail cluster with the exact count of matching photos; zooming in separates them where possible. |
+| R06 | Hovering a thumbnail immediately opens a larger local preview; clicking or keyboard interaction provides equivalent access. Cluster previews show multiple photos, not merely a marker count. |
+| R07 | Provide a list view of all imported photos with search, sorting and filters for geographic location, capture date and camera model. Filters apply consistently across the map and list. |
+| R08 | Create, rename and delete user-defined projects and tags; assign or remove multiple photos in a batch. A photo can belong to multiple projects without duplicating its original. |
+| R09 | Export multiple selected photos locally to a user-chosen folder, with progress, collision handling and clear failure reporting. Preserve original bytes by default. |
+| R10 | No application analytics, advertising, crash upload, background update check, user tracking or photo upload. The only permitted application network use is the user-enabled map functionality and its required service requests. |
+| R11 | Preserve imported files and metadata across restart. Never change or delete a source photo merely because the user removes its library entry or deletes a project. |
+| R12 | Support hundreds of photos comfortably, with a proposed stress target of 10,000 cataloged items; see the acceptance plan for performance targets. |
+| R13 | Use Scribe's calm, tonal, keyboard-accessible visual language and shared interaction patterns. |
+
+## Filters and sorting
+
+- Location: current map bounds, an explicitly selected bounding rectangle, or a center and distance in kilometers/meters; filter missing GPS separately. All spatial queries are local.
+- Date taken: inclusive start and end dates, unknown-date filter; distinguish capture date from file modification and import timestamps. Display timezone uncertainty.
+- Camera make and model; project(s); tags; file format; filename; GPS available/missing; file availability. These additional metadata filters are proposed as the initial implementation of the requested broader filtering.
+- Proposed useful filters: orientation, focal length, dimensions and camera/lens model, if present. No image analysis or cloud tagging.
+- Sort by capture date, import date, filename and camera model. Stable sorting and visible active filters. A filter can be removed individually or cleared as a group.
+- The list includes items without GPS even when a map cannot plot them, unless a geographic filter specifically excludes them. Display total, filtered, plotted and unlocated counts without misleading double counting.
+
+## Non-goals
+
+No editing of image pixels, navigation or routing, remote photo hosting, user accounts, live collaboration, cloud synchronization, location tracking, face recognition, automatic AI analysis, commercial distribution or geocoding requests by default. See the separate decisions document for suggested enhancements.
+
+## Example acceptance workflow
+
+Import 500 fabricated photographs with mixed metadata. Organize 100 in two projects, filter by capture date and camera, select a geographic rectangle, zoom out until clusters appear, preview a cluster, then select three items and export their exact original bytes. Restart the app, reopen the project and repeat the filter. Disconnect the network: the list, projects, previews and offline map must remain usable under the proposed offline baseline.

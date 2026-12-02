@@ -1,0 +1,33 @@
+# Photo Mapper development plan
+
+Status: proposed product and technical specification, 2026-12-02. No implementation or provider purchase is approved by this document.
+
+## Goal
+
+A desktop application for organizing geographically tagged photographs and finding them on a map. The application is local-first, suitable for private collections, and intended for internal use rather than requiring a public service or account. It should remain useful when no map service is available.
+
+## Documents
+
+- [Product requirements](01-product-requirements.md): scope and measurable behaviors.
+- [Existing software and architecture](02-architecture-and-research.md): alternatives, libraries and technical design.
+- [Map providers and privacy](03-maps-and-privacy.md): data flows, provider limitations, network boundaries and offline options.
+- [UI and UX specification](04-ui-ux.md): Scribe-derived visual and interaction rules, map clusters, previews and list view.
+- [Photo library and data model](05-library-and-data.md): import, export, metadata, local storage and portability.
+- [Delivery and acceptance](06-delivery-and-acceptance.md): phases, verification, packaging and development controls.
+- [Decisions for approval](07-decisions-for-approval.md): proposals and optional features, not authorization to implement them.
+
+## Requirement ownership
+
+The requested capabilities are the product baseline: local desktop use, multiple map sources and layers, GPS plotting, thumbnail clustering, hover previews, a filterable photo list, batch import/export, projects and no unrelated telemetry. Scribe's design guide informs the UI. Cross-platform and portable operation are goals, subject to packaged-app verification.
+
+Recommended choices, pending approval: Electron with TypeScript and React; SQLite; MapLibre GL JS; offline-first maps with optional authorized online providers; a referenced-original library by default with an optional managed library. The detailed documents distinguish these choices from requirements. Do not silently add optional features.
+
+The repository initially contains only a README. These are product-level design and delivery documents, not an executable code-change plan. Write and review narrower implementation plans after the owner approves the relevant decisions and the project has a verified starting point.
+
+## References
+
+- [Scribe design guide](https://github.com/raisinbran/scrb/blob/main/docs/design/scribe-design-guide.md) and [theme tokens](https://github.com/raisinbran/scrb/blob/main/apps/desktop/src/ui/theme/tokens.css).
+- [Development environment standards](https://github.com/henrico813/personal-dev-env/tree/main), especially [shared workflow defaults](https://github.com/henrico813/personal-dev-env/blob/main/ai/AGENTS.md).
+- See the research and privacy documents for provider and library sources.
+
+Keep photographs, thumbnails, location data, private paths and credentials out of the repository, issue tracker and CI artifacts. All development examples must be fabricated or explicitly authorized non-confidential fixtures.

@@ -1,0 +1,39 @@
+# UI and UX specification
+
+## Design direction
+
+Follow [Scribe's design guide](https://github.com/raisinbran/scrb/blob/main/docs/design/scribe-design-guide.md), based on its documented 2026-11-20 baseline, and [theme tokens](https://github.com/raisinbran/scrb/blob/main/apps/desktop/src/ui/theme/tokens.css). The guide explicitly distinguishes pending tooltip changes from implemented behavior; this app adopts immediate, theme-matched tooltips as the desired behavior rather than copying the old delay. Reuse patterns and, only if reuse rights are confirmed, shared implementation. Do not carry over recording-specific UI.
+
+Use one tonal visual language, Light/Dark/System (System default), soft indigo for selection and focus, semantic status colors, AA text contrast, system fonts, sentence case, 4px spacing grid, 8px card gaps, 16px shared card padding, 10px panel and 6px control radii, 30px aligned controls, and visible keyboard focus. Only design tokens may contain UI colors; both themes have matching token names. Provider cartography and photo pixels are exceptions, not new app color tokens. Target 1280x720 and larger. At narrow widths collapse the 160px labeled sidebar to icons with accessible names and immediate tooltips, following Scribe's roughly 1000px threshold. Preserve a usable list/map content area. The map itself is a deliberate full-width workspace exception to Scribe's ordinary content width cap.
+
+## Shell and screens
+
+Sidebar: Map, Photos, Projects. Settings and Help in the footer. The active project and filter state are shared between Map and Photos. Use the familiar sidebar | optional list column | content panel pattern, independently scrolling where appropriate. Use shared Button, IconButton, Tooltip, Menu, Dialog, Progress, EmptyState, DataView and dismissible panel-anchored banners. Reserve banner space; no layout shift or hidden controls. Do not add a separate resizable inspector as the default.
+
+| Screen | Layout and actions |
+| --- | --- |
+| Map | Toolbar with import, project selector, filters, source/layer, fit matching photos, selection and export. Main map canvas with zoom controls, scale, attribution and mode; optional matching-photo list column. |
+| Photos | Search/filter bar and virtualized, sortable list with thumbnail, filename, date taken, camera, GPS availability, projects/tags and source status. Selected item shows larger image and metadata in the content panel. |
+| Projects | Project list and content panel; create/rename, count, view on map, assign/remove photos, export selected. Project deletion never deletes the originals. |
+| Settings | Theme, library location and storage mode, map providers/layers, offline/online mode, offline map files, cache usage and cleanup. Changes use Scribe-style save feedback. |
+| Help | Local workflow help, privacy explanation, supported formats, third-party licenses, app version and local diagnostic guidance. |
+
+## Map marker and preview behavior
+
+- A single photo uses a small anchored thumbnail (proposed initial size 48x48 logical pixels, design-token exception for map imagery). Render a consistent frame and focus/selection outline. Preserve orientation and use an aspect-preserving crop in small markers; larger preview fits the entire image.
+- Nearby markers combine as zoom decreases. Cluster shows a representative thumbnail or small stack and an exact numeric count, not a color-only signal. Choose a stable representative (e.g., newest known capture date then photo ID) so panning and filtering do not cause distracting changes. Recompute counts for the filtered set, using local spatial clustering; never count map world-wrap duplicates as extra photographs.
+- Hover or keyboard focus immediately opens a larger theme-matched preview (proposed max image 320x240 logical pixels); it is anchored near the marker and placed inside the map viewport without obscuring essential controls or attribution. Use one reusable preview component, one transient preview at a time, local thumbnail first, then a larger cached preview. No hover delay, no layout shift, no network. Use a brief exit grace period so moving to preview controls does not close it. Escape dismisses it; reduced motion has no animation.
+- For a cluster, preview a bounded set of representative images with total count and clear next/previous or open-list actions. Clicking the cluster zooms to its expansion level or shows its photo list if the points coincide or maximum zoom is reached. Do not jitter actual coordinates. Selection of multiple identical-location photos remains possible.
+- Click a single marker to select a photo and pin the detail view; keyboard and touch-equivalent click access are required. A transient hover is not the only way to view or select a photo. Click a list row or select Show on map to reveal the same item, preserving the active filter. If the photo is unlocated, explain why it cannot be shown. Avoid automatically recentering as the mouse moves.
+- Pan/zoom and provider changes retain filters, selected project and selection by ID. Preserve view extent when switching compatible providers, or explain if their bounds differ. Use user-initiated fit-to-results, not automatic fitting on every filter keystroke. Keep zoom/pan responsive while decoding images.
+- Use MapLibre's local clustered GeoJSON source or a spatial index with visible marker pooling; do not mount one large DOM/image component per catalog entry. Keep transient previews outside the expensive map render loop. Benchmark dense clusters and identical coordinates before settling marker size and clustering radius.
+
+## Import and export interaction
+
+Import toolbar action opens a native multiple-file picker. Show an import review with selected files, target project, reference/copy policy, count of duplicates or unreadable files, and destination when needed. During import use real progress, cancel, and a summary of successes, skipped items and failures. The app stays responsive. For export, make selection count and destination obvious, use a conflict dialog, report progress and failures, and never overwrite silently. Drag/drop and folder import are proposed extras, not necessary to satisfy batch file import.
+
+## States and accessibility
+
+Empty map/library explains Import photos. All unlocated photos still appear in Photos, with a clear missing-GPS count on Map. Missing basemap, no results, offline outside coverage, offline with no archive, provider key/quota failure, permission error, unsupported image, missing source and ongoing import/export each have an explicit state and next step. Keep successfully loaded photos visible when a provider fails.
+
+All actions are keyboard reachable; focus returns after dialogs. Map markers have accessible names including item count or filename and support a keyboard-accessible synchronized list. Use appropriate roles for progress and errors; no information is hover-only. Support high contrast text, reduced motion, OS scaling, keyboard shortcuts documented in Help, and both themes. Confirm destructive library actions and name exactly what will be removed. Test screenshots at 1280x720 and 1000px width in both themes; verify large text, focus order, no clipped toolbar, no hidden attribution, and no banner covering a required action.

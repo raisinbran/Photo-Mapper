@@ -1,0 +1,51 @@
+# Delivery and acceptance plan
+
+## Process
+
+The starting repository is documentation-only. Do not start implementation until the relevant product decisions are approved. Each phase has a scoped implementation proposal and one or more small PRs, automated checks on the exact head, independent review after checks pass, and explicit merge approval. Use stacked PRs when a large feature must land atomically. Prefer approximately 500-700 changed lines per review where practical; split work by behavior, not arbitrary file counts. Keep release acceptance separate from code review. Do not claim installed-app verification from source or CI alone.
+
+Use the [development standards](https://github.com/henrico813/personal-dev-env/tree/main) and [behavior-focused testing guide](https://github.com/henrico813/personal-dev-env/blob/main/ai/skills/behavior-focused-testing/SKILL.md); the specialized PR-writing workflow is not required. No private addresses, attribution trailers, secrets, local paths or confidential fixtures may enter a commit, branch or PR text.
+
+Before the first implementation push, install a repository-owned automated pre-push hook and a documented bootstrap command that sets the hook path. The hook must enumerate every newly reachable commit across all refs being pushed (including new branches and non-fast-forward updates), scan commit author/committer identities, commit messages and added content for private email addresses, attribution trailers, configured private terms and secrets, and fail closed on unavailable configuration or failures. Permit only explicitly approved public-safe identity addresses, with GitHub noreply as the default. Never print the matching private value. Test with fabricated rejected and accepted commits; add a required remote CI check of the same rules to catch skipped or unsupported local hooks. For agent/API publication without Git hooks, a mandatory automated equivalent must verify every candidate commit and proposed text before moving any remote ref; prohibit writes if the check cannot run. Do not rely on a prose instruction alone. Establish this before source implementation. The current design plan does not implement or prove the future hook or remote CI setup.
+
+## Phases and gates
+
+| Phase | Deliverable | Exit gate | Rough engineering hours |
+| --- | --- | --- | ---: |
+| 0 | Trial existing software; decide build vs adopt; approve data handling and providers; establish repository controls and synthetic fixtures | Document actual trial gaps; obtain owner decisions; validate privacy scanner | 8-16 |
+| 1 | Secure desktop shell, Scribe-style theme/components, SQLite schema, library selection, basic packages | Open and reopen empty library, no unauthorized requests, verified build on target platforms | 20-36 |
+| 2 | Bulk local import, metadata, thumbnails, catalog and project membership | 500 mixed synthetic images; GPS accuracy; duplicate, invalid, missing file, cancellation and restart tests | 28-48 |
+| 3 | Offline/local maps, marker clustering, immediate preview, synchronized selection and project display | Filtered counts correct, co-located photos reachable, offline traffic zero, map responsive at load | 30-50 |
+| 4 | Filters, virtualized list, batch export and relink/portable library | Combined map/list filters, verified original export hashes, interrupted export/import recovery, moved library | 24-44 |
+| 5 | Approved online adapters and layer picker | Actual provider credentials/terms approved, correct attribution, layer capability tests, billing/quota failures, egress allowlist verification | 20-40 |
+| 6 | Cross-platform packaging, accessibility, performance, privacy and release acceptance | Installed package passes gates with synthetic data, clean install/upgrade and offline/online checks | 20-36 |
+
+Total planning range: 150-270 engineering hours, excluding provider procurement, owner review wait, and optional features. These are provisional estimates before trial and implementation; revisit after phase 0. An existing-software adoption path may avoid much of this work.
+
+## Proposed measurable acceptance targets
+
+Use a disclosed reference PC and laptop on each supported OS; capture exact build ID, library size, media size and cold/warm state. Metrics below are initial targets, not measured results; record actual times and p95 where possible.
+
+| Test | Acceptance target |
+| --- | --- |
+| Import | 500 mixed representative synthetic files; each input gets a truthful outcome, original bytes unchanged, cancellation/restart consistent. Benchmark throughput; no fixed import SLA until codec/storage trial. |
+| Coordinate correctness | Known east/west, north/south, zero, invalid and missing GPS cases; plotted numeric position within 1e-6 degrees of normalized source coordinates, allowing visual projection/pixel rounding. |
+| Filters and clusters | Matching IDs and counts agree with expected fixture results; antimeridian bounds, coincident points, world wrap, date offsets and missing metadata included. |
+| Responsive map | 1,000 plotted photos; aim p95 frame interval <= 33 ms while panning/zooming on reference hardware after map initialization. 10,000 catalog stress test; no freeze or crash. |
+| Filter response | Warm indexed 10,000-photo catalog, p95 <= 250 ms from filter submission to updated list/counts, measured independently of online tile loading. |
+| Hover | Cached preview p95 <= 150 ms from pointer enter to display; no intentional delay; uncached preview shows thumbnail immediately and upgrades asynchronously. |
+| Import/export reliability | Corrupt files, missing originals, duplicate paths, disk full, denied permission, cancel and forced termination; no source mutation, no silently lost completed items or corrupt final exports. |
+| Export | Byte-for-byte matching hashes for all successful original copies; no unapproved overwrite. |
+| Offline privacy | Zero application-initiated outbound requests during first launch, import, browsing, filter, preview, export and restart, with local archive or blank map. |
+| Online privacy | Only approved provider's documented essential requests; no photo pixels, filenames, EXIF, projects, hashes or hidden network destinations. Viewport disclosure explicitly acknowledged. |
+| Recovery and migration | Backup/restored or moved library opens with same item counts, associations and content hashes; missing roots reported, relink tested; no concurrent unsafe writer. |
+| Accessibility and UI | Keyboard navigation including map/list equivalence, AA contrast, theme-matched immediate tips, reduced motion, no control overlap at 1280x720/1000px width. |
+| Installed app | Windows x64, macOS arm64, Linux x64 proposed initial targets. Validate additional architectures before claiming support. Fresh install and update with real packaged binaries, no developer-only assumptions. |
+
+## Automation and testing
+
+Set up lint, formatting, typecheck, unit tests, integration tests with real SQLite and filesystem temp directories, local mocked tile service, Electron end-to-end tests, platform package builds, automated privacy checks and dependency review. Test observable behavior at the narrowest credible boundary. No real photo/provider keys in CI. Native drivers, decoders and worker IPC need installed integration tests. Live provider tests with synthetic data and approved credentials must be separate from default CI, and must never upload private files. Network-deny tests should cover unexpected domains, redirects, remote style resources and offline fallback. Record which checks use mocks and which exercise real packaged behavior.
+
+## Release and handoff
+
+Prepare offline/online disclosure, storage/portability instructions, user guide, license notices, build instructions and rollback/recovery guide. Internal installation may need signing or platform permissions; do not instruct users to disable protections as a distribution shortcut. Release only when all mandatory acceptance gates have evidence, and the owner approves the supported platform/provider list. Log open issues and decisions, exact verification results, and next steps in the repository. No automatic update service or crash uploads.

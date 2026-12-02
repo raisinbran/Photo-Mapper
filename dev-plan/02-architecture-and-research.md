@@ -1,0 +1,47 @@
+# Existing software and architecture
+
+## Existing software
+
+| Candidate | Relevant capabilities | Assessment |
+| --- | --- | --- |
+| [digiKam](https://docs.digikam.org/en/geolocation_editor/geoeditor_map.html) | Local photo catalog, tags, GPS editing, map thumbnails, zoom-dependent grouping and offline maps; [Windows/macOS/Linux downloads](https://www.digikam.org/download/). | Closest existing application. Trial first with fabricated photos. It may cover much of the requirement without new code; the Scribe-specific workflow and independently enforceable network behavior still need assessment. |
+| [QGIS](https://qgis.org/) | General-purpose desktop GIS, spatial filtering and georeferenced layers; investigate its geotagged-photo import workflow. | Useful reference for spatial workflows or an existing GIS deployment, but a heavier interface for photo-first use. Not selected as an application foundation. |
+| [Apple Photos](https://support.apple.com/guide/photos/welcome/mac) | Photo-centric map and grouping interaction reference. | Visual/UX reference, not a cross-platform application foundation. |
+| [MapLibre GL JS examples](https://maplibre.org/maplibre-gl-js/docs/examples/) | Raster/vector maps, clustering, custom HTML cluster markers and terrain rendering. | Directly relevant implementation building block; it is a renderer, not a provider of licensed basemap imagery. |
+
+Review the licenses of all packages, map assets, and Scribe code before copying, bundling or modifying them. The absence of public distribution does not by itself settle licensing. Prefer implementing Scribe patterns over copying code with unclear reuse rights. Run the digiKam trial before committing to substantial custom implementation; record the actual gaps rather than assuming them.
+
+## Proposed technology
+
+Electron + React + TypeScript offers a consistent Chromium renderer across supported desktop operating systems and is familiar from Scribe. Tauri with Rust and a platform WebView can produce smaller packages, but introduces platform WebView differences and a second main implementation language; it is worth reconsidering only if packaging, memory, or security requirements cannot be met. A native GIS toolkit would impose a separate UI stack. No server, Python service, or Rust subsystem is needed initially.
+
+Use SQLite for durable catalog data and indexed queries; benchmark the Node SQLite driver in the Electron runtime before selection. Prefer SQLite R-tree for geographic ranges if supported by the chosen driver, with a tested fallback. Use MapLibre for the map and local overlays. Evaluate a local TypeScript metadata reader against [ExifTool](https://exiftool.org/) on representative files; ExifTool is a possible bundled fallback, with its platform binaries, license and process limits reviewed. Evaluate image decoding and thumbnail generation separately; do not assume that the ability to read metadata implies the ability to decode the image.
+
+## Proposed module boundaries
+
+- apps/desktop: Electron main, preload, renderer, local worker processes and packaging.
+- packages/types: shared typed request and response definitions, validation and domain types.
+- packages/catalog: SQLite migrations, transactions, search, spatial queries and projects.
+- packages/photos: safe metadata extraction, hashing, import/export and thumbnail generation.
+- packages/maps: provider capabilities and tile-request policy; renderer-local mapping and clustering.
+- tests/fixtures: deterministic synthetic photographs and local basemap fixtures only.
+
+Start with the smallest runnable shell; split packages only when the separation supports an actual boundary or test. Use strict TypeScript, lockfiles, pinned supported runtimes, clear dependency direction and behavior-focused tests. Keep provider-specific code out of catalog operations.
+
+## Data and process flow
+
+Native file picker -> Electron main validates source paths -> bounded worker reads metadata and generates local thumbnails -> catalog transaction commits a photo record -> renderer receives typed summaries and local media handles -> MapLibre renders GPS overlay.
+
+Online map path is separate: renderer requests a permitted map tile through a restricted adapter -> main checks mode, endpoint, allowed request shape, and provider policy -> authorized map service -> tile response. The service never receives catalog objects or photo image URLs. Offline mode reads local tile archives instead.
+
+The renderer cannot directly access the filesystem, shell, credentials or arbitrary HTTP destinations. Expose narrowly scoped preload operations; validate all arguments and IPC senders. Worker failure must not corrupt the catalog or stall navigation. No hidden backend service is required.
+
+## Key risks and tradeoffs
+
+- Electron packaging and native SQLite/image codec compatibility across OS and CPU types must be proven with installed builds.
+- A custom tile adapter may be required for each provider's authentication, cache and attribution rules. Provider support is conditional, not interchangeable by default.
+- Full libraries and maps can become large; use bounded workers, lazy previews, indexes, thumbnail cache quotas and pagination rather than loading originals into memory.
+- An apparently offline interface is not enough: verify packaged-app network traffic, including background framework and dependency requests.
+- If the existing photo manager passes the agreed trial and privacy requirements, reconsider building a separate app before phase 1.
+
+References: [Scribe package setup](https://github.com/raisinbran/scrb/blob/main/package.json), [Electron security guidance](https://www.electronjs.org/docs/latest/tutorial/security/), [MapLibre cluster examples](https://maplibre.org/maplibre-gl-js/docs/examples/display-html-clusters-with-custom-properties/), [SQLite R-tree](https://sqlite.org/rtree.html), [ExifTool](https://exiftool.org/). Sources reviewed 2026-12-02; recheck dependency and provider terms at implementation.
