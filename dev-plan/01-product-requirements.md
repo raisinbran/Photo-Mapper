@@ -19,7 +19,7 @@ A user may have several hundred photographs distributed over multiple sites and 
 | R11 | Preserve imported files and metadata across restart. Never change or delete a source photo merely because the user removes its library entry or deletes a project. |
 | R12 | Support hundreds of photos comfortably, with a proposed stress target of 10,000 cataloged items; see the acceptance plan for performance targets. |
 | R13 | Use Scribe's calm, tonal, keyboard-accessible visual language and shared interaction patterns. |
-| R14 | Import DWG and DGN locally and overlay lines, polylines, closed shapes, fills and native alignment objects. Validate actual format/custom-object support; never silently omit required geometry. |
+| R14 | Read and display locally imported drawing/reference geometry (lines, polylines, curves, closed shapes, fills and alignment linework) over the map. Support practical zero-cost CAD/interchange import; direct DWG/DGN is desirable but not mandatory where a compatible local export is available. No CAD authoring, native civil-object semantics or round-trip editing required. Report omissions and approximations. |
 | R15 | Support multiple drawings, independent layer/level visibility and appropriate styling. Resolve CRS and units before plotting, including local coordinate registration; preserve original files. |
 | R16 | Print a map portion or save as PDF from the current view or a user-selected extent, with layout preview, page options and permitted basemap, CAD and photo content. |
 | R17 | Provide a standard right-hand photo list on Map, with All photos and In current view modes. Full filters apply to both modes, the map, cluster counts/previews and print output; filtered-out photos must be hidden. |
@@ -44,12 +44,12 @@ Import 500 fabricated photographs with mixed metadata. Organize 100 in two proje
 
 ## Extended acceptance workflow
 
-Import synthetic DWG/DGN drawings, confirm CRS and units, check alignment against independent coordinates and toggle individual layers. Switch the right-hand list between All photos and In current view; pan, zoom and combine location, capture date, camera and project filters. Verify excluded photos are absent from map, clusters and output. Preview and save a PDF of both the current and custom extent using a permitted basemap. Check CAD styles and visible markers against the preview.
+Import synthetic DXF and LandXML drawings/alignments (or supported DWG/DGN), confirm CRS and units, check alignment against independent coordinates and toggle individual layers. Switch the right-hand list between All photos and In current view; pan, zoom and combine location, capture date, camera and project filters. Verify excluded photos are absent from map, clusters and output. Preview and save a PDF of both the current and custom extent using a permitted basemap. Check CAD styles and visible markers against the preview.
 
 ## Owner clarifications (2026-12-02)
 
-Prioritize AutoCAD DWG and native Civil 3D alignment data. DGN requirements remain in scope. The proposed installed-host companion is a means of satisfying local extraction, not permission to drop direct DWG/DGN import on all platforms. Unknown coordinate systems require a local investigation and confirmation workflow covering North American State Plane, other datums, international grids and local project coordinates. Printable satellite/aerial imagery is a high-priority V1 preference; do not enable reproduction without confirmed rights. See [CAD](08-cad-overlays.md) and [Print](09-map-print-and-pdf.md).
+Prioritize read-only AutoCAD/Civil 3D reference geometry. As clarified 2026-12-02, direct DWG/DGN and/or commonly used interchange formats are acceptable; native civil-object decoding is not a required release gate. Recommend DXF for linework/fills, LandXML for alignment geometry and GeoPackage for georeferenced vectors. Use local exports from existing CAD tools as needed. Unknown CRS investigation, international coverage, zero cost and desirable printable aerial imagery remain unchanged. See [CAD](08-cad-overlays.md) and [Print](09-map-print-and-pdf.md).
 
 ## Cost acceptance
 
-Demonstrate the workflow with existing equipment and entitlements and no-cost lawful resources. Reject services that can incur charges, or free trials/tiers whose ongoing internal use is not permitted. Report gaps in required native CAD support and desirable satellite printing rather than purchasing a dependency or silently removing scope.
+Demonstrate the workflow with existing equipment and entitlements and no-cost lawful resources. Reject services that can incur charges, or free trials/tiers whose ongoing internal use is not permitted. Report gaps in supported CAD geometry/format coverage and desirable satellite printing rather than purchasing a dependency or silently removing scope.
