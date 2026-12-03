@@ -13,7 +13,7 @@ Review the licenses of all packages, map assets, and Scribe code before copying,
 
 ## Proposed technology
 
-Electron + React + TypeScript offers a consistent Chromium renderer across supported desktop operating systems and is familiar from Scribe. Tauri with Rust and a platform WebView can produce smaller packages, but introduces platform WebView differences and a second main implementation language; it is worth reconsidering only if packaging, memory, or security requirements cannot be met. A native GIS toolkit would impose a separate UI stack. No server or cloud conversion is needed. CAD may require a bounded native helper; choose its language and SDK only after the local format and packaging trial.
+Electron + React + TypeScript offers a consistent Chromium renderer across supported desktop operating systems and is familiar from Scribe. Tauri with Rust and a platform WebView can produce smaller packages, but introduces platform WebView differences and a second main implementation language; it is worth reconsidering only if packaging, memory, or security requirements cannot be met. A native GIS toolkit would impose a separate UI stack. No server or cloud conversion is needed. CAD may require a bounded native helper. Prefer a Windows C#/.NET companion command inside an already licensed AutoCAD or Civil 3D host, subject to compatibility, security and license verification. Keep the main application independent of Autodesk and portable across OSes. A local portable geometry package is the boundary; a standalone reader remains a fallback, not an approved expense.
 
 Use SQLite for durable catalog data and indexed queries; benchmark the Node SQLite driver in the Electron runtime before selection. Prefer SQLite R-tree for geographic ranges if supported by the chosen driver, with a tested fallback. Use MapLibre for the map and local overlays. Evaluate a local TypeScript metadata reader against [ExifTool](https://exiftool.org/) on representative files; ExifTool is a possible bundled fallback, with its platform binaries, license and process limits reviewed. Evaluate image decoding and thumbnail generation separately; do not assume that the ability to read metadata implies the ability to decode the image.
 
@@ -24,7 +24,8 @@ Use SQLite for durable catalog data and indexed queries; benchmark the Node SQLi
 - packages/catalog: SQLite migrations, transactions, search, spatial queries and projects.
 - packages/photos: safe metadata extraction, hashing, import/export and thumbnail generation.
 - packages/maps: provider capabilities and tile-request policy; renderer-local mapping and clustering.
-- packages/cad (proposed): native format adapter, model/layer inventory, local coordinate transforms, validated geometry and spatial indexing.
+- packages/cad (proposed): local format/package adapter, model/layer inventory, local coordinate transforms, validated geometry and spatial indexing.
+- tools/autodesk-exporter (proposed, after feasibility): optional separately installed Windows C#/.NET command for approved AutoCAD/Civil 3D versions. No Autodesk runtime DLL redistribution, cloud integration or unattended host launch.
 - packages/print (proposed): immutable composition snapshot, provider print eligibility, preview and local output.
 - tests/fixtures: deterministic synthetic photographs and local basemap fixtures only.
 
@@ -36,7 +37,7 @@ Native file picker -> Electron main validates source paths -> bounded worker rea
 
 Online map path is separate: renderer requests a permitted map tile through a restricted adapter -> main checks mode, endpoint, allowed request shape, and provider policy -> authorized map service -> tile response. The service never receives catalog objects or photo image URLs. Offline mode reads local tile archives instead.
 
-CAD picker -> bounded local reader -> validated entities and CRS -> local transformation -> indexed geometry cache -> MapLibre overlay. Print snapshot -> permitted map resources and local overlays -> local preview -> OS printer or PDF. Neither flow requires uploading a drawing or photo.
+CAD picker -> supported local reader or explicit user-invoked installed-host extraction -> versioned portable geometry package with source provenance and CRS/units -> validated local transformation -> indexed geometry cache -> MapLibre overlay. Print snapshot -> permitted map resources and local overlays -> local preview -> OS printer or PDF. Neither flow requires uploading a drawing or photo.
 
 The renderer cannot directly access the filesystem, shell, credentials or arbitrary HTTP destinations. Expose narrowly scoped preload operations; validate all arguments and IPC senders. Worker failure must not corrupt the catalog or stall navigation. No hidden backend service is required.
 
@@ -53,3 +54,5 @@ References: [Scribe package setup](https://github.com/raisinbran/scrb/blob/main/
 ## Revised build-versus-adopt evaluation
 
 CAD overlay and map printing are mandatory. digiKam must demonstrate them before it qualifies as a complete solution; otherwise retain it as a photo UX reference. QGIS is a stronger GIS and print-layout reference and deserves a trial against the complete synthetic workflow. Its installed GDAL build must be tested for the required native drawing versions, fills and civil alignments; generic CAD support does not establish this. Run the CAD/CRS and print feasibility gates early. See [CAD overlays](08-cad-overlays.md) and [Map printing](09-map-print-and-pdf.md).
+
+The installed-host approach avoids reimplementing proprietary Civil 3D object decoding. The existing Civil 3D LandXML export is a useful early alignment proof and fallback; it is not a complete replacement for linework, fill, layer and CRS extraction. Direct source-file import can be offered where a tested compatible local host or reader is available; on unsupported computers, portable-package import is a proposed alternative that requires explicit acceptance as a platform limitation. Do not describe the viewer as a standalone universal DWG/DGN reader. See the updated [CAD overlay design](08-cad-overlays.md).

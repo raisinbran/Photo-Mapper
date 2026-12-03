@@ -14,9 +14,9 @@ The items below are recommendations. No optional scope is approved by inclusion 
 | D06 | Platforms | Windows x64 and macOS arm64 first, Linux x64 in the same release gate if resources permit. | User wants OS-neutral design and portability; each needs packaging and installed verification. Confirm whether Intel Mac, Windows arm64 or Linux arm64 are also needed. |
 | D07 | Initial format support | JPEG/PNG, HEIC/HEIF if local decode is proven; evaluate TIFF and WebP. | Phone photos are common; avoid claiming RAW or HEIC coverage before codec tests. |
 | D08 | Performance targets | 1,000-photo working set, 10,000 stress target. | Provides headroom beyond several hundred. Targets are proposed pending benchmark and hardware definition. |
-| D09 | Native CAD reader and versions | Validate recent DWG/DGN V8 and native Civil 3D/OpenRoads alignments; compare local SDKs and conversion fallback. | Confirm actual versions, authoring products, required fill fidelity and SDK budget. Direct import is required, not merely a flattened fallback. |
-| D10 | Drawing coordinate systems | Embedded or selected EPSG/WKT, explicit units and local control points; verify before plotting. | Confirm common CRS, units and accuracy needs. |
-| D11 | Print sources | Licensed local maps and basemap-free output first; online only where exact composition is authorized. | Confirm satellite printing and page-size needs. |
+| D09 | Native CAD reader and versions | Owner clarified primary sources: AutoCAD and Civil 3D; prefer a user-invoked local companion on a licensed installed host. Test native Civil 3D objects and standard DGN V7/V8; preserve the DGN alignment requirement and report unsupported native DGN objects separately. | No SDK purchase authorized. Confirm host versions, applicable terms, supported platforms, DGN fidelity and acceptance of portable-package import when a host is unavailable. Direct import remains the goal. |
+| D10 | Drawing coordinate systems | Owner clarified that coordinates are often unknown, frequently State Plane, and projects may be international. Prioritize a local CRS investigation wizard, with region-filtered candidates, explicit units and control-point registration. | Never hardcode a North American datum; do not commit unverified placement. Confirm accuracy needs and datum/epoch evidence during import. |
+| D11 | Print sources | Owner clarified that satellite printing is a major plus. Prioritize local licensed/public-domain aerial or satellite imagery, plus evaluate MapTiler/Azure online reproduction rights. | Printed map/PDF remains required; printable imagery is a high-priority V1 target, not an unconditional spend or release blocker. Confirm actual provider/PDF and client-distribution rights, paper sizes and imagery budget before purchase. |
 | D12 | Right-hand list | All photos default (proposed), remember last scope; shared filters in both modes. | The two modes and right-hand placement are required. |
 
 ## Suggested features not yet approved
@@ -51,3 +51,7 @@ Suggested first-release additions: F01-F06 if approved; F02's integrity safeguar
 | F19 | Medium | Local georeferenced raster overlays | Add raster plans/images with explicit CRS/registration. |
 
 Prior optional feature decisions remain pending until explicitly submitted.
+
+## Clarifications recorded 2026-12-02
+
+The expected authoring tools are AutoCAD/Civil 3D, and installed licensed hosts are expected to be available for evaluation. An optional installed-host conversion route is recommended, not yet selected by explicit owner approval. International coordinate systems and assisted identification of unknown CRS are part of the required CAD behavior. Satellite/aerial printing is a high-priority preference. No separate CAD SDK, imagery plan or optional F-series feature is approved by these clarifications.

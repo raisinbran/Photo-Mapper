@@ -44,3 +44,7 @@ Import 500 fabricated photographs with mixed metadata. Organize 100 in two proje
 ## Extended acceptance workflow
 
 Import synthetic DWG/DGN drawings, confirm CRS and units, check alignment against independent coordinates and toggle individual layers. Switch the right-hand list between All photos and In current view; pan, zoom and combine location, capture date, camera and project filters. Verify excluded photos are absent from map, clusters and output. Preview and save a PDF of both the current and custom extent using a permitted basemap. Check CAD styles and visible markers against the preview.
+
+## Owner clarifications (2026-12-02)
+
+Prioritize AutoCAD DWG and native Civil 3D alignment data. DGN requirements remain in scope. The proposed installed-host companion is a means of satisfying local extraction, not permission to drop direct DWG/DGN import on all platforms. Unknown coordinate systems require a local investigation and confirmation workflow covering North American State Plane, other datums, international grids and local project coordinates. Printable satellite/aerial imagery is a high-priority V1 preference; do not enable reproduction without confirmed rights. See [CAD](08-cad-overlays.md) and [Print](09-map-print-and-pdf.md).

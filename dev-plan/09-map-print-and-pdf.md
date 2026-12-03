@@ -1,6 +1,6 @@
 # Map printing and PDF
 
-Status: required feature. Provider rights, composition method and exact output options must be verified. Optional photo reports/contact sheets are separate.
+Status: required map print/PDF feature. Owner identifies printable satellite/aerial imagery as a major plus; prioritize a lawful, local printable imagery path in V1. Provider rights, composition method and exact output options must be verified. Optional photo reports/contact sheets are separate.
 
 ## Workflow
 
@@ -39,3 +39,18 @@ No hosted PDF rendering, cloud CAD/photo processing or app-managed network print
 ## Acceptance
 
 Using synthetic photos/drawings and a licensed local or blank basemap, compare preview, generated PDF and OS print for both extent modes, orientation/sizes, scale, margins, clipping, attribution, markers, fills and layer switches. Custom area beyond viewport must include only matching photos; no hidden/filtered markers or missing required geometry. Inspect rendered PDF for legibility, verify vector content if promised, and exercise dense clusters, missing tiles, provider denial, cancellation, unavailable printer, disk full, invalid destination and termination. Verify no unauthorized egress and test installed OS print dialogs on all supported platforms.
+
+## Satellite and aerial imagery priority
+
+| Candidate | Assessment |
+| --- | --- |
+| USGS/USDA NAIP source imagery | Public-domain aerial imagery for contiguous US; locally download/obtain separately with verified dataset rights, then import GeoTIFF or prepare an authorized local tile archive. Inspect date, coverage and effective ground resolution. Do not assume commercial content in blended hosted products is public domain. |
+| International open or licensed local imagery | Prefer regional government or organization-supplied orthophotos with verified reproduction rights; support local raster basemap import independently of photo/CAD content. Coverage, dates and rights vary. |
+| MapTiler Satellite | Promising online candidate. Cloud terms permit limited internal prints up to A4 at 300 DPI (or equivalent vector density); Flex lists ten prints per month. Separate export restrictions and imagery-specific terms mean retained PDFs, larger engineering sheets, exact local compositions and external/client distribution need confirmed permission or a custom plan. No purchase approved. |
+| Azure Maps imagery | Evaluate the exact print/composition terms for the actual license before enabling. |
+| Google Satellite | Do not assume Google Earth/consumer imagery or Maps API tiles can be used in business engineering PDFs; verify exact product rights. |
+| Copernicus Sentinel-2 | Broad international coverage; 10 m visible bands generally too coarse for detailed site mapping. |
+
+A local raster basemap path (proposed GeoTIFF and existing authorized PMTiles/MBTiles) can deliver printable imagery without exposing project locations to a map service. Record imagery source, acquisition date, CRS, resolution, area, attribution and permission for local storage/printing/PDF and distribution; fail closed on unknown rights for reproduction. Use local GDAL/PROJ or validated equivalent to prepare tiles or render the selected extent; no uploaded raster processing, no automatic download based on photo/CAD bounds. Do not imply imagery resolution improves at 300 DPI. For print acceptance, use a synthetic project and a permitted sample of detailed aerial imagery, with CAD vectors and filtered markers; inspect a larger engineering sheet where rights allow. Keep blank-map and street-map output as alternatives. No release gate requiring an arbitrary paid provider if coverage or rights are unavailable.
+
+References: [USGS imagery guidance](https://www.usgs.gov/national-map-supporting-themes), [NAIP downloads](https://www.usgs.gov/centers/eros/science/usgs-eros-archive-aerial-photography-national-agriculture-imagery-program-naip), [MapTiler Cloud terms](https://www.maptiler.com/terms/cloud/), [MapTiler Cloud plans](https://www.maptiler.com/cloud/pricing/), [Google Geo Guidelines](https://about.google/brand-resource-center/products-and-services/geo-guidelines/), [Sentinel-2 specifications](https://documentation.dataspace.copernicus.eu/Data/SentinelMissions/Sentinel2.html). Verify actual imagery licenses and terms again at selection; these are research findings as of 2026-12-02.
