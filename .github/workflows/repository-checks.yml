@@ -58,3 +58,4 @@ jobs:
           python -m pip install --only-binary=:all: -r tools/feasibility-requirements.txt
           python dev-plan/feasibility/test_scratch.py
           python dev-plan/feasibility/run_trials.py
+          python dev-plan/feasibility/photo_codec_trial.py
