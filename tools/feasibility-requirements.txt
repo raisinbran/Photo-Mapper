@@ -1,0 +1,14 @@
+# Direct exploratory dependencies observed in the Linux feasibility run.
+# Not a transitive lockfile or a cross-platform wheel-availability guarantee.
+numpy==2.3.5
+Pillow==12.3.0
+ezdxf==1.4.4
+pyogrio==0.12.1
+pyproj==3.7.2
+rasterio==1.5.0
+reportlab==4.4.9
+shapely==2.1.2
+geopandas==1.1.2
+scipy==1.17.0
+defusedxml==0.7.1
+PyMuPDF==1.26.7

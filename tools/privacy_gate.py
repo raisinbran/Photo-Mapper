@@ -1,11 +1,13 @@
 """Fail closed before publishing Git objects or proposed text."""
 import argparse
+import codecs
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import unicodedata
 
 OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 EMAIL = re.compile(r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w.-]+\.[A-Za-z]{2,}", re.I)
@@ -50,6 +52,51 @@ def config(baseline):
         raise Blocked("Private-term configuration missing or invalid") from None
 
 
+def decode_checked(data, encoding):
+    """Strictly decode text; reject controls and unassigned/private-use codepoints."""
+    try:
+        value = data.decode(encoding, errors="strict")
+    except UnicodeError:
+        return None
+    if any(ch not in "\t\n\r\f" and unicodedata.category(ch).startswith("C")
+           for ch in value):
+        return None
+    return value
+
+
+def inspectable_text(data):
+    """Accept ordinary text only; never replace undecodable bytes."""
+    if len(data) > MAX_BYTES:
+        raise Blocked("Text exceeds inspection limit")
+    # UTF-32 little-endian BOM starts with the UTF-16 little-endian BOM.
+    for bom, encoding in ((codecs.BOM_UTF32_LE, "utf-32"),
+                          (codecs.BOM_UTF32_BE, "utf-32"),
+                          (codecs.BOM_UTF16_LE, "utf-16"),
+                          (codecs.BOM_UTF16_BE, "utf-16"),
+                          (codecs.BOM_UTF8, "utf-8-sig")):
+        if data.startswith(bom):
+            text = decode_checked(data, encoding)
+            if text is None:
+                raise Blocked("Uninspectable text encoding or content")
+            return text
+    if b"\x00" not in data:
+        text = decode_checked(data, "utf-8")
+        if text is not None:
+            return text
+    else:
+        # BOM-less wide text must contain at least two aligned ASCII code
+        # units. A unique strict text interpretation is required; ambiguous
+        # or binary-looking payloads need conversion to explicit UTF-8/BOM.
+        candidates = []
+        for encoding in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+            value = decode_checked(data, encoding)
+            if value is not None and sum(ch.isascii() for ch in value) >= 2:
+                candidates.append(value)
+        if len(candidates) == 1:
+            return candidates[0]
+    raise Blocked("Uninspectable text encoding or content")
+
+
 class Gate:
     def __init__(self, patterns):
         self.patterns = patterns
@@ -57,10 +104,14 @@ class Gate:
         self.seen_commits = set()
 
     def text(self, data):
-        text = data.decode("utf-8", errors="replace")
+        text = inspectable_text(data)
+        # Normalize line boundaries for the trailer rule without changing the
+        # input used by configured expressions.
+        lines = (text.replace("\r\n", "\n").replace("\r", "\n")
+                 .replace("\f", "\n").replace("\u2028", "\n").replace("\u2029", "\n"))
         if any(not SAFE.fullmatch(m.group().rstrip(".")) for m in EMAIL.finditer(text)):
             raise Blocked("Email rule")
-        if TRAILER.search(text):
+        if TRAILER.search(lines):
             raise Blocked("Attribution trailer rule")
         if SECRET.search(text):
             raise Blocked("Credential rule")

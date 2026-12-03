@@ -1,5 +1,7 @@
 """Exercise the installed hook against a disposable local Git remote."""
+import codecs
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,12 +9,55 @@ import sys
 import tempfile
 import unittest
 
+from privacy_gate import Blocked, Gate
+
 SOURCE = Path(__file__).resolve().parents[1]
 SAFE = "fixture" + "@" + "users.noreply.github.com"
 UNSAFE = "fictional" + "@" + "example.invalid"
 TRAILER = "co" + "-authored" + "-by: " + "Fictional Person"
 TERM = "fabricated" + " confidential token"
 PATTERN = "fabricated" + r"-project-[0-9]+"
+
+
+SAFE_TEXT = "Safe geometry notes: metre, café, 東京\r\n"
+ENCODERS = (
+    lambda text: text.encode("utf-8"),
+    lambda text: text.encode("utf-8-sig"),
+    lambda text: codecs.BOM_UTF16_LE + text.encode("utf-16-le"),
+    lambda text: codecs.BOM_UTF16_BE + text.encode("utf-16-be"),
+    lambda text: text.encode("utf-16-le"),
+    lambda text: text.encode("utf-16-be"),
+    lambda text: codecs.BOM_UTF32_LE + text.encode("utf-32-le"),
+    lambda text: codecs.BOM_UTF32_BE + text.encode("utf-32-be"),
+    lambda text: text.encode("utf-32-le"),
+    lambda text: text.encode("utf-32-be"),
+)
+
+
+class EncodingTest(unittest.TestCase):
+    def setUp(self):
+        self.gate = Gate([re.compile(re.escape(TERM), re.I), re.compile(PATTERN, re.I)])
+
+    def test_supported_text_and_rule_matrix(self):
+        payloads = ((UNSAFE, "Email rule"), ("safe heading\r" + TRAILER, "Attribution trailer rule"),
+                    (TERM, "Private-term or topic rule"),
+                    ("fabricated-project-123", "Private-term or topic rule"),
+                    ("gh" + "p_" + "x" * 36, "Credential rule"))
+        for index, encode in enumerate(ENCODERS):
+            self.gate.text(encode(SAFE_TEXT))
+            for payload, rule in payloads:
+                with self.subTest(encoding=index, rule=rule):
+                    with self.assertRaisesRegex(Blocked, rule):
+                        self.gate.text(encode(payload))
+
+    def test_unsupported_text_is_refused(self):
+        for payload in (b"\xff\x81\x80", b"ordinary\x01text",
+                        codecs.BOM_UTF16_LE + b"\x00", b"\x00\x01\x02\x03",
+                        b"\x41\x00\x42\x00\x00\x43\x00\x44",
+                        "café".encode("cp1252")):
+            with self.subTest():
+                with self.assertRaisesRegex(Blocked, "Uninspectable text encoding or content"):
+                    self.gate.text(payload)
 
 
 class HookTest(unittest.TestCase):
@@ -160,6 +205,30 @@ class HookTest(unittest.TestCase):
         self.blocked("bad-tag")
         self.git("--git-dir", str(self.remote), "show-ref", "--verify",
                  "refs/tags/bad-tag", ok=False)
+
+    def test_encoded_private_content_blocks_real_push(self):
+        fixtures = (("utf-16", UNSAFE), ("utf-16-le", "safe heading\r" + TRAILER),
+                    ("utf-16-be", TERM), ("utf-32-be", UNSAFE))
+        for encoding, payload in fixtures:
+            with self.subTest(encoding=encoding):
+                self.git("reset", "--hard", self.original)
+                (self.repo / "sample.txt").write_bytes(payload.encode(encoding))
+                self.commit("encoded synthetic fixture")
+                self.blocked("main")
+
+    def test_safe_wide_text_can_be_pushed(self):
+        for index, encode in enumerate(ENCODERS):
+            (self.repo / f"sample-{index}.txt").write_bytes(encode(SAFE_TEXT))
+        self.commit("safe encoded fixtures")
+        self.git("push", "origin", "main")
+        self.assertNotEqual(self.tip("main"), self.original)
+
+    def test_unsupported_content_blocks_real_push(self):
+        (self.repo / "sample.txt").write_bytes(b"\xff\x81\x80")
+        self.commit("unsupported synthetic fixture")
+        result = self.run_cmd("git", "push", "origin", "main", ok=False)
+        self.assertIn("Uninspectable text encoding or content", result.stderr)
+        self.assertEqual(self.tip("main"), self.original)
 
     def test_existing_custom_hook_not_overwritten(self):
         hook = self.repo / ".git/hooks/pre-push"
