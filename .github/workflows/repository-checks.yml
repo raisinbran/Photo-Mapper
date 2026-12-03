@@ -33,6 +33,8 @@ jobs:
           python3 tools/privacy_gate.py --baseline range "$BASE" "$HEAD"
       - name: Test installed hook against local remotes
         run: python3 -m unittest discover -s tools -p 'test_privacy_gate.py' -v
+      - name: Test API publication check helper
+        run: node tools/test_api_publication_gate.mjs
   feasibility:
     name: feasibility
     runs-on: ubuntu-latest
