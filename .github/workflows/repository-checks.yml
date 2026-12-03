@@ -1,0 +1,60 @@
+name: Repository checks
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  privacy-baseline:
+    name: privacy-baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch exact head and base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags origin "$BASE" "$HEAD"
+          git checkout --detach "$HEAD"
+          test "$(git rev-parse HEAD)" = "$HEAD"
+      - name: Scan proposed Git history
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git cat-file -e "$BASE:tools/privacy_gate.py" 2>/dev/null; then
+            git show "$BASE:tools/privacy_gate.py" > "$RUNNER_TEMP/privacy_gate.py"
+            python3 "$RUNNER_TEMP/privacy_gate.py" --baseline range "$BASE" "$HEAD"
+          else
+            python3 tools/privacy_gate.py --baseline range "$BASE" "$HEAD"
+          fi
+          python3 tools/privacy_gate.py --baseline range "$BASE" "$HEAD"
+      - name: Test installed hook against local remotes
+        run: python3 -m unittest discover -s tools -p 'test_privacy_gate.py' -v
+  feasibility:
+    name: feasibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch exact head
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags origin "$HEAD"
+          git checkout --detach "$HEAD"
+          test "$(git rev-parse HEAD)" = "$HEAD"
+      - name: Run available planning trials
+        run: |
+          if test ! -d dev-plan/feasibility; then
+            echo 'No feasibility scripts in this bootstrap revision; not applicable.'
+            exit 0
+          fi
+          python3 -m venv "$RUNNER_TEMP/pm-venv"
+          . "$RUNNER_TEMP/pm-venv/bin/activate"
+          python -m pip install --only-binary=:all: -r tools/feasibility-requirements.txt
+          python dev-plan/feasibility/test_scratch.py
+          python dev-plan/feasibility/run_trials.py
