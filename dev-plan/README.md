@@ -14,6 +14,7 @@ A desktop application for organizing geographically tagged photographs, viewing 
 - [UI and UX specification](04-ui-ux.md): Scribe-derived visual and interaction rules, map clusters, previews and list view.
 - [Photo library and data model](05-library-and-data.md): import, export, metadata, local storage and portability.
 - [Delivery and acceptance](06-delivery-and-acceptance.md): phases, verification, packaging and development controls.
+- [Repository publication controls](../docs/repository-controls.md): standalone pre-push checks, optional privacy configuration, required CI jobs and the restricted local-Git publication path.
 - [Decisions for approval](07-decisions-for-approval.md): proposals and optional features, not authorization to implement them.
 - [CAD drawing overlays](08-cad-overlays.md): Read-only drawing geometry, DXF/LandXML and other local import formats, coordinate systems.
 - [Map print and PDF](09-map-print-and-pdf.md): extents, layout, composition and provider rights.
@@ -26,7 +27,7 @@ The requested capabilities are the product baseline: local desktop use, multiple
 
 Recommended choices, pending approval: Electron with TypeScript and React; SQLite; MapLibre GL JS; offline-first maps with eligible no-cost online providers; referenced originals by default with optional managed storage. Owner clarified 2026-12-02 that AutoCAD/Civil 3D are the principal drawing sources, coordinate systems are frequently unidentified and international projects must work; printable satellite imagery is highly desirable. The CAD requirement is read-only overlay geometry, not CAD authoring or preservation of proprietary civil objects. Prioritize zero-cost DXF and LandXML imports, with GeoPackage as open spatial interchange; direct DWG/DGN where feasible. Existing authoring software can export a compatible file locally. No custom Autodesk companion is required for initial delivery. No expenditure, external data transfer or optional feature is authorized by these recommendations.
 
-The repository initially contains only a README. These are product-level design and delivery documents, not an executable code-change plan. Write and review narrower implementation plans after the owner approves the relevant decisions and the project has a verified starting point.
+The repository now contains product and delivery documents, synthetic feasibility scripts and repository publication controls; it still has no application implementation approval. The feasibility harness is exploratory evidence, not a production test suite. Write and review narrower implementation plans after the owner approves the relevant decisions and the project has a verified starting point.
 
 ## References
 

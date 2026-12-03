@@ -11,7 +11,7 @@ Exact tested script blobs:
 - [CRS discovery](feasibility/crs_investigation_trial.py): 607f06ff5245706f8fb2326492965131bdb79ad2.
 - [Map print](feasibility/map_print_trial.py): 0ff3859a216fe15601a86ec8c356ca8403b395e6.
 
-Use normal Python with assertions enabled, never optimized mode. Use only new, empty, disposable directories; the runner allocates an independent root for each fixture writer, which refuses nonempty roots and creates a new child. The original five core scripts were rerun after the safety correction. Do not run inside a photo library or real drawing folder. No project data may be sent to remote CI or repositories.
+Use normal Python with assertions enabled, never optimized mode. Use only new, empty, disposable directories; the runner allocates an independent root for each fixture writer, which refuses nonempty roots and creates a new child. The original five core scripts were rerun after the safety correction. For platform reproduction, use the shared direct-dependency manifest [`tools/feasibility-requirements.txt`](../tools/feasibility-requirements.txt) in an isolated environment when required dependencies are missing; it is not a transitive lockfile or a guarantee that every pinned wheel is available on every platform. Do not install packages into a system Python or run inside a photo library or real drawing folder. No project data may be sent to remote CI or repositories; the plan CI uses only synthetic fixtures.
 
 ## Measured CRS results
 
@@ -63,6 +63,9 @@ Install/prepare only lawful zero-cost dependencies using an isolated environment
 macOS/Linux:
 
 ```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install --only-binary=:all: -r tools/feasibility-requirements.txt
 python3 dev-plan/feasibility/test_scratch.py
 python3 dev-plan/feasibility/run_trials.py
 python3 dev-plan/feasibility/run_trials.py --optional-dgn
@@ -71,6 +74,9 @@ python3 dev-plan/feasibility/run_trials.py --optional-dgn
 Windows PowerShell:
 
 ```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --only-binary=:all: -r tools/feasibility-requirements.txt
 python dev-plan/feasibility/test_scratch.py
 python dev-plan/feasibility/run_trials.py
 python dev-plan/feasibility/run_trials.py --optional-dgn
@@ -99,7 +105,7 @@ Find map-proof.pdf in the new pm-trial child directory. Delete only the disposab
 - Actual Autodesk exports, Windows/macOS trials and dependency packaging/footprint comparison.
 - Large drawing/photo workload and indexed query/render benchmarks; interactive MapLibre/thumbnail clustering and synchronized filter proof.
 - Real public-domain or already-entitled aerial imagery, reproduction-rights evidence, PDF and physical printing tests.
-- Full offline application egress verification, license and cost checks, permanent automated pre-push privacy controls and CI, and independent plan review. Automated pre-publication checks for the current commits are not a substitute for repository enforcement.
+- Full offline application egress verification, license and cost checks, target-platform trials and independent plan review. PR #2 has established the standalone pre-push controls and protected-main CI requirements; PR #1 still needs an exact-head run of both jobs, including execution of the actual feasibility trials, followed by independent formal review.
 - Owner decisions on architecture, library mode, provider choice, optional features and acceptance targets remain pending unless explicitly approved. Do not begin production implementation merely on the basis of these prototypes.
 
 The previous estimate is retained pending actual platform/import performance evidence. No engineering-hour reduction or production delivery claim is made. Report plans and PRs requiring independent review explicitly; formal code review must follow passing checks at the exact head and precede mainline merge.
