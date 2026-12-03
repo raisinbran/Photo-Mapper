@@ -22,7 +22,7 @@ Before the first implementation push, install a repository-owned automated pre-p
 | 5 | Approved online adapters and layer picker | Documented no-cost/no-overage eligibility for internal use, correct attribution, layer capability tests, quota exhaustion without billing, egress allowlist verification | 20-40 |
 | 6 | Cross-platform packaging, accessibility, performance, privacy and release acceptance | Installed package passes gates with synthetic data, clean install/upgrade and offline/online checks | 20-36 |
 
-Previous planning range: 234-434 engineering hours, excluding owner review wait and optional features. This is a conservative placeholder pending the simplified interchange-first feasibility trial; no new estimate is claimed without benchmarking. Removing mandatory proprietary object decoding and the custom host companion should reduce CAD integration effort. Zero monetary expenditure remains mandatory. Re-estimate phase 4A after the free import/CRS trial; an existing-software adoption path may avoid further work.
+Previous planning range: 234-434 engineering hours, excluding owner review wait and optional features. Retain as a conservative placeholder, not a measured estimate or spending authorization. The initial Linux synthetic interchange trial passed (see [trial report](10-cad-feasibility-trial.md)); real Autodesk export samples, packaged Windows/macOS import and performance remain unverified. Re-estimate phase 4A after these follow-up tests. Zero monetary expenditure remains mandatory.
 
 ## Proposed measurable acceptance targets
 
@@ -59,3 +59,7 @@ Prepare offline/online disclosure, storage/portability instructions, user guide,
 ## Mandatory expenditure gate
 
 Before each phase, inventory dependencies, data, providers, signing, packaging, CI and deployment resources. Verify lawful ongoing internal use, no new monetary cost and no possibility of overage or automatic trial conversion. Use only existing authorized hardware and entitlements or free tooling. No new seat, upgrade, SDK purchase, paid build/hosting/signing service or contractor. Test exhausted quota and fallback without billable calls. Record evidence in phase acceptance; block noncompliant dependencies. If the CAD or imagery feasibility gate fails, report the specific limitation and consider a lawful free alternative or explicit scope decision; never procure a paid solution.
+
+### Phase 0 CAD subgate: partial pass (2026-12-03)
+
+Synthetic interchange and CRS proof passed on Linux; actual Civil 3D-exported LandXML/DXF, packaged worker on target platforms, native DWG file check, CRS identification wizard, large drawing benchmark and print composition remain open. Exact exploratory scripts are archived under `dev-plan/feasibility/`, not an application implementation or production test suite. The overall phase 0 gate is not passed. See the [test evidence and next tasks](10-cad-feasibility-trial.md).
