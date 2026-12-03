@@ -69,8 +69,8 @@ class HookTest(unittest.TestCase):
         self.remote = self.root / "remote.git"
         self.repo.mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        self.env.pop("PM_PRIVACY_CONFIG", None)
-        self.env.update(PRIVATE_TERMS=TERM, PRIVATE_PATTERNS=PATTERN)
+        for name in ("PM_PRIVACY_CONFIG", "PRIVATE_TERMS", "PRIVATE_PATTERNS"):
+            self.env.pop(name, None)
         self.git("init", "-b", "main")
         self.git("config", "user.name", "Synthetic Tester")
         self.git("config", "user.email", SAFE)
@@ -140,6 +140,11 @@ class HookTest(unittest.TestCase):
         self.commit("remove fixture")
         self.blocked("main")
 
+    def test_private_email_content_without_configuration(self):
+        self.write("sample.txt", UNSAFE)
+        self.commit("synthetic email fixture")
+        self.blocked("main")
+
     def test_attribution_trailer(self):
         for trailer in (TRAILER, "Generated" + "-by: Fixture", "Reviewed" + "-by: Fixture"):
             with self.subTest(trailer=trailer):
@@ -147,13 +152,10 @@ class HookTest(unittest.TestCase):
                 self.commit("synthetic message\n\n" + trailer)
                 self.blocked("main")
 
-    def test_private_path_and_credential(self):
-        for path, value in ((TERM + ".txt", "safe"), ("sample.txt", "gh" + "p_" + "x" * 36)):
-            with self.subTest(path=path):
-                self.git("reset", "--hard", self.original)
-                self.write(path, value)
-                self.commit("synthetic fixture")
-                self.blocked("main")
+    def test_credential_pattern_without_configuration(self):
+        self.write("sample.txt", "gh" + "p_" + "x" * 36)
+        self.commit("synthetic credential fixture")
+        self.blocked("main")
 
     def test_merge_resolution_content(self):
         self.git("switch", "-c", "side")
@@ -166,19 +168,36 @@ class HookTest(unittest.TestCase):
         self.commit("unsafe merge resolution")
         self.blocked("main")
 
-    def test_configured_term_and_pattern(self):
+    def test_optional_term_and_pattern_block_when_present(self):
+        configured = dict(self.env, PRIVATE_TERMS=TERM, PRIVATE_PATTERNS=PATTERN)
         for value in (TERM, "fabricated-project-123"):
             with self.subTest(value=value):
                 self.git("reset", "--hard", self.original)
                 self.write("sample.txt", value)
                 self.commit("synthetic blocked content")
-                self.blocked("main")
+                self.blocked("main", env=configured)
 
-    def test_missing_configuration_fails_closed(self):
+    def test_optional_term_in_path_with_configuration(self):
+        configured = dict(self.env, PRIVATE_TERMS=TERM, PRIVATE_PATTERNS=PATTERN)
+        self.write(TERM + ".txt", "safe fixture")
+        self.commit("synthetic private path fixture")
+        self.blocked("main", env=configured)
+
+    def test_invalid_optional_configuration_fails_closed(self):
         self.commit("safe update")
-        env = dict(self.env)
-        env.pop("PRIVATE_TERMS")
-        self.blocked("main", env=env)
+        incomplete = dict(self.env, PRIVATE_TERMS=TERM)
+        self.blocked("main", env=incomplete)
+
+        empty = dict(self.env, PRIVATE_TERMS="", PRIVATE_PATTERNS=PATTERN)
+        self.blocked("main", env=empty)
+
+        missing_file = dict(self.env, PM_PRIVACY_CONFIG=str(self.root / "missing.json"))
+        self.blocked("main", env=missing_file)
+
+        invalid_path = self.root / "invalid.json"
+        invalid_path.write_text("{not json", encoding="utf-8")
+        invalid_file = dict(self.env, PM_PRIVACY_CONFIG=str(invalid_path))
+        self.blocked("main", env=invalid_file)
 
     def test_new_branch_and_multiple_refs(self):
         self.git("switch", "-c", "unsafe-branch")
@@ -208,7 +227,7 @@ class HookTest(unittest.TestCase):
 
     def test_encoded_private_content_blocks_real_push(self):
         fixtures = (("utf-16", UNSAFE), ("utf-16-le", "safe heading\r" + TRAILER),
-                    ("utf-16-be", TERM), ("utf-32-be", UNSAFE))
+                    ("utf-16-be", UNSAFE), ("utf-32-be", "gh" + "p_" + "x" * 36))
         for encoding, payload in fixtures:
             with self.subTest(encoding=encoding):
                 self.git("reset", "--hard", self.original)

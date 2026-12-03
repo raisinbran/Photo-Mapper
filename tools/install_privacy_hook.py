@@ -44,7 +44,7 @@ def main():
         replace(hooks / "pm_privacy_gate.py", scanner, 0o644)
         replace(target, hook, 0o755)
         git("config", "--local", "core.hooksPath", str(hooks))
-        print("Privacy hook installed; full private-term configuration is required for pushes")
+        print("Privacy hook installed; standalone checks are active for pushes")
         return 0
     except (OSError, RuntimeError):
         print("Hook installation blocked; inspect existing hooks and Git configuration", file=sys.stderr)

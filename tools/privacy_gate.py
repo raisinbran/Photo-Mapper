@@ -37,10 +37,22 @@ def config(baseline):
     if baseline:
         return []
     try:
-        path = os.environ.get("PM_PRIVACY_CONFIG")
-        data = json.loads(Path(path).read_text(encoding="utf-8")) if path else {
-            "terms": os.environ.get("PRIVATE_TERMS", "").splitlines(),
-            "patterns": os.environ.get("PRIVATE_PATTERNS", "").splitlines()}
+        file_config = "PM_PRIVACY_CONFIG" in os.environ
+        env_config = any(name in os.environ for name in ("PRIVATE_TERMS", "PRIVATE_PATTERNS"))
+        if file_config and env_config:
+            raise ValueError
+        if not file_config and not env_config:
+            return []
+        if file_config:
+            path = os.environ["PM_PRIVACY_CONFIG"]
+            if not path:
+                raise ValueError
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        else:
+            if not all(name in os.environ for name in ("PRIVATE_TERMS", "PRIVATE_PATTERNS")):
+                raise ValueError
+            data = {"terms": os.environ["PRIVATE_TERMS"].splitlines(),
+                    "patterns": os.environ["PRIVATE_PATTERNS"].splitlines()}
         terms, patterns = data["terms"], data["patterns"]
         if not all(isinstance(items, list) and items and all(
                 isinstance(x, str) and x.strip() for x in items)
@@ -49,7 +61,7 @@ def config(baseline):
         return [re.compile(r"\s+".join(map(re.escape, term.split())), re.I)
                 for term in terms] + [re.compile(p, re.I) for p in patterns]
     except (OSError, ValueError, TypeError, KeyError, re.error):
-        raise Blocked("Private-term configuration missing or invalid") from None
+        raise Blocked("Optional privacy configuration invalid") from None
 
 
 def decode_checked(data, encoding):
@@ -215,7 +227,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.baseline and args.mode == "pre-push":
-            raise Blocked("Full configuration required for pre-push")
+            raise Blocked("Baseline mode cannot be used for pre-push")
         gate = Gate(config(args.baseline))
         if args.mode == "pre-push":
             gate.push(sys.stdin)
@@ -229,7 +241,7 @@ def main():
     except Exception:
         print("Privacy gate blocked: inspection failed", file=sys.stderr)
         return 1
-    print("Privacy baseline PASS" if args.baseline else "Configured privacy gate PASS")
+    print("Privacy baseline PASS" if args.baseline else "Privacy gate PASS")
     return 0
 
 
