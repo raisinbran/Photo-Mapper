@@ -1,6 +1,6 @@
 # CAD drawing overlays
 
-Status: required feature. Reader, version matrix, SDK budget and fidelity thresholds remain subject to feasibility testing and approval.
+Status: required feature. Reader, version matrix and fidelity thresholds remain subject to feasibility testing and approval. Zero additional expenditure is mandatory; paid standalone SDKs are excluded.
 
 ## Behavior
 
@@ -32,13 +32,13 @@ Synthetic fixtures should include US State Plane in survey feet (multiple datum/
 | Option | Assessment |
 | --- | --- |
 | Installed AutoCAD/Civil 3D companion (preferred feasibility path) | User-invoked local C#/.NET command on an already licensed compatible host; native Autodesk object APIs and Civil 3D alignment access. Host is Windows for Civil 3D; no automatic install/launch or license purchase approved. Standard DGN can be converted through DGNIMPORT with documented limitations. |
-| Autodesk RealDWG | Separately licensed standalone native DWG/DXF read/write SDK; does not establish DGN or native Civil 3D object support. Published $8,000/year for up to 10,000 end users. |
+| Autodesk RealDWG | Separately licensed standalone native DWG/DXF read/write SDK; does not establish DGN or native Civil 3D object support. Published $8,000/year for up to 10,000 end users; excluded under R18. |
 | GDAL CAD/libopencad and legacy DGN | Open-source option for selected basic DWG geometry and old DGN versions. Not sufficient evidence of modern DGN or custom alignment support. |
 | GDAL with ODA DWG and DGNv8 drivers | Broader access with licensed build; GDAL does not automatically preserve CRS, all fills/patterns, complex styles or native civil objects. |
-| ODA Drawings SDK and Civil SDK | Candidate for native format and Civil 3D object access. ODA advertises OpenRoads support/development; actual DGN native alignment capabilities must be proven with required versions. Assess license and annual SDK costs, offline runtime and supported OS/CPU. No purchase approved. |
+| ODA Drawings SDK and Civil SDK | Candidate for native format and Civil 3D object access. ODA advertises OpenRoads support/development; actual DGN native alignment capabilities must be proven with required versions. Excluded as a paid SDK under R18. Retained for historical comparison only. |
 | Local export from existing CAD authoring software | Explicit fallback to flattened linework, DXF or georeferenced GIS interchange if approved. Additional user work and potential metadata loss; not a substitute for direct native import. |
 
-Phase 0 must use generated or authorized nonconfidential drawings containing actual native custom objects. Compare geometry and styles, omissions, CRS availability, runtime egress, processing speed, memory, license/internal-use rights and installed packaging across target platforms. Do not select a dependency on marketing claims or a successful basic DWG conversion. If no suitable local reader supports required entities, record the blocker and seek a specific compatibility or budget decision before implementation.
+Phase 0 must use generated or authorized nonconfidential drawings containing actual native custom objects. Compare geometry and styles, omissions, CRS availability, runtime egress, processing speed, memory, license/internal-use rights and installed packaging across target platforms. Do not select a dependency on marketing claims or a successful basic DWG conversion. If no suitable local reader supports required entities, record the blocker and seek a specific compatibility/scope decision or a lawful zero-cost alternative before implementation; no budget exception is contemplated.
 
 ## Rendering, persistence and security
 
@@ -62,7 +62,7 @@ Start with a user-invoked command on a read-only source/scratch copy with explic
 
 Write a versioned local portable package (proposed manifest plus GeoPackage or structured local geometry files) containing drawing/source hash, format/host version, native CRS/units or unresolved status, raw source coordinates, layer/entity IDs, styles, alignments and omission report. Preserve precision and provenance; do not put projected meter/foot coordinates into WGS84 GeoJSON. Validate package schema, limits, paths and hashes before local import. The viewer reuses the package on Windows/macOS/Linux without Autodesk installed. Where an authorized compatible reader is available, direct source-file import can invoke the approved local flow with explicit user action; first prove the manual command and package. On computers without the required reader, offer package import and explain the limitation, pending owner approval; do not claim universal standalone DWG/DGN import. No remote converter, no app-managed host license calls. Assess Autodesk's independently configured host egress as a separate prerequisite; confidential extraction must meet the required policy or remain disabled.
 
-### Standalone SDK cost comparison (published 2026-12-02; no purchase approval)
+### Historical SDK cost comparison (2026-12-02; paid options excluded by R18)
 
 | SDK | Published USD price and scope |
 | --- | --- |
@@ -73,10 +73,14 @@ Write a versioned local portable package (proposed manifest plus GeoPackage or s
 | RealDWG | $8,000/year for up to 10,000 end users; DWG/DXF API, additional custom-object and OS support unverified. |
 | Existing host command | ObjectARX SDK no charge; existing licensed host required, subject to permitted use. Development, signing, packaging and host maintenance still cost effort. |
 
-Sources: [ODA membership](https://www.opendesign.com/oda-membership), [ODA pricing](https://www.opendesign.com/pricing), [R&D pricing](https://www.opendesign.com/pricing/individual), [Civil SDK](https://www.opendesign.com/products/civil), [RealDWG pricing](https://www.techsoft3d.com/oem/realdwg/). No proprietary SDK purchase recommended before the host proof.
+Sources: [ODA membership](https://www.opendesign.com/oda-membership), [ODA pricing](https://www.opendesign.com/pricing), [R&D pricing](https://www.opendesign.com/pricing/individual), [Civil SDK](https://www.opendesign.com/products/civil), [RealDWG pricing](https://www.techsoft3d.com/oem/realdwg/). Paid proprietary SDKs are excluded from implementation, not deferred purchases.
 
 ## Unknown coordinate-system investigation
 
 Coordinate metadata may be absent or wrong. A local wizard should show drawing extents, representative easting/northing, unit hints, Civil 3D Units and Zone and grid-to-ground settings, and any supplied project notes or CRS. Ask the user for approximate region (optionally use selected photo bounds locally) and known controls; search local PROJ/EPSG database area-of-use, datum, projection and units. Rank candidates by evidence and transformed bounds plausibility, including legacy US State Plane NAD27/NAD83 realizations, international foot versus US survey foot, UTM in both hemispheres, national grids, other datums and custom WKT2 definitions. Never default to a North American datum or treat WGS84 as the source simply because photo GPS uses it. Allow manual search and explicit source CRS overrides without modifying drawings.
 
 Show candidate overlays on a permitted local basemap or blank grid, competing CRS names/authority codes, units, datum, expected transformation accuracy, missing-grid warnings and available control residuals. No automatic geographic fit is evidence of correctness; multiple systems may fit visually. Require confirmation against independent control/evidence; unresolved status remains unplotted. If an approximate visual registration is deliberately accepted, label it approximate and retain residual/control provenance; never label it surveyed. Persist confirmed per-project CRS/registration as a suggested preset for subsequent imports, not a silent assumption for every new drawing. Do not query external geocoders, coordinate APIs or maps based on candidate locations without explicit online-map authorization. [PROJ CRS database and area-of-use API](https://proj.org/en/stable/development/reference/datatypes.html), [PROJ CRS FAQ](https://proj.org/en/stable/faq.html), [Civil 3D Units and Zone](https://help.autodesk.com/cloudhelp/2024/ENU/Civil3D-UserGuide/files/GUID-6EB81465-9560-4550-B7E6-13756CE66BCB.htm).
+
+## Zero-expenditure reader selection
+
+Prioritize a local user-invoked extraction command using existing authorized AutoCAD/Civil 3D seats and freely available ObjectARX/.NET development tools, with no new seats, upgrades or redistribution fees. Free/open-source readers may supplement the host for standard geometry if lawful for ongoing internal use and verified against required formats. Paid RealDWG/ODA commercial and Civil options are excluded. Do not use an R&D/evaluation license for production outside its terms or depend on a time-limited trial. Native DGN alignment fidelity remains unproven; if no qualifying free route exists, report the limitation and seek a scope decision rather than buying a reader. A portable converted geometry package does not by itself prove direct DWG/DGN import.

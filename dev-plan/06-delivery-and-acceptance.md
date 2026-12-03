@@ -19,10 +19,10 @@ Before the first implementation push, install a repository-owned automated pre-p
 | 4 | Shared filters, right-hand list with two scopes, Photos list, batch export and portable library | Correct matching/in-view counts, verified export hashes, interrupted import/export recovery, moved library | 32-60 |
 | 4A | DWG/DGN import, optional local Autodesk companion, CAD styling, CRS identification/registration and native alignments | Required format/entity matrix and known controls pass; unresolved drawings not plotted; omissions visible | 48-96 |
 | 4B | Map print/PDF layout, current/custom extent and local photo/CAD composition; prioritize printable aerial/satellite basemap | Preview, PDF and OS print agree on extent, layers, filters and attribution | 20-36 |
-| 5 | Approved online adapters and layer picker | Actual provider credentials/terms approved, correct attribution, layer capability tests, billing/quota failures, egress allowlist verification | 20-40 |
+| 5 | Approved online adapters and layer picker | Documented no-cost/no-overage eligibility for internal use, correct attribution, layer capability tests, quota exhaustion without billing, egress allowlist verification | 20-40 |
 | 6 | Cross-platform packaging, accessibility, performance, privacy and release acceptance | Installed package passes gates with synthetic data, clean install/upgrade and offline/online checks | 20-36 |
 
-Revised planning range: 234-434 engineering hours, excluding provider/SDK procurement, owner review wait, and optional features. CAD estimates assume a suitable local reader or approved installed-host extraction. Re-estimate after the companion/format/license trial, including packaging and support for the required Autodesk versions. Standalone proprietary object decoder development is excluded. No reduction to the prior range is claimed without evidence. These are provisional estimates before trial and implementation; revisit after phase 0. An existing-software adoption path may avoid much of this work.
+Revised planning range: 234-434 engineering hours, excluding owner review wait and optional features. This is an effort estimate, not spending authorization. Monetary expenditure allowance is zero; provider/SDK procurement is excluded. CAD estimates assume a suitable local reader or approved installed-host extraction. Re-estimate after the companion/format/license trial, including packaging and support for the required Autodesk versions. Standalone proprietary object decoder development is excluded. No reduction to the prior range is claimed without evidence. These are provisional estimates before trial and implementation; revisit after phase 0. An existing-software adoption path may avoid much of this work.
 
 ## Proposed measurable acceptance targets
 
@@ -55,3 +55,7 @@ Set up lint, formatting, typecheck, unit tests, integration tests with real SQLi
 ## Release and handoff
 
 Prepare offline/online disclosure, storage/portability instructions, user guide, license notices, build instructions and rollback/recovery guide. Internal installation may need signing or platform permissions; do not instruct users to disable protections as a distribution shortcut. Release only when all mandatory acceptance gates have evidence, and the owner approves the supported platform/provider list. Log open issues and decisions, exact verification results, and next steps in the repository. No automatic update service or crash uploads.
+
+## Mandatory expenditure gate
+
+Before each phase, inventory dependencies, data, providers, signing, packaging, CI and deployment resources. Verify lawful ongoing internal use, no new monetary cost and no possibility of overage or automatic trial conversion. Use only existing authorized hardware and entitlements or free tooling. No new seat, upgrade, SDK purchase, paid build/hosting/signing service or contractor. Test exhausted quota and fallback without billable calls. Record evidence in phase acceptance; block noncompliant dependencies. If the CAD or imagery feasibility gate fails, report the specific limitation and consider a lawful free alternative or explicit scope decision; never procure a paid solution.

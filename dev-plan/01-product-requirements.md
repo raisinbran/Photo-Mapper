@@ -23,6 +23,7 @@ A user may have several hundred photographs distributed over multiple sites and 
 | R15 | Support multiple drawings, independent layer/level visibility and appropriate styling. Resolve CRS and units before plotting, including local coordinate registration; preserve original files. |
 | R16 | Print a map portion or save as PDF from the current view or a user-selected extent, with layout preview, page options and permitted basemap, CAD and photo content. |
 | R17 | Provide a standard right-hand photo list on Map, with All photos and In current view modes. Full filters apply to both modes, the map, cluster counts/previews and print output; filtered-out photos must be hidden. |
+| R18 | Zero additional monetary expenditure for development, deployment and operation. Only existing authorized entitlements or genuinely no-cost licensed dependencies, data and services. No new licenses, subscriptions, paid SDKs, upgrades, billable APIs or chargeable overages. Free quotas must fail closed without billing. |
 
 ## Filters and sorting
 
@@ -48,3 +49,7 @@ Import synthetic DWG/DGN drawings, confirm CRS and units, check alignment agains
 ## Owner clarifications (2026-12-02)
 
 Prioritize AutoCAD DWG and native Civil 3D alignment data. DGN requirements remain in scope. The proposed installed-host companion is a means of satisfying local extraction, not permission to drop direct DWG/DGN import on all platforms. Unknown coordinate systems require a local investigation and confirmation workflow covering North American State Plane, other datums, international grids and local project coordinates. Printable satellite/aerial imagery is a high-priority V1 preference; do not enable reproduction without confirmed rights. See [CAD](08-cad-overlays.md) and [Print](09-map-print-and-pdf.md).
+
+## Cost acceptance
+
+Demonstrate the workflow with existing equipment and entitlements and no-cost lawful resources. Reject services that can incur charges, or free trials/tiers whose ongoing internal use is not permitted. Report gaps in required native CAD support and desirable satellite printing rather than purchasing a dependency or silently removing scope.

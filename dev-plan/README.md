@@ -1,6 +1,6 @@
 # Photo Mapper development plan
 
-Status: proposed product and technical specification, 2026-12-02. No implementation or provider purchase is approved by this document.
+Status: proposed product and technical specification, 2026-12-02. No implementation is approved. Owner decision (2026-12-02): zero additional expenditure is mandatory.
 
 ## Goal
 
@@ -22,7 +22,7 @@ A desktop application for organizing geographically tagged photographs, viewing 
 
 The requested capabilities are the product baseline: local desktop use, multiple map sources and layers, GPS plotting, thumbnail clustering, hover previews, a filterable photo list, batch import/export, projects, DWG/DGN overlays, map print/PDF, a persistent right-hand photo list with All photos and In current view modes, and no unrelated telemetry. Scribe's design guide informs the UI. Cross-platform and portable operation are goals, subject to packaged-app verification.
 
-Recommended choices, pending approval: Electron with TypeScript and React; SQLite; MapLibre GL JS; offline-first maps with optional authorized online providers; a referenced-original library by default with an optional managed library. The detailed documents distinguish these choices from requirements. The owner clarified on 2026-12-02 that AutoCAD and Civil 3D are the principal drawing sources, coordinate systems are frequently unidentified (often US State Plane, but international projects must work), and printable satellite imagery is highly desirable. Prefer an explicitly authorized installed Autodesk host for local extraction rather than procuring a standalone CAD SDK until feasibility is established. This is a recommendation, not approval to install a plug-in, purchase software, relax direct-import requirements or transfer project data. Do not silently add optional features.
+Recommended choices, pending approval: Electron with TypeScript and React; SQLite; MapLibre GL JS; offline-first maps with optional authorized online providers; a referenced-original library by default with an optional managed library. The detailed documents distinguish these choices from requirements. The owner clarified on 2026-12-02 that AutoCAD and Civil 3D are the principal drawing sources, coordinate systems are frequently unidentified (often US State Plane, but international projects must work), and printable satellite imagery is highly desirable. Prefer an explicitly authorized installed Autodesk host for local extraction instead of a paid standalone CAD SDK, which is excluded. This is a recommendation, not approval to install a plug-in, purchase software, relax direct-import requirements or transfer project data. Do not silently add optional features.
 
 The repository initially contains only a README. These are product-level design and delivery documents, not an executable code-change plan. Write and review narrower implementation plans after the owner approves the relevant decisions and the project has a verified starting point.
 
@@ -33,3 +33,7 @@ The repository initially contains only a README. These are product-level design 
 - See the research and privacy documents for provider and library sources.
 
 Keep photographs, thumbnails, CAD drawings, derived geometry, map exports, location data, private paths and credentials out of the repository, issue tracker and CI artifacts. All development examples must be fabricated or explicitly authorized non-confidential fixtures.
+
+## Mandatory cost constraint
+
+Zero additional monetary expenditure throughout development, deployment and operation (R18, D13). Use existing hardware and authorized existing software entitlements without incremental fees, or legitimately no-cost dependencies and data. No new license, subscription, SDK purchase, paid upgrade, paid imagery, hosting, paid build/signing service, contractor, billable API or overage. Free tiers must permit ongoing internal use and be incapable of incurring charges; no trial conversion or paid fallback. If a required capability cannot be provided lawfully at zero additional cost, report the gap and evaluate free alternatives rather than procuring a replacement. Engineering-hour estimates are effort, not spending authorization.

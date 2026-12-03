@@ -12,9 +12,9 @@ Proposed default: offline mode, with an explicit per-library online-map setting.
 | --- | --- | --- | --- | --- |
 | Local licensed PMTiles/MBTiles | Yes, if supplied | Only with separately licensed local imagery | With suitable local elevation or hillshade data | First baseline; no runtime network. |
 | OpenStreetMap-derived licensed tiles | Yes | Not by default | Only from suitable separate source | Use locally prepared regional Protomaps archives or an approved hosted service. Do not prefetch public OSM tiles. |
-| Google Maps Platform Map Tiles API | Yes | Yes | Yes | Optional online adapter after approval of billing, licensing, network behavior and visible attribution. |
-| Azure Maps | Road | Imagery/hybrid | Limited relief availability; verify coverage | Optional online adapter, successor to Bing Maps. Verify current tileset, authentication and attribution requirements. |
-| MapTiler Cloud | Yes | Yes | Yes | Evaluate printable imagery under applicable terms; no plan purchase or export permission assumed. |
+| Google Maps Platform Map Tiles API | Yes | Yes | Yes | Excluded unless lawful zero-incremental-cost access with no possible overage is demonstrated; privacy, licensing and attribution also required. |
+| Azure Maps | Road | Imagery/hybrid | Limited relief availability; verify coverage | Successor to Bing Maps; excluded unless lawful zero-cost access without chargeable overages is established. Verify tileset, authentication and attribution. |
+| MapTiler Cloud | Yes | Yes | Yes | Paid plans excluded; any free access requires verified ongoing internal use, no possible charges and separately confirmed print rights. |
 | Locally supplied georeferenced aerial/satellite imagery | No | Yes | No | Preferred printable imagery route when source data have sufficient resolution and reproduction rights; zero runtime egress. |
 | Bing Maps for Enterprise | Legacy | Legacy | Legacy | Do not build new support: basic service retired; enterprise retirement June 30, 2028. |
 | Waze | Traffic-oriented embedded map | No documented suitable imagery feed | No documented suitable feed | Exclude from core adapter. Official integration is a hosted iframe or deep link, not a general photo-overlay tile feed. |
@@ -26,7 +26,7 @@ The recommended initial feature set includes street, satellite and terrain choic
 - Use documented APIs only. No undocumented tile endpoints, browser scraping, credential sharing, or bypassing quotas.
 - Define provider ID, supported layer IDs, bounds/zoom, attribution, auth, required network origins and cache rules. Switch styles without reimporting photos; reattach local overlay and selection.
 - Google Map Tiles API supports documented 2D roadmap, satellite and terrain for custom renderers. It requires authentication, a map session, required attribution and compliance with terms. Use only permitted cache behavior; no offline or bulk storage of Google content. Azure's tile service requires appropriate attribution calls and credentials. Use an approved service or locally licensed OSM data, not a production dependency on free community infrastructure.
-- Do not expose API keys to source control, renderer logs, project export, or error messages. Use OS secure storage for installed mode; portable mode prompts or uses an approved credential mechanism, never silently copies credentials. User/organization configures quotas and billing. No app-operated proxy or hosted service.
+- Do not expose API keys to source control, renderer logs, project export, or error messages. Use OS secure storage for installed mode; portable mode prompts or uses an approved credential mechanism, never silently copies credentials. Do not enable billable access. Require provider-enforced no-charge limits; a budget alert or client-side request counter alone is insufficient. Stop at the free limit; no paid fallback or app-operated proxy.
 - Validate map styles and all referenced tile, sprite, font and glyph resources against a fixed origin and path allowlist. Prefer locally bundled styles/assets; do not load remote executable code. Reject redirects outside the allowlist. No remote HTML map iframe in the trusted app renderer. No hidden provider calls for geocoding, traffic, place search or analytics.
 
 ## Offline basemaps
@@ -59,7 +59,7 @@ Test offline with an egress-deny monitor on packaged applications and controlled
 - [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/), [Protomaps regional basemap downloads and license](https://docs.protomaps.com/basemaps/downloads).
 - [Electron security](https://www.electronjs.org/docs/latest/tutorial/security/).
 
-Provider approval and any usage costs remain outstanding. These references are technical inputs, not legal or confidentiality clearance.
+Provider eligibility remains outstanding; any additional cost disqualifies a service. These references are technical inputs, not legal or confidentiality clearance.
 
 ## CAD and print controls
 
@@ -72,3 +72,7 @@ Basemap display rights do not imply print rights. Track eligibility by provider 
 The owner identifies printing satellite imagery as a major plus. Prioritize local georeferenced imagery (GeoTIFF or a prepared local tile archive) with recorded imagery license/attribution, CRS, date, coverage and resolution. Evaluate actual NAIP source data for the contiguous US and jurisdiction-specific open or licensed imagery internationally; do not assume a hosted mosaic or commercial inset has the same rights as a public dataset. The [USGS imagery guidance](https://www.usgs.gov/national-map-supporting-themes) distinguishes public-domain NAIP from commercial imagery in other areas. See [printing](09-map-print-and-pdf.md) for MapTiler limits and PDF-specific approval. Import local basemap imagery does not authorize arbitrary engineering raster overlay features (F19).
 
 For an optional Autodesk host integration, distinguish Photo Mapper and its companion's behavior from the independently installed Autodesk host's licensing, sign-in, analytics and other network features. Neither Photo Mapper nor its companion may initiate such requests or transmit project data. Use only already authorized local host installations and an explicit user action; validate host configuration and capture network evidence during synthetic extraction. If required host activity conflicts with the no-egress policy, refuse this mode for restricted data; use an approved local package instead. Do not promise the third-party host is offline merely because our command uses local files.
+
+## Zero-cost provider gate
+
+R18 overrides earlier provider research. Prefer local OSM-derived maps, eligible free terrain data, public-domain/open-license aerial imagery or imagery already lawfully available at no incremental cost. Do not assume public OSM tile servers are free production infrastructure. Online services remain disabled unless ongoing internal/business use and absence of any charge are documented. Do not attach a payment method or activate billable APIs for this project. Trials, promotional credits, paid overages and automatic upgrades are ineligible. On quota exhaustion or lost entitlement, stop requests and offer a local or blank map. Record current cost, license and privacy evidence before enabling each provider.
