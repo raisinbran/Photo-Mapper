@@ -1,7 +1,5 @@
 """Local synthetic map/PDF composition proof, not the desktop application."""
 import hashlib
-import os
-from pathlib import Path
 
 import ezdxf
 import fitz
@@ -16,9 +14,9 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 from shapely.geometry import box
 
-root = Path(os.environ["PM_TRIAL_DIR"])
-if not root.is_dir() or any(root.iterdir()):
-    raise ValueError("Use a newly created empty scratch directory")
+from scratch import new_trial_dir
+
+root = new_trial_dir("PM_TRIAL_DIR")
 network.set_network_enabled(False)
 crs = "EPSG:32633"
 origin_x, origin_y = 500000, 4983000

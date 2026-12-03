@@ -4,7 +4,7 @@ Status: **partial pass for phase 0**. Synthetic read-only interchange feasibilit
 
 ## Scope and environment
 
-Generated all drawings locally; no confidential or real project files were used. Ran on Linux x86_64 with preinstalled Python 3.13, pyogrio 0.12.1 (bundled GDAL 3.11.4), Fiona 1.10.1 (GDAL 3.9.2), ezdxf 1.4.4, Shapely 2.1.2, pyproj 3.7.2 (PROJ 9.5.1), SciPy 1.17.0, defusedxml 0.7.1. System GDAL 3.10.3 is a separate build. No purchases or installations. Ran the three scripts again in a clean temporary directory; all exited successfully. PROJ network access was explicitly disabled during coordinate checks. This was not an instrumented packaged-app egress test.
+Generated all drawings locally; no confidential or real project files were used. Ran on Linux x86_64 with preinstalled Python 3.13, pyogrio 0.12.1 (bundled GDAL 3.11.4), Fiona 1.10.1 (GDAL 3.9.2), ezdxf 1.4.4, Shapely 2.1.2, pyproj 3.7.2 (PROJ 9.5.1), SciPy 1.17.0, defusedxml 0.7.1. System GDAL 3.10.3 is a separate build. No purchases or installations. The original three scripts passed in a clean temporary directory. The corrected core suite and separate optional DGN check were rerun after independent review; see the safety regression below. PROJ network access was explicitly disabled during coordinate checks. This was not an instrumented packaged-app egress test.
 
 ## Measured results
 
@@ -33,23 +33,23 @@ A separate synthetic 2D similarity check (90-degree rotation, 2x scale, translat
 
 ## Reproduce
 
-The following exact exploratory scripts match the Git blob hashes of the rerun local scripts. They generate and overwrite only fixed synthetic fixture names in the supplied scratch directory. **Always use a new empty disposable directory. Do not point them at a photo library or drawing directory.** They are intentionally small trial harnesses, not production-ready readers, general regression tests or a commitment to a Python runtime in the desktop app. Use normal Python without optimization so asserts run.
+The following exploratory scripts match the Git blob hashes of the corrected rerun local scripts. Each fixture writer rejects a nonempty root and creates an isolated child directory before writing. **Always use a new empty disposable directory. Do not point them at a photo library or drawing directory.** They are intentionally small trial harnesses, not production-ready readers, general regression tests or a commitment to a Python runtime in the desktop app. Use normal Python without optimization so asserts run.
 
-- [DXF trial](feasibility/dxf_trial.py) — blob fea6c96f1621d308cc0cf76fcafd6e05363323bf.
-- [Spatial/legacy DGN trial](feasibility/spatial_trial.py) — blob 910be4f19a3c955834d2b0fea1bd5ced48e50267.
-- [LandXML trial](feasibility/landxml_trial.py) — blob 8688bf5a149ab244ebaf4143bb3a6f700f71ca2f.
+- [DXF trial](feasibility/dxf_trial.py) — blob 7ad66df0849aa080fc51ce9f8190bdea8de1a221.
+- [Spatial/interchange trial](feasibility/spatial_trial.py) — blob e925c20a6bdefea5065afc91b9d5adee37996720.
+- [LandXML trial](feasibility/landxml_trial.py) — blob a1b5ec8f87d49b7cdd0660eaa8a310ea2be818ff.
 
-From the repository root on a system with the tested free dependencies installed:
+- [Independent optional legacy DGN trial](feasibility/legacy_dgn_trial.py) — blob 16fa7bb86bf0a327a19700cd4bb63b5e570ac9d0.
+
+From the repository root on a system with the tested free dependencies installed (use `python3` on macOS/Linux or `python` on Windows):
 
 ```sh
-export CAD_TRIAL_DIR="$(mktemp -d)"
-export PROJ_NETWORK=OFF
-python3 dev-plan/feasibility/dxf_trial.py
-python3 dev-plan/feasibility/spatial_trial.py
-python3 dev-plan/feasibility/landxml_trial.py
+python3 dev-plan/feasibility/test_scratch.py
+python3 dev-plan/feasibility/run_trials.py
+python3 dev-plan/feasibility/run_trials.py --optional-dgn
 ```
 
-Record actual installed driver versions/capabilities and output for each OS. On Windows, set CAD_TRIAL_DIR to a newly created empty temporary directory using PowerShell and run the same Python scripts. Remove only the newly created scratch directory after verifying results. Do not install anything that incurs cost. Do not upload any real CAD or photo data.
+Record actual installed driver versions/capabilities and output for each OS. The runner allocates a distinct temporary root for each script and cleans only that root. The optional DGN command reports SKIP if the driver lacks read/write support; a supported driver error remains a failed optional check. It cannot change the core acceptance result. See the follow-up report for a manual PDF inspection command. Do not install anything that incurs cost. Do not upload any real CAD or photo data.
 
 ## Recommendation and remaining work
 
@@ -63,10 +63,14 @@ Next actions, in order:
 4. Exercise a non-origin control and independently verified datum transform, non-axis-aligned multi-control registration, unit mistakes, ambiguous candidates and missing grids; prototype the local CRS investigation wizard.
 5. Benchmark a large synthetic drawing and photo set, and demonstrate local map display, layer toggles, printable local aerial imagery and PDF composition. Complete the remaining phase 0 privacy and cost gates. Re-estimate delivery effort after the actual evidence.
 
-No formal independent review or full PDE private-term scan was completed in this trial. No claim of production readiness, full phase 0 completion, real Autodesk format fidelity, no egress, survey accuracy or all-platform support.
+The initial independent draft review rejected scratch-directory safety and the combined optional DGN check; both were corrected and rerun. Independent re-review and the full PDE private-term scan remain outstanding. No claim of production readiness, full phase 0 completion, real Autodesk format fidelity, no egress, survey accuracy or all-platform support.
 
 References: [GDAL DXF](https://gdal.org/en/stable/drivers/vector/dxf.html), [GDAL CAD](https://gdal.org/en/stable/drivers/vector/cad.html), [ezdxf hatch](https://ezdxf.readthedocs.io/en/stable/dxfentities/hatch.html), [Autodesk LandXML supported data](https://help.autodesk.com/cloudhelp/2026/ENU/Civil3D-UserGuide/files/GUID-4D10ABA5-5EA0-41A8-BB61-C3F446CE7C6B.htm), [LandXML coordinate ordering](https://help.autodesk.com/cloudhelp/2024/ENG/Civil3D-UserGuide/files/GUID-4D10ABA5-5EA0-41A8-BB61-C3F446CE7C6B.htm).
 
 ## Follow-up evidence
 
 See [CRS and map-print proof](11-crs-and-print-proof.md) for the subsequent regional candidate, non-origin inverse projection, missing-grid, multi-control registration and synthetic local composition tests. The previously tested EPSG:2227 mathematical origin is outside that CRS's designated area of use, as the follow-up query demonstrates. Do not confuse a valid inverse projection with area-of-use applicability. Actual exports, cross-platform packages and real imagery still need testing.
+
+## Review corrections and rerun (2026-12-03)
+
+The prior scripts could overwrite fixed names or unlink preexisting files. The shared [scratch helper](feasibility/scratch.py) now refuses nonempty roots and allocates a new unique child for every fixture writer. The [runner](feasibility/run_trials.py) gives each core script a separate disposable root. The [regression tests](feasibility/test_scratch.py) ran successfully on Linux: all five fixture writers rejected a directory containing nine preexisting target/sentinel files and preserved every byte; mocked missing DGN read/write support returned the explicit skip code without writing; mocked supported-driver failure propagated. All five core trials passed again, and the separate optional legacy DGN trial passed on the tested build. The updated script blobs correspond to the rerun source. No source geometry, tolerances or previously reported limitations changed.

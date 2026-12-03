@@ -1,11 +1,10 @@
-import os
-from pathlib import Path
 import hashlib, math
 from defusedxml.ElementTree import fromstring
 from defusedxml.common import DefusedXmlException
 from scipy.special import fresnel
 from shapely.geometry import LineString,Point
-p=Path(os.environ['CAD_TRIAL_DIR']) / 'reference.xml'
+from scratch import new_trial_dir
+p=new_trial_dir('CAD_TRIAL_DIR') / 'reference.xml'
 L,R=20.,20.; a=math.sqrt(math.pi*R*L); S,C=fresnel(L/a); spiralend=(500020+a*C,a*S)
 xml=f'''<?xml version="1.0" encoding="UTF-8"?>
 <LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2" date="2026-12-02" time="00:00:00">

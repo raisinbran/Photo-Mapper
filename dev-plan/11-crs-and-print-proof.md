@@ -9,9 +9,9 @@ Linux x86_64, Python 3.13.5, NumPy 2.3.5, Pillow 12.3.0, ezdxf 1.4.4, pyogrio 0.
 Exact tested script blobs:
 
 - [CRS discovery](feasibility/crs_investigation_trial.py): 607f06ff5245706f8fb2326492965131bdb79ad2.
-- [Map print](feasibility/map_print_trial.py): 1049d773b8d9071fd6d5c700fc25052941b8dbe1.
+- [Map print](feasibility/map_print_trial.py): 0ff3859a216fe15601a86ec8c356ca8403b395e6.
 
-Use normal Python with assertions enabled, never optimized mode. Use only new, empty, disposable directories; scripts create synthetic fixtures. Do not run inside a photo library or real drawing folder. No project data may be sent to remote CI or repositories.
+Use normal Python with assertions enabled, never optimized mode. Use only new, empty, disposable directories; the runner allocates an independent root for each fixture writer, which refuses nonempty roots and creates a new child. The original five core scripts were rerun after the safety correction. Do not run inside a photo library or real drawing folder. No project data may be sent to remote CI or repositories.
 
 ## Measured CRS results
 
@@ -47,13 +47,13 @@ Use only already authorized equipment and software, no additional spend. Do not 
 
 1. Use the current planning branch at the review PR's exact head; check the repository standards. Inventory Windows, Python, CAD host and GDAL/PROJ versions.
 2. On an existing licensed AutoCAD/Civil 3D installation, create a new synthetic drawing using model-space line, closed polyline, arc, nested block with scale/rotation, solid fill with hole and patterned hatch; add a horizontal alignment with lines, circular curves and a spiral. Record independent known endpoints, radii, extents and units. Export separate ASCII DXF and LandXML using the installed product's documented UI; preserve source hashes. Test actual imports with a local scratch reader and report per-entity evidence, missing styles/metadata, malformed or unsupported content. Do not replace the actual export test with the hand-written XML proof. If possible, include reverse/compound geometry and native point references.
-3. Rerun the five exploratory scripts below on Windows x64. For native DWG/DGN, optionally inventory and test verified freely obtainable public/synthetic samples; native support does not block interchange acceptance. Report actual driver names and versions.
+3. Run the safety regressions and five core exploratory scripts on Windows x64; run the optional legacy DGN command separately. For native DWG/DGN, optionally inventory and test verified freely obtainable public/synthetic samples; native support does not block interchange acceptance. Report actual driver names and versions.
 4. Report exit codes, test outputs, control residuals, license/package constraints, elapsed time, and blockers. Do not claim installed-app support. Use a new branch and PR for any code changes; no mainline merge.
 
 ### macOS agent: portable reader proof
 
 1. Use the same exact planning revision. Inventory OS/CPU, Python, GDAL/PROJ and reader versions; no Autodesk host is required.
-2. Rerun all five scripts in an isolated environment using new disposable directories. Verify native wheel/driver availability, generated source geometry, GPS, PDF page dimensions and visible CAD paths. Render both PDF pages locally and inspect. Estimate actual installed dependency footprint and cold worker startup only if measured; note that this is not a packaged desktop app. Do not install paid tools or change system security.
+2. Run the safety regressions and five core scripts in an isolated environment using new disposable directories; run the optional legacy DGN command separately. Verify native wheel/driver availability, generated source geometry, GPS, PDF page dimensions and visible CAD paths. Render both PDF pages locally and inspect. Estimate actual installed dependency footprint and cold worker startup only if measured; note that this is not a packaged desktop app. Do not install paid tools or change system security.
 3. Report evidence, failure logs, measured results and exact commit. If any script cannot run, report the specific dependency/driver or platform blocker.
 
 ### Commands (from repository root)
@@ -63,30 +63,36 @@ Install/prepare only lawful zero-cost dependencies using an isolated environment
 macOS/Linux:
 
 ```sh
-export PROJ_NETWORK=OFF
-export CAD_TRIAL_DIR="$(mktemp -d)"
-export PM_TRIAL_DIR="$(mktemp -d)"
-python3 dev-plan/feasibility/dxf_trial.py
-python3 dev-plan/feasibility/spatial_trial.py
-python3 dev-plan/feasibility/landxml_trial.py
-python3 dev-plan/feasibility/crs_investigation_trial.py
-python3 dev-plan/feasibility/map_print_trial.py
+python3 dev-plan/feasibility/test_scratch.py
+python3 dev-plan/feasibility/run_trials.py
+python3 dev-plan/feasibility/run_trials.py --optional-dgn
 ```
 
 Windows PowerShell:
 
 ```powershell
-$env:PROJ_NETWORK = 'OFF'
-$env:CAD_TRIAL_DIR = (New-Item -ItemType Directory -Path (Join-Path ([System.IO.Path]::GetTempPath()) ('pm-cad-' + [guid]::NewGuid()))).FullName
+python dev-plan/feasibility/test_scratch.py
+python dev-plan/feasibility/run_trials.py
+python dev-plan/feasibility/run_trials.py --optional-dgn
+```
+
+Capture each command's exit status separately. The runner creates and cleans separate scratch roots. An absent optional legacy DGN driver is reported as SKIP, not a failure of core interchange; supported-driver failures are still failures of the optional check.
+
+For a retained local PDF to inspect visually, invoke only the print trial with a fresh empty root. On macOS/Linux:
+
+```sh
+export PM_TRIAL_DIR="$(mktemp -d)"
+python3 dev-plan/feasibility/map_print_trial.py
+```
+
+On Windows PowerShell:
+
+```powershell
 $env:PM_TRIAL_DIR = (New-Item -ItemType Directory -Path (Join-Path ([System.IO.Path]::GetTempPath()) ('pm-print-' + [guid]::NewGuid()))).FullName
-python dev-plan/feasibility/dxf_trial.py
-python dev-plan/feasibility/spatial_trial.py
-python dev-plan/feasibility/landxml_trial.py
-python dev-plan/feasibility/crs_investigation_trial.py
 python dev-plan/feasibility/map_print_trial.py
 ```
 
-Capture each exit code separately; one failed command does not establish success of the suite. Remove only the newly created scratch directories after results are captured. Reproduce the actual PDF file locally; do not publish map outputs or private metadata.
+Find map-proof.pdf in the new pm-trial child directory. Delete only the disposable root after inspection. Do not publish map outputs or private metadata.
 
 ## Remaining Phase 0 work and review
 

@@ -1,10 +1,9 @@
-import os
-from pathlib import Path
 import hashlib, math
 import ezdxf, pyogrio
 from shapely.geometry import Point, Polygon, LineString
 from ezdxf import path as ezpath
-p=Path(os.environ['CAD_TRIAL_DIR']) / 'reference.dxf'
+from scratch import new_trial_dir
+p=new_trial_dir('CAD_TRIAL_DIR') / 'reference.dxf'
 d=ezdxf.new('R2013'); d.units=6
 m=d.modelspace();
 for name in ['LINEWORK','BOUNDARY','CURVE','SOLID_FILL','PATTERN_FILL','BLOCKS','SHEETS']:
