@@ -62,4 +62,8 @@ Before each phase, inventory dependencies, data, providers, signing, packaging, 
 
 ### Phase 0 CAD subgate: partial pass (2026-12-03)
 
-Synthetic interchange and CRS proof passed on Linux; actual Civil 3D-exported LandXML/DXF, packaged worker on target platforms, native DWG file check, CRS identification wizard, large drawing benchmark and print composition remain open. Exact exploratory scripts are archived under `dev-plan/feasibility/`, not an application implementation or production test suite. The overall phase 0 gate is not passed. See the [test evidence and next tasks](10-cad-feasibility-trial.md).
+Synthetic interchange, regional CRS discovery, controlled registration and local map/PDF composition passed on Linux. Actual Civil 3D-exported LandXML/DXF, packaged worker on target platforms, optional native DWG file check, interactive CRS wizard, large drawing benchmark, real printable aerial imagery and physical printing remain open. See [follow-up proof](11-crs-and-print-proof.md). Exact exploratory scripts are archived under `dev-plan/feasibility/`, not an application implementation or production test suite. The overall phase 0 gate is not passed. See the [test evidence and next tasks](10-cad-feasibility-trial.md).
+
+### Independent review gate
+
+Owner instruction (2026-12-03): explicitly report every plan or PR requiring independent review. Do not interpret a successful exploratory trial as approval of the overall product plan or permission to begin implementation. Record exact-head automated checks and independent formal review before merging any implementation PR. The initial planning branch includes exploratory scripts; review its scope and evidence independently, but do not mark code review ready until automated checks are established and pass. The repository-owned pre-push privacy gate and required CI check remain prerequisites to implementation.

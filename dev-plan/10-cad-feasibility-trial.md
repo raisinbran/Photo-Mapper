@@ -66,3 +66,7 @@ Next actions, in order:
 No formal independent review or full PDE private-term scan was completed in this trial. No claim of production readiness, full phase 0 completion, real Autodesk format fidelity, no egress, survey accuracy or all-platform support.
 
 References: [GDAL DXF](https://gdal.org/en/stable/drivers/vector/dxf.html), [GDAL CAD](https://gdal.org/en/stable/drivers/vector/cad.html), [ezdxf hatch](https://ezdxf.readthedocs.io/en/stable/dxfentities/hatch.html), [Autodesk LandXML supported data](https://help.autodesk.com/cloudhelp/2026/ENU/Civil3D-UserGuide/files/GUID-4D10ABA5-5EA0-41A8-BB61-C3F446CE7C6B.htm), [LandXML coordinate ordering](https://help.autodesk.com/cloudhelp/2024/ENG/Civil3D-UserGuide/files/GUID-4D10ABA5-5EA0-41A8-BB61-C3F446CE7C6B.htm).
+
+## Follow-up evidence
+
+See [CRS and map-print proof](11-crs-and-print-proof.md) for the subsequent regional candidate, non-origin inverse projection, missing-grid, multi-control registration and synthetic local composition tests. The previously tested EPSG:2227 mathematical origin is outside that CRS's designated area of use, as the follow-up query demonstrates. Do not confuse a valid inverse projection with area-of-use applicability. Actual exports, cross-platform packages and real imagery still need testing.

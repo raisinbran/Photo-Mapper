@@ -58,3 +58,7 @@ References: [USGS imagery guidance](https://www.usgs.gov/national-map-supporting
 ## Zero-cost printable imagery
 
 R18 is mandatory. First test freely obtainable NAIP source imagery for the contiguous US and local government/open-license orthophotos or already available licensed imagery elsewhere, subject to reproduction rights and no incremental fees. Use free local raster preparation and PDF/OS printing tools. Do not purchase imagery, map subscriptions, print credits or signing/printing software. Satellite printing is a high-priority preference; do not incur fees to satisfy it. International high-resolution coverage is not guaranteed; identify gaps honestly and offer eligible street maps or a blank map with photo/CAD overlays.
+
+## Local composition feasibility (2026-12-03)
+
+The [synthetic PDF proof](11-crs-and-print-proof.md) imported a real generated DXF and EXIF-tagged JPEGs, cropped a fabricated georeferenced GeoTIFF to two extents, and produced two Tabloid landscape PDF pages with CAD vector paths, a polygon hole and matching photo thumbnails. Filtered-out items, the unlocated item and a hidden drawing layer were excluded. Both pages were rendered and inspected. This validates a local composition concept only: it does not establish MapLibre preview parity, real imagery rights/coverage, OS printer output, large-set performance or the final PDF library choice.

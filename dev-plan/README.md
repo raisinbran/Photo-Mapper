@@ -18,6 +18,7 @@ A desktop application for organizing geographically tagged photographs, viewing 
 - [CAD drawing overlays](08-cad-overlays.md): Read-only drawing geometry, DXF/LandXML and other local import formats, coordinate systems.
 - [Map print and PDF](09-map-print-and-pdf.md): extents, layout, composition and provider rights.
 - [CAD feasibility trial](10-cad-feasibility-trial.md): measured Linux results, exact synthetic test scripts, limitations and follow-up gates.
+- [CRS and map-print proof](11-crs-and-print-proof.md): measured follow-up tests, remaining gates and platform-agent instructions.
 
 ## Requirement ownership
 

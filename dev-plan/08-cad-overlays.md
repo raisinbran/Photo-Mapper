@@ -66,3 +66,7 @@ Test generated nonconfidential ASCII DXF containing lines, polylines, arcs, soli
 - [OGC GeoPackage](https://www.ogc.org/standards/geopackage/), [PROJ CRS FAQ](https://proj.org/en/stable/faq.html), [PROJ network configuration](https://proj.org/en/stable/usage/environmentvars.html).
 
 Initial synthetic file imports were completed on Linux x64 on 2026-12-03: DXF/GeoPackage extraction, limited LandXML alignment prototype, legacy DGN line import and four CRS projection-origin checks plus a local-grid check passed. Actual Autodesk-exported files, modern DGN and DWG files, target-platform packaging, full display and large-drawing benchmark remain untested. See [CAD feasibility trial](10-cad-feasibility-trial.md) for measured results, exact scripts and outstanding work.
+
+## Follow-up coordinate-system evidence
+
+The [CRS discovery trial](11-crs-and-print-proof.md) demonstrated local regional/unit filtering, ambiguity, an independently published non-origin British National Grid inverse projection, missing best-operation datum-grid detection and a non-axis-aligned multi-control similarity fit. A projection may return mathematically valid points outside the CRS area of use. Require explicit area-of-use checks, candidate evidence and independent confirmation; do not accept a lesser datum operation silently when the required grid is missing. No actual WGS84 high-accuracy British datum transformation was completed, and no interactive wizard is implemented.
