@@ -4,6 +4,7 @@
 
 use crate::catalog::{Capture, Gps};
 use exif::{In, Tag, Value};
+use sha2::{Digest, Sha256};
 use std::io::{BufRead, Read, Seek, SeekFrom};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -23,9 +24,9 @@ impl Extracted {
     }
 }
 
-/// Hex BLAKE3 of the whole file, read in fixed chunks so memory use does not grow with file size.
+/// Hex SHA-256 of the whole file (the fingerprint named in the library plan), read in fixed chunks so memory use does not grow with file size.
 pub fn content_hash<R: Read>(mut reader: R) -> std::io::Result<(String, u64)> {
-    let mut hasher = blake3::Hasher::new();
+    let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut total = 0u64;
     loop {
@@ -36,7 +37,15 @@ pub fn content_hash<R: Read>(mut reader: R) -> std::io::Result<(String, u64)> {
         hasher.update(&buf[..n]);
         total += n as u64;
     }
-    Ok((hasher.finalize().to_hex().to_string(), total))
+    let hex = hasher
+        .finalize()
+        .iter()
+        .fold(String::with_capacity(64), |mut out, b| {
+            use std::fmt::Write;
+            let _ = write!(out, "{b:02x}");
+            out
+        });
+    Ok((hex, total))
 }
 
 pub fn extract<R: BufRead + Seek>(reader: &mut R) -> Extracted {
@@ -475,5 +484,11 @@ mod tests {
         assert_eq!(a, b);
         let (c, _) = content_hash(Cursor::new(&data[1..])).unwrap();
         assert_ne!(a, c);
+        // FIPS 180-2 known answer, so the fingerprint matches `sha256sum` output.
+        let (abc, _) = content_hash(Cursor::new(b"abc")).unwrap();
+        assert_eq!(
+            abc,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 }
