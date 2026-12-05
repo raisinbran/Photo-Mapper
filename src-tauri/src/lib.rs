@@ -1,5 +1,6 @@
 mod catalog;
 mod db;
+mod decode;
 mod import;
 mod metadata;
 mod profile;
@@ -24,6 +25,9 @@ struct AppState {
     isolated_profile: bool,
     /// Cancel flag of the running import; `None` when idle.
     import: Mutex<Option<Arc<AtomicBool>>>,
+    /// Held for a whole import or file check, so a check's earlier view of the files can never
+    /// overwrite the state a concurrent import just wrote, or the reverse.
+    file_ops: Mutex<()>,
 }
 
 #[derive(Serialize)]
@@ -134,6 +138,7 @@ async fn import_photos(
             .filter_map(|f| f.into_path().ok())
             .collect();
         let state = worker.state::<AppState>();
+        let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
         let mut last_sent = Instant::now();
         Some(import::run(&state.store, &files, &cancel, |p| {
             // A message per file would flood the IPC bridge on large selections.
@@ -163,7 +168,9 @@ fn cancel_import(state: tauri::State<'_, AppState>) {
 #[tauri::command]
 async fn check_files(app: tauri::AppHandle) -> CmdResult<catalog::CatalogCounts> {
     tauri::async_runtime::spawn_blocking(move || {
-        import::check_files(&app.state::<AppState>().store).map_err(|e| e.to_string())
+        let state = app.state::<AppState>();
+        let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
+        import::check_files(&state.store).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -230,6 +237,7 @@ pub fn run() {
                 bench: isolated && std::env::var_os("PHOTO_MAPPER_BENCH").is_some(),
                 isolated_profile: isolated,
                 import: Mutex::new(None),
+                file_ops: Mutex::new(()),
             });
             // The window is built here rather than from config so that an isolated profile also
             // holds the WebView's own data (WebView2 and WebKitGTK caches, storage).

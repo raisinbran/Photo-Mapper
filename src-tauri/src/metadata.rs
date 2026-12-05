@@ -314,6 +314,31 @@ pub mod fixtures {
         tiff.into_inner()
     }
 
+    /// A decodable JPEG of `spec.size` (red top-left quarter, blue elsewhere) carrying `spec`'s EXIF.
+    pub fn real_jpeg(spec: &Spec) -> Vec<u8> {
+        let (w, h) = (u32::from(spec.size.0), u32::from(spec.size.1));
+        let img = image::RgbImage::from_fn(w, h, |x, y| {
+            if x < w / 2 && y < h / 2 {
+                image::Rgb([220, 30, 30])
+            } else {
+                image::Rgb([40, 60, 160])
+            }
+        });
+        let mut body = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut body, 85)
+            .encode_image(&img)
+            .expect("encode jpeg");
+        let tiff = tiff(spec);
+        let mut out = body[..2].to_vec(); // SOI
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&((2 + 6 + tiff.len()) as u16).to_be_bytes());
+        out.extend_from_slice(b"Exif\0\0");
+        out.extend_from_slice(&tiff);
+        out.extend_from_slice(&body[2..]);
+        out
+    }
+
+    /// Header and EXIF only, with no pixel data: enough for the metadata reader, not a usable image.
     pub fn jpeg(spec: &Spec) -> Vec<u8> {
         let tiff = tiff(spec);
 
