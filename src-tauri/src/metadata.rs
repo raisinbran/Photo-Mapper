@@ -5,7 +5,7 @@
 use crate::catalog::{Capture, Gps};
 use exif::{In, Tag, Value};
 use sha2::{Digest, Sha256};
-use std::io::{BufRead, Read, Seek, SeekFrom};
+use std::io::{BufRead, ErrorKind, Read, Seek, SeekFrom};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Extracted {
@@ -48,17 +48,34 @@ pub fn content_hash<R: Read>(mut reader: R) -> std::io::Result<(String, u64)> {
     Ok((hex, total))
 }
 
-pub fn extract<R: BufRead + Seek>(reader: &mut R) -> Extracted {
+/// Reads what the catalog stores. A stream that is not a recognised image comes back empty, for
+/// the caller to reject. Read failures are errors, never an "absent" result. An EXIF block that
+/// exists but cannot be parsed makes GPS invalid, since its absence cannot be confirmed.
+pub fn extract<R: BufRead + Seek>(reader: &mut R) -> std::io::Result<Extracted> {
     let mut out = Extracted::default();
-    if let Ok(size) = imagesize::reader_size(&mut *reader) {
-        out.width = u32::try_from(size.width).ok().filter(|w| *w > 0);
-        out.height = u32::try_from(size.height).ok().filter(|h| *h > 0);
+    match imagesize::reader_size(&mut *reader) {
+        Ok(size) => {
+            out.width = u32::try_from(size.width).ok().filter(|w| *w > 0);
+            out.height = u32::try_from(size.height).ok().filter(|h| *h > 0);
+        }
+        // A header cut short is a damaged file, not a failed read.
+        Err(imagesize::ImageError::IoError(e)) if e.kind() != ErrorKind::UnexpectedEof => {
+            return Err(e)
+        }
+        Err(_) => return Ok(out),
     }
-    if reader.seek(SeekFrom::Start(0)).is_err() {
-        return out;
-    }
-    let Ok(exif) = exif::Reader::new().read_from_container(reader) else {
-        return out;
+    reader.seek(SeekFrom::Start(0))?;
+    let exif = match exif::Reader::new().read_from_container(reader) {
+        Ok(exif) => exif,
+        Err(exif::Error::NotFound(_)) => {
+            out.gps = Some(Gps::Absent);
+            return Ok(out);
+        }
+        Err(exif::Error::Io(e)) if e.kind() != ErrorKind::UnexpectedEof => return Err(e),
+        Err(_) => {
+            out.gps = Some(Gps::Invalid);
+            return Ok(out);
+        }
     };
     out.make = text(&exif, Tag::Make);
     out.model = text(&exif, Tag::Model);
@@ -69,7 +86,7 @@ pub fn extract<R: BufRead + Seek>(reader: &mut R) -> Extracted {
         .filter(|v| (1..=8).contains(v));
     out.captured = capture(&exif);
     out.gps = Some(gps(&exif));
-    out
+    Ok(out)
 }
 
 fn ascii(exif: &exif::Exif, tag: Tag) -> Option<Vec<u8>> {
@@ -168,11 +185,15 @@ fn to_utc(dt: &exif::DateTime, offset_minutes: i16) -> Option<String> {
     ))
 }
 
-/// No latitude and no longitude tag: absent. Anything present but unusable: invalid.
+/// None of the four position tags: absent. Any of them present but not forming a complete,
+/// valid position (including a hemisphere reference on its own): invalid.
 fn gps(exif: &exif::Exif) -> Gps {
     let lat = exif.get_field(Tag::GPSLatitude, In::PRIMARY);
     let lon = exif.get_field(Tag::GPSLongitude, In::PRIMARY);
-    if lat.is_none() && lon.is_none() {
+    let refs = [Tag::GPSLatitudeRef, Tag::GPSLongitudeRef]
+        .iter()
+        .any(|t| exif.get_field(*t, In::PRIMARY).is_some());
+    if lat.is_none() && lon.is_none() && !refs {
         return Gps::Absent;
     }
     let coord = |field: Option<&exif::Field>, ref_tag: Tag, pos: u8, neg: u8, max: f64| {
@@ -187,9 +208,10 @@ fn gps(exif: &exif::Exif) -> Gps {
             return None;
         }
         let value = deg + min / 60.0 + sec / 3600.0;
-        let sign = match ascii(exif, ref_tag)?.first()?.to_ascii_uppercase() {
-            c if c == pos => 1.0,
-            c if c == neg => -1.0,
+        // Exactly one hemisphere letter; "NORTH" or "N1" is malformed, not north.
+        let sign = match text(exif, ref_tag)?.as_bytes() {
+            [c] if c.to_ascii_uppercase() == pos => 1.0,
+            [c] if c.to_ascii_uppercase() == neg => -1.0,
             _ => return None,
         };
         (value.is_finite() && value <= max).then_some(sign * value)
@@ -209,7 +231,7 @@ fn gps(exif: &exif::Exif) -> Gps {
 
 #[cfg(test)]
 pub mod fixtures {
-    //! Synthetic JPEG-shaped files with text-defined EXIF, built in memory. They carry valid
+    //! Synthetic JPEG- and PNG-shaped files with text-defined EXIF, built in memory. They carry valid
     //! headers and metadata but no image data, which is enough for the metadata reader.
     use exif::experimental::Writer;
     use exif::{Field, In, Rational, Tag, Value};
@@ -225,6 +247,8 @@ pub mod fixtures {
         pub lat: Option<([(u32, u32); 3], &'static str)>,
         pub lon: Option<([(u32, u32); 3], &'static str)>,
         pub size: (u16, u16),
+        /// A latitude hemisphere tag with no latitude, for malformed-GPS cases.
+        pub lat_ref_only: Option<&'static str>,
     }
 
     fn ascii(tag: Tag, s: &str) -> Field {
@@ -248,7 +272,8 @@ pub mod fixtures {
         }
     }
 
-    pub fn jpeg(spec: &Spec) -> Vec<u8> {
+    /// The EXIF block (a TIFF structure) for `spec`.
+    fn tiff(spec: &Spec) -> Vec<u8> {
         let mut fields = Vec::new();
         if let Some(v) = spec.datetime_original {
             fields.push(ascii(Tag::DateTimeOriginal, v));
@@ -277,13 +302,20 @@ pub mod fixtures {
             fields.push(dms(Tag::GPSLongitude, parts));
             fields.push(ascii(Tag::GPSLongitudeRef, r));
         }
+        if let Some(r) = spec.lat_ref_only {
+            fields.push(ascii(Tag::GPSLatitudeRef, r));
+        }
         let mut tiff = std::io::Cursor::new(Vec::new());
         let mut writer = Writer::new();
         for f in &fields {
             writer.push_field(f);
         }
         writer.write(&mut tiff, false).expect("write exif");
-        let tiff = tiff.into_inner();
+        tiff.into_inner()
+    }
+
+    pub fn jpeg(spec: &Spec) -> Vec<u8> {
+        let tiff = tiff(spec);
 
         let mut out = vec![0xFF, 0xD8]; // SOI
         let app1_len = (2 + 6 + tiff.len()) as u16;
@@ -300,16 +332,59 @@ pub mod fixtures {
         out.extend_from_slice(&[0xFF, 0xD9]); // EOI
         out
     }
+
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
+            }
+        }
+        !crc
+    }
+
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        let crc = crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+
+    fn png_with(width: u32, height: u32, exif: Option<&[u8]>) -> Vec<u8> {
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = width.to_be_bytes().to_vec();
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 0, 0, 0, 0]); // 8-bit greyscale
+        chunk(&mut out, b"IHDR", &ihdr);
+        if let Some(tiff) = exif {
+            chunk(&mut out, b"eXIf", tiff);
+        }
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    /// A PNG header with `spec`'s EXIF in an eXIf chunk and no pixel data.
+    pub fn png(spec: &Spec) -> Vec<u8> {
+        let (w, h) = spec.size;
+        png_with(u32::from(w), u32::from(h), Some(&tiff(spec)))
+    }
+
+    pub fn png_without_exif(width: u32, height: u32) -> Vec<u8> {
+        png_with(width, height, None)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fixtures::{jpeg, Spec};
+    use super::fixtures::{jpeg, png, png_without_exif, Spec};
     use super::*;
     use std::io::Cursor;
 
     fn read(spec: &Spec) -> Extracted {
-        extract(&mut Cursor::new(jpeg(spec)))
+        extract(&mut Cursor::new(jpeg(spec))).unwrap()
     }
 
     fn full() -> Spec {
@@ -322,6 +397,7 @@ mod tests {
             lat: Some(([(48, 1), (51, 1), (30, 1)], "N")),
             lon: Some(([(2, 1), (17, 1), (40, 1)], "E")),
             size: (4000, 3000),
+            lat_ref_only: None,
         }
     }
 
@@ -466,13 +542,74 @@ mod tests {
     fn corrupt_and_non_image_input_never_panics() {
         let mut good = jpeg(&full());
         for cut in [0, 2, 10, 40, good.len() / 2] {
-            let e = extract(&mut Cursor::new(good[..cut].to_vec()));
+            let e = extract(&mut Cursor::new(good[..cut].to_vec())).unwrap();
             assert_eq!(e.captured, None, "cut at {cut}");
         }
-        let e = extract(&mut Cursor::new(b"plain text, not an image".to_vec()));
-        assert_eq!(e, Extracted::default());
+        let e = extract(&mut Cursor::new(b"plain text, not an image".to_vec())).unwrap();
+        assert_eq!(
+            e,
+            Extracted::default(),
+            "not an image: nothing, for the caller to reject"
+        );
         good[20] ^= 0xFF;
         let _ = extract(&mut Cursor::new(good));
+    }
+
+    #[test]
+    fn no_exif_is_absent_but_a_broken_exif_block_is_invalid() {
+        // SOI + SOF0 + EOI: a JPEG header with no EXIF at all.
+        let mut bare = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0, 10, 0, 20];
+        bare.extend_from_slice(&[0x01, 0x01, 0x11, 0x00, 0xFF, 0xD9]);
+        let e = extract(&mut Cursor::new(bare)).unwrap();
+        assert_eq!(
+            (e.width, e.height, e.gps()),
+            (Some(20), Some(10), Gps::Absent)
+        );
+
+        // A real EXIF segment whose TIFF header is damaged.
+        let mut broken = jpeg(&full());
+        let tiff = broken.windows(6).position(|w| w == b"Exif\0\0").unwrap() + 6;
+        broken[tiff..tiff + 4].copy_from_slice(b"XXXX");
+        let e = extract(&mut Cursor::new(broken)).unwrap();
+        assert_eq!((e.width, e.gps()), (Some(4000), Gps::Invalid));
+    }
+
+    #[test]
+    fn reference_only_or_wordy_hemispheres_are_invalid() {
+        let ref_only = Spec {
+            lat: None,
+            lon: None,
+            lat_ref_only: Some("N"),
+            ..full()
+        };
+        assert_eq!(read(&ref_only).gps(), Gps::Invalid);
+        for wordy in ["NORTH", "N1", ""] {
+            let s = Spec {
+                lat: Some(([(48, 1), (0, 1), (0, 1)], wordy)),
+                ..full()
+            };
+            assert_eq!(read(&s).gps(), Gps::Invalid, "{wordy:?}");
+        }
+    }
+
+    #[test]
+    fn png_with_exif_reads_like_jpeg() {
+        let e = extract(&mut Cursor::new(png(&full()))).unwrap();
+        let c = e.captured.clone().unwrap();
+        assert_eq!((e.width, e.height), (Some(4000), Some(3000)));
+        assert_eq!(c.utc.as_deref(), Some("2024-06-01T12:30:05Z"));
+        assert_eq!(c.offset.as_deref(), Some("+02:00"));
+        let Gps::Located { lat, lon } = e.gps() else {
+            panic!("{:?}", e.gps)
+        };
+        assert!((lat - (48.0 + 51.0 / 60.0 + 30.0 / 3600.0)).abs() < 1e-9);
+        assert!((lon - (2.0 + 17.0 / 60.0 + 40.0 / 3600.0)).abs() < 1e-9);
+
+        let plain = extract(&mut Cursor::new(png_without_exif(16, 9))).unwrap();
+        assert_eq!(
+            (plain.width, plain.height, plain.gps()),
+            (Some(16), Some(9), Gps::Absent)
+        );
     }
 
     #[test]
