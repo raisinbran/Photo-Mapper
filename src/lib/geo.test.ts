@@ -29,8 +29,15 @@ describe('listed', () => {
     expect(ids(listed(points, 'view', view))).toEqual([1, 4]);
   });
 
-  it('falls back to every photo before the map reports its bounds', () => {
-    expect(listed(points, 'view', null)).toBe(points);
+  it('lists nothing in view until a map reports its bounds', () => {
+    expect(listed(points, 'view', null)).toEqual([]);
+  });
+
+  it('lists nothing in view for a library where no photo has a location', () => {
+    const unlocated = points.map((p) => ({ ...p, lat: null, lon: null }));
+    expect(ids(listed(unlocated, 'all', null))).toEqual([1, 2, 3, 4]);
+    expect(listed(unlocated, 'view', null)).toEqual([]);
+    expect(listed(unlocated, 'view', view)).toEqual([]);
   });
 });
 

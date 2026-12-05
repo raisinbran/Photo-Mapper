@@ -381,7 +381,7 @@ mod tests {
             orientation: None,
             width: Some(1),
             height: Some(1),
-            mtime_ns: None,
+            stamp: None,
         }
     }
 

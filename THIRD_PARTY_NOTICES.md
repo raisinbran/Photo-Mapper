@@ -16,6 +16,7 @@ and `src-tauri/Cargo.lock`.
 | [imagesize](https://github.com/Roughsketch/imagesize) | MIT | Reading image dimensions from headers |
 | [image](https://github.com/image-rs/image) with zune-jpeg and png | MIT or Apache-2.0 | Confirming photos decode at import; decoding and encoding cached previews |
 | [RustCrypto sha2](https://github.com/RustCrypto/hashes) | MIT or Apache-2.0 | SHA-256 content fingerprint for duplicate detection |
+| [windows-sys](https://github.com/microsoft/windows-rs) (Windows only) | MIT or Apache-2.0 | Reading a file's change time for the startup file check |
 
 The Rust dependency tree (428 packages) is permissively licensed (MIT, Apache-2.0, BSD, ISC,
 Zlib, Unicode-3.0, Unlicense, CC0) apart from five MPL-2.0 packages, which are file-level copyleft
