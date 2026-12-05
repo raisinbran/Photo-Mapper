@@ -37,7 +37,14 @@ app-specific under `HOME`) and re-verified on this Windows laptop at `22e56c7`: 
 leftover folder was renamed to `app.photomapper.desktop.before-fix`, not deleted. Tauri's `data_directory` does not apply on macOS, where WKWebView keeps
 its own per-app store; check `~/Library/WebKit` and `~/Library/Caches` on the next Mac run.
 
-## Not done
+## Owner checks
 
-The NSIS installer was built but not run (it would install the app for the owner). SmartScreen
-wording for a downloaded unsigned installer belongs to B4 packaging.
+The owner installed the NSIS build and used the app on this laptop: it works. The pre-fix cache
+folder was deleted by the owner. SmartScreen wording for a downloaded unsigned installer belongs to
+B4 packaging (a locally built installer carries no download mark).
+
+## Follow-ups (not blocking B1)
+
+- Cluster count labels can lag about a second behind a fast zoom-out: counts are DOM labels
+  refreshed on `moveend`/`idle`. Refine in B3 (refresh during zoom, throttled, or local glyphs so
+  MapLibre draws the counts itself).
