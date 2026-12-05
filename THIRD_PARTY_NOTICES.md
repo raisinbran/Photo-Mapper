@@ -1,0 +1,19 @@
+# Third-party notices
+
+Photo Mapper bundles or links these components. Exact versions are pinned in `package-lock.json`
+and `src-tauri/Cargo.lock`.
+
+| Component | Licence | Use |
+| --- | --- | --- |
+| [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) | BSD-3-Clause | Map rendering, bundled in the app |
+| [Tauri](https://github.com/tauri-apps/tauri) and `@tauri-apps/api` | MIT or Apache-2.0 | Desktop shell |
+| [Svelte](https://github.com/sveltejs/svelte) | MIT | User interface |
+| [rusqlite](https://github.com/rusqlite/rusqlite) | MIT | SQLite access |
+| [SQLite](https://sqlite.org/copyright.html) | Public domain | Library database, compiled in |
+| [serde](https://github.com/serde-rs/serde), serde_json | MIT or Apache-2.0 | Serialization |
+
+The Rust dependency tree (414 packages) is permissively licensed (MIT, Apache-2.0, BSD, ISC,
+Zlib, Unicode-3.0, Unlicense, CC0) apart from five MPL-2.0 packages, which are file-level copyleft
+and used unmodified. A complete generated notice file is a packaging (B4) task.
+
+The design tokens adapt the Scribe design guide by the same owner.

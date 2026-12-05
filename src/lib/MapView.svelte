@@ -1,0 +1,281 @@
+<script lang="ts">
+  import {
+    Map as MapLibreMap,
+    Marker,
+    NavigationControl,
+    setWorkerUrl,
+    type GeoJSONSource,
+    type MapLayerMouseEvent,
+  } from 'maplibre-gl';
+  import 'maplibre-gl/dist/maplibre-gl.css';
+  import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+  import { onMount } from 'svelte';
+  import type { Anchor } from './api';
+  import { percentile, toFeatureCollection, type Bounds } from './geo';
+
+  // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
+  setWorkerUrl(workerUrl);
+
+  type Props = {
+    anchors: Anchor[];
+    selectedId: number | null;
+    onselect: (id: number) => void;
+    onbounds: (b: Bounds) => void;
+    /** `rendered` counts drawn points and clusters; it is zero if the worker never built tiles. */
+    onready: (ms: number, rendered: number) => void;
+  };
+  let { anchors, selectedId, onselect, onbounds, onready }: Props = $props();
+
+  let container: HTMLDivElement;
+  let map: MapLibreMap | undefined;
+  let loaded = $state(false);
+  let failure = $state<string | null>(null);
+  const countMarkers = new Map<number, Marker>();
+
+  const cssVar = (name: string) =>
+    getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  function graticule(): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+    const lines: GeoJSON.Position[][] = [];
+    for (let lon = -180; lon <= 180; lon += 30) lines.push([[lon, -85], [lon, 85]]);
+    for (let lat = -60; lat <= 60; lat += 30) lines.push([[-180, lat], [180, lat]]);
+    return {
+      type: 'FeatureCollection',
+      features: lines.map((coordinates) => ({
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'LineString', coordinates },
+      })),
+    };
+  }
+
+  function dataBounds(list: Anchor[]): [[number, number], [number, number]] {
+    const lons = list.map((a) => a.lon);
+    const lats = list.map((a) => a.lat);
+    return [
+      [Math.min(...lons), Math.min(...lats)],
+      [Math.max(...lons), Math.max(...lats)],
+    ];
+  }
+
+  function applyPalette() {
+    if (!map) return;
+    const accent = cssVar('--color-accent');
+    const ring = cssVar('--color-card');
+    map.setPaintProperty('background', 'background-color', cssVar('--color-card-inset'));
+    map.setPaintProperty('graticule', 'line-color', cssVar('--color-border'));
+    for (const id of ['clusters', 'points']) {
+      map.setPaintProperty(id, 'circle-color', accent);
+      map.setPaintProperty(id, 'circle-stroke-color', ring);
+    }
+    map.setPaintProperty('selected', 'circle-stroke-color', cssVar('--color-text'));
+  }
+
+  function emitBounds() {
+    if (!map) return;
+    const b = map.getBounds();
+    onbounds({ west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
+  }
+
+  // Cluster counts as DOM labels, because the blank basemap ships no glyph server.
+  function updateCounts() {
+    if (!map || !map.isSourceLoaded('anchors')) return;
+    const seen = new Set<number>();
+    // Rendered features only: source queries also return clusters from tiles kept for fading.
+    for (const f of map.queryRenderedFeatures({ layers: ['clusters'] })) {
+      const id = f.properties.cluster_id as number;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (!countMarkers.has(id)) {
+        const el = document.createElement('div');
+        el.className = 'pm-cluster-count';
+        el.textContent = String(f.properties.point_count_abbreviated);
+        const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
+        countMarkers.set(id, new Marker({ element: el }).setLngLat([lon, lat]).addTo(map));
+      }
+    }
+    for (const [id, marker] of countMarkers) {
+      if (!seen.has(id)) {
+        marker.remove();
+        countMarkers.delete(id);
+      }
+    }
+  }
+
+  onMount(() => {
+    try {
+      map = new MapLibreMap({
+        container,
+        bounds: dataBounds(anchors),
+        fitBoundsOptions: { padding: 48 },
+        attributionControl: false,
+        // North-up and flat, so the list's bounding-box In view check matches what is visible.
+        maxPitch: 0,
+        dragRotate: false,
+        pitchWithRotate: false,
+        touchPitch: false,
+        style: {
+          version: 8,
+          sources: {
+            graticule: { type: 'geojson', data: graticule() },
+            anchors: {
+              type: 'geojson',
+              data: toFeatureCollection(anchors),
+              cluster: true,
+              clusterRadius: 48,
+              clusterMaxZoom: 14,
+            },
+          },
+          layers: [
+            { id: 'background', type: 'background' },
+            { id: 'graticule', type: 'line', source: 'graticule', paint: { 'line-width': 1 } },
+            {
+              id: 'clusters',
+              type: 'circle',
+              source: 'anchors',
+              filter: ['has', 'point_count'],
+              paint: {
+                'circle-radius': ['step', ['get', 'point_count'], 14, 25, 18, 100, 24],
+                'circle-stroke-width': 2,
+              },
+            },
+            {
+              id: 'points',
+              type: 'circle',
+              source: 'anchors',
+              filter: ['!', ['has', 'point_count']],
+              paint: { 'circle-radius': 6, 'circle-stroke-width': 2 },
+            },
+            {
+              id: 'selected',
+              type: 'circle',
+              source: 'anchors',
+              filter: ['==', ['get', 'id'], -1],
+              paint: { 'circle-radius': 10, 'circle-opacity': 0, 'circle-stroke-width': 3 },
+            },
+          ],
+        },
+      });
+    } catch (e) {
+      failure = e instanceof Error ? e.message : String(e);
+      return;
+    }
+    const m = map;
+    m.touchZoomRotate.disableRotation();
+    m.keyboard.disableRotation();
+    m.addControl(new NavigationControl({ showCompass: false }), 'top-left');
+    m.on('error', (e: { error?: { message?: string } }) => {
+      if (!loaded) failure = e.error?.message ?? 'The map failed to load.';
+    });
+    m.on('load', () => {
+      applyPalette();
+      loaded = true;
+      emitBounds();
+      m.once('idle', () =>
+        onready(performance.now(), m.queryRenderedFeatures({ layers: ['clusters', 'points'] }).length),
+      );
+    });
+    m.on('moveend', () => {
+      emitBounds();
+      updateCounts();
+    });
+    m.on('idle', updateCounts);
+    m.on('click', 'clusters', async (e: MapLayerMouseEvent) => {
+      const f = e.features?.[0];
+      if (!f) return;
+      const source = m.getSource('anchors') as GeoJSONSource;
+      const zoom = await source.getClusterExpansionZoom(f.properties.cluster_id);
+      const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
+      m.easeTo({ center: [lon, lat], zoom });
+    });
+    m.on('click', 'points', (e: MapLayerMouseEvent) => {
+      const id = e.features?.[0]?.properties.id;
+      if (typeof id === 'number') onselect(id);
+    });
+    for (const layer of ['clusters', 'points']) {
+      m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
+      m.on('mouseleave', layer, () => (m.getCanvas().style.cursor = ''));
+    }
+    const themeWatch = new MutationObserver(applyPalette);
+    themeWatch.observe(document.documentElement, { attributeFilter: ['data-theme'] });
+    return () => {
+      themeWatch.disconnect();
+      m.remove();
+    };
+  });
+
+  $effect(() => {
+    const id = selectedId ?? -1;
+    if (loaded) map?.setFilter('selected', ['==', ['get', 'id'], id]);
+  });
+
+  export function flyTo(id: number) {
+    const a = anchors.find((x) => x.id === id);
+    if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15) });
+  }
+
+  /** Scripted pan/zoom for a fixed time; returns render-to-render frame intervals in ms. */
+  export async function runBench(seconds = 5) {
+    if (!map) return { frames: 0, p50Ms: 0, p95Ms: 0, maxMs: 0 };
+    const m = map;
+    const intervals: number[] = [];
+    let last = 0;
+    const onRender = () => {
+      const t = performance.now();
+      if (last) intervals.push(t - last);
+      last = t;
+    };
+    const home = { center: m.getCenter(), zoom: m.getZoom() };
+    m.on('render', onRender);
+    const start = performance.now();
+    await new Promise<void>((resolve) => {
+      const step = () => {
+        const t = (performance.now() - start) / 1000;
+        if (t >= seconds) return resolve();
+        m.jumpTo({
+          center: [10 + 60 * Math.sin(t * 0.8), 30 + 15 * Math.sin(t * 0.5)],
+          zoom: 2 + 2.5 * (1 + Math.sin(t * 1.3)),
+        });
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+    m.off('render', onRender);
+    m.jumpTo(home);
+    return {
+      frames: intervals.length,
+      p50Ms: percentile(intervals, 50),
+      p95Ms: percentile(intervals, 95),
+      maxMs: Math.max(0, ...intervals),
+    };
+  }
+</script>
+
+<div class="map" bind:this={container} role="region" aria-label="Map of fixture points"></div>
+{#if failure}
+  <div class="failure" role="alert">
+    <p><strong>The map could not start.</strong></p>
+    <p>{failure}</p>
+  </div>
+{/if}
+
+<style>
+  .map {
+    position: absolute;
+    inset: 0;
+  }
+  .failure {
+    position: absolute;
+    inset: var(--space-card-pad);
+    display: grid;
+    place-content: center;
+    text-align: center;
+    color: var(--color-danger);
+  }
+  :global(.pm-cluster-count) {
+    pointer-events: none;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--color-on-accent);
+  }
+</style>
