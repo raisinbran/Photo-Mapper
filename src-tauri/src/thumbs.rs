@@ -4,9 +4,8 @@
 use crate::db::{Result as StoreResult, Store};
 use image::codecs::jpeg::JpegEncoder;
 use image::metadata::Orientation;
-use image::{ImageFormat, ImageReader, Limits};
 use rusqlite::OptionalExtension;
-use std::io::Cursor;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 
@@ -14,10 +13,6 @@ use std::sync::{Condvar, Mutex};
 pub const EDGE: u32 = 320;
 /// Bumped when the preview format changes, so older cache files are ignored.
 const VERSION: u32 = 1;
-/// Refuse images wider or taller than this before decoding (a 30,000 px edge is far beyond any
-/// camera), and cap the decoder's working memory.
-const MAX_EDGE: u32 = 30_000;
-const MAX_DECODE_BYTES: u64 = 768 * 1024 * 1024;
 /// Decodes allowed at once, so scrolling or many requests cannot exhaust memory.
 const MAX_PARALLEL: usize = 2;
 
@@ -118,21 +113,11 @@ impl Drop for Slot {
     }
 }
 
-/// Decodes, shrinks and rotates upright, then encodes a JPEG. Only JPEG and PNG are decoded.
+/// Decodes with the shared bounded decoder (the same one import uses), shrinks and rotates
+/// upright, then encodes a JPEG.
 pub fn render(bytes: &[u8], orientation: Option<u8>) -> Result<Vec<u8>, ThumbError> {
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_| ThumbError::Undecodable)?;
-    if !matches!(reader.format(), Some(ImageFormat::Jpeg | ImageFormat::Png)) {
-        return Err(ThumbError::Undecodable);
-    }
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_EDGE);
-    limits.max_image_height = Some(MAX_EDGE);
-    limits.max_alloc = Some(MAX_DECODE_BYTES);
-    reader.limits(limits);
-    let img = reader.decode().map_err(|e| match e {
-        image::ImageError::Limits(_) => ThumbError::TooLarge,
+    let img = crate::decode::decode(bytes).map_err(|e| match e {
+        crate::decode::DecodeError::TooLarge => ThumbError::TooLarge,
         _ => ThumbError::Undecodable,
     })?;
     let mut thumb = img.thumbnail(EDGE, EDGE);
@@ -161,8 +146,20 @@ pub fn get(store: &Mutex<Store>, cache: &Path, id: i64) -> Result<Vec<u8>, Thumb
         return Ok(bytes);
     }
     let _slot = Slot::take();
-    let original = crate::import::original_path(&src.root, &src.rel_path);
-    let bytes = std::fs::read(&original).map_err(|_| ThumbError::Missing)?;
+    // Same containment rule as the file check: a link that now points outside the root counts
+    // as missing. The read is capped at the import size limit.
+    let original =
+        crate::import::resolve_original(&src.root, &src.rel_path).ok_or(ThumbError::Missing)?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(&original)
+        .and_then(|f| {
+            f.take(crate::import::MAX_FILE_BYTES + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| ThumbError::Missing)?;
+    if bytes.len() as u64 > crate::import::MAX_FILE_BYTES {
+        return Err(ThumbError::Changed);
+    }
     let (hash, _) = crate::metadata::content_hash(bytes.as_slice())
         .map_err(|e| ThumbError::Io(e.to_string()))?;
     if hash != src.content_hash {
@@ -188,7 +185,8 @@ mod tests {
     use super::*;
     use crate::catalog::{Gps, NewPhoto};
     use crate::test_support::Scratch;
-    use image::{DynamicImage, GenericImageView, Rgb, RgbImage};
+    use image::{DynamicImage, GenericImageView, ImageFormat, Rgb, RgbImage};
+    use std::io::Cursor;
 
     /// 640x480, red in the top-left quarter, so rotation direction is visible.
     fn source_png() -> Vec<u8> {
@@ -315,5 +313,21 @@ mod tests {
             !cache.exists(),
             "nothing is cached for content that was not verified"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_original_replaced_by_a_link_outside_its_folder_gets_no_preview() {
+        let lib = Scratch::new("thumb-lib");
+        let src = Scratch::new("thumb-src");
+        let outside = Scratch::new("thumb-outside");
+        let cache = lib.path().join("thumbs");
+        let bytes = source_png();
+        let (store, id) = imported(&lib, &src, &bytes);
+        // Same content, so only the containment rule can refuse it.
+        std::fs::write(outside.path().join("p.png"), &bytes).unwrap();
+        std::fs::remove_file(src.path().join("p.png")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("p.png"), src.path().join("p.png")).unwrap();
+        assert_eq!(get(&store, &cache, id), Err(ThumbError::Missing));
     }
 }
