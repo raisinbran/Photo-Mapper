@@ -21,6 +21,7 @@ pub enum StoreError {
     NewerSchema(i64),
     UnknownId(i64),
     InvalidPath(String),
+    Poisoned,
 }
 
 impl std::fmt::Display for StoreError {
@@ -30,6 +31,7 @@ impl std::fmt::Display for StoreError {
             StoreError::NewerSchema(v) => write!(f, "library schema {v} is newer than this app"),
             StoreError::UnknownId(id) => write!(f, "no anchor with id {id}"),
             StoreError::InvalidPath(p) => write!(f, "invalid library path {p:?}"),
+            StoreError::Poisoned => write!(f, "library lock poisoned"),
         }
     }
 }

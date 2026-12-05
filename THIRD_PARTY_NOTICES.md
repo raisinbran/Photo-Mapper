@@ -7,6 +7,7 @@ and `src-tauri/Cargo.lock`.
 | --- | --- | --- |
 | [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) | BSD-3-Clause | Map rendering, bundled in the app |
 | [Tauri](https://github.com/tauri-apps/tauri) and `@tauri-apps/api` | MIT or Apache-2.0 | Desktop shell |
+| [tauri-plugin-dialog](https://github.com/tauri-apps/plugins-workspace) and [rfd](https://github.com/PolyMeilex/rfd) | MIT or Apache-2.0 / MIT | Native photo picker, opened from Rust |
 | [Svelte](https://github.com/sveltejs/svelte) | MIT | User interface |
 | [rusqlite](https://github.com/rusqlite/rusqlite) | MIT | SQLite access |
 | [SQLite](https://sqlite.org/copyright.html) | Public domain | Library database, compiled in |
@@ -15,7 +16,7 @@ and `src-tauri/Cargo.lock`.
 | [imagesize](https://github.com/Roughsketch/imagesize) | MIT | Reading image dimensions from headers |
 | [RustCrypto sha2](https://github.com/RustCrypto/hashes) | MIT or Apache-2.0 | SHA-256 content fingerprint for duplicate detection |
 
-The Rust dependency tree (417 packages) is permissively licensed (MIT, Apache-2.0, BSD, ISC,
+The Rust dependency tree (422 packages) is permissively licensed (MIT, Apache-2.0, BSD, ISC,
 Zlib, Unicode-3.0, Unlicense, CC0) apart from five MPL-2.0 packages, which are file-level copyleft
 and used unmodified. A complete generated notice file is a packaging (B4) task.
 
