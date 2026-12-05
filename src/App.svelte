@@ -1,11 +1,20 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { api, type Anchor, type AppInfo, type CatalogCounts, type ImportProgress, type ImportReport } from './lib/api';
+  import {
+    api,
+    type AppInfo,
+    type CatalogCounts,
+    type ImportProgress,
+    type ImportReport,
+    type Point,
+    type PointSource,
+  } from './lib/api';
   import { createFlagger } from './lib/flags';
   import { inBounds, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
   import ImportPanel from './lib/ImportPanel.svelte';
+  import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
@@ -17,10 +26,11 @@
   let screen = $state<'map' | 'settings'>('map');
   let theme = $state(loadThemeSetting());
   let info = $state<AppInfo | null>(null);
-  let anchors = $state.raw<Anchor[]>([]);
+  let points = $state.raw<Point[]>([]);
+  let source = $state<PointSource>('photos');
   const flagged = new SvelteSet<number>();
   const flagPending = new SvelteSet<number>();
-  const toggleFlagOf = createFlagger(flagged, flagPending, api.setFlag);
+  const toggleFlagOf = createFlagger(flagged, flagPending, (id, on) => api.setFlag(source, id, on));
   let selectedId = $state<number | null>(null);
   let bounds = $state<Bounds | null>(null);
   let scope = $state<Scope>(localStorage.getItem('pm.scope') === 'view' ? 'view' : 'all');
@@ -37,9 +47,12 @@
   let importReport = $state<ImportReport | null>(null);
 
   const visible = $derived(
-    scope === 'view' && bounds ? anchors.filter((a) => inBounds(a, bounds!)) : anchors,
+    scope === 'view' && bounds ? points.filter((a) => inBounds(a, bounds!)) : points,
   );
-  const selected = $derived(anchors.find((a) => a.id === selectedId) ?? null);
+  const selected = $derived(points.find((a) => a.id === selectedId) ?? null);
+  const fixtures = $derived(source === 'fixtures');
+  const listName = $derived(fixtures ? 'Fixture points' : 'Photos');
+  const offMap = $derived(counts && !fixtures ? offMapLine(counts) : null);
 
   $effect(() => applyTheme(theme));
   $effect(() => localStorage.setItem('pm.scope', scope));
@@ -47,19 +60,30 @@
   onMount(async () => {
     try {
       info = await api.appInfo();
-      const list = await api.listAnchors();
-      for (const a of list) if (a.flagged) flagged.add(a.id);
-      anchors = list;
+      await loadPoints();
     } catch (e) {
       error = `The library could not be opened: ${e}`;
       return;
     }
     try {
-      counts = await api.checkFiles();
+      // Originals may have moved since the last session; refresh the map if any changed.
+      const checked = await api.checkFiles();
+      if (checked.missing !== counts?.missing) await loadPoints();
     } catch (e) {
       error = `Photo files could not be checked: ${e}`;
     }
   });
+
+  async function loadPoints() {
+    const result = await api.listPoints();
+    if (result.source !== source) selectedId = null;
+    flagged.clear();
+    for (const p of result.points) if (p.flagged) flagged.add(p.id);
+    source = result.source;
+    counts = result.counts;
+    points = result.points;
+    if (selectedId !== null && !points.some((p) => p.id === selectedId)) selectedId = null;
+  }
 
   async function importPhotos() {
     if (importing) return;
@@ -71,7 +95,7 @@
       const report = await api.importPhotos((p) => (importProgress = p));
       if (report) {
         importReport = report;
-        counts = report.counts;
+        await loadPoints();
       }
     } catch (e) {
       error = `Photos could not be imported: ${e}`;
@@ -147,21 +171,24 @@
   <main class="workspace">
     <div class="map-screen" class:hidden={screen !== 'map'}>
       <section class="card map-card" aria-label="Map">
-        {#if anchors.length > 0}
-          <MapView
-            bind:this={mapView}
-            {anchors}
+        {#if points.length > 0}
+          {#key source}
+            <MapView
+              bind:this={mapView}
+              {points}
+              label={`Map of ${listName.toLowerCase()}`}
             {selectedId}
-            onselect={(id) => (selectedId = id)}
-            onbounds={(b) => (bounds = b)}
-            {onready}
-          />
+              onselect={(id) => (selectedId = id)}
+              onbounds={(b) => (bounds = b)}
+              {onready}
+            />
+          {/key}
         {/if}
-        {#if info && anchors.length === 0 && !error}
+        {#if info && points.length === 0 && !error}
           <p class="empty map-empty">
             {#if counts && counts.total > 0}
-              {counts.total === 1 ? "1 photo" : `${counts.total} photos`} in the library. Showing them on the map comes
-              in the next update.
+              None of your photos can be placed on the map: they have no usable location, or their
+              original files are missing.
             {:else}
               No photos yet. Use Import to add JPEG or PNG photos.
             {/if}
@@ -182,8 +209,12 @@
 
       <section class="card list-card" aria-labelledby="list-title">
         <header class="list-head">
-          <h1 id="list-title">Fixture points</h1>
-          <p class="hint">Synthetic test data, not imported photos.</p>
+          <h1 id="list-title">{listName}</h1>
+          {#if fixtures}
+            <p class="hint">Synthetic test data, not imported photos.</p>
+          {:else if offMap}
+            <p class="hint">{offMap}</p>
+          {/if}
           <div class="segmented" role="group" aria-label="List scope">
             <button aria-pressed={scope === 'all'} onclick={() => (scope = 'all')}>All</button>
             <button aria-pressed={scope === 'view'} onclick={() => (scope = 'view')}>In current view</button>
@@ -202,10 +233,10 @@
                 {flagged.has(selected.id) ? 'Flagged' : 'Flag'}
               </button>
             {:else}
-              <span class="hint">Select a point. Enter shows it on the map.</span>
+              <span class="hint">Select {fixtures ? 'a point' : 'a photo'}. Enter shows it on the map.</span>
             {/if}
           </div>
-          <p class="hint count">{visible.length} of {anchors.length} shown</p>
+          <p class="hint count">{visible.length} of {points.length} shown</p>
         </header>
         {#if visible.length > 0}
           <PointList
@@ -214,9 +245,10 @@
             {selectedId}
             onselect={(id) => (selectedId = id)}
             onactivate={(id) => mapView?.flyTo(id)}
+            label={listName}
           />
         {:else}
-          <p class="empty">No fixture points in this view.</p>
+          <p class="empty">No {listName.toLowerCase()} {scope === 'view' ? 'in this view' : 'yet'}.</p>
         {/if}
       </section>
     </div>
@@ -225,7 +257,9 @@
       <Settings
         bind:theme
         {info}
-        pointCount={anchors.length}
+        contents={fixtures
+          ? `${points.length} synthetic fixture points. Nothing imported yet.`
+          : libraryLine(counts ?? { total: 0, located: 0, absent: 0, invalid: 0, missing: 0 })}
         {readyMs}
         {bench}
         {benchRunning}

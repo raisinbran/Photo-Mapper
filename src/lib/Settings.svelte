@@ -7,13 +7,14 @@
   type Props = {
     theme: ThemeSetting;
     info: AppInfo | null;
-    pointCount: number;
+    /** One sentence describing what the library holds. */
+    contents: string;
     readyMs: number | null;
     bench: BenchResult | null;
     benchRunning: boolean;
     onrunbench: () => void;
   };
-  let { theme = $bindable(), info, pointCount, readyMs, bench, benchRunning, onrunbench }: Props =
+  let { theme = $bindable(), info, contents, readyMs, bench, benchRunning, onrunbench }: Props =
     $props();
 
   function probeWebGl() {
@@ -47,7 +48,7 @@
     <h2 id="library">Library</h2>
     <dl>
       <dt>Contents</dt>
-      <dd>{pointCount} synthetic fixture points. Photo import is not available yet.</dd>
+      <dd>{contents}</dd>
       <dt>Profile</dt>
       <dd>{info?.isolatedProfile ? 'Isolated temporary profile' : 'App data folder'}</dd>
       <dt>Schema</dt>

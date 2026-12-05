@@ -41,3 +41,12 @@ export function libraryLine(c: ImportReport['counts']): string {
   if (c.missing) parts.push(`${c.missing} with missing originals`);
   return `${parts.join(', ')}.`;
 }
+
+/** Why some library photos are not drawn, or null when every photo is on the map. */
+export function offMapLine(c: ImportReport['counts']): string | null {
+  const parts: string[] = [];
+  const unlocated = c.total - c.located;
+  if (unlocated) parts.push(`${plural(unlocated, 'photo')} without a usable location`);
+  if (c.missing) parts.push(`${plural(c.missing, 'photo')} whose original is missing`);
+  return parts.length ? `Not on the map: ${parts.join('; ')}.` : null;
+}

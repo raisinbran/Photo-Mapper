@@ -251,6 +251,17 @@ impl Store {
         Ok(())
     }
 
+    pub fn set_photo_flag(&self, id: i64, flagged: bool) -> Result<()> {
+        let changed = self.conn().execute(
+            "UPDATE photo SET flagged = ?2 WHERE id = ?1",
+            params![id, flagged],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::UnknownId(id));
+        }
+        Ok(())
+    }
+
     /// Photos the map can draw: located and present.
     pub fn located_photos(&self) -> Result<Vec<MapPhoto>> {
         let mut stmt = self.conn().prepare(
