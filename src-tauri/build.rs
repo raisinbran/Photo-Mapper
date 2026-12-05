@@ -11,6 +11,7 @@ const COMMANDS: &[&str] = &[
     "import_photos",
     "cancel_import",
     "check_files",
+    "thumbnail",
 ];
 
 fn main() {
