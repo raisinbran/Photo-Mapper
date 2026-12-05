@@ -14,7 +14,7 @@ and `src-tauri/Cargo.lock`.
 | [serde](https://github.com/serde-rs/serde), serde_json | MIT or Apache-2.0 | Serialization |
 | [kamadak-exif](https://github.com/kamadak/exif-rs) | BSD-2-Clause | Reading photo EXIF metadata |
 | [imagesize](https://github.com/Roughsketch/imagesize) | MIT | Reading image dimensions from headers |
-| [image](https://github.com/image-rs/image) with zune-jpeg and png | MIT or Apache-2.0 | Confirming photos decode at import; encoding cached previews |
+| [image](https://github.com/image-rs/image) with zune-jpeg and png | MIT or Apache-2.0 | Confirming photos decode at import |
 | [RustCrypto sha2](https://github.com/RustCrypto/hashes) | MIT or Apache-2.0 | SHA-256 content fingerprint for duplicate detection |
 
 The Rust dependency tree (428 packages) is permissively licensed (MIT, Apache-2.0, BSD, ISC,
