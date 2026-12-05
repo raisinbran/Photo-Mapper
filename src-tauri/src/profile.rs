@@ -70,7 +70,12 @@ mod tests {
         let outside = Scratch::new("outside");
         assert!(library_dir(Some(temp.path().as_os_str()), temp.path(), never).is_err());
         assert!(library_dir(Some(outside.path().as_os_str()), temp.path(), never).is_err());
-        let dotdot = temp.path().join("..").join("x");
+        // A sibling of the scratch folder that cannot already exist, reached through `..`.
+        let sibling = format!(
+            "{}-escape",
+            temp.path().file_name().unwrap().to_string_lossy()
+        );
+        let dotdot = temp.path().join("..").join(sibling);
         assert!(library_dir(Some(dotdot.as_os_str()), temp.path(), never).is_err());
         assert!(!dotdot.exists());
     }
