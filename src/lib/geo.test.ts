@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inBounds, isLocated, listed, percentile, toFeatureCollection } from './geo';
+import { inBounds, isLocated, listed, withMissing, percentile, toFeatureCollection } from './geo';
 
 const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false, missing: false, rev: null });
 
@@ -38,6 +38,14 @@ describe('listed', () => {
     expect(ids(listed(unlocated, 'all', null))).toEqual([1, 2, 3, 4]);
     expect(listed(unlocated, 'view', null)).toEqual([]);
     expect(listed(unlocated, 'view', view)).toEqual([]);
+  });
+});
+
+describe('withMissing', () => {
+  it('keeps or drops photos whose original is missing', () => {
+    const ps = [at(0, 0), { ...at(1, 1), id: 2, missing: true }];
+    expect(withMissing(ps, true)).toBe(ps);
+    expect(withMissing(ps, false).map((p) => p.id)).toEqual([1]);
   });
 });
 
