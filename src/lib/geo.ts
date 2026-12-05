@@ -35,6 +35,15 @@ export function inBounds(a: Located, b: Bounds): boolean {
   return west <= east ? lon >= west && lon <= east : lon >= west || lon <= east;
 }
 
+/**
+ * The rows for a list scope: "all" is every point, located or not and available or not; "view"
+ * is the located points inside the current map bounds.
+ */
+export function listed(points: Point[], scope: 'all' | 'view', bounds: Bounds | null): Point[] {
+  if (scope === 'all' || !bounds) return points;
+  return points.filter((p) => isLocated(p) && inBounds(p, bounds));
+}
+
 /** Nearest-rank percentile of frame intervals in milliseconds. */
 export function percentile(values: number[], p: number): number {
   if (values.length === 0) return 0;

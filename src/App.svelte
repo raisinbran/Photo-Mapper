@@ -11,7 +11,7 @@
     type PointSource,
   } from './lib/api';
   import { createFlagger } from './lib/flags';
-  import { inBounds, isLocated, type Bounds } from './lib/geo';
+  import { isLocated, listed, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
@@ -49,9 +49,7 @@
 
   /** Photos without a usable location are listed but cannot be drawn. */
   const plottable = $derived(points.filter(isLocated));
-  const visible = $derived(
-    scope === 'view' && bounds ? plottable.filter((a) => inBounds(a, bounds!)) : points,
-  );
+  const visible = $derived(listed(points, scope, bounds));
   const selected = $derived(points.find((a) => a.id === selectedId) ?? null);
   const fixtures = $derived(source === 'fixtures');
   const listName = $derived(fixtures ? 'Fixture points' : 'Photos');
