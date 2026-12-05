@@ -1,3 +1,4 @@
+mod catalog;
 mod db;
 mod profile;
 #[cfg(test)]
@@ -70,6 +71,11 @@ fn app_info(state: tauri::State<'_, AppState>) -> CmdResult<AppInfo> {
 
 #[tauri::command]
 fn list_anchors(state: tauri::State<'_, AppState>) -> CmdResult<Vec<Anchor>> {
+    // Fixture points belong to test profiles; a real library seeded by a B1 build keeps its rows
+    // (nothing is deleted) but does not show them.
+    if !state.isolated_profile {
+        return Ok(Vec::new());
+    }
     lock(&state)?.anchors().map_err(|e| e.to_string())
 }
 
@@ -100,10 +106,13 @@ fn report_metrics(state: tauri::State<'_, AppState>, metrics: Metrics) {
     }
 }
 
-fn open_library(dir: &Path) -> Result<Store, Box<dyn std::error::Error>> {
+/// Synthetic fixture points are seeded only into isolated test profiles, never a real library.
+fn open_library(dir: &Path, seed_fixture: bool) -> Result<Store, Box<dyn std::error::Error>> {
     std::fs::create_dir_all(dir)?;
     let mut store = Store::open(&dir.join("library.sqlite3")).map_err(|e| e.to_string())?;
-    store.seed_fixture().map_err(|e| e.to_string())?;
+    if seed_fixture {
+        store.seed_fixture().map_err(|e| e.to_string())?;
+    }
     Ok(store)
 }
 
@@ -130,7 +139,7 @@ pub fn run() {
                 Some(dir) => (dir.clone(), true),
                 None => (app.path().app_data_dir()?, false),
             };
-            let store = open_library(&dir)?;
+            let store = open_library(&dir, isolated)?;
             app.manage(AppState {
                 store: Mutex::new(store),
                 started,

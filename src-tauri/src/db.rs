@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 pub const FIXTURE_COUNT: usize = 1000;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -20,6 +20,7 @@ pub enum StoreError {
     Sql(rusqlite::Error),
     NewerSchema(i64),
     UnknownId(i64),
+    InvalidPath(String),
 }
 
 impl std::fmt::Display for StoreError {
@@ -28,6 +29,7 @@ impl std::fmt::Display for StoreError {
             StoreError::Sql(e) => write!(f, "database error: {e}"),
             StoreError::NewerSchema(v) => write!(f, "library schema {v} is newer than this app"),
             StoreError::UnknownId(id) => write!(f, "no anchor with id {id}"),
+            StoreError::InvalidPath(p) => write!(f, "invalid library path {p:?}"),
         }
     }
 }
@@ -39,6 +41,54 @@ impl From<rusqlite::Error> for StoreError {
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
+
+/// Schema steps; entry N upgrades version N to N + 1. Never edit a released step: add one.
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
+    // v1: B1 shell. `anchor` holds synthetic fixture points only.
+    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+     CREATE TABLE anchor (
+         id INTEGER PRIMARY KEY,
+         label TEXT NOT NULL,
+         lon REAL NOT NULL CHECK (lon BETWEEN -180 AND 180),
+         lat REAL NOT NULL CHECK (lat BETWEEN -90 AND 90),
+         fixture INTEGER NOT NULL DEFAULT 0,
+         flagged INTEGER NOT NULL DEFAULT 0
+     );",
+    // v2: B2 photo catalog. Originals are referenced, never copied: a photo is a path relative to
+    // an approved source root. GPS is nullable with an explicit state, so a valid 0,0 is distinct
+    // from absent or malformed data.
+    "CREATE TABLE source_root (
+         id INTEGER PRIMARY KEY,
+         label TEXT NOT NULL,
+         path TEXT NOT NULL UNIQUE,
+         added_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+     );
+     CREATE TABLE photo (
+         id INTEGER PRIMARY KEY,
+         root_id INTEGER NOT NULL REFERENCES source_root(id),
+         rel_path TEXT NOT NULL CHECK (rel_path <> '' AND substr(rel_path, 1, 1) <> '/'),
+         size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+         content_hash TEXT NOT NULL,
+         file_state TEXT NOT NULL DEFAULT 'present' CHECK (file_state IN ('present', 'missing')),
+         gps_state TEXT NOT NULL CHECK (gps_state IN ('located', 'absent', 'invalid')),
+         lat REAL CHECK (lat BETWEEN -90 AND 90),
+         lon REAL CHECK (lon BETWEEN -180 AND 180),
+         captured_wall TEXT,
+         captured_offset TEXT,
+         captured_utc TEXT,
+         make TEXT,
+         model TEXT,
+         orientation INTEGER CHECK (orientation BETWEEN 1 AND 8),
+         width INTEGER CHECK (width > 0),
+         height INTEGER CHECK (height > 0),
+         flagged INTEGER NOT NULL DEFAULT 0,
+         imported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+         UNIQUE (root_id, rel_path),
+         CHECK ((gps_state = 'located') = (lat IS NOT NULL AND lon IS NOT NULL))
+     );
+     CREATE INDEX photo_hash ON photo (content_hash);
+     CREATE INDEX photo_located ON photo (gps_state, file_state);",
+];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.
 pub struct Store {
@@ -56,6 +106,8 @@ impl Store {
         Ok(store)
     }
 
+    /// Runs each pending step in its own transaction, so a failed step leaves the library at the
+    /// last completed version with its data intact.
     fn migrate(&mut self) -> Result<()> {
         let version: i64 = self
             .conn
@@ -63,23 +115,21 @@ impl Store {
         if version > SCHEMA_VERSION {
             return Err(StoreError::NewerSchema(version));
         }
-        if version == 0 {
+        for (target, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
             let tx = self.conn.transaction()?;
-            tx.execute_batch(
-                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                 CREATE TABLE anchor (
-                     id INTEGER PRIMARY KEY,
-                     label TEXT NOT NULL,
-                     lon REAL NOT NULL CHECK (lon BETWEEN -180 AND 180),
-                     lat REAL NOT NULL CHECK (lat BETWEEN -90 AND 90),
-                     fixture INTEGER NOT NULL DEFAULT 0,
-                     flagged INTEGER NOT NULL DEFAULT 0
-                 );",
-            )?;
-            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", target as i64 + 1)?;
             tx.commit()?;
         }
         Ok(())
+    }
+
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    pub(crate) fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
     }
 
     pub fn schema_version(&self) -> Result<i64> {
@@ -242,6 +292,62 @@ mod tests {
             store.set_flag(99_999, true),
             Err(StoreError::UnknownId(99_999))
         ));
+    }
+
+    fn v1_library(dir: &Scratch) -> std::path::PathBuf {
+        let path = dir.path().join("library.sqlite3");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO anchor (id, label, lon, lat, fixture, flagged)
+             VALUES (1, 'Fixture 0001', 0, 0, 1, 1), (2, 'Fixture 0002', 5, 6, 1, 0);
+             INSERT INTO meta (key, value) VALUES ('fixture', '2');",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        path
+    }
+
+    #[test]
+    fn v1_library_upgrades_to_v2_keeping_anchors_and_flags() {
+        let dir = Scratch::new("v1-to-v2");
+        let path = v1_library(&dir);
+        let mut store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 2);
+        assert_eq!(store.seed_fixture().unwrap(), 0, "no duplicate seed rows");
+        let anchors = store.anchors().unwrap();
+        assert_eq!(anchors.len(), 2);
+        assert!(anchors[0].flagged && !anchors[1].flagged);
+        assert_eq!(store.catalog_counts().unwrap().total, 0);
+    }
+
+    #[test]
+    fn failed_step_leaves_the_previous_version_intact() {
+        let dir = Scratch::new("v2-fails");
+        let path = v1_library(&dir);
+        // A table the v2 step must create already exists, so that step fails part-way.
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE photo (x INTEGER);")
+            .unwrap();
+        assert!(Store::open(&path).is_err());
+        let conn = Connection::open(&path).unwrap();
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 1);
+        let tables: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'source_root'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 0, "the partial v2 step was rolled back");
+        let anchors: i64 = conn
+            .query_row("SELECT count(*) FROM anchor", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(anchors, 2);
     }
 
     #[test]
