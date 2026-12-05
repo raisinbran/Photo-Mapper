@@ -18,10 +18,10 @@ only; both were deleted afterwards.
 
 - The owner imported the 12 visible files through the Windows picker. The library then held 10
   photos; as on macOS, the picker handed over `copy-of-north-east.jpg` first, so the copy was kept.
-- The import summary and the live `turned.jpg` preview were not captured on this machine (the app
-  was closed before the screenshot). The cached previews were checked instead: 2 cached, 0
-  containing EXIF; `turned.jpg` is stored with orientation 6. Preview rotation itself is verified
-  on macOS and by the Rust tests.
+- The owner confirmed the summary read 10 added, 1 duplicate skipped and 1 file not imported, and
+  that a preview appeared when selecting `turned.jpg` (its orientation was not noted). The cached
+  previews: 2 cached, 0 containing EXIF; `turned.jpg` is stored with orientation 6. Preview rotation
+  itself is verified on macOS and by the Rust tests.
 
 ## Restart with a moved original
 
