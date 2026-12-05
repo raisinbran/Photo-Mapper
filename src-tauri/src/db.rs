@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 pub const FIXTURE_COUNT: usize = 1000;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -21,6 +21,7 @@ pub enum StoreError {
     NewerSchema(i64),
     UnknownId(i64),
     InvalidPath(String),
+    Poisoned,
 }
 
 impl std::fmt::Display for StoreError {
@@ -30,6 +31,7 @@ impl std::fmt::Display for StoreError {
             StoreError::NewerSchema(v) => write!(f, "library schema {v} is newer than this app"),
             StoreError::UnknownId(id) => write!(f, "no anchor with id {id}"),
             StoreError::InvalidPath(p) => write!(f, "invalid library path {p:?}"),
+            StoreError::Poisoned => write!(f, "library lock poisoned"),
         }
     }
 }
@@ -90,6 +92,9 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
      );
      CREATE INDEX photo_hash ON photo (content_hash);
      CREATE INDEX photo_located ON photo (gps_state, file_state);",
+    // v3: B2c. Filesystem stamp (see `import::file_stamp`) seen when the content was last
+    // verified, so the startup check re-hashes only originals that changed or came back.
+    "ALTER TABLE photo ADD COLUMN file_stamp INTEGER;",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.
@@ -315,12 +320,40 @@ mod tests {
         let dir = Scratch::new("v1-to-v2");
         let path = v1_library(&dir);
         let mut store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 2);
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
         assert_eq!(store.seed_fixture().unwrap(), 0, "no duplicate seed rows");
         let anchors = store.anchors().unwrap();
         assert_eq!(anchors.len(), 2);
         assert!(anchors[0].flagged && !anchors[1].flagged);
         assert_eq!(store.catalog_counts().unwrap().total, 0);
+    }
+
+    #[test]
+    fn v2_library_upgrades_to_v3_keeping_photos() {
+        let dir = Scratch::new("v2-to-v3");
+        let path = dir.path().join("library.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for step in &MIGRATIONS[..2] {
+                conn.execute_batch(step).unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO source_root (label, path) VALUES ('r', '/r');
+                 INSERT INTO photo (root_id, rel_path, size_bytes, content_hash, gps_state, flagged)
+                 VALUES (1, 'a.jpg', 1, 'h', 'absent', 1);
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 3);
+        let (flagged, stamp): (bool, Option<i64>) = store
+            .conn()
+            .query_row("SELECT flagged, file_stamp FROM photo", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((flagged, stamp), (true, None));
     }
 
     #[test]

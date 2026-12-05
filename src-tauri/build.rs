@@ -3,7 +3,15 @@
 
 use std::path::Path;
 
-const COMMANDS: &[&str] = &["app_info", "list_anchors", "set_flag", "report_metrics"];
+const COMMANDS: &[&str] = &[
+    "app_info",
+    "list_anchors",
+    "set_flag",
+    "report_metrics",
+    "import_photos",
+    "cancel_import",
+    "check_files",
+];
 
 fn main() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("icons");

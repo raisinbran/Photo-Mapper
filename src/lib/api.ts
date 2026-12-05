@@ -1,6 +1,6 @@
 // The renderer's only route to the native side. Each name here needs a matching permission in
 // src-tauri/capabilities/default.json.
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 
 export type Anchor = { id: number; label: string; lon: number; lat: number; flagged: boolean };
 
@@ -25,9 +25,51 @@ export type Metrics = {
   sentMs: number;
 };
 
+export type CatalogCounts = {
+  total: number;
+  located: number;
+  absent: number;
+  invalid: number;
+  missing: number;
+};
+
+export type ImportReason =
+  | 'notAFile'
+  | 'unsupportedType'
+  | 'unsupportedName'
+  | 'tooLarge'
+  | 'unreadable'
+  | 'notAnImage'
+  | 'imageTooLarge'
+  | 'duplicate'
+  | 'database';
+
+export type ImportReport = {
+  selected: number;
+  added: number;
+  updated: number;
+  unchanged: number;
+  duplicates: number;
+  failed: number;
+  cancelled: boolean;
+  /** File names only, at most 200. */
+  problems: { name: string; reason: ImportReason }[];
+  counts: CatalogCounts;
+};
+
+export type ImportProgress = { done: number; total: number };
+
 export const api = {
   appInfo: () => invoke<AppInfo>('app_info'),
   listAnchors: () => invoke<Anchor[]>('list_anchors'),
   setFlag: (id: number, flagged: boolean) => invoke<void>('set_flag', { id, flagged }),
   reportMetrics: (metrics: Metrics) => invoke<void>('report_metrics', { metrics }),
+  /** Opens the native picker; resolves to null when the user closes it without choosing. */
+  importPhotos: (onProgress: (p: ImportProgress) => void) => {
+    const progress = new Channel<ImportProgress>();
+    progress.onmessage = onProgress;
+    return invoke<ImportReport | null>('import_photos', { progress });
+  },
+  cancelImport: () => invoke<void>('cancel_import'),
+  checkFiles: () => invoke<CatalogCounts>('check_files'),
 };
