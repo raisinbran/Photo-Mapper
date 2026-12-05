@@ -11,7 +11,7 @@ only; both were deleted afterwards.
 | --- | --- |
 | `npm ci`, `npm run check` | pass: svelte-check 0 errors / 0 warnings, vitest 23/23 |
 | `cargo fmt --check`, `clippy --all-targets -D warnings` | pass |
-| `cargo test` | 42 passed, 0 failed (the 3 Unix-only tests, for symlinks and ':' in names, do not build on Windows) |
+| `cargo test` | 42 passed, 0 failed (3 tests are Unix-only and do not build on Windows: two import tests, for a linked file and ':' in a name, and one profile test) |
 | `npx tauri build` | pass; `photo-mapper.exe` 5.19 MiB (B1: 4.59 MiB), NSIS installer 2.04 MiB |
 
 ## Import through the native picker (owner)
