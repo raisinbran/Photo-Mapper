@@ -9,12 +9,16 @@ over the app process and every descendant (WebKit web and network processes incl
 
 import os
 import re
+import selectors
+import signal
 import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
+
+DEADLINE_S = 90
 
 
 def descendants(pid):
@@ -60,54 +64,88 @@ def launch(binary, bench, trace=None):
     if trace:
         cmd = ["strace", "-f", "-qq", "-e", "trace=connect", "-o", trace, binary]
     t0 = time.monotonic()
-    proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        # Own session, so stop() can end the WebKit helper processes too.
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True, start_new_session=True)
+    except BaseException:
+        shutil.rmtree(profile, ignore_errors=True)
+        raise
     return proc, t0, profile
 
 
 def stop(proc, profile):
-    proc.terminate()
     try:
+        os.killpg(proc.pid, signal.SIGTERM)
         proc.wait(10)
+    except ProcessLookupError:
+        pass
     except subprocess.TimeoutExpired:
-        proc.kill()
-    shutil.rmtree(profile, ignore_errors=True)
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+    finally:
+        proc.stdout.close()
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+def read_metrics(proc, deadline):
+    """Returns the metrics line, or None when the app exits or the deadline passes."""
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ)
+    buffered = ""
+    try:
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0 or not sel.select(timeout=left):
+                return None
+            chunk = os.read(proc.stdout.fileno(), 4096).decode(errors="replace")
+            if not chunk:
+                return None
+            buffered += chunk
+            *lines, buffered = buffered.split("\n")
+            for line in lines:
+                if line.startswith("[pm-metrics]"):
+                    return line
+    finally:
+        sel.close()
 
 
 def bench_run(binary):
     proc, t0, profile = launch(binary, bench=True)
-    line = ""
-    deadline = t0 + 90
-    while time.monotonic() < deadline:
-        line = proc.stdout.readline()
-        if line.startswith("[pm-metrics]") or not line:
-            break
-    if not line.startswith("[pm-metrics]"):
+    try:
+        line = read_metrics(proc, t0 + DEADLINE_S)
+        if line is None:
+            raise SystemExit(f"no metrics line within {DEADLINE_S} s: the map did not become ready")
+        metrics = dict(kv.split("=") for kv in line.split()[1:])
+        interactive = tree_memory_mib(proc.pid)
+        time.sleep(10)
+        after_idle = tree_memory_mib(proc.pid)
+        return metrics, interactive, after_idle
+    finally:
         stop(proc, profile)
-        raise SystemExit("no metrics line: the map did not become ready")
-    metrics = dict(kv.split("=") for kv in line.split()[1:])
-    interactive = tree_memory_mib(proc.pid)
-    time.sleep(10)
-    after_idle = tree_memory_mib(proc.pid)
-    stop(proc, profile)
-    return metrics, interactive, after_idle
 
 
 def idle_run(binary, settle=10):
     proc, _, profile = launch(binary, bench=False)
-    time.sleep(settle)
-    mem = tree_memory_mib(proc.pid)
-    stop(proc, profile)
-    return mem
+    try:
+        time.sleep(settle)
+        return tree_memory_mib(proc.pid)
+    finally:
+        stop(proc, profile)
 
 
 def network_run(binary, settle=12):
     trace = tempfile.mktemp(prefix="pm-strace-")
     proc, _, profile = launch(binary, bench=True, trace=trace)
-    time.sleep(settle)
-    stop(proc, profile)
-    with open(trace) as f:
-        calls = [l for l in f if "connect(" in l]
-    os.unlink(trace)
+    try:
+        time.sleep(settle)
+    finally:
+        stop(proc, profile)
+    try:
+        with open(trace) as f:
+            calls = [l for l in f if "connect(" in l]
+    finally:
+        os.unlink(trace)
     inet = [l.strip() for l in calls if "AF_INET" in l]
     return len(calls), inet
 

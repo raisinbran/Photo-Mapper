@@ -80,7 +80,8 @@
   function updateCounts() {
     if (!map || !map.isSourceLoaded('anchors')) return;
     const seen = new Set<number>();
-    for (const f of map.querySourceFeatures('anchors', { filter: ['has', 'point_count'] })) {
+    // Rendered features only: source queries also return clusters from tiles kept for fading.
+    for (const f of map.queryRenderedFeatures({ layers: ['clusters'] })) {
       const id = f.properties.cluster_id as number;
       if (seen.has(id)) continue;
       seen.add(id);
@@ -107,6 +108,11 @@
         bounds: dataBounds(anchors),
         fitBoundsOptions: { padding: 48 },
         attributionControl: false,
+        // North-up and flat, so the list's bounding-box In view check matches what is visible.
+        maxPitch: 0,
+        dragRotate: false,
+        pitchWithRotate: false,
+        touchPitch: false,
         style: {
           version: 8,
           sources: {
@@ -154,6 +160,8 @@
       return;
     }
     const m = map;
+    m.touchZoomRotate.disableRotation();
+    m.keyboard.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-left');
     m.on('error', (e: { error?: { message?: string } }) => {
       if (!loaded) failure = e.error?.message ?? 'The map failed to load.';
@@ -168,7 +176,7 @@
       emitBounds();
       updateCounts();
     });
-    m.on('sourcedata', (e: { sourceId?: string }) => e.sourceId === 'anchors' && updateCounts());
+    m.on('idle', updateCounts);
     m.on('click', 'clusters', async (e: MapLayerMouseEvent) => {
       const f = e.features?.[0];
       if (!f) return;

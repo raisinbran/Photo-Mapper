@@ -34,6 +34,9 @@ jobs:
           npm ci --no-audit --no-fund
           npm run check
           npm run build
+      - name: Measurement harness test
+        if: steps.present.outputs.app == 'yes'
+        run: python3 -m unittest tools/test_measure_b1.py -v
       - name: Rust format, lint and tests
         if: steps.present.outputs.app == 'yes'
         working-directory: src-tauri

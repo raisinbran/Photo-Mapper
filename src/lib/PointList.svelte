@@ -2,6 +2,7 @@
   import type { SvelteSet } from 'svelte/reactivity';
   import type { Anchor } from './api';
   import Icon from './Icon.svelte';
+  import { activeDescendant, nextIndex } from './listnav';
 
   type Props = {
     items: Anchor[];
@@ -23,34 +24,32 @@
   const last = $derived(Math.min(items.length, Math.ceil((scrollTop + height) / ROW) + OVERSCAN));
   const selectedIndex = $derived(items.findIndex((a) => a.id === selectedId));
 
-  $effect(() => {
-    const i = selectedIndex;
+  const activeIndex = $derived(activeDescendant(selectedIndex, first, last));
+
+  function reveal(i: number) {
     if (i < 0 || !viewport) return;
     const top = i * ROW;
     if (top < viewport.scrollTop) viewport.scrollTop = top;
     else if (top + ROW > viewport.scrollTop + viewport.clientHeight)
       viewport.scrollTop = top + ROW - viewport.clientHeight;
-  });
+    scrollTop = viewport.scrollTop;
+  }
+
+  // A selection made elsewhere (map click, scope change) scrolls its row into view.
+  $effect(() => reveal(selectedIndex));
 
   function onkeydown(e: KeyboardEvent) {
-    if (items.length === 0) return;
     const page = Math.max(1, Math.floor(height / ROW) - 1);
-    const i = selectedIndex;
-    const moves: Record<string, number> = {
-      ArrowDown: i + 1,
-      ArrowUp: i - 1,
-      PageDown: i + page,
-      PageUp: i - page,
-      Home: 0,
-      End: items.length - 1,
-    };
-    if (e.key in moves) {
+    const next = nextIndex(e.key, selectedIndex, items.length, page);
+    if (next !== null) {
       e.preventDefault();
-      const next = Math.min(items.length - 1, Math.max(0, i < 0 ? 0 : moves[e.key]));
+      reveal(next);
       onselect(items[next].id);
-    } else if (e.key === 'Enter' && selectedId !== null) {
+    } else if (e.key === 'Enter' && selectedIndex >= 0) {
+      // Only an item in the current list can be activated; a selection outside this scope is not.
       e.preventDefault();
-      onactivate(selectedId);
+      reveal(selectedIndex);
+      onactivate(items[selectedIndex].id);
     }
   }
 
@@ -65,7 +64,7 @@
   role="listbox"
   tabindex="0"
   aria-label="Fixture points"
-  aria-activedescendant={selectedIndex >= 0 ? `point-${selectedId}` : undefined}
+  aria-activedescendant={activeIndex === null ? undefined : `point-${items[activeIndex].id}`}
   {onkeydown}
 >
   <div class="spacer" style:height="{items.length * ROW}px">

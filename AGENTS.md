@@ -38,8 +38,8 @@ npx tauri dev                        # run the app with hot reload
 npx tauri build                      # release build and bundles
 ```
 
-Isolated profile for tests and measurements (only honoured inside the OS temp directory):
-`PHOTO_MAPPER_PROFILE=$(mktemp -d)`. Add `PHOTO_MAPPER_BENCH=1` to run the scripted pan/zoom test
+Isolated profile for tests and measurements: `PHOTO_MAPPER_PROFILE=$(mktemp -d)`. It must be an
+existing folder inside the OS temp directory; anything else stops the app before any library opens. Add `PHOTO_MAPPER_BENCH=1` to run the scripted pan/zoom test
 after load and print a `[pm-metrics]` line; `tools/measure_b1.py` drives this on Linux.
 
 Linux build packages (Ubuntu/Debian): `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev

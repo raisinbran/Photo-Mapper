@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { api, type Anchor, type AppInfo } from './lib/api';
+  import { createFlagger } from './lib/flags';
   import { inBounds, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
   import MapView from './lib/MapView.svelte';
@@ -17,12 +18,17 @@
   let info = $state<AppInfo | null>(null);
   let anchors = $state.raw<Anchor[]>([]);
   const flagged = new SvelteSet<number>();
+  const flagPending = new SvelteSet<number>();
+  const toggleFlagOf = createFlagger(flagged, flagPending, api.setFlag);
   let selectedId = $state<number | null>(null);
   let bounds = $state<Bounds | null>(null);
   let scope = $state<Scope>(localStorage.getItem('pm.scope') === 'view' ? 'view' : 'all');
   let readyMs = $state<number | null>(null);
   let error = $state<string | null>(null);
   let mapView = $state<MapView>();
+  type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
+  let bench = $state<BenchResult | null>(null);
+  let benchRunning = $state(false);
 
   const visible = $derived(
     scope === 'view' && bounds ? anchors.filter((a) => inBounds(a, bounds!)) : anchors,
@@ -43,24 +49,27 @@
     }
   });
 
-  async function toggleFlag() {
-    if (!selected) return;
-    const next = !flagged.has(selected.id);
+  async function toggleFlag(id: number) {
     try {
-      await api.setFlag(selected.id, next);
-      if (next) flagged.add(selected.id);
-      else flagged.delete(selected.id);
+      await toggleFlagOf(id);
     } catch (e) {
       error = `The flag could not be saved: ${e}`;
     }
   }
 
-  async function runBench() {
-    screen = 'map';
-    await tick();
-    const result = (await mapView?.runBench()) ?? { frames: 0, p50Ms: 0, p95Ms: 0, maxMs: 0 };
-    screen = 'settings';
-    return result;
+  /** The result lives here, not in Settings, because the test shows the map and so unmounts Settings. */
+  async function runBench(returnTo: 'map' | 'settings'): Promise<BenchResult | null> {
+    if (benchRunning || !mapView) return null;
+    benchRunning = true;
+    try {
+      screen = 'map';
+      await tick();
+      bench = await mapView.runBench();
+      return bench;
+    } finally {
+      benchRunning = false;
+      screen = returnTo;
+    }
   }
 
   async function onready(ms: number) {
@@ -68,8 +77,8 @@
     if (!info?.bench) return;
     // Bench runs: let the first idle settle, then report to the native side's stdout.
     await new Promise((r) => setTimeout(r, 1000));
-    const result = await runBench();
-    screen = 'map';
+    const result = await runBench('map');
+    if (!result) return;
     const webgl2 = document.createElement('canvas').getContext('webgl2') !== null;
     await api.reportMetrics({ readyMs: ms, webgl2, ...result, sentMs: performance.now() });
   }
@@ -126,8 +135,9 @@
               <button
                 class="flag-btn"
                 aria-pressed={flagged.has(selected.id)}
+                disabled={flagPending.has(selected.id)}
                 use:tooltip={'Saved in the local library'}
-                onclick={toggleFlag}
+                onclick={() => toggleFlag(selected.id)}
               >
                 <Icon name="flag" />
                 {flagged.has(selected.id) ? 'Flagged' : 'Flag'}
@@ -153,7 +163,15 @@
     </div>
 
     {#if screen === 'settings'}
-      <Settings bind:theme {info} pointCount={anchors.length} {readyMs} onrunbench={runBench} />
+      <Settings
+        bind:theme
+        {info}
+        pointCount={anchors.length}
+        {readyMs}
+        {bench}
+        {benchRunning}
+        onrunbench={() => runBench('settings')}
+      />
     {/if}
   </main>
 </div>

@@ -186,18 +186,12 @@ pub fn fixture_anchors(count: usize) -> Vec<Anchor> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    fn temp_library(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("pm-test-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join("library.sqlite3")
-    }
+    use crate::test_support::Scratch;
 
     #[test]
     fn schema_initialises_and_survives_reopen() {
-        let path = temp_library("reopen");
+        let dir = Scratch::new("reopen");
+        let path = dir.path().join("library.sqlite3");
         {
             let mut store = Store::open(&path).unwrap();
             assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
@@ -220,7 +214,8 @@ mod tests {
 
     #[test]
     fn fixture_keeps_zero_and_coincident_positions() {
-        let path = temp_library("fixture");
+        let dir = Scratch::new("fixture");
+        let path = dir.path().join("library.sqlite3");
         let mut store = Store::open(&path).unwrap();
         store.seed_fixture().unwrap();
         let anchors = store.anchors().unwrap();
@@ -239,7 +234,8 @@ mod tests {
 
     #[test]
     fn unknown_id_is_an_error() {
-        let path = temp_library("unknown");
+        let dir = Scratch::new("unknown");
+        let path = dir.path().join("library.sqlite3");
         let mut store = Store::open(&path).unwrap();
         store.seed_fixture().unwrap();
         assert!(matches!(
@@ -250,7 +246,8 @@ mod tests {
 
     #[test]
     fn newer_schema_is_refused() {
-        let path = temp_library("newer");
+        let dir = Scratch::new("newer");
+        let path = dir.path().join("library.sqlite3");
         drop(Store::open(&path).unwrap());
         let conn = Connection::open(&path).unwrap();
         conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)

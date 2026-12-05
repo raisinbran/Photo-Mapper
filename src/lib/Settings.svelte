@@ -9,12 +9,12 @@
     info: AppInfo | null;
     pointCount: number;
     readyMs: number | null;
-    onrunbench: () => Promise<BenchResult>;
+    bench: BenchResult | null;
+    benchRunning: boolean;
+    onrunbench: () => void;
   };
-  let { theme = $bindable(), info, pointCount, readyMs, onrunbench }: Props = $props();
-
-  let bench = $state<BenchResult | null>(null);
-  let running = $state(false);
+  let { theme = $bindable(), info, pointCount, readyMs, bench, benchRunning, onrunbench }: Props =
+    $props();
 
   function probeWebGl() {
     const gl = document.createElement('canvas').getContext('webgl2');
@@ -24,15 +24,6 @@
     return { webgl2: true, renderer: String(renderer) };
   }
   const gl = probeWebGl();
-
-  async function run() {
-    running = true;
-    try {
-      bench = await onrunbench();
-    } finally {
-      running = false;
-    }
-  }
 
   const ms = (v: number) => `${v.toFixed(1)} ms`;
 </script>
@@ -85,8 +76,8 @@
         {/if}
       </dd>
     </dl>
-    <button class="button" onclick={run} disabled={running || readyMs === null}>
-      {running ? 'Running…' : 'Run 5-second test'}
+    <button class="button" onclick={onrunbench} disabled={benchRunning || readyMs === null}>
+      {benchRunning ? 'Running…' : 'Run 5-second test'}
     </button>
   </section>
 </div>

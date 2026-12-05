@@ -1,7 +1,10 @@
 mod db;
+mod profile;
+#[cfg(test)]
+mod test_support;
 
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 use tauri::Manager;
@@ -94,16 +97,6 @@ fn report_metrics(state: tauri::State<'_, AppState>, metrics: Metrics) {
     }
 }
 
-/// PHOTO_MAPPER_PROFILE selects an isolated profile for tests and measurements. It is honoured
-/// only inside the OS temporary directory so it can never point the app at a real library.
-fn isolated_profile_dir() -> Option<PathBuf> {
-    let requested = PathBuf::from(std::env::var_os("PHOTO_MAPPER_PROFILE")?);
-    std::fs::create_dir_all(&requested).ok()?;
-    let requested = requested.canonicalize().ok()?;
-    let temp = std::env::temp_dir().canonicalize().ok()?;
-    (requested.starts_with(&temp) && requested != temp).then_some(requested)
-}
-
 fn open_library(dir: &Path) -> Result<Store, Box<dyn std::error::Error>> {
     std::fs::create_dir_all(dir)?;
     let mut store = Store::open(&dir.join("library.sqlite3")).map_err(|e| e.to_string())?;
@@ -115,17 +108,17 @@ pub fn run() {
     let started = Instant::now();
     tauri::Builder::default()
         .setup(move |app| {
-            let isolated = isolated_profile_dir();
-            let dir = match &isolated {
-                Some(dir) => dir.clone(),
-                None => app.path().app_data_dir()?,
-            };
+            let requested = std::env::var_os("PHOTO_MAPPER_PROFILE");
+            let (dir, isolated) =
+                profile::library_dir(requested.as_deref(), &std::env::temp_dir(), || {
+                    app.path().app_data_dir().map_err(|e| e.to_string())
+                })?;
             let store = open_library(&dir)?;
             app.manage(AppState {
                 store: Mutex::new(store),
                 started,
-                bench: isolated.is_some() && std::env::var_os("PHOTO_MAPPER_BENCH").is_some(),
-                isolated_profile: isolated.is_some(),
+                bench: isolated && std::env::var_os("PHOTO_MAPPER_BENCH").is_some(),
+                isolated_profile: isolated,
             });
             Ok(())
         })

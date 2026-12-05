@@ -18,6 +18,18 @@ describe('inBounds', () => {
     expect(inBounds(at(0, 0), b)).toBe(false);
   });
 
+  it('keeps anchors on the dateline in either representation', () => {
+    const east = { west: 180, south: -10, east: 190, north: 10 };
+    const west = { west: 170, south: -10, east: 180, north: 10 };
+    const negative = { west: -190, south: -10, east: -180, north: 10 };
+    for (const lon of [180, -180]) {
+      expect(inBounds(at(lon, 0), east), `${lon} in 180..190`).toBe(true);
+      expect(inBounds(at(lon, 0), west), `${lon} in 170..180`).toBe(true);
+      expect(inBounds(at(lon, 0), negative), `${lon} in -190..-180`).toBe(true);
+    }
+    expect(inBounds(at(-179, 0), west)).toBe(false);
+  });
+
   it('treats a view wider than the world as everything in latitude range', () => {
     expect(inBounds(at(120, 5), { west: -400, south: -10, east: 400, north: 10 })).toBe(true);
   });
