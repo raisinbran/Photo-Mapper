@@ -1,13 +1,16 @@
 <script lang="ts">
   import { api } from './api';
 
-  let { id, label }: { id: number; label: string } = $props();
+  // `rev` changes when a changed file is re-imported under the same id, so the preview is
+  // requested again; an answer for an earlier id or revision is dropped.
+  let { id, rev, label }: { id: number; rev: string | null; label: string } = $props();
 
   let url = $state<string | null>(null);
   let failure = $state<string | null>(null);
 
   $effect(() => {
     const wanted = id;
+    void rev;
     let current: string | null = null;
     let stale = false;
     url = null;

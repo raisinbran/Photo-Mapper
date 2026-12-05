@@ -98,6 +98,8 @@ struct MapPoint {
     lon: Option<f64>,
     flagged: bool,
     missing: bool,
+    /// Content revision for previews: the photo's fingerprint, or `None` for fixture points.
+    rev: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -126,6 +128,7 @@ fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
                 lon: Some(a.lon),
                 flagged: a.flagged,
                 missing: false,
+                rev: None,
             })
             .collect();
         return Ok(MapPoints {
@@ -144,6 +147,7 @@ fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
             lon: p.lon,
             flagged: p.flagged,
             missing: p.missing,
+            rev: Some(p.content_hash),
         })
         .collect();
     Ok(MapPoints {

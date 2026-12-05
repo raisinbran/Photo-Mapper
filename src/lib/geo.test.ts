@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { inBounds, isLocated, listed, percentile, toFeatureCollection } from './geo';
 
-const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false, missing: false });
+const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false, missing: false, rev: null });
 
 describe('isLocated', () => {
   it('needs both coordinates, and accepts zero', () => {

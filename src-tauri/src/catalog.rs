@@ -59,6 +59,9 @@ pub struct MapPhoto {
     pub flagged: bool,
     /// The original is unavailable; metadata and any cached preview remain.
     pub missing: bool,
+    /// SHA-256 of the imported content; changes when a changed file is re-imported under the
+    /// same id, so a preview made from older content can be told apart.
+    pub content_hash: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -288,7 +291,8 @@ impl Store {
     /// Every catalogued photo, located or not, available or not, in import order.
     pub fn all_photos(&self) -> Result<Vec<MapPhoto>> {
         let mut stmt = self.conn().prepare(
-            "SELECT id, rel_path, lat, lon, flagged, file_state = 'missing' FROM photo ORDER BY id",
+            "SELECT id, rel_path, lat, lon, flagged, file_state = 'missing', content_hash
+             FROM photo ORDER BY id",
         )?;
         let rows = stmt.query_map([], |r| {
             let rel: String = r.get(1)?;
@@ -299,6 +303,7 @@ impl Store {
                 lon: r.get(3)?,
                 flagged: r.get(4)?,
                 missing: r.get(5)?,
+                content_hash: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

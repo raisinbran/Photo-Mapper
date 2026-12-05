@@ -12,6 +12,8 @@ export type Point = {
   flagged: boolean;
   /** The original file was not found at the last check; the catalogue entry is kept. */
   missing: boolean;
+  /** Content revision (fingerprint) for previews; null for fixture points. */
+  rev: string | null;
 };
 
 export type PointSource = 'photos' | 'fixtures';

@@ -226,7 +226,7 @@
           </div>
           {#if !fixtures && points.length > 0}
             {#if selected}
-              <PhotoPreview id={selected.id} label={selected.label} />
+              <PhotoPreview id={selected.id} rev={selected.rev} label={selected.label} />
             {:else}
               <div class="preview-slot"></div>
             {/if}

@@ -7,12 +7,15 @@ use image::metadata::Orientation;
 use rusqlite::OptionalExtension;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 
 /// Longest edge of a cached preview, in pixels.
 pub const EDGE: u32 = 320;
 /// Bumped when the preview format changes, so older cache files are ignored.
 const VERSION: u32 = 1;
+/// A cached preview is a 320 px JPEG, normally well under 100 KB; anything larger is not ours.
+const MAX_CACHE_BYTES: u64 = 1024 * 1024;
 /// Decodes allowed at once, so scrolling or many requests cannot exhaust memory.
 const MAX_PARALLEL: usize = 2;
 
@@ -142,24 +145,21 @@ pub fn get(store: &Mutex<Store>, cache: &Path, id: i64) -> Result<Vec<u8>, Thumb
     }
     .ok_or(ThumbError::UnknownPhoto)?;
     let path = cache_path(cache, &src.content_hash).ok_or(ThumbError::UnknownPhoto)?;
-    if let Ok(bytes) = std::fs::read(&path) {
+    if let Some(bytes) = read_cached(&path) {
         return Ok(bytes);
     }
     let _slot = Slot::take();
+    // Another request for the same photo may have finished while this one waited for a slot.
+    if let Some(bytes) = read_cached(&path) {
+        return Ok(bytes);
+    }
     // Same containment rule as the file check: a link that now points outside the root counts
     // as missing. The read is capped at the import size limit.
     let original =
         crate::import::resolve_original(&src.root, &src.rel_path).ok_or(ThumbError::Missing)?;
-    let mut bytes = Vec::new();
-    std::fs::File::open(&original)
-        .and_then(|f| {
-            f.take(crate::import::MAX_FILE_BYTES + 1)
-                .read_to_end(&mut bytes)
-        })
-        .map_err(|_| ThumbError::Missing)?;
-    if bytes.len() as u64 > crate::import::MAX_FILE_BYTES {
-        return Err(ThumbError::Changed);
-    }
+    let bytes = read_capped(&original, crate::import::MAX_FILE_BYTES)
+        .map_err(|_| ThumbError::Missing)?
+        .ok_or(ThumbError::Changed)?;
     let (hash, _) = crate::metadata::content_hash(bytes.as_slice())
         .map_err(|e| ThumbError::Io(e.to_string()))?;
     if hash != src.content_hash {
@@ -170,14 +170,62 @@ pub fn get(store: &Mutex<Store>, cache: &Path, id: i64) -> Result<Vec<u8>, Thumb
     Ok(thumb)
 }
 
-/// Writes beside the target and renames, so a crash never leaves a partial file under the final
-/// name. A failed write leaves only the temporary file, which the next write replaces.
+/// Reads a regular file of at most `cap` bytes. `Ok(None)` when it is larger: the size is checked
+/// before reading, and the read itself stops one byte past the cap in case the file grows.
+fn read_capped(path: &Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    if meta.len() > cap {
+        return Ok(None);
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(cap + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= cap).then_some(bytes))
+}
+
+/// A cached preview, only if it is a small regular file that decodes as a JPEG no larger than a
+/// preview and ends where a JPEG ends. Anything else (oversized, truncated, foreign) is ignored
+/// and made again.
+fn read_cached(path: &Path) -> Option<Vec<u8>> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let bytes = read_capped(path, MAX_CACHE_BYTES).ok()??;
+    // The JPEG decoder tolerates truncation, so also require the end-of-image marker we write.
+    if !bytes.ends_with(&[0xff, 0xd9]) {
+        return None;
+    }
+    let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).ok()?;
+    (img.width() <= EDGE && img.height() <= EDGE).then_some(bytes)
+}
+
+/// Writes a uniquely named, newly created temporary file beside the target and renames it, so a
+/// crash never leaves a partial file under the final name and two writers never share a
+/// temporary file. A failed write removes its temporary file.
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp{}-{n}", std::process::id()));
+    let result = (|| {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        std::io::Write::write_all(&mut f, bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -329,5 +377,108 @@ mod tests {
         std::fs::remove_file(src.path().join("p.png")).unwrap();
         std::os::unix::fs::symlink(outside.path().join("p.png"), src.path().join("p.png")).unwrap();
         assert_eq!(get(&store, &cache, id), Err(ThumbError::Missing));
+    }
+
+    #[test]
+    fn an_original_replaced_by_an_oversized_file_is_refused_without_reading_it() {
+        let lib = Scratch::new("thumb-lib");
+        let src = Scratch::new("thumb-src");
+        let cache = lib.path().join("thumbs");
+        let (store, id) = imported(&lib, &src, &source_png());
+        // Sparse, so the test itself stays small on disk.
+        let f = std::fs::File::create(src.path().join("p.png")).unwrap();
+        f.set_len(crate::import::MAX_FILE_BYTES + 1).unwrap();
+        drop(f);
+        assert_eq!(get(&store, &cache, id), Err(ThumbError::Changed));
+    }
+
+    #[test]
+    fn a_malformed_or_oversized_cache_file_is_made_again() {
+        let lib = Scratch::new("thumb-lib");
+        let src = Scratch::new("thumb-src");
+        let cache = lib.path().join("thumbs");
+        let (store, id) = imported(&lib, &src, &source_png());
+        let good = get(&store, &cache, id).unwrap();
+        let hash = store.lock().unwrap().photo_files().unwrap()[0]
+            .content_hash
+            .clone();
+        let path = cache_path(&cache, &hash).unwrap();
+        for bad in [b"not a jpeg".to_vec(), good[..good.len() / 2].to_vec()] {
+            std::fs::write(&path, &bad).unwrap();
+            assert_eq!(get(&store, &cache, id).unwrap(), good);
+        }
+        let f = std::fs::File::create(&path).unwrap();
+        f.set_len(MAX_CACHE_BYTES + 1).unwrap();
+        drop(f);
+        assert_eq!(get(&store, &cache, id).unwrap(), good);
+        assert_eq!(std::fs::read(&path).unwrap(), good);
+    }
+
+    #[test]
+    fn concurrent_requests_for_one_uncached_photo_agree_and_leave_one_valid_file() {
+        let lib = Scratch::new("thumb-lib");
+        let src = Scratch::new("thumb-src");
+        let cache = lib.path().join("thumbs");
+        let (store, id) = imported(&lib, &src, &source_png());
+        let results: Vec<_> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..6)
+                .map(|_| s.spawn(|| get(&store, &cache, id).unwrap()))
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert!(results.windows(2).all(|w| w[0] == w[1]));
+        let hash = store.lock().unwrap().photo_files().unwrap()[0]
+            .content_hash
+            .clone();
+        let path = cache_path(&cache, &hash).unwrap();
+        assert_eq!(
+            decode(&std::fs::read(&path).unwrap()).dimensions(),
+            (320, 240)
+        );
+        let leftovers = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+        assert_eq!(leftovers, 1, "no temporary files are left behind");
+    }
+
+    #[test]
+    fn a_reimported_photo_keeps_its_id_and_gets_a_new_revision_and_preview() {
+        let lib = Scratch::new("thumb-lib");
+        let src = Scratch::new("thumb-src");
+        let cache = lib.path().join("thumbs");
+        let (store, id) = imported(&lib, &src, &source_png());
+        let before_rev = store.lock().unwrap().all_photos().unwrap()[0]
+            .content_hash
+            .clone();
+        let before = get(&store, &cache, id).unwrap();
+        // Same path, new content: the import updates the row in place.
+        let img = RgbImage::from_fn(640, 480, |_, _| Rgb([0, 255, 0]));
+        let mut green = Vec::new();
+        DynamicImage::ImageRgb8(img)
+            .write_to(&mut Cursor::new(&mut green), ImageFormat::Png)
+            .unwrap();
+        std::fs::write(src.path().join("p.png"), &green).unwrap();
+        let (hash, size) = crate::metadata::content_hash(green.as_slice()).unwrap();
+        {
+            let mut s = store.lock().unwrap();
+            let root = s.add_root("src", src.path().to_str().unwrap()).unwrap();
+            let photo = NewPhoto {
+                rel_path: "p.png".into(),
+                size_bytes: size,
+                content_hash: hash.clone(),
+                mtime_ns: None,
+                gps: Gps::Absent,
+                captured: None,
+                make: None,
+                model: None,
+                orientation: None,
+                width: Some(640),
+                height: Some(480),
+            };
+            s.import_batch(root, &[photo]).unwrap();
+        }
+        let after = store.lock().unwrap().all_photos().unwrap();
+        assert_eq!((after.len(), after[0].id), (1, id));
+        assert_ne!(after[0].content_hash, before_rev);
+        assert_eq!(after[0].content_hash, hash);
+        assert_ne!(get(&store, &cache, id).unwrap(), before);
     }
 }
