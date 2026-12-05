@@ -5,7 +5,7 @@ use crate::db::{Result as StoreResult, Store};
 use image::codecs::jpeg::JpegEncoder;
 use image::metadata::Orientation;
 use rusqlite::OptionalExtension;
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -16,6 +16,8 @@ pub const EDGE: u32 = 320;
 const VERSION: u32 = 1;
 /// A cached preview is a 320 px JPEG, normally well under 100 KB; anything larger is not ours.
 const MAX_CACHE_BYTES: u64 = 1024 * 1024;
+/// Decoder memory allowed for checking a cached preview: a 320 x 320 RGB image is 300 KiB.
+const MAX_CACHE_DECODE_BYTES: u64 = 4 * 1024 * 1024;
 /// Decodes allowed at once, so scrolling or many requests cannot exhaust memory.
 const MAX_PARALLEL: usize = 2;
 
@@ -145,12 +147,10 @@ pub fn get(store: &Mutex<Store>, cache: &Path, id: i64) -> Result<Vec<u8>, Thumb
     }
     .ok_or(ThumbError::UnknownPhoto)?;
     let path = cache_path(cache, &src.content_hash).ok_or(ThumbError::UnknownPhoto)?;
-    if let Some(bytes) = read_cached(&path) {
-        return Ok(bytes);
-    }
+    // Checking a cached preview decodes it too, so it takes a slot like making one. Holding the
+    // slot also means a request that waited sees a preview another request just finished.
     let _slot = Slot::take();
-    // Another request for the same photo may have finished while this one waited for a slot.
-    if let Some(bytes) = read_cached(&path) {
+    if let Some(bytes) = read_cached(cache, &path) {
         return Ok(bytes);
     }
     // Same containment rule as the file check: a link that now points outside the root counts
@@ -166,7 +166,11 @@ pub fn get(store: &Mutex<Store>, cache: &Path, id: i64) -> Result<Vec<u8>, Thumb
         return Err(ThumbError::Changed);
     }
     let thumb = render(&bytes, src.orientation)?;
-    write_atomic(&path, &thumb).map_err(|e| ThumbError::Io(e.to_string()))?;
+    // A cache folder that is not the app's own (a link put in its place) is not written through;
+    // the preview is still returned, just not cached.
+    if cache_dir_ok(cache, &path, true) {
+        write_atomic(&path, &thumb).map_err(|e| ThumbError::Io(e.to_string()))?;
+    }
     Ok(thumb)
 }
 
@@ -186,10 +190,30 @@ fn read_capped(path: &Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
     Ok((bytes.len() as u64 <= cap).then_some(bytes))
 }
 
-/// A cached preview, only if it is a small regular file that decodes as a JPEG no larger than a
-/// preview and ends where a JPEG ends. Anything else (oversized, truncated, foreign) is ignored
+/// Whether the cache folder and the entry's two-hex subfolder are real directories, not links,
+/// so reads and writes stay inside the app's own cache. With `create`, missing folders are made
+/// first.
+fn cache_dir_ok(cache: &Path, entry: &Path, create: bool) -> bool {
+    let Some(sub) = entry.parent() else {
+        return false;
+    };
+    if create && std::fs::create_dir_all(sub).is_err() {
+        return false;
+    }
+    let real_dir = |p: &Path| {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+    };
+    sub.parent() == Some(cache) && real_dir(cache) && real_dir(sub)
+}
+
+/// A cached preview, only if it sits in the app's own cache folders, is a small regular file,
+/// ends where a JPEG ends, and decodes within preview-sized limits that the decoder enforces
+/// from the header before allocating. Anything else (oversized, truncated, foreign) is ignored
 /// and made again.
-fn read_cached(path: &Path) -> Option<Vec<u8>> {
+fn read_cached(cache: &Path, path: &Path) -> Option<Vec<u8>> {
+    if !cache_dir_ok(cache, path, false) {
+        return None;
+    }
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() {
         return None;
@@ -199,33 +223,59 @@ fn read_cached(path: &Path) -> Option<Vec<u8>> {
     if !bytes.ends_with(&[0xff, 0xd9]) {
         return None;
     }
-    let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).ok()?;
-    (img.width() <= EDGE && img.height() <= EDGE).then_some(bytes)
+    let mut reader = image::ImageReader::with_format(Cursor::new(&bytes), image::ImageFormat::Jpeg);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(EDGE);
+    limits.max_image_height = Some(EDGE);
+    limits.max_alloc = Some(MAX_CACHE_DECODE_BYTES);
+    reader.limits(limits);
+    reader.decode().ok().map(|_| bytes)
 }
 
 /// Writes a uniquely named, newly created temporary file beside the target and renames it, so a
 /// crash never leaves a partial file under the final name and two writers never share a
-/// temporary file. A failed write removes its temporary file.
+/// temporary file.
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_extension(format!("tmp{}-{n}", std::process::id()));
-    let result = (|| {
-        let mut f = std::fs::OpenOptions::new()
+    let names = std::iter::repeat_with(|| {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        path.with_extension(format!("tmp{}-{n}", std::process::id()))
+    });
+    write_via_temp(path, bytes, names)
+}
+
+/// Tries up to eight temporary names. A name already taken by someone else's file is skipped
+/// and that file left alone; only a temporary file this call created is removed on failure.
+fn write_via_temp(
+    path: &Path,
+    bytes: &[u8],
+    names: impl IntoIterator<Item = PathBuf>,
+) -> std::io::Result<()> {
+    for tmp in names.into_iter().take(8) {
+        let mut f = match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&tmp)?;
-        std::io::Write::write_all(&mut f, bytes)?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+            .open(&tmp)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let result = (|| {
+            std::io::Write::write_all(&mut f, bytes)?;
+            f.sync_all()?;
+            drop(f);
+            std::fs::rename(&tmp, path)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        return result;
     }
-    result
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "no free temporary name for the preview cache",
+    ))
 }
 
 #[cfg(test)]
@@ -234,7 +284,6 @@ mod tests {
     use crate::catalog::{Gps, NewPhoto};
     use crate::test_support::Scratch;
     use image::{DynamicImage, GenericImageView, ImageFormat, Rgb, RgbImage};
-    use std::io::Cursor;
 
     /// 640x480, red in the top-left quarter, so rotation direction is visible.
     fn source_png() -> Vec<u8> {
@@ -316,12 +365,13 @@ mod tests {
         std::fs::write(&original, bytes).unwrap();
         let (hash, size) = crate::metadata::content_hash(bytes).unwrap();
         let mut store = Store::open(&lib.path().join("library.sqlite3")).unwrap();
-        let root = store.add_root("src", src.path().to_str().unwrap()).unwrap();
+        let real = std::fs::canonicalize(src.path()).unwrap();
+        let root = store.add_root("src", real.to_str().unwrap()).unwrap();
         let photo = NewPhoto {
             rel_path: "p.png".into(),
             size_bytes: size,
             content_hash: hash,
-            mtime_ns: None,
+            stamp: None,
             gps: Gps::Absent,
             captured: None,
             make: None,
@@ -459,12 +509,13 @@ mod tests {
         let (hash, size) = crate::metadata::content_hash(green.as_slice()).unwrap();
         {
             let mut s = store.lock().unwrap();
-            let root = s.add_root("src", src.path().to_str().unwrap()).unwrap();
+            let real = std::fs::canonicalize(src.path()).unwrap();
+            let root = s.add_root("src", real.to_str().unwrap()).unwrap();
             let photo = NewPhoto {
                 rel_path: "p.png".into(),
                 size_bytes: size,
                 content_hash: hash.clone(),
-                mtime_ns: None,
+                stamp: None,
                 gps: Gps::Absent,
                 captured: None,
                 make: None,
@@ -480,5 +531,70 @@ mod tests {
         assert_ne!(after[0].content_hash, before_rev);
         assert_eq!(after[0].content_hash, hash);
         assert_ne!(get(&store, &cache, id).unwrap(), before);
+    }
+
+    /// Sets a baseline JPEG's frame size in its SOF0 header, leaving the file small.
+    fn claim_size(jpeg: &mut [u8], w: u16, h: u16) {
+        let sof = jpeg.windows(2).position(|m| m == [0xff, 0xc0]).unwrap();
+        jpeg[sof + 5..sof + 7].copy_from_slice(&h.to_be_bytes());
+        jpeg[sof + 7..sof + 9].copy_from_slice(&w.to_be_bytes());
+    }
+
+    #[test]
+    fn a_small_cache_file_claiming_huge_dimensions_is_refused_before_decoding() {
+        let lib = Scratch::new("thumb-lib");
+        let src = Scratch::new("thumb-src");
+        let cache = lib.path().join("thumbs");
+        let (store, id) = imported(&lib, &src, &source_png());
+        let good = get(&store, &cache, id).unwrap();
+        let hash = store.lock().unwrap().photo_files().unwrap()[0]
+            .content_hash
+            .clone();
+        let path = cache_path(&cache, &hash).unwrap();
+        let mut huge = good.clone();
+        claim_size(&mut huge, 20_000, 20_000);
+        assert!(huge.len() < 100_000);
+        std::fs::write(&path, &huge).unwrap();
+        assert_eq!(read_cached(&cache, &path), None);
+        assert_eq!(get(&store, &cache, id).unwrap(), good);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_cache_subfolder_is_neither_read_nor_written() {
+        let lib = Scratch::new("thumb-lib");
+        let src = Scratch::new("thumb-src");
+        let outside = Scratch::new("thumb-outside");
+        let cache = lib.path().join("thumbs");
+        let (store, id) = imported(&lib, &src, &source_png());
+        let hash = store.lock().unwrap().photo_files().unwrap()[0]
+            .content_hash
+            .clone();
+        let path = cache_path(&cache, &hash).unwrap();
+        std::fs::create_dir_all(&cache).unwrap();
+        std::os::unix::fs::symlink(outside.path(), path.parent().unwrap()).unwrap();
+        let preview = get(&store, &cache, id).unwrap();
+        assert_eq!(decode(&preview).dimensions(), (320, 240));
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+        // A valid preview planted behind the link is not served either.
+        std::fs::write(outside.path().join(path.file_name().unwrap()), &preview).unwrap();
+        assert_eq!(read_cached(&cache, &path), None);
+    }
+
+    #[test]
+    fn a_taken_temporary_name_is_skipped_and_left_alone() {
+        let dir = Scratch::new("thumb-tmp");
+        let target = dir.path().join("t.jpg");
+        let taken = dir.path().join("t.tmp-a");
+        let free = dir.path().join("t.tmp-b");
+        std::fs::write(&taken, b"someone else's").unwrap();
+        write_via_temp(&target, b"preview", [taken.clone(), free.clone()]).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"preview");
+        assert_eq!(std::fs::read(&taken).unwrap(), b"someone else's");
+        assert!(!free.exists());
+        // With every name taken, nothing is written and nothing is removed.
+        let err = write_via_temp(&dir.path().join("u.jpg"), b"x", [taken.clone()]).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(taken.exists());
     }
 }
