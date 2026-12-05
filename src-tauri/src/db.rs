@@ -68,7 +68,8 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
      CREATE TABLE photo (
          id INTEGER PRIMARY KEY,
          root_id INTEGER NOT NULL REFERENCES source_root(id),
-         rel_path TEXT NOT NULL CHECK (rel_path <> '' AND substr(rel_path, 1, 1) <> '/'),
+         rel_path TEXT NOT NULL
+             CHECK (rel_path <> '' AND substr(rel_path, 1, 1) <> '/' AND instr(rel_path, ':') = 0),
          size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
          content_hash TEXT NOT NULL,
          file_state TEXT NOT NULL DEFAULT 'present' CHECK (file_state IN ('present', 'missing')),
@@ -86,7 +87,8 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
          flagged INTEGER NOT NULL DEFAULT 0,
          imported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
          UNIQUE (root_id, rel_path),
-         CHECK ((gps_state = 'located') = (lat IS NOT NULL AND lon IS NOT NULL))
+         CHECK ((gps_state = 'located' AND lat IS NOT NULL AND lon IS NOT NULL)
+             OR (gps_state <> 'located' AND lat IS NULL AND lon IS NULL))
      );
      CREATE INDEX photo_hash ON photo (content_hash);
      CREATE INDEX photo_located ON photo (gps_state, file_state);",
@@ -350,6 +352,39 @@ mod tests {
             .query_row("SELECT count(*) FROM anchor", [], |r| r.get(0))
             .unwrap();
         assert_eq!(anchors, 2);
+    }
+
+    #[test]
+    fn location_columns_match_the_gps_state() {
+        let dir = Scratch::new("db-gps");
+        let store = Store::open(&dir.path().join("library.sqlite3")).unwrap();
+        let conn = store.conn();
+        conn.execute(
+            "INSERT INTO source_root (label, path) VALUES ('r', '/r')",
+            [],
+        )
+        .unwrap();
+        let insert = |rel: &str, state: &str, lat: Option<f64>, lon: Option<f64>| {
+            conn.execute(
+                "INSERT INTO photo (root_id, rel_path, size_bytes, content_hash, gps_state, lat, lon)
+                 VALUES (1, ?1, 1, 'h', ?2, ?3, ?4)",
+                params![rel, state, lat, lon],
+            )
+        };
+        assert!(insert("zero.jpg", "located", Some(0.0), Some(0.0)).is_ok());
+        assert!(insert("none.jpg", "absent", None, None).is_ok());
+        for (rel, state, lat, lon) in [
+            ("a.jpg", "located", Some(1.0), None),
+            ("b.jpg", "located", None, Some(1.0)),
+            ("c.jpg", "absent", Some(1.0), None),
+            ("d.jpg", "invalid", None, Some(1.0)),
+            ("e.jpg", "invalid", Some(1.0), Some(1.0)),
+            ("f.jpg", "located", Some(91.0), Some(0.0)),
+            ("g.jpg", "located", Some(f64::NAN), Some(0.0)),
+        ] {
+            assert!(insert(rel, state, lat, lon).is_err(), "{rel} {state}");
+        }
+        assert!(insert("C:x.jpg", "absent", None, None).is_err());
     }
 
     #[test]
