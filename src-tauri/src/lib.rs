@@ -109,13 +109,27 @@ fn open_library(dir: &Path) -> Result<Store, Box<dyn std::error::Error>> {
 
 pub fn run() {
     let started = Instant::now();
+    // Resolve an isolated profile before Tauri starts, so a rejected one exits cleanly with a
+    // message instead of a setup panic, and before the WebView creates any data folder.
+    let requested = std::env::var_os("PHOTO_MAPPER_PROFILE");
+    let isolated_dir = match requested {
+        None => None,
+        Some(path) => match profile::library_dir(Some(&path), &std::env::temp_dir(), || {
+            unreachable!("only called without a request")
+        }) {
+            Ok((dir, _)) => Some(dir),
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(2);
+            }
+        },
+    };
     tauri::Builder::default()
         .setup(move |app| {
-            let requested = std::env::var_os("PHOTO_MAPPER_PROFILE");
-            let (dir, isolated) =
-                profile::library_dir(requested.as_deref(), &std::env::temp_dir(), || {
-                    app.path().app_data_dir().map_err(|e| e.to_string())
-                })?;
+            let (dir, isolated) = match &isolated_dir {
+                Some(dir) => (dir.clone(), true),
+                None => (app.path().app_data_dir()?, false),
+            };
             let store = open_library(&dir)?;
             app.manage(AppState {
                 store: Mutex::new(store),
@@ -123,6 +137,20 @@ pub fn run() {
                 bench: isolated && std::env::var_os("PHOTO_MAPPER_BENCH").is_some(),
                 isolated_profile: isolated,
             });
+            // The window is built here rather than from config so that an isolated profile also
+            // holds the WebView's own data (WebView2 and WebKitGTK caches, storage).
+            let config = app
+                .config()
+                .app
+                .windows
+                .first()
+                .ok_or("no window configured")?
+                .clone();
+            let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            if isolated {
+                window = window.data_directory(dir.join("webview"));
+            }
+            window.build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
