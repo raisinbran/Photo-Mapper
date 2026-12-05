@@ -30,7 +30,7 @@
   let source = $state<PointSource>('photos');
   const flagged = new SvelteSet<number>();
   const flagPending = new SvelteSet<number>();
-  const toggleFlagOf = createFlagger(flagged, flagPending, (id, on) => api.setFlag(source, id, on));
+  const flagger = createFlagger(flagged, flagPending, (id, on) => api.setFlag(source, id, on));
   let selectedId = $state<number | null>(null);
   let bounds = $state<Bounds | null>(null);
   let scope = $state<Scope>(localStorage.getItem('pm.scope') === 'view' ? 'view' : 'all');
@@ -48,7 +48,8 @@
 
   /** Photos without a usable location are listed but cannot be drawn. */
   const plottable = $derived(points.filter(isLocated));
-  const visible = $derived(listed(points, scope, bounds));
+  // Bounds belong to a mounted map; with nothing to draw there is no map and so no view.
+  const visible = $derived(listed(points, scope, plottable.length > 0 ? bounds : null));
   const selected = $derived(points.find((a) => a.id === selectedId) ?? null);
   const fixtures = $derived(source === 'fixtures');
   const listName = $derived(fixtures ? 'Fixture points' : 'Photos');
@@ -81,7 +82,13 @@
     const seq = ++loadSeq;
     const result = await api.listPoints();
     if (seq !== loadSeq) return;
-    if (result.source !== source) selectedId = null;
+    if (result.source !== source) {
+      // Ids from the old source name different items: drop the selection, the map's last
+      // bounds (its map is rebuilt) and any flag write still in flight.
+      selectedId = null;
+      bounds = null;
+      flagger.reset();
+    }
     flagged.clear();
     for (const p of result.points) if (p.flagged) flagged.add(p.id);
     source = result.source;
@@ -116,7 +123,7 @@
 
   async function toggleFlag(id: number) {
     try {
-      await toggleFlagOf(id);
+      await flagger.toggle(id);
     } catch (e) {
       error = `The flag could not be saved: ${e}`;
     }
@@ -252,7 +259,13 @@
             label={listName}
           />
         {:else}
-          <p class="empty">No {listName.toLowerCase()} {scope === 'view' ? 'in this view' : 'yet'}.</p>
+          <p class="empty">
+            {#if scope === 'view' && points.length > 0 && plottable.length === 0}
+              None of these {listName.toLowerCase()} has a location, so none is in the map view.
+            {:else}
+              No {listName.toLowerCase()} {scope === 'view' ? 'in this view' : 'yet'}.
+            {/if}
+          </p>
         {/if}
       </section>
     </div>
