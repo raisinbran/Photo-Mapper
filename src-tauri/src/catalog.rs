@@ -39,7 +39,7 @@ pub struct NewPhoto {
     pub width: Option<u32>,
     pub height: Option<u32>,
     /// Modification time of the bytes that were hashed, in ns since the Unix epoch.
-    pub mtime_ns: Option<i64>,
+    pub stamp: Option<i64>,
 }
 
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -68,7 +68,7 @@ pub struct PhotoFile {
     pub rel_path: String,
     pub size_bytes: i64,
     pub content_hash: String,
-    pub mtime_ns: Option<i64>,
+    pub stamp: Option<i64>,
     pub present: bool,
 }
 
@@ -136,7 +136,7 @@ impl Store {
             let mut insert = tx.prepare(
                 "INSERT INTO photo (root_id, rel_path, size_bytes, content_hash, gps_state, lat, lon,
                      captured_wall, captured_offset, captured_utc, make, model, orientation, width,
-                     height, file_mtime_ns)
+                     height, file_stamp)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
                  ON CONFLICT (root_id, rel_path) DO UPDATE SET
                      size_bytes = excluded.size_bytes, content_hash = excluded.content_hash,
@@ -146,10 +146,10 @@ impl Store {
                      captured_utc = excluded.captured_utc, make = excluded.make,
                      model = excluded.model, orientation = excluded.orientation,
                      width = excluded.width, height = excluded.height,
-                     file_mtime_ns = excluded.file_mtime_ns",
+                     file_stamp = excluded.file_stamp",
             )?;
             let mut present = tx.prepare(
-                "UPDATE photo SET file_state = 'present', file_mtime_ns = ?3
+                "UPDATE photo SET file_state = 'present', file_stamp = ?3
                  WHERE root_id = ?1 AND rel_path = ?2",
             )?;
             for p in photos {
@@ -160,7 +160,7 @@ impl Store {
                     .query_row(params![root_id, p.rel_path], |r| Ok((r.get(0)?, r.get(1)?)))
                     .optional()?;
                 if prior.as_ref() == Some(&(p.content_hash.clone(), size)) {
-                    present.execute(params![root_id, p.rel_path, p.mtime_ns])?;
+                    present.execute(params![root_id, p.rel_path, p.stamp])?;
                     summary.unchanged += 1;
                     continue;
                 }
@@ -186,7 +186,7 @@ impl Store {
                     p.orientation,
                     p.width,
                     p.height,
-                    p.mtime_ns,
+                    p.stamp,
                 ])?;
                 if prior.is_some() {
                     summary.updated += 1;
@@ -238,7 +238,7 @@ impl Store {
     /// Every catalogued file with its root folder and recorded size, for the availability check.
     pub fn photo_files(&self) -> Result<Vec<PhotoFile>> {
         let mut stmt = self.conn().prepare(
-            "SELECT p.id, r.path, p.rel_path, p.size_bytes, p.content_hash, p.file_mtime_ns,
+            "SELECT p.id, r.path, p.rel_path, p.size_bytes, p.content_hash, p.file_stamp,
                     p.file_state = 'present'
              FROM photo p JOIN source_root r ON r.id = p.root_id ORDER BY p.id",
         )?;
@@ -249,7 +249,7 @@ impl Store {
                 rel_path: r.get(2)?,
                 size_bytes: r.get(3)?,
                 content_hash: r.get(4)?,
-                mtime_ns: r.get(5)?,
+                stamp: r.get(5)?,
                 present: r.get(6)?,
             })
         })?;
@@ -262,12 +262,12 @@ impl Store {
         let tx = self.conn_mut().transaction()?;
         {
             let mut set = tx.prepare(
-                "UPDATE photo SET file_state = ?2, file_mtime_ns = coalesce(?3, file_mtime_ns)
+                "UPDATE photo SET file_state = ?2, file_stamp = coalesce(?3, file_stamp)
                  WHERE id = ?1",
             )?;
-            for (id, present, mtime) in states {
+            for (id, present, stamp) in states {
                 let state = if *present { "present" } else { "missing" };
-                set.execute(params![id, state, mtime])?;
+                set.execute(params![id, state, stamp])?;
             }
         }
         tx.commit()?;
@@ -347,7 +347,7 @@ mod tests {
             orientation: Some(6),
             width: Some(4000),
             height: Some(3000),
-            mtime_ns: None,
+            stamp: None,
         }
     }
 

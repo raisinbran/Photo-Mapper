@@ -133,14 +133,56 @@ fn locate(picked: &Path) -> Result<Located, Reason> {
     })
 }
 
-/// Modification time in ns since the Unix epoch, where the filesystem reports one.
-pub fn mtime_ns(meta: &std::fs::Metadata) -> Option<i64> {
+/// A fingerprint of what the filesystem reports about an open file, used to skip re-hashing an
+/// original that has not been touched. It combines the size and modification time with the
+/// change time, which ordinary copy and restore tools do not set back (Unix ctime and inode;
+/// Windows ChangeTime), so a timestamp-preserving copy over the original still changes it. It is
+/// a fast check, not proof of identity: previews re-verify the content hash before reading.
+pub fn file_stamp(file: &File) -> Option<i64> {
+    use sha2::{Digest, Sha256};
+    let meta = file.metadata().ok()?;
     let since = meta
         .modified()
         .ok()?
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?;
-    i64::try_from(since.as_nanos()).ok()
+    let mut h = Sha256::new();
+    h.update(meta.len().to_le_bytes());
+    h.update(since.as_nanos().to_le_bytes());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        h.update(meta.ctime().to_le_bytes());
+        h.update(meta.ctime_nsec().to_le_bytes());
+        h.update(meta.dev().to_le_bytes());
+        h.update(meta.ino().to_le_bytes());
+    }
+    #[cfg(windows)]
+    h.update(windows_change_time(file)?.to_le_bytes());
+    let digest = h.finalize();
+    Some(i64::from_le_bytes(digest[..8].try_into().ok()?))
+}
+
+/// The file's NTFS change time (updated on any write or attribute change), via
+/// GetFileInformationByHandleEx, which stable std does not expose.
+#[cfg(windows)]
+fn windows_change_time(file: &File) -> Option<i64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO,
+    };
+    let mut info = FILE_BASIC_INFO::default();
+    // SAFETY: the handle is a live file handle borrowed from `file` for the call, and the buffer
+    // is a FILE_BASIC_INFO of exactly the size passed, as FileBasicInfo requires.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            (&raw mut info).cast(),
+            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    };
+    (ok != 0).then_some(info.ChangeTime)
 }
 
 /// Reads the file once, within the size limit, so the hash, the metadata and the decode check
@@ -148,7 +190,7 @@ pub fn mtime_ns(meta: &std::fs::Metadata) -> Option<i64> {
 /// or PNG; bad metadata alone is kept as absent or invalid.
 fn read_photo(file: &Located) -> Result<NewPhoto, Reason> {
     let f = File::open(&file.path).map_err(|_| Reason::Unreadable)?;
-    let mtime = f.metadata().ok().as_ref().and_then(mtime_ns);
+    let stamp = file_stamp(&f);
     let mut bytes = Vec::new();
     f.take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -178,7 +220,7 @@ fn read_photo(file: &Located) -> Result<NewPhoto, Reason> {
         orientation: meta.orientation,
         width: meta.width,
         height: meta.height,
-        mtime_ns: mtime,
+        stamp,
     })
 }
 
@@ -297,10 +339,15 @@ pub fn original_path(root: &str, rel: &str) -> PathBuf {
 }
 
 /// The original for a stored root and relative path, only if it still resolves (after links) to
-/// a regular file inside that root. A link that now points outside the root counts as missing.
+/// a regular file inside that root. Roots are stored already resolved at import, so a root that
+/// no longer resolves to itself (its folder was replaced by a link) is refused rather than
+/// followed, and a file link that now points outside the root counts as missing.
 pub fn resolve_original(root: &str, rel: &str) -> Option<PathBuf> {
     crate::catalog::check_rel_path(rel).ok()?;
     let real_root = std::fs::canonicalize(root).ok()?;
+    if real_root != Path::new(root) {
+        return None;
+    }
     let real = std::fs::canonicalize(original_path(root, rel)).ok()?;
     (real.starts_with(&real_root) && real.is_file()).then_some(real)
 }
@@ -315,9 +362,9 @@ fn same_content(path: &Path, size: i64, hash: &str) -> bool {
         .is_ok_and(|(h, n)| i64::try_from(n) == Ok(size) && h == hash)
 }
 
-/// Re-checks every original. One still present with its recorded size and modification time is
-/// trusted without re-reading; one that changed, came back, or has no recorded time is re-hashed
-/// and marked present only if its content matches. A link escaping the root, a different size or
+/// Re-checks every original. One still present with an unchanged size and `file_stamp` is
+/// trusted without re-reading; one that changed, came back, or has no recorded stamp is
+/// re-hashed and marked present only if its content matches. A link escaping the root, a different size or
 /// different content is marked missing. Never deletes anything or touches the files.
 pub fn check_files(store: &Mutex<Store>) -> crate::db::Result<CatalogCounts> {
     let files = store
@@ -336,12 +383,12 @@ pub fn check_files(store: &Mutex<Store>) -> crate::db::Result<CatalogCounts> {
             if i64::try_from(meta.len()) != Ok(f.size_bytes) {
                 return (f.id, false, None);
             }
-            let mtime = mtime_ns(&meta);
-            if f.present && mtime.is_some() && mtime == f.mtime_ns {
+            let stamp = File::open(&path).ok().as_ref().and_then(file_stamp);
+            if f.present && stamp.is_some() && stamp == f.stamp {
                 return (f.id, true, None);
             }
             let ok = same_content(&path, f.size_bytes, &f.content_hash);
-            (f.id, ok, if ok { mtime } else { None })
+            (f.id, ok, if ok { stamp } else { None })
         })
         .collect();
     let mut store = store.lock().map_err(|_| crate::db::StoreError::Poisoned)?;
@@ -608,6 +655,54 @@ mod tests {
         assert_eq!(check_files(&s).unwrap().missing, 1);
         write(src.path(), "a.jpg", &original);
         assert_eq!(check_files(&s).unwrap().missing, 0);
+    }
+
+    #[test]
+    fn a_same_size_replacement_that_keeps_the_modification_time_is_still_caught() {
+        let lib = Scratch::new("import-lib");
+        let src = Scratch::new("import-src");
+        let s = store(&lib);
+        let original = real_jpeg(&photo_spec(1));
+        let a = write(src.path(), "a.jpg", &original);
+        import(&s, std::slice::from_ref(&a));
+        assert_eq!(check_files(&s).unwrap().missing, 0);
+        let kept = std::fs::metadata(&a).unwrap().modified().unwrap();
+
+        // What a timestamp-preserving copy does: new bytes of the same length, old mtime.
+        let mut other = original.clone();
+        let last = other.len() - 3;
+        other[last] ^= 0x55;
+        std::fs::write(&a, &other).unwrap();
+        File::options()
+            .write(true)
+            .open(&a)
+            .unwrap()
+            .set_modified(kept)
+            .unwrap();
+        assert_eq!(std::fs::metadata(&a).unwrap().modified().unwrap(), kept);
+        assert_eq!(check_files(&s).unwrap().missing, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_source_folder_replaced_by_a_link_is_refused() {
+        let lib = Scratch::new("import-lib");
+        let parent = Scratch::new("import-parent");
+        let outside = Scratch::new("import-outside");
+        let s = store(&lib);
+        let bytes = real_jpeg(&photo_spec(1));
+        let folder = parent.path().join("photos");
+        std::fs::create_dir(&folder).unwrap();
+        let a = write(&folder, "a.jpg", &bytes);
+        import(&s, std::slice::from_ref(&a));
+        assert_eq!(check_files(&s).unwrap().missing, 0);
+        // The same bytes in another folder, and the source folder swapped for a link to it.
+        write(outside.path(), "a.jpg", &bytes);
+        std::fs::rename(&folder, parent.path().join("old")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &folder).unwrap();
+        assert_eq!(check_files(&s).unwrap().missing, 1);
+        let root = s.lock().unwrap().photo_files().unwrap()[0].root.clone();
+        assert_eq!(resolve_original(&root, "a.jpg"), None);
     }
 
     #[cfg(unix)]
