@@ -92,9 +92,9 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
      );
      CREATE INDEX photo_hash ON photo (content_hash);
      CREATE INDEX photo_located ON photo (gps_state, file_state);",
-    // v3: B2c. Modification time (ns since the Unix epoch) seen when the content was last verified,
-    // so the startup check re-hashes only originals that changed or came back.
-    "ALTER TABLE photo ADD COLUMN file_mtime_ns INTEGER;",
+    // v3: B2c. Filesystem stamp (see `import::file_stamp`) seen when the content was last
+    // verified, so the startup check re-hashes only originals that changed or came back.
+    "ALTER TABLE photo ADD COLUMN file_stamp INTEGER;",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.
@@ -347,13 +347,13 @@ mod tests {
         }
         let store = Store::open(&path).unwrap();
         assert_eq!(store.schema_version().unwrap(), 3);
-        let (flagged, mtime): (bool, Option<i64>) = store
+        let (flagged, stamp): (bool, Option<i64>) = store
             .conn()
-            .query_row("SELECT flagged, file_mtime_ns FROM photo", [], |r| {
+            .query_row("SELECT flagged, file_stamp FROM photo", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .unwrap();
-        assert_eq!((flagged, mtime), (true, None));
+        assert_eq!((flagged, stamp), (true, None));
     }
 
     #[test]
