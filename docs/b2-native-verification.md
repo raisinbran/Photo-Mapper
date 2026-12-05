@@ -31,16 +31,18 @@ Create an empty profile folder inside the OS temp directory (`mktemp -d` on macO
 1. Click **Import**. The system picker opens, showing JPEG and PNG files only (`notes.txt` is hidden).
 2. Open the `pm-b2-photos` folder, select all 12 visible files and choose **Open**.
 3. Expected summary: *Import finished for 12 selected files. 10 new photos added. 1 duplicate
-   skipped. 1 file could not be imported.* "Files not imported" lists `copy-of-north-east.jpg`
-   (already in the library) and `not-really.jpg` (not a readable image).
+   skipped. 1 file could not be imported. 10 photos in the library, 8 with a location.* "Files not
+   imported" lists `not-really.jpg` (not a readable image) and one of `north-east.jpg` /
+   `copy-of-north-east.jpg` (identical bytes). Whichever the picker hands over first is kept; macOS
+   lists `copy-of-north-east.jpg` first, so the copy is kept there.
 4. The list is titled **Photos**, shows 8 photos and says *Not on the map: 2 photos without a usable
    location.* The map shows points in all four hemispheres and at 0,0. `near-a` and `near-b`
    cluster together when zoomed out.
 5. Select `turned.jpg`: the preview is portrait with the red block at the **top right**.
-   Then select `north-east.jpg` and press **Flag**.
+   Then select the kept north-east file and press **Flag**.
 6. Quit the app. Rename `south-west.jpg` to `south-west.moved`, then start the app again with the
    same profile. The list shows 7 photos, the note adds *1 photo whose original is missing*, and
-   `north-east.jpg` is still flagged.
+   the north-east file is still flagged.
 
 ## 4. Library check
 
@@ -50,7 +52,7 @@ cd src-tauri && cargo run --example b2_check -- <profile folder>
 
 Expected: schema version 2; 10 photos; `south-west.jpg` `file=missing`; `zero.jpg` located at 0,0;
 southern and western coordinates negative; `turned.jpg` `orient=Some(6)`; `no-location.jpg` and
-`plain.png` `gps=absent`; `north-east.jpg` `flag=true`; full UTC time `2024-06-01T12:30:05Z` on the
+`plain.png` `gps=absent`; the kept north-east file `flag=true`; full UTC time `2024-06-01T12:30:05Z` on the
 JPEGs; cached previews only for photos that were selected, **containing EXIF: 0**.
 
 Record results in `docs/b2-macos-results.md` / `docs/b2-windows-results.md`.
