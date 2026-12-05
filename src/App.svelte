@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { api, type Anchor, type AppInfo } from './lib/api';
+  import { api, type Anchor, type AppInfo, type CatalogCounts, type ImportProgress, type ImportReport } from './lib/api';
   import { createFlagger } from './lib/flags';
   import { inBounds, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
+  import ImportPanel from './lib/ImportPanel.svelte';
   import MapView from './lib/MapView.svelte';
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
@@ -29,6 +30,11 @@
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
   let bench = $state<BenchResult | null>(null);
   let benchRunning = $state(false);
+  let counts = $state<CatalogCounts | null>(null);
+  let importing = $state(false);
+  let cancelling = $state(false);
+  let importProgress = $state<ImportProgress | null>(null);
+  let importReport = $state<ImportReport | null>(null);
 
   const visible = $derived(
     scope === 'view' && bounds ? anchors.filter((a) => inBounds(a, bounds!)) : anchors,
@@ -46,8 +52,38 @@
       anchors = list;
     } catch (e) {
       error = `The library could not be opened: ${e}`;
+      return;
+    }
+    try {
+      counts = await api.checkFiles();
+    } catch (e) {
+      error = `Photo files could not be checked: ${e}`;
     }
   });
+
+  async function importPhotos() {
+    if (importing) return;
+    importing = true;
+    cancelling = false;
+    importProgress = null;
+    importReport = null;
+    try {
+      const report = await api.importPhotos((p) => (importProgress = p));
+      if (report) {
+        importReport = report;
+        counts = report.counts;
+      }
+    } catch (e) {
+      error = `Photos could not be imported: ${e}`;
+    } finally {
+      importing = false;
+    }
+  }
+
+  async function cancelImport() {
+    cancelling = true;
+    await api.cancelImport();
+  }
 
   async function toggleFlag(id: number) {
     try {
@@ -90,7 +126,12 @@
     <button class="nav" aria-current={screen === 'map' ? 'page' : undefined} onclick={() => (screen = 'map')}>
       <Icon name="map" /> Map
     </button>
-    <button class="nav" aria-disabled="true" use:tooltip={'Photo import is not available yet'}>
+    <button
+      class="nav"
+      disabled={importing}
+      use:tooltip={'Add JPEG or PNG photos. Originals stay where they are and are never changed.'}
+      onclick={importPhotos}
+    >
       <Icon name="import" /> Import
     </button>
     <div class="grow"></div>
@@ -117,8 +158,23 @@
           />
         {/if}
         {#if info && anchors.length === 0 && !error}
-          <p class="empty map-empty">No photos yet. Photo import is coming in the next update.</p>
+          <p class="empty map-empty">
+            {#if counts && counts.total > 0}
+              {counts.total === 1 ? "1 photo" : `${counts.total} photos`} in the library. Showing them on the map comes
+              in the next update.
+            {:else}
+              No photos yet. Use Import to add JPEG or PNG photos.
+            {/if}
+          </p>
         {/if}
+        <ImportPanel
+          running={importing}
+          progress={importProgress}
+          {cancelling}
+          report={importReport}
+          oncancel={cancelImport}
+          ondismiss={() => (importReport = null)}
+        />
         {#if error}
           <div class="error" role="alert">{error}</div>
         {/if}
@@ -221,7 +277,7 @@
     color: var(--color-text);
     font-weight: 600;
   }
-  .nav[aria-disabled='true'] {
+  .nav:disabled {
     opacity: 0.6;
     cursor: default;
   }

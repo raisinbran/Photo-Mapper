@@ -56,6 +56,14 @@ pub struct MapPhoto {
     pub flagged: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhotoFile {
+    pub id: i64,
+    pub root: String,
+    pub rel_path: String,
+    pub size_bytes: i64,
+}
+
 #[derive(Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogCounts {
@@ -202,6 +210,48 @@ impl Store {
         }
         tx.commit()?;
         Ok(missing)
+    }
+
+    /// Where a fingerprint is already catalogued, if anywhere.
+    pub fn find_by_hash(&self, hash: &str) -> Result<Option<(i64, String)>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT root_id, rel_path FROM photo WHERE content_hash = ?1 ORDER BY id LIMIT 1",
+                [hash],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// Every catalogued file with its root folder and recorded size, for the availability check.
+    pub fn photo_files(&self) -> Result<Vec<PhotoFile>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT p.id, r.path, p.rel_path, p.size_bytes
+             FROM photo p JOIN source_root r ON r.id = p.root_id ORDER BY p.id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(PhotoFile {
+                id: r.get(0)?,
+                root: r.get(1)?,
+                rel_path: r.get(2)?,
+                size_bytes: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Sets present/missing for many photos in one transaction.
+    pub fn set_file_states(&mut self, states: &[(i64, bool)]) -> Result<()> {
+        let tx = self.conn_mut().transaction()?;
+        {
+            let mut set = tx.prepare("UPDATE photo SET file_state = ?2 WHERE id = ?1")?;
+            for (id, present) in states {
+                set.execute(params![id, if *present { "present" } else { "missing" }])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Photos the map can draw: located and present.
