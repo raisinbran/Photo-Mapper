@@ -16,6 +16,7 @@
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
+  import PhotoPreview from './lib/PhotoPreview.svelte';
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
   import { applyTheme, loadThemeSetting } from './lib/theme';
@@ -219,6 +220,13 @@
             <button aria-pressed={scope === 'all'} onclick={() => (scope = 'all')}>All</button>
             <button aria-pressed={scope === 'view'} onclick={() => (scope = 'view')}>In current view</button>
           </div>
+          {#if !fixtures && points.length > 0}
+            {#if selected}
+              <PhotoPreview id={selected.id} label={selected.label} />
+            {:else}
+              <div class="preview-slot"></div>
+            {/if}
+          {/if}
           <div class="selection" aria-live="polite">
             {#if selected}
               <span class="sel-label">{selected.label}</span>
@@ -430,5 +438,11 @@
   }
   .count {
     text-align: right;
+  }
+  /* Holds the preview's space before a photo is selected, so the list does not jump. */
+  .preview-slot {
+    height: 180px;
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
   }
 </style>

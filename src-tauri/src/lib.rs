@@ -5,6 +5,7 @@ mod metadata;
 mod profile;
 #[cfg(test)]
 mod test_support;
+mod thumbs;
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -24,6 +25,8 @@ struct AppState {
     isolated_profile: bool,
     /// Cancel flag of the running import; `None` when idle.
     import: Mutex<Option<Arc<AtomicBool>>>,
+    /// Preview cache inside the library folder.
+    thumbs_dir: std::path::PathBuf,
 }
 
 #[derive(Serialize)]
@@ -205,6 +208,19 @@ fn cancel_import(state: tauri::State<'_, AppState>) {
     }
 }
 
+/// A small JPEG preview of an imported photo, sent as raw bytes.
+#[tauri::command]
+async fn thumbnail(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Response> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        thumbs::get(&state.store, &state.thumbs_dir, id)
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Re-checks that each original still exists with its recorded size.
 #[tauri::command]
 async fn check_files(app: tauri::AppHandle) -> CmdResult<catalog::CatalogCounts> {
@@ -276,6 +292,7 @@ pub fn run() {
                 bench: isolated && std::env::var_os("PHOTO_MAPPER_BENCH").is_some(),
                 isolated_profile: isolated,
                 import: Mutex::new(None),
+                thumbs_dir: dir.join("thumbs"),
             });
             // The window is built here rather than from config so that an isolated profile also
             // holds the WebView's own data (WebView2 and WebKitGTK caches, storage).
@@ -300,7 +317,8 @@ pub fn run() {
             report_metrics,
             import_photos,
             cancel_import,
-            check_files
+            check_files,
+            thumbnail
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");

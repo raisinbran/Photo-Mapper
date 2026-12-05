@@ -75,4 +75,6 @@ export const api = {
   },
   cancelImport: () => invoke<void>('cancel_import'),
   checkFiles: () => invoke<CatalogCounts>('check_files'),
+  /** JPEG bytes of a small preview, made from the original on first use and then cached. */
+  thumbnail: (id: number) => invoke<ArrayBuffer>('thumbnail', { id }),
 };
