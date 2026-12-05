@@ -10,14 +10,14 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
-  import type { Point } from './api';
+  import type { Located } from './geo';
   import { percentile, toFeatureCollection, type Bounds } from './geo';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
   setWorkerUrl(workerUrl);
 
   type Props = {
-    points: Point[];
+    points: Located[];
     selectedId: number | null;
     onselect: (id: number) => void;
     onbounds: (b: Bounds) => void;
@@ -51,7 +51,7 @@
     };
   }
 
-  function dataBounds(list: Point[]): [[number, number], [number, number]] {
+  function dataBounds(list: Located[]): [[number, number], [number, number]] {
     const lons = list.map((a) => a.lon);
     const lats = list.map((a) => a.lat);
     return [
@@ -220,6 +220,7 @@
     if (loaded) map?.setFilter('selected', ['==', ['get', 'id'], id]);
   });
 
+  /** Only located points are here, so an unlocated photo's id leaves the camera where it is. */
   export function flyTo(id: number) {
     const a = points.find((x) => x.id === id);
     if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15) });

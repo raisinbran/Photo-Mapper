@@ -54,7 +54,8 @@
     }
   }
 
-  const coords = (a: Point) => `${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}`;
+  const where = (a: Point) =>
+    a.lat === null || a.lon === null ? 'No location' : `${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}`;
 </script>
 
 <div
@@ -88,7 +89,10 @@
       >
         <span class="label">{a.label}</span>
         <span class="meta">
-          {coords(a)}
+          {where(a)}
+          {#if a.missing}
+            <span class="missing">Original missing</span>
+          {/if}
           {#if flagged.has(a.id)}
             <span class="flag"><Icon name="flag" /> Flagged</span>
           {/if}
@@ -136,6 +140,9 @@
     gap: var(--space-2);
     font-size: var(--text-sm);
     color: var(--color-text-muted);
+  }
+  .missing {
+    color: var(--color-text);
   }
   .flag {
     display: inline-flex;

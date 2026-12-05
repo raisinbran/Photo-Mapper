@@ -44,7 +44,10 @@ describe('import summary', () => {
   it('explains why photos are off the map', () => {
     const counts = { total: 5, located: 4, absent: 1, invalid: 0, missing: 2 };
     expect(offMapLine(counts)).toBe(
-      'Not on the map: 1 photo without a usable location; 2 photos whose original is missing.',
+      'Not on the map: 1 photo without a usable location. 2 photos have a missing original.',
+    );
+    expect(offMapLine({ ...counts, located: 5, absent: 0, missing: 1 })).toBe(
+      '1 photo has a missing original.',
     );
     expect(offMapLine({ ...counts, located: 5, absent: 0, missing: 0 })).toBeNull();
   });

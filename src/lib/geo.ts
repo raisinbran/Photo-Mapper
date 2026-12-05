@@ -1,8 +1,13 @@
 import type { Point } from './api';
 
+/** A point that can be drawn on the map. */
+export type Located = Point & { lon: number; lat: number };
+
+export const isLocated = (p: Point): p is Located => p.lat !== null && p.lon !== null;
+
 export type Bounds = { west: number; south: number; east: number; north: number };
 
-export function toFeatureCollection(anchors: Point[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
+export function toFeatureCollection(anchors: Located[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
   return {
     type: 'FeatureCollection',
     features: anchors.map((a) => ({
@@ -21,7 +26,7 @@ const wrap = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180;
  * Point and view longitudes are both normalised to [-180, 180), so +180 and -180 are the same
  * meridian and a view across the antimeridian still matches.
  */
-export function inBounds(a: Point, b: Bounds): boolean {
+export function inBounds(a: Located, b: Bounds): boolean {
   if (a.lat < b.south || a.lat > b.north) return false;
   if (b.east - b.west >= 360) return true;
   const lon = wrap(a.lon);

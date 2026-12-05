@@ -11,7 +11,7 @@
     type PointSource,
   } from './lib/api';
   import { createFlagger } from './lib/flags';
-  import { inBounds, type Bounds } from './lib/geo';
+  import { inBounds, isLocated, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
@@ -46,8 +46,10 @@
   let importProgress = $state<ImportProgress | null>(null);
   let importReport = $state<ImportReport | null>(null);
 
+  /** Photos without a usable location are listed but cannot be drawn. */
+  const plottable = $derived(points.filter(isLocated));
   const visible = $derived(
-    scope === 'view' && bounds ? points.filter((a) => inBounds(a, bounds!)) : points,
+    scope === 'view' && bounds ? plottable.filter((a) => inBounds(a, bounds!)) : points,
   );
   const selected = $derived(points.find((a) => a.id === selectedId) ?? null);
   const fixtures = $derived(source === 'fixtures');
@@ -66,16 +68,21 @@
       return;
     }
     try {
-      // Originals may have moved since the last session; refresh the map if any changed.
-      const checked = await api.checkFiles();
-      if (checked.missing !== counts?.missing) await loadPoints();
+      // Originals may have moved since the last session. The missing count alone can stay the
+      // same while different photos go missing, so always reload.
+      await api.checkFiles();
+      await loadPoints();
     } catch (e) {
       error = `Photo files could not be checked: ${e}`;
     }
   });
 
+  // Startup check and import can both reload; only the newest request may apply its answer.
+  let loadSeq = 0;
   async function loadPoints() {
+    const seq = ++loadSeq;
     const result = await api.listPoints();
+    if (seq !== loadSeq) return;
     if (result.source !== source) selectedId = null;
     flagged.clear();
     for (const p of result.points) if (p.flagged) flagged.add(p.id);
@@ -171,11 +178,11 @@
   <main class="workspace">
     <div class="map-screen" class:hidden={screen !== 'map'}>
       <section class="card map-card" aria-label="Map">
-        {#if points.length > 0}
+        {#if plottable.length > 0}
           {#key source}
             <MapView
               bind:this={mapView}
-              {points}
+              points={plottable}
               label={`Map of ${listName.toLowerCase()}`}
             {selectedId}
               onselect={(id) => (selectedId = id)}
@@ -184,11 +191,10 @@
             />
           {/key}
         {/if}
-        {#if info && points.length === 0 && !error}
+        {#if info && plottable.length === 0 && !error}
           <p class="empty map-empty">
             {#if counts && counts.total > 0}
-              None of your photos can be placed on the map: they have no usable location, or their
-              original files are missing.
+              None of your photos can be placed on the map because none has a usable location.
             {:else}
               No photos yet. Use Import to add JPEG or PNG photos.
             {/if}
