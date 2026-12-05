@@ -1,0 +1,46 @@
+name: App checks
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  app:
+    name: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Fetch exact head
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$HEAD"
+          git checkout --detach "$HEAD"
+          test "$(git rev-parse HEAD)" = "$HEAD"
+      - name: Skip revisions without the app
+        id: present
+        run: |
+          if test -f package.json && test -d src-tauri; then echo "app=yes" >> "$GITHUB_OUTPUT"; else echo 'No app in this revision; not applicable.'; fi
+      - name: Install Linux build packages
+        if: steps.present.outputs.app == 'yes'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev build-essential pkg-config
+      - name: Frontend typecheck, tests and build
+        if: steps.present.outputs.app == 'yes'
+        run: |
+          node --version
+          npm ci --no-audit --no-fund
+          npm run check
+          npm run build
+      - name: Rust format, lint and tests
+        if: steps.present.outputs.app == 'yes'
+        working-directory: src-tauri
+        env:
+          CARGO_BUILD_JOBS: '2'
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
