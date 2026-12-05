@@ -46,6 +46,11 @@ export function listed(points: Point[], scope: 'all' | 'view', bounds: Bounds | 
   return points.filter((p) => isLocated(p) && inBounds(p, bounds));
 }
 
+/** The points to show on the map and in the list, with or without missing originals. */
+export function withMissing(points: Point[], show: boolean): Point[] {
+  return show ? points : points.filter((p) => !p.missing);
+}
+
 /** Nearest-rank percentile of frame intervals in milliseconds. */
 export function percentile(values: number[], p: number): number {
   if (values.length === 0) return 0;

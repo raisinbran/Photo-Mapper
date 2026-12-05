@@ -11,7 +11,7 @@
     type PointSource,
   } from './lib/api';
   import { createFlagger } from './lib/flags';
-  import { isLocated, listed, type Bounds } from './lib/geo';
+  import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
@@ -34,6 +34,7 @@
   let selectedId = $state<number | null>(null);
   let bounds = $state<Bounds | null>(null);
   let scope = $state<Scope>(localStorage.getItem('pm.scope') === 'view' ? 'view' : 'all');
+  let showMissing = $state(localStorage.getItem('pm.showMissing') !== 'false');
   let readyMs = $state<number | null>(null);
   let error = $state<string | null>(null);
   let mapView = $state<MapView>();
@@ -47,9 +48,11 @@
   let importReport = $state<ImportReport | null>(null);
 
   /** Photos without a usable location are listed but cannot be drawn. */
-  const plottable = $derived(points.filter(isLocated));
+  /** Photos whose original is missing are shown unless the person hides them. */
+  const shown = $derived(withMissing(points, showMissing));
+  const plottable = $derived(shown.filter(isLocated));
   // Bounds belong to a mounted map; with nothing to draw there is no map and so no view.
-  const visible = $derived(listed(points, scope, plottable.length > 0 ? bounds : null));
+  const visible = $derived(listed(shown, scope, plottable.length > 0 ? bounds : null));
   const selected = $derived(points.find((a) => a.id === selectedId) ?? null);
   const fixtures = $derived(source === 'fixtures');
   const listName = $derived(fixtures ? 'Fixture points' : 'Photos');
@@ -57,6 +60,7 @@
 
   $effect(() => applyTheme(theme));
   $effect(() => localStorage.setItem('pm.scope', scope));
+  $effect(() => localStorage.setItem('pm.showMissing', String(showMissing)));
 
   onMount(async () => {
     try {
@@ -198,7 +202,9 @@
         {/if}
         {#if info && plottable.length === 0 && !error}
           <p class="empty map-empty">
-            {#if counts && counts.total > 0}
+            {#if counts && counts.total > 0 && points.some(isLocated)}
+              The photos with a location all have a missing original, and those are hidden.
+            {:else if counts && counts.total > 0}
               None of your photos can be placed on the map because none has a usable location.
             {:else}
               No photos yet. Use Import to add JPEG or PNG photos.
@@ -225,6 +231,12 @@
             <p class="hint">Synthetic test data, not imported photos.</p>
           {:else if offMap}
             <p class="hint">{offMap}</p>
+          {/if}
+          {#if !fixtures && counts && counts.missing > 0}
+            <label class="toggle">
+              <input type="checkbox" bind:checked={showMissing} />
+              Show photos whose original is missing
+            </label>
           {/if}
           <div class="segmented" role="group" aria-label="List scope">
             <button aria-pressed={scope === 'all'} onclick={() => (scope = 'all')}>All</button>
@@ -260,7 +272,7 @@
           />
         {:else}
           <p class="empty">
-            {#if scope === 'view' && points.length > 0 && plottable.length === 0}
+            {#if scope === 'view' && shown.length > 0 && plottable.length === 0}
               None of these {listName.toLowerCase()} has a location, so none is in the map view.
             {:else}
               No {listName.toLowerCase()} {scope === 'view' ? 'in this view' : 'yet'}.
@@ -397,6 +409,12 @@
     margin: 0;
     font-size: var(--text-sm);
     color: var(--color-text-muted);
+  }
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
   }
   .segmented {
     display: flex;
