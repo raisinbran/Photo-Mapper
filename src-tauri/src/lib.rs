@@ -1,5 +1,8 @@
 mod catalog;
 mod db;
+// Wired into the import command in the next slice (B2c).
+#[cfg_attr(not(test), expect(dead_code, reason = "used by folder import in B2c"))]
+mod metadata;
 mod profile;
 #[cfg(test)]
 mod test_support;
