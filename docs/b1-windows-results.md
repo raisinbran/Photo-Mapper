@@ -30,7 +30,11 @@ With `PHOTO_MAPPER_PROFILE` set, the library went to the test profile but WebVie
 its user-data folder (`%LOCALAPPDATA%\app.photomapper.desktop\EBWebView`, caches only, no library
 database). The main window is now built in code and, for an isolated profile, its WebView data
 directory is `<profile>\webview`. Verified on Linux (WebKitGTK data now inside the profile; nothing
-app-specific under `HOME`). Tauri's `data_directory` does not apply on macOS, where WKWebView keeps
+app-specific under `HOME`) and re-verified on this Windows laptop at `22e56c7`: the profile holds
+`library.sqlite3*` and a `webview` folder, no `app.photomapper.desktop` folder appears under
+`%LOCALAPPDATA%` or `%APPDATA%`, the bench line is unchanged (launch 1,323 ms, p95 8.8 ms,
+`rendered=6`), and a missing profile exits in 51 ms with code 2 and the message. The earlier
+leftover folder was renamed to `app.photomapper.desktop.before-fix`, not deleted. Tauri's `data_directory` does not apply on macOS, where WKWebView keeps
 its own per-app store; check `~/Library/WebKit` and `~/Library/Caches` on the next Mac run.
 
 ## Not done
