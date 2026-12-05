@@ -38,6 +38,8 @@ pub struct NewPhoto {
     pub orientation: Option<u8>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// Modification time of the bytes that were hashed, in ns since the Unix epoch.
+    pub mtime_ns: Option<i64>,
 }
 
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -62,6 +64,9 @@ pub struct PhotoFile {
     pub root: String,
     pub rel_path: String,
     pub size_bytes: i64,
+    pub content_hash: String,
+    pub mtime_ns: Option<i64>,
+    pub present: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -128,8 +133,8 @@ impl Store {
             let mut insert = tx.prepare(
                 "INSERT INTO photo (root_id, rel_path, size_bytes, content_hash, gps_state, lat, lon,
                      captured_wall, captured_offset, captured_utc, make, model, orientation, width,
-                     height)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                     height, file_mtime_ns)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
                  ON CONFLICT (root_id, rel_path) DO UPDATE SET
                      size_bytes = excluded.size_bytes, content_hash = excluded.content_hash,
                      file_state = 'present', gps_state = excluded.gps_state, lat = excluded.lat,
@@ -137,10 +142,12 @@ impl Store {
                      captured_offset = excluded.captured_offset,
                      captured_utc = excluded.captured_utc, make = excluded.make,
                      model = excluded.model, orientation = excluded.orientation,
-                     width = excluded.width, height = excluded.height",
+                     width = excluded.width, height = excluded.height,
+                     file_mtime_ns = excluded.file_mtime_ns",
             )?;
             let mut present = tx.prepare(
-                "UPDATE photo SET file_state = 'present' WHERE root_id = ?1 AND rel_path = ?2",
+                "UPDATE photo SET file_state = 'present', file_mtime_ns = ?3
+                 WHERE root_id = ?1 AND rel_path = ?2",
             )?;
             for p in photos {
                 check_rel_path(&p.rel_path)?;
@@ -150,7 +157,7 @@ impl Store {
                     .query_row(params![root_id, p.rel_path], |r| Ok((r.get(0)?, r.get(1)?)))
                     .optional()?;
                 if prior.as_ref() == Some(&(p.content_hash.clone(), size)) {
-                    present.execute(params![root_id, p.rel_path])?;
+                    present.execute(params![root_id, p.rel_path, p.mtime_ns])?;
                     summary.unchanged += 1;
                     continue;
                 }
@@ -176,6 +183,7 @@ impl Store {
                     p.orientation,
                     p.width,
                     p.height,
+                    p.mtime_ns,
                 ])?;
                 if prior.is_some() {
                     summary.updated += 1;
@@ -227,7 +235,8 @@ impl Store {
     /// Every catalogued file with its root folder and recorded size, for the availability check.
     pub fn photo_files(&self) -> Result<Vec<PhotoFile>> {
         let mut stmt = self.conn().prepare(
-            "SELECT p.id, r.path, p.rel_path, p.size_bytes
+            "SELECT p.id, r.path, p.rel_path, p.size_bytes, p.content_hash, p.file_mtime_ns,
+                    p.file_state = 'present'
              FROM photo p JOIN source_root r ON r.id = p.root_id ORDER BY p.id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -236,18 +245,26 @@ impl Store {
                 root: r.get(1)?,
                 rel_path: r.get(2)?,
                 size_bytes: r.get(3)?,
+                content_hash: r.get(4)?,
+                mtime_ns: r.get(5)?,
+                present: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Sets present/missing for many photos in one transaction.
-    pub fn set_file_states(&mut self, states: &[(i64, bool)]) -> Result<()> {
+    /// Sets present/missing for many photos in one transaction, recording the modification time
+    /// of re-verified originals where one is given.
+    pub fn set_file_states(&mut self, states: &[(i64, bool, Option<i64>)]) -> Result<()> {
         let tx = self.conn_mut().transaction()?;
         {
-            let mut set = tx.prepare("UPDATE photo SET file_state = ?2 WHERE id = ?1")?;
-            for (id, present) in states {
-                set.execute(params![id, if *present { "present" } else { "missing" }])?;
+            let mut set = tx.prepare(
+                "UPDATE photo SET file_state = ?2, file_mtime_ns = coalesce(?3, file_mtime_ns)
+                 WHERE id = ?1",
+            )?;
+            for (id, present, mtime) in states {
+                let state = if *present { "present" } else { "missing" };
+                set.execute(params![id, state, mtime])?;
             }
         }
         tx.commit()?;
@@ -327,6 +344,7 @@ mod tests {
             orientation: Some(6),
             width: Some(4000),
             height: Some(3000),
+            mtime_ns: None,
         }
     }
 

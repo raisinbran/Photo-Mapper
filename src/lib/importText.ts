@@ -7,6 +7,7 @@ const REASONS: Record<ImportReason, string> = {
   tooLarge: 'Larger than 512 MB',
   unreadable: 'Could not be read',
   notAnImage: 'Not a readable JPEG or PNG image',
+  imageTooLarge: 'Image is too large to open',
   duplicate: 'Already in the library under another name',
   database: 'Could not be saved to the library',
 };

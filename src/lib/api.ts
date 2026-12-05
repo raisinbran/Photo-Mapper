@@ -42,6 +42,7 @@ export type ImportReason =
   | 'tooLarge'
   | 'unreadable'
   | 'notAnImage'
+  | 'imageTooLarge'
   | 'duplicate'
   | 'database';
 
