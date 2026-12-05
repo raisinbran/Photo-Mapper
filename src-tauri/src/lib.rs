@@ -32,7 +32,6 @@ struct AppInfo {
     app_version: String,
     sqlite_version: String,
     schema_version: i64,
-    fixture_only: bool,
     isolated_profile: bool,
     bench: bool,
     backend_ready_ms: u128,
@@ -69,28 +68,75 @@ fn app_info(state: tauri::State<'_, AppState>) -> CmdResult<AppInfo> {
         app_version: env!("CARGO_PKG_VERSION").into(),
         sqlite_version: rusqlite::version().into(),
         schema_version,
-        fixture_only: true,
         isolated_profile: state.isolated_profile,
         bench: state.bench,
         backend_ready_ms: state.started.elapsed().as_millis(),
     })
 }
 
-#[tauri::command]
-fn list_anchors(state: tauri::State<'_, AppState>) -> CmdResult<Vec<Anchor>> {
-    // Fixture points belong to test profiles; a real library seeded by a B1 build keeps its rows
-    // (nothing is deleted) but does not show them.
-    if !state.isolated_profile {
-        return Ok(Vec::new());
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum PointSource {
+    Photos,
+    Fixtures,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MapPoints {
+    source: PointSource,
+    points: Vec<Anchor>,
+    counts: catalog::CatalogCounts,
+}
+
+/// What the map and list show: imported photos that have a location and an available original.
+/// Isolated test profiles show the synthetic fixture points until something is imported; a real
+/// library never shows them (rows seeded by a B1 build are kept, not deleted).
+fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
+    let counts = store.catalog_counts()?;
+    if counts.total == 0 && isolated {
+        return Ok(MapPoints {
+            source: PointSource::Fixtures,
+            points: store.anchors()?,
+            counts,
+        });
     }
-    lock(&state)?.anchors().map_err(|e| e.to_string())
+    let points = store
+        .located_photos()?
+        .into_iter()
+        .map(|p| Anchor {
+            id: p.id,
+            label: p.name,
+            lon: p.lon,
+            lat: p.lat,
+            flagged: p.flagged,
+        })
+        .collect();
+    Ok(MapPoints {
+        source: PointSource::Photos,
+        points,
+        counts,
+    })
 }
 
 #[tauri::command]
-fn set_flag(state: tauri::State<'_, AppState>, id: i64, flagged: bool) -> CmdResult<()> {
-    lock(&state)?
-        .set_flag(id, flagged)
-        .map_err(|e| e.to_string())
+fn list_points(state: tauri::State<'_, AppState>) -> CmdResult<MapPoints> {
+    map_points(&*lock(&state)?, state.isolated_profile).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_flag(
+    state: tauri::State<'_, AppState>,
+    source: PointSource,
+    id: i64,
+    flagged: bool,
+) -> CmdResult<()> {
+    let store = lock(&state)?;
+    match source {
+        PointSource::Photos => store.set_photo_flag(id, flagged),
+        PointSource::Fixtures => store.set_flag(id, flagged),
+    }
+    .map_err(|e| e.to_string())
 }
 
 /// Opens the native file picker, then imports the chosen files on a worker thread. Returns `None`
@@ -249,7 +295,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
-            list_anchors,
+            list_points,
             set_flag,
             report_metrics,
             import_photos,
@@ -258,4 +304,62 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::{Gps, NewPhoto};
+    use crate::test_support::Scratch;
+
+    fn photo(rel: &str, hash: &str, gps: Gps) -> NewPhoto {
+        NewPhoto {
+            rel_path: rel.into(),
+            size_bytes: 10,
+            content_hash: hash.into(),
+            gps,
+            captured: None,
+            make: None,
+            model: None,
+            orientation: None,
+            width: Some(1),
+            height: Some(1),
+        }
+    }
+
+    #[test]
+    fn fixtures_show_only_in_an_empty_isolated_library() {
+        let dir = Scratch::new("points");
+        let mut store = open_library(dir.path(), true).unwrap();
+        let p = map_points(&store, true).unwrap();
+        assert_eq!(
+            (p.source, p.points.len()),
+            (PointSource::Fixtures, FIXTURE_COUNT)
+        );
+        let p = map_points(&store, false).unwrap();
+        assert_eq!((p.source, p.points.len()), (PointSource::Photos, 0));
+
+        let root = store.add_root("r", "/r").unwrap();
+        let located = Gps::Located { lat: 1.0, lon: 2.0 };
+        store
+            .import_batch(
+                root,
+                &[
+                    photo("a.jpg", "h1", located),
+                    photo("b.jpg", "h2", Gps::Absent),
+                ],
+            )
+            .unwrap();
+        let p = map_points(&store, true).unwrap();
+        assert_eq!(p.source, PointSource::Photos);
+        assert_eq!(p.points.len(), 1, "only located photos are drawn");
+        assert_eq!((p.points[0].label.as_str(), p.counts.total), ("a.jpg", 2));
+
+        store.set_photo_flag(p.points[0].id, true).unwrap();
+        assert!(map_points(&store, true).unwrap().points[0].flagged);
+        assert!(matches!(
+            store.set_photo_flag(999, true),
+            Err(StoreError::UnknownId(999))
+        ));
+    }
 }

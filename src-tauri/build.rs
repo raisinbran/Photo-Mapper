@@ -5,7 +5,7 @@ use std::path::Path;
 
 const COMMANDS: &[&str] = &[
     "app_info",
-    "list_anchors",
+    "list_points",
     "set_flag",
     "report_metrics",
     "import_photos",

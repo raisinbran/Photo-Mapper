@@ -29,7 +29,7 @@ impl std::fmt::Display for StoreError {
         match self {
             StoreError::Sql(e) => write!(f, "database error: {e}"),
             StoreError::NewerSchema(v) => write!(f, "library schema {v} is newer than this app"),
-            StoreError::UnknownId(id) => write!(f, "no anchor with id {id}"),
+            StoreError::UnknownId(id) => write!(f, "no item with id {id}"),
             StoreError::InvalidPath(p) => write!(f, "invalid library path {p:?}"),
             StoreError::Poisoned => write!(f, "library lock poisoned"),
         }

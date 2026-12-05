@@ -1,8 +1,8 @@
-import type { Anchor } from './api';
+import type { Point } from './api';
 
 export type Bounds = { west: number; south: number; east: number; north: number };
 
-export function toFeatureCollection(anchors: Anchor[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
+export function toFeatureCollection(anchors: Point[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
   return {
     type: 'FeatureCollection',
     features: anchors.map((a) => ({
@@ -18,10 +18,10 @@ const wrap = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180;
 
 /**
  * Bounding-box membership for a north-up, unpitched camera (MapView locks rotation and pitch).
- * Anchor and view longitudes are both normalised to [-180, 180), so +180 and -180 are the same
+ * Point and view longitudes are both normalised to [-180, 180), so +180 and -180 are the same
  * meridian and a view across the antimeridian still matches.
  */
-export function inBounds(a: Anchor, b: Bounds): boolean {
+export function inBounds(a: Point, b: Bounds): boolean {
   if (a.lat < b.south || a.lat > b.north) return false;
   if (b.east - b.west >= 360) return true;
   const lon = wrap(a.lon);
