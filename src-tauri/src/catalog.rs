@@ -66,12 +66,15 @@ pub struct CatalogCounts {
     pub missing: i64,
 }
 
-/// Root-relative paths use '/' and may not escape the root or carry empty segments.
-fn check_rel_path(rel: &str) -> Result<()> {
+/// Root-relative paths use '/' and may not escape the root or carry empty segments. The rule is
+/// the same on every OS, so a library written on one stays safe on another: ':' is refused because
+/// on Windows it starts a drive prefix (`C:x`, which would replace the root when joined) or an
+/// alternate data stream (`a.jpg:s`). Control characters are refused too.
+pub(crate) fn check_rel_path(rel: &str) -> Result<()> {
     let bad = rel.is_empty()
         || rel.starts_with('/')
-        || rel.contains('\\')
-        || rel.contains('\0')
+        || rel.contains(['\\', ':'])
+        || rel.chars().any(char::is_control)
         || rel
             .split('/')
             .any(|seg| seg.is_empty() || seg == "." || seg == "..");
@@ -381,6 +384,12 @@ mod tests {
             "a//b.jpg",
             "a\\b.jpg",
             "./a.jpg",
+            "C:/drive.jpg",
+            "C:drive-relative.jpg",
+            "a.jpg:stream",
+            "a/b.jpg::$DATA",
+            "tab\tname.jpg",
+            "nul\0.jpg",
         ] {
             let err = s.import_batch(root, &[photo(rel, "h", Gps::Absent)]);
             assert!(matches!(err, Err(StoreError::InvalidPath(_))), "{rel:?}");
