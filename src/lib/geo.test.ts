@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import { inBounds, percentile, toFeatureCollection } from './geo';
+
+const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false });
+
+describe('inBounds', () => {
+  it('keeps the zero point and edges', () => {
+    const b = { west: -1, south: -1, east: 1, north: 1 };
+    expect(inBounds(at(0, 0), b)).toBe(true);
+    expect(inBounds(at(1, 1), b)).toBe(true);
+    expect(inBounds(at(1.01, 0), b)).toBe(false);
+  });
+
+  it('handles a view across the antimeridian', () => {
+    const b = { west: 170, south: -10, east: 190, north: 10 };
+    expect(inBounds(at(175, 0), b)).toBe(true);
+    expect(inBounds(at(-175, 0), b)).toBe(true);
+    expect(inBounds(at(0, 0), b)).toBe(false);
+  });
+
+  it('treats a view wider than the world as everything in latitude range', () => {
+    expect(inBounds(at(120, 5), { west: -400, south: -10, east: 400, north: 10 })).toBe(true);
+  });
+});
+
+describe('toFeatureCollection', () => {
+  it('keeps ids and zero coordinates', () => {
+    const fc = toFeatureCollection([at(0, 0)]);
+    expect(fc.features[0].id).toBe(1);
+    expect(fc.features[0].geometry.coordinates).toEqual([0, 0]);
+  });
+});
+
+describe('percentile', () => {
+  it('uses nearest rank', () => {
+    const v = Array.from({ length: 100 }, (_, i) => i + 1);
+    expect(percentile(v, 95)).toBe(95);
+    expect(percentile(v, 50)).toBe(50);
+    expect(percentile([], 95)).toBe(0);
+  });
+});
