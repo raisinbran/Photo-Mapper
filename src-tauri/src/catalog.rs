@@ -1,0 +1,409 @@
+//! The photo catalog inside the B1 `Store` (schema v2). Rows reference originals by a path relative
+//! to an approved source root; nothing here reads or writes the photo files themselves.
+
+use crate::db::{Result, Store, StoreError};
+use rusqlite::{params, OptionalExtension};
+use serde::Serialize;
+use std::collections::HashSet;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Gps {
+    /// Finite, in range. 0,0 is a valid location.
+    Located { lat: f64, lon: f64 },
+    /// The file has no GPS position.
+    Absent,
+    /// GPS tags exist but do not form a usable position.
+    Invalid,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Capture {
+    /// The camera's original date/time text, kept exactly as read.
+    pub wall: String,
+    /// UTC offset such as "+02:00", when the file records one.
+    pub offset: Option<String>,
+    /// RFC 3339 instant, only when the offset is known.
+    pub utc: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewPhoto {
+    pub rel_path: String,
+    pub size_bytes: u64,
+    pub content_hash: String,
+    pub gps: Gps,
+    pub captured: Option<Capture>,
+    pub make: Option<String>,
+    pub model: Option<String>,
+    pub orientation: Option<u8>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct ImportSummary {
+    pub added: usize,
+    pub updated: usize,
+    pub unchanged: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MapPhoto {
+    pub id: i64,
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub flagged: bool,
+}
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogCounts {
+    pub total: i64,
+    pub located: i64,
+    pub absent: i64,
+    pub invalid: i64,
+    pub missing: i64,
+}
+
+/// Root-relative paths use '/' and may not escape the root or carry empty segments. The rule is
+/// the same on every OS, so a library written on one stays safe on another: ':' is refused because
+/// on Windows it starts a drive prefix (`C:x`, which would replace the root when joined) or an
+/// alternate data stream (`a.jpg:s`). Control characters are refused too.
+pub(crate) fn check_rel_path(rel: &str) -> Result<()> {
+    let bad = rel.is_empty()
+        || rel.starts_with('/')
+        || rel.contains(['\\', ':'])
+        || rel.chars().any(char::is_control)
+        || rel
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..");
+    if bad {
+        return Err(StoreError::InvalidPath(rel.to_string()));
+    }
+    Ok(())
+}
+
+impl Store {
+    /// Registers an approved folder, or returns the id it already has.
+    pub fn add_root(&self, label: &str, path: &str) -> Result<i64> {
+        Ok(self.conn().query_row(
+            "INSERT INTO source_root (label, path) VALUES (?1, ?2)
+             ON CONFLICT (path) DO UPDATE SET label = label
+             RETURNING id",
+            params![label, path],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn root_path(&self, root_id: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT path FROM source_root WHERE id = ?1",
+                [root_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Adds or refreshes a batch in one transaction: any invalid row rolls back the whole batch.
+    /// A path already in the catalog keeps its id and flag; its metadata is replaced only when
+    /// the file's content changed.
+    pub fn import_batch(&mut self, root_id: i64, photos: &[NewPhoto]) -> Result<ImportSummary> {
+        let tx = self.conn_mut().transaction()?;
+        let mut summary = ImportSummary::default();
+        {
+            let mut existing = tx.prepare(
+                "SELECT content_hash, size_bytes FROM photo WHERE root_id = ?1 AND rel_path = ?2",
+            )?;
+            let mut insert = tx.prepare(
+                "INSERT INTO photo (root_id, rel_path, size_bytes, content_hash, gps_state, lat, lon,
+                     captured_wall, captured_offset, captured_utc, make, model, orientation, width,
+                     height)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                 ON CONFLICT (root_id, rel_path) DO UPDATE SET
+                     size_bytes = excluded.size_bytes, content_hash = excluded.content_hash,
+                     file_state = 'present', gps_state = excluded.gps_state, lat = excluded.lat,
+                     lon = excluded.lon, captured_wall = excluded.captured_wall,
+                     captured_offset = excluded.captured_offset,
+                     captured_utc = excluded.captured_utc, make = excluded.make,
+                     model = excluded.model, orientation = excluded.orientation,
+                     width = excluded.width, height = excluded.height",
+            )?;
+            let mut present = tx.prepare(
+                "UPDATE photo SET file_state = 'present' WHERE root_id = ?1 AND rel_path = ?2",
+            )?;
+            for p in photos {
+                check_rel_path(&p.rel_path)?;
+                let size = i64::try_from(p.size_bytes)
+                    .map_err(|_| StoreError::InvalidPath(p.rel_path.clone()))?;
+                let prior: Option<(String, i64)> = existing
+                    .query_row(params![root_id, p.rel_path], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()?;
+                if prior.as_ref() == Some(&(p.content_hash.clone(), size)) {
+                    present.execute(params![root_id, p.rel_path])?;
+                    summary.unchanged += 1;
+                    continue;
+                }
+                let (state, lat, lon) = match p.gps {
+                    Gps::Located { lat, lon } => ("located", Some(lat), Some(lon)),
+                    Gps::Absent => ("absent", None, None),
+                    Gps::Invalid => ("invalid", None, None),
+                };
+                let cap = p.captured.as_ref();
+                insert.execute(params![
+                    root_id,
+                    p.rel_path,
+                    size,
+                    p.content_hash,
+                    state,
+                    lat,
+                    lon,
+                    cap.map(|c| &c.wall),
+                    cap.and_then(|c| c.offset.as_ref()),
+                    cap.and_then(|c| c.utc.as_ref()),
+                    p.make,
+                    p.model,
+                    p.orientation,
+                    p.width,
+                    p.height,
+                ])?;
+                if prior.is_some() {
+                    summary.updated += 1;
+                } else {
+                    summary.added += 1;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(summary)
+    }
+
+    /// After a full scan of a root: paths not seen are marked missing, never deleted.
+    pub fn mark_missing(&mut self, root_id: i64, seen: &HashSet<String>) -> Result<usize> {
+        let tx = self.conn_mut().transaction()?;
+        let mut missing = 0;
+        {
+            let mut all = tx.prepare("SELECT id, rel_path FROM photo WHERE root_id = ?1")?;
+            let rows: Vec<(i64, String)> = all
+                .query_map([root_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut set = tx.prepare("UPDATE photo SET file_state = ?2 WHERE id = ?1")?;
+            for (id, rel) in rows {
+                let state = if seen.contains(&rel) {
+                    "present"
+                } else {
+                    missing += 1;
+                    "missing"
+                };
+                set.execute(params![id, state])?;
+            }
+        }
+        tx.commit()?;
+        Ok(missing)
+    }
+
+    /// Photos the map can draw: located and present.
+    pub fn located_photos(&self) -> Result<Vec<MapPhoto>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT id, rel_path, lat, lon, flagged FROM photo
+             WHERE gps_state = 'located' AND file_state = 'present' ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let rel: String = r.get(1)?;
+            Ok(MapPhoto {
+                id: r.get(0)?,
+                name: rel.rsplit('/').next().unwrap_or(&rel).to_string(),
+                lat: r.get(2)?,
+                lon: r.get(3)?,
+                flagged: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn catalog_counts(&self) -> Result<CatalogCounts> {
+        Ok(self.conn().query_row(
+            "SELECT count(*),
+                    count(*) FILTER (WHERE gps_state = 'located'),
+                    count(*) FILTER (WHERE gps_state = 'absent'),
+                    count(*) FILTER (WHERE gps_state = 'invalid'),
+                    count(*) FILTER (WHERE file_state = 'missing')
+             FROM photo",
+            [],
+            |r| {
+                Ok(CatalogCounts {
+                    total: r.get(0)?,
+                    located: r.get(1)?,
+                    absent: r.get(2)?,
+                    invalid: r.get(3)?,
+                    missing: r.get(4)?,
+                })
+            },
+        )?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    fn photo(rel: &str, hash: &str, gps: Gps) -> NewPhoto {
+        NewPhoto {
+            rel_path: rel.into(),
+            size_bytes: 100,
+            content_hash: hash.into(),
+            gps,
+            captured: Some(Capture {
+                wall: "2024:06:01 14:30:05".into(),
+                offset: Some("+02:00".into()),
+                utc: Some("2024-06-01T12:30:05Z".into()),
+            }),
+            make: Some("Fabricated".into()),
+            model: Some("Model 1".into()),
+            orientation: Some(6),
+            width: Some(4000),
+            height: Some(3000),
+        }
+    }
+
+    fn store(dir: &Scratch) -> Store {
+        Store::open(&dir.path().join("library.sqlite3")).unwrap()
+    }
+
+    #[test]
+    fn located_includes_zero_and_excludes_absent_invalid_and_missing() {
+        let dir = Scratch::new("cat-located");
+        let mut s = store(&dir);
+        let root = s.add_root("Trip", "/fabricated/trip").unwrap();
+        let batch = [
+            photo("a/zero.jpg", "h1", Gps::Located { lat: 0.0, lon: 0.0 }),
+            photo("a/none.jpg", "h2", Gps::Absent),
+            photo("a/bad.jpg", "h3", Gps::Invalid),
+            photo(
+                "b/gone.jpg",
+                "h4",
+                Gps::Located {
+                    lat: 10.0,
+                    lon: 20.0,
+                },
+            ),
+        ];
+        assert_eq!(s.import_batch(root, &batch).unwrap().added, 4);
+        let seen: HashSet<String> = ["a/zero.jpg", "a/none.jpg", "a/bad.jpg"]
+            .map(String::from)
+            .into();
+        assert_eq!(s.mark_missing(root, &seen).unwrap(), 1);
+        let located = s.located_photos().unwrap();
+        assert_eq!(located.len(), 1);
+        assert_eq!((located[0].lat, located[0].lon), (0.0, 0.0));
+        assert_eq!(located[0].name, "zero.jpg");
+        assert_eq!(
+            s.catalog_counts().unwrap(),
+            CatalogCounts {
+                total: 4,
+                located: 2,
+                absent: 1,
+                invalid: 1,
+                missing: 1
+            }
+        );
+    }
+
+    #[test]
+    fn reimport_keeps_ids_and_flags_and_reports_changes() {
+        let dir = Scratch::new("cat-reimport");
+        let mut s = store(&dir);
+        let root = s.add_root("Trip", "/fabricated/trip").unwrap();
+        assert_eq!(s.add_root("Renamed", "/fabricated/trip").unwrap(), root);
+        let first = photo("x.jpg", "h1", Gps::Located { lat: 1.0, lon: 2.0 });
+        s.import_batch(root, &[first.clone(), photo("y.jpg", "h2", Gps::Absent)])
+            .unwrap();
+        let id = s.located_photos().unwrap()[0].id;
+        s.conn()
+            .execute("UPDATE photo SET flagged = 1 WHERE id = ?1", [id])
+            .unwrap();
+        let mut changed = first.clone();
+        changed.content_hash = "h1-edited".into();
+        changed.gps = Gps::Located { lat: 3.0, lon: 4.0 };
+        let summary = s
+            .import_batch(root, &[changed, photo("y.jpg", "h2", Gps::Absent)])
+            .unwrap();
+        assert_eq!(
+            summary,
+            ImportSummary {
+                added: 0,
+                updated: 1,
+                unchanged: 1
+            }
+        );
+        let after = &s.located_photos().unwrap()[0];
+        assert_eq!((after.id, after.lat, after.flagged), (id, 3.0, true));
+    }
+
+    #[test]
+    fn a_bad_row_rolls_back_the_whole_batch() {
+        let dir = Scratch::new("cat-rollback");
+        let mut s = store(&dir);
+        let root = s.add_root("Trip", "/fabricated/trip").unwrap();
+        let out_of_range = photo(
+            "c.jpg",
+            "h3",
+            Gps::Located {
+                lat: 91.0,
+                lon: 0.0,
+            },
+        );
+        let batch = [photo("a.jpg", "h1", Gps::Absent), out_of_range];
+        assert!(s.import_batch(root, &batch).is_err());
+        assert_eq!(s.catalog_counts().unwrap().total, 0);
+        let not_finite = photo(
+            "d.jpg",
+            "h4",
+            Gps::Located {
+                lat: f64::NAN,
+                lon: 0.0,
+            },
+        );
+        assert!(s.import_batch(root, &[not_finite]).is_err());
+        assert_eq!(s.catalog_counts().unwrap().total, 0);
+    }
+
+    #[test]
+    fn escaping_or_malformed_paths_are_refused() {
+        let dir = Scratch::new("cat-paths");
+        let mut s = store(&dir);
+        let root = s.add_root("Trip", "/fabricated/trip").unwrap();
+        for rel in [
+            "",
+            "/abs.jpg",
+            "../up.jpg",
+            "a/../b.jpg",
+            "a//b.jpg",
+            "a\\b.jpg",
+            "./a.jpg",
+            "C:/drive.jpg",
+            "C:drive-relative.jpg",
+            "a.jpg:stream",
+            "a/b.jpg::$DATA",
+            "tab\tname.jpg",
+            "nul\0.jpg",
+        ] {
+            let err = s.import_batch(root, &[photo(rel, "h", Gps::Absent)]);
+            assert!(matches!(err, Err(StoreError::InvalidPath(_))), "{rel:?}");
+        }
+        assert_eq!(s.catalog_counts().unwrap().total, 0);
+    }
+
+    #[test]
+    fn unknown_root_is_refused() {
+        let dir = Scratch::new("cat-root");
+        let mut s = store(&dir);
+        assert!(s
+            .import_batch(42, &[photo("a.jpg", "h", Gps::Absent)])
+            .is_err());
+        assert_eq!(s.root_path(42).unwrap(), None);
+    }
+}

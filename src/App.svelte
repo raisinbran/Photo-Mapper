@@ -116,6 +116,9 @@
             {onready}
           />
         {/if}
+        {#if info && anchors.length === 0 && !error}
+          <p class="empty map-empty">No photos yet. Photo import is coming in the next update.</p>
+        {/if}
         {#if error}
           <div class="error" role="alert">{error}</div>
         {/if}
@@ -259,6 +262,12 @@
     background: var(--color-surface-raised);
     box-shadow: var(--shadow-overlay);
     color: var(--color-danger);
+  }
+  .map-empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
   }
   .list-card {
     display: flex;
