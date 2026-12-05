@@ -6,14 +6,18 @@
 # Untrusted text is only read from the event payload and the API, never put in a shell command.
 import json, os, re, subprocess, sys
 
-pat = re.compile(r'(?:\A|\n)[ \t]*(?:---[ \t]*\r?\n+[ \t]*)?(?:_?🤖\s*)?_?Generated (?:by|with) \[?Claude Code\]?(?:\([^)]*\))?_?\s*(?:\n+\s*https://claude\.ai/code/session_\S+)?\s*$', re.I)
-lead = re.compile(r'\A\s*(?:<!--\s*claude-projects-attribution:.*?-->\s*)?(?:_?Requested by\b[^\n]*\[project thread\]\([^)]*\)_?[ \t]*\n?)?\s*', re.I | re.S)
+# Each pattern removes only the attribution text and its own separators; every other byte of the body
+# is left exactly as written. Nothing is rewritten when no pattern matches.
+COMMENT = re.compile(r'^[ \t]*<!--\s*claude-projects-attribution:.*?-->[ \t]*(?:\r?\n)?', re.I | re.M)
+LEAD = re.compile(r'\A(?:_?Requested by\b[^\n]*\[project thread\]\([^)]*\)_?[ \t]*(?:\r?\n)?)(?:[ \t]*\r?\n)*', re.I)
+FOOTER = re.compile(r'(?:\A|(?:\r?\n[ \t]*)+)(?:---[ \t]*\r?\n+[ \t]*)?(?:_?🤖\s*)?_?Generated (?:by|with) \[?Claude Code\]?'
+                    r'(?:\([^)]*\))?_?[ \t]*(?:\r?\n+\s*https://claude\.ai/code/session_\S+)?\s*\Z', re.I)
 
 
 def clean(b):
-    b = lead.sub("", b, count=1)
-    b = re.sub(r'^[ \t]*<!--\s*claude-projects-attribution:.*?-->[ \t]*\n?', '', b, flags=re.I | re.M)
-    return pat.sub("", b).rstrip()
+    b = COMMENT.sub("", b)
+    b = LEAD.sub("", b, count=1)
+    return FOOTER.sub("", b, count=1)
 
 
 def gh(*a, inp=None):
@@ -35,30 +39,43 @@ def target(name, ev, repo):
     return None
 
 
+def refused(r):
+    """Read-only tokens (fork PRs), missing items and refused review edits are expected, not failures."""
+    return any(k in r.stderr for k in ("HTTP 403", "HTTP 404", "HTTP 422", "not accessible by integration"))
+
+
 def main():
     repo = os.environ["GITHUB_REPOSITORY"]
-    ev = json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8"))
+    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+        ev = json.load(f)
     t = target(os.environ["GITHUB_EVENT_NAME"], ev, repo)
     if not t:
         print("event not handled")
         return 0
     path, method = t
-    cur = gh(path)  # read the live text, not the payload, which can be stale
-    if cur.returncode:
-        print("::warning::could not read the item:", cur.stderr[:200])
+    # GitHub has no conditional update for these bodies, so re-read right before writing and start over if
+    # the text changed in between. A human edit landing inside that last read-to-write gap can still be lost.
+    for _ in range(3):
+        cur = gh(path)  # the live text, not the payload, which can be stale
+        if cur.returncode:
+            print("::warning::could not read the item:", cur.stderr[:200])
+            return 0 if refused(cur) else 1
+        old = json.loads(cur.stdout).get("body") or ""
+        new = clean(old)
+        if new == old:
+            print("nothing to strip")
+            return 0
+        again = gh(path)
+        if again.returncode or (json.loads(again.stdout).get("body") or "") != old:
+            continue
+        r = gh("-X", method, path, "--input", "-", inp=json.dumps({"body": new}))
+        if r.returncode:
+            print("::warning::edit refused:", r.stderr[:200])
+            return 0 if refused(r) else 1
+        print("stripped attribution from", path)
         return 0
-    old = json.loads(cur.stdout).get("body") or ""
-    new = clean(old)
-    if new == old.rstrip():
-        print("nothing to strip")
-        return 0
-    r = gh("-X", method, path, "--input", "-", inp=json.dumps({"body": new}))
-    if r.returncode:
-        # Fork PRs get a read-only token, and GitHub may refuse to edit submitted reviews.
-        print("::warning::edit refused:", r.stderr[:200])
-        return 0
-    print("stripped attribution from", path)
-    return 0
+    print("::error::the text kept changing; gave up without editing")
+    return 1
 
 
 if __name__ == "__main__":
