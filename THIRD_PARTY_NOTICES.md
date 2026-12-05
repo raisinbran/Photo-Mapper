@@ -11,8 +11,11 @@ and `src-tauri/Cargo.lock`.
 | [rusqlite](https://github.com/rusqlite/rusqlite) | MIT | SQLite access |
 | [SQLite](https://sqlite.org/copyright.html) | Public domain | Library database, compiled in |
 | [serde](https://github.com/serde-rs/serde), serde_json | MIT or Apache-2.0 | Serialization |
+| [kamadak-exif](https://github.com/kamadak/exif-rs) | BSD-2-Clause | Reading photo EXIF metadata |
+| [imagesize](https://github.com/Roughsketch/imagesize) | MIT | Reading image dimensions from headers |
+| [RustCrypto sha2](https://github.com/RustCrypto/hashes) | MIT or Apache-2.0 | SHA-256 content fingerprint for duplicate detection |
 
-The Rust dependency tree (414 packages) is permissively licensed (MIT, Apache-2.0, BSD, ISC,
+The Rust dependency tree (417 packages) is permissively licensed (MIT, Apache-2.0, BSD, ISC,
 Zlib, Unicode-3.0, Unlicense, CC0) apart from five MPL-2.0 packages, which are file-level copyleft
 and used unmodified. A complete generated notice file is a packaging (B4) task.
 
