@@ -39,6 +39,8 @@ struct Metrics {
     p95_ms: f64,
     max_ms: f64,
     webgl2: bool,
+    /// Points and clusters drawn at first idle; zero means the map worker produced nothing.
+    rendered: u32,
     /// performance.now() when the report was sent; lets the native side place ready_ms on its clock.
     sent_ms: f64,
 }
@@ -85,14 +87,15 @@ fn report_metrics(state: tauri::State<'_, AppState>, metrics: Metrics) {
         let since_ready_ms = (metrics.sent_ms - metrics.ready_ms).max(0.0);
         let launch_to_map_ms = state.started.elapsed().as_secs_f64() * 1000.0 - since_ready_ms;
         println!(
-            "[pm-metrics] launch_to_map_ms={:.0} page_ready_ms={:.0} frames={} p50_ms={:.1} p95_ms={:.1} max_ms={:.1} webgl2={}",
+            "[pm-metrics] launch_to_map_ms={:.0} page_ready_ms={:.0} frames={} p50_ms={:.1} p95_ms={:.1} max_ms={:.1} webgl2={} rendered={}",
             launch_to_map_ms,
             metrics.ready_ms,
             metrics.frames,
             metrics.p50_ms,
             metrics.p95_ms,
             metrics.max_ms,
-            metrics.webgl2
+            metrics.webgl2,
+            metrics.rendered
         );
     }
 }

@@ -21,7 +21,8 @@
     selectedId: number | null;
     onselect: (id: number) => void;
     onbounds: (b: Bounds) => void;
-    onready: (ms: number) => void;
+    /** `rendered` counts drawn points and clusters; it is zero if the worker never built tiles. */
+    onready: (ms: number, rendered: number) => void;
   };
   let { anchors, selectedId, onselect, onbounds, onready }: Props = $props();
 
@@ -170,7 +171,9 @@
       applyPalette();
       loaded = true;
       emitBounds();
-      m.once('idle', () => onready(performance.now()));
+      m.once('idle', () =>
+        onready(performance.now(), m.queryRenderedFeatures({ layers: ['clusters', 'points'] }).length),
+      );
     });
     m.on('moveend', () => {
       emitBounds();

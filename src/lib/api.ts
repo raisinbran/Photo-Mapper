@@ -21,6 +21,7 @@ export type Metrics = {
   p95Ms: number;
   maxMs: number;
   webgl2: boolean;
+  rendered: number;
   sentMs: number;
 };
 

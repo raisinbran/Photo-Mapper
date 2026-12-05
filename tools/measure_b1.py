@@ -1,10 +1,15 @@
-"""Measure the B1 shell: launch time, process-tree memory, frame intervals and network calls.
+"""Measure the B1 shell: launch time, process-group memory, frame intervals and network use.
 
-Linux only (reads /proc). Run under a display, for example:
+Linux, under a display:
     xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/measure_b1.py src-tauri/target/release/photo-mapper
+macOS (quit Safari and other WebKit apps first so their helpers are not counted):
+    python3 tools/measure_b1.py src-tauri/target/release/photo-mapper
 
 Every launch uses a fresh isolated profile under the OS temporary directory. Memory is the sum
-over the app process and every descendant (WebKit web and network processes included).
+over the app and its WebView helpers. Linux: the app and every descendant, RSS and PSS from
+/proc. macOS: WebKit runs as XPC services owned by launchd, not the app, so the app's helpers
+are the com.apple.WebKit processes that appeared after launch; RSS from ps, and phys_footprint
+(what Activity Monitor calls Memory) from the footprint tool when it is installed.
 """
 
 import os
@@ -19,6 +24,22 @@ import tempfile
 import time
 
 DEADLINE_S = 90
+IS_MAC = sys.platform == "darwin"
+_webkit_before = set()
+
+
+def ps_table():
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,rss=,comm="], capture_output=True, text=True).stdout
+    rows = []
+    for line in out.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) == 4 and parts[0].isdigit():
+            rows.append((int(parts[0]), int(parts[1]), int(parts[2]), parts[3]))
+    return rows
+
+
+def webkit_pids():
+    return {pid for pid, _, _, comm in ps_table() if "com.apple.WebKit" in comm}
 
 
 def descendants(pid):
@@ -39,7 +60,38 @@ def descendants(pid):
     return out
 
 
+def mac_group(pid):
+    rows = ps_table()
+    children = {}
+    for p, ppid, _, _ in rows:
+        children.setdefault(ppid, []).append(p)
+    group, stack = set(), [pid]
+    while stack:
+        p = stack.pop()
+        group.add(p)
+        stack.extend(children.get(p, []))
+    group |= {p for p, _, _, comm in rows if "com.apple.WebKit" in comm and p not in _webkit_before}
+    return [(p, rss, comm) for p, _, rss, comm in rows if p in group]
+
+
+def mac_memory_mib(pid):
+    procs = mac_group(pid)
+    rss = sum(r for _, r, _ in procs) / 1024
+    names = [os.path.basename(c) for _, _, c in procs]
+    footprint = None
+    if shutil.which("footprint"):
+        text = subprocess.run(["footprint", *[str(p) for p, _, _ in procs]],
+                              capture_output=True, text=True).stdout
+        units = {"B": 1 / 1048576, "KB": 1 / 1024, "MB": 1, "GB": 1024}
+        found = re.findall(r"phys_footprint:\s*([\d.]+)\s*(B|KB|MB|GB)", text)
+        if found:
+            footprint = sum(float(v) * units[u] for v, u in found)
+    return rss, footprint, names
+
+
 def tree_memory_mib(pid):
+    if IS_MAC:
+        return mac_memory_mib(pid)
     rss = pss = 0
     names = []
     for p in descendants(pid):
@@ -63,6 +115,9 @@ def launch(binary, bench, trace=None):
     cmd = [binary]
     if trace:
         cmd = ["strace", "-f", "-qq", "-e", "trace=connect", "-o", trace, binary]
+    global _webkit_before
+    if IS_MAC:
+        _webkit_before = webkit_pids()
     t0 = time.monotonic()
     try:
         # Own session, so stop() can end the WebKit helper processes too.
@@ -150,6 +205,25 @@ def network_run(binary, settle=12):
     return len(calls), inet
 
 
+def fmt(mem):
+    rss, second, _ = mem
+    label = "footprint" if IS_MAC else "pss"
+    value = "unavailable" if second is None else f"{second:.0f} MiB"
+    return f"rss={rss:.0f} MiB {label}={value}"
+
+
+def mac_sockets(binary, settle=12):
+    """Open internet sockets of the app group after load: a snapshot, weaker than tracing."""
+    proc, _, profile = launch(binary, bench=True)
+    try:
+        time.sleep(settle)
+        pids = ",".join(str(p) for p, _, _ in mac_group(proc.pid))
+        out = subprocess.run(["lsof", "-nP", "-a", "-i", "-p", pids], capture_output=True, text=True).stdout
+        return [l for l in out.splitlines()[1:] if l.strip()]
+    finally:
+        stop(proc, profile)
+
+
 def main():
     binary = os.path.abspath(sys.argv[1])
     runs = int(sys.argv[2]) if len(sys.argv) > 2 else 3
@@ -159,12 +233,17 @@ def main():
         metrics, interactive, after = bench_run(binary)
         launches.append(float(metrics["launch_to_map_ms"]))
         print(f"run {i + 1}: {' '.join(f'{k}={v}' for k, v in metrics.items())}")
-        print(f"  memory after pan/zoom: rss={interactive[0]:.0f} MiB pss={interactive[1]:.0f} MiB ({', '.join(sorted(set(interactive[2])))})")
-        print(f"  memory 10 s later:     rss={after[0]:.0f} MiB pss={after[1]:.0f} MiB")
+        print(f"  memory after pan/zoom: {fmt(interactive)} ({', '.join(sorted(set(interactive[2])))})")
+        print(f"  memory 10 s later:     {fmt(after)}")
     print(f"launch_to_map_ms: first={launches[0]:.0f} median={statistics.median(launches):.0f}")
-    rss, pss, names = idle_run(binary)
-    print(f"idle (10 s, no interaction): rss={rss:.0f} MiB pss={pss:.0f} MiB ({', '.join(sorted(set(names)))})")
-    if shutil.which("strace"):
+    idle = idle_run(binary)
+    print(f"idle (10 s, no interaction): {fmt(idle)} ({', '.join(sorted(set(idle[2])))})")
+    if IS_MAC:
+        sockets = mac_sockets(binary)
+        print(f"open internet sockets after load (lsof snapshot): {len(sockets)}")
+        for line in sockets:
+            print(f"  {line}")
+    elif shutil.which("strace"):
         total, inet = network_run(binary)
         print(f"connect() calls: {total} total, {len(inet)} to IPv4/IPv6 addresses")
         for line in inet:

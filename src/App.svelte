@@ -72,7 +72,7 @@
     }
   }
 
-  async function onready(ms: number) {
+  async function onready(ms: number, rendered: number) {
     readyMs = ms;
     if (!info?.bench) return;
     // Bench runs: let the first idle settle, then report to the native side's stdout.
@@ -80,7 +80,7 @@
     const result = await runBench('map');
     if (!result) return;
     const webgl2 = document.createElement('canvas').getContext('webgl2') !== null;
-    await api.reportMetrics({ readyMs: ms, webgl2, ...result, sentMs: performance.now() });
+    await api.reportMetrics({ readyMs: ms, webgl2, rendered, ...result, sentMs: performance.now() });
   }
 </script>
 
