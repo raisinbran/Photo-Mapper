@@ -1,0 +1,26 @@
+/* Styles for elements created outside Svelte components (the shared tooltip). */
+.pm-tooltip {
+  position: fixed;
+  z-index: 100;
+  max-width: 240px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-overlay);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 80ms;
+}
+.pm-tooltip.open {
+  opacity: 1;
+  visibility: visible;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pm-tooltip {
+    transition: none;
+  }
+}
