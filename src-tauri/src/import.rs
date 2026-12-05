@@ -104,6 +104,8 @@ fn locate(picked: &Path) -> Result<Located, Reason> {
         .and_then(|n| n.to_str())
         .ok_or(Reason::UnsupportedName)?
         .to_string();
+    // The catalog's portable path rule, checked per file so one odd name cannot fail a batch.
+    crate::catalog::check_rel_path(&name).map_err(|_| Reason::UnsupportedName)?;
     let ext = Path::new(&name)
         .extension()
         .and_then(|e| e.to_str())
@@ -135,7 +137,7 @@ fn read_photo(file: &Located) -> Result<NewPhoto, Reason> {
     let (content_hash, size_bytes) =
         metadata::content_hash(&mut f).map_err(|_| Reason::Unreadable)?;
     f.seek(SeekFrom::Start(0)).map_err(|_| Reason::Unreadable)?;
-    let meta = metadata::extract(&mut f);
+    let meta = metadata::extract(&mut f).map_err(|_| Reason::Unreadable)?;
     if meta.width.is_none() || meta.height.is_none() {
         return Err(Reason::NotAnImage);
     }
@@ -353,6 +355,22 @@ mod tests {
             (r.counts.total, r.counts.located, r.counts.absent),
             (4, 3, 1)
         );
+    }
+
+    /// Legal on macOS and Linux, but not portable to a Windows copy of the library.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_with_a_colon_is_refused_alone() {
+        let lib = Scratch::new("import-lib");
+        let src = Scratch::new("import-src");
+        let s = store(&lib);
+        let files = [
+            write(src.path(), "a:b.jpg", &jpeg(&photo_spec(1))),
+            write(src.path(), "ok.jpg", &jpeg(&photo_spec(2))),
+        ];
+        let r = import(&s, &files);
+        assert_eq!((r.added, r.failed), (1, 1));
+        assert_eq!(r.problems[0].reason, Reason::UnsupportedName);
     }
 
     #[test]
