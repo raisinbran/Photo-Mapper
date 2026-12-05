@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { inBounds, percentile, toFeatureCollection } from './geo';
+import { inBounds, isLocated, percentile, toFeatureCollection } from './geo';
 
-const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false });
+const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false, missing: false });
+
+describe('isLocated', () => {
+  it('needs both coordinates, and accepts zero', () => {
+    expect(isLocated(at(0, 0))).toBe(true);
+    expect(isLocated({ ...at(0, 0), lat: null, lon: null })).toBe(false);
+  });
+});
 
 describe('inBounds', () => {
   it('keeps the zero point and edges', () => {

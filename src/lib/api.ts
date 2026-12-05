@@ -3,7 +3,16 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 
 /** A map and list item: an imported photo, or a synthetic fixture point in test profiles. */
-export type Point = { id: number; label: string; lon: number; lat: number; flagged: boolean };
+/** A listed photo or fixture. Coordinates are both null when the photo has no usable location. */
+export type Point = {
+  id: number;
+  label: string;
+  lon: number | null;
+  lat: number | null;
+  flagged: boolean;
+  /** The original file was not found at the last check; the catalogue entry is kept. */
+  missing: boolean;
+};
 
 export type PointSource = 'photos' | 'fixtures';
 
@@ -42,6 +51,7 @@ export type ImportReason =
   | 'tooLarge'
   | 'unreadable'
   | 'notAnImage'
+  | 'imageTooLarge'
   | 'duplicate'
   | 'database';
 

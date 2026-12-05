@@ -7,6 +7,7 @@ const REASONS: Record<ImportReason, string> = {
   tooLarge: 'Larger than 512 MB',
   unreadable: 'Could not be read',
   notAnImage: 'Not a readable JPEG or PNG image',
+  imageTooLarge: 'Image is too large to open',
   duplicate: 'Already in the library under another name',
   database: 'Could not be saved to the library',
 };
@@ -42,11 +43,16 @@ export function libraryLine(c: ImportReport['counts']): string {
   return `${parts.join(', ')}.`;
 }
 
-/** Why some library photos are not drawn, or null when every photo is on the map. */
+/**
+ * What the map leaves out or cannot open, or null when nothing needs saying. Photos without a
+ * usable location are listed but not drawn; photos whose original is missing are still drawn
+ * from the catalogue, so they are noted, not counted as off the map.
+ */
 export function offMapLine(c: ImportReport['counts']): string | null {
   const parts: string[] = [];
   const unlocated = c.total - c.located;
-  if (unlocated) parts.push(`${plural(unlocated, 'photo')} without a usable location`);
-  if (c.missing) parts.push(`${plural(c.missing, 'photo')} whose original is missing`);
-  return parts.length ? `Not on the map: ${parts.join('; ')}.` : null;
+  if (unlocated) parts.push(`Not on the map: ${plural(unlocated, 'photo')} without a usable location.`);
+  if (c.missing)
+    parts.push(`${plural(c.missing, 'photo')} ${c.missing === 1 ? 'has' : 'have'} a missing original.`);
+  return parts.length ? parts.join(' ') : null;
 }

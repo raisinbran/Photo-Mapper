@@ -275,6 +275,7 @@ mod tests {
             rel_path: "p.png".into(),
             size_bytes: size,
             content_hash: hash,
+            mtime_ns: None,
             gps: Gps::Absent,
             captured: None,
             make: None,

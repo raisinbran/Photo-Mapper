@@ -4,11 +4,12 @@
 
 use crate::catalog::{CatalogCounts, NewPhoto};
 use crate::db::Store;
+use crate::decode::{self, DecodeError};
 use crate::metadata;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufReader, Seek, SeekFrom};
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -31,6 +32,8 @@ pub enum Reason {
     TooLarge,
     Unreadable,
     NotAnImage,
+    /// JPEG or PNG whose pixel dimensions are beyond what the app will decode.
+    ImageTooLarge,
     /// The same bytes are already in the library under another file.
     Duplicate,
     Database,
@@ -130,14 +133,37 @@ fn locate(picked: &Path) -> Result<Located, Reason> {
     })
 }
 
-/// Hashes the whole file, then reads its header and EXIF. A file without a readable JPEG or PNG
-/// header is refused, but bad metadata alone is kept as absent or invalid.
+/// Modification time in ns since the Unix epoch, where the filesystem reports one.
+pub fn mtime_ns(meta: &std::fs::Metadata) -> Option<i64> {
+    let since = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    i64::try_from(since.as_nanos()).ok()
+}
+
+/// Reads the file once, within the size limit, so the hash, the metadata and the decode check
+/// all describe the same bytes even if the file changes meanwhile. The image must decode as JPEG
+/// or PNG; bad metadata alone is kept as absent or invalid.
 fn read_photo(file: &Located) -> Result<NewPhoto, Reason> {
-    let mut f = BufReader::new(File::open(&file.path).map_err(|_| Reason::Unreadable)?);
+    let f = File::open(&file.path).map_err(|_| Reason::Unreadable)?;
+    let mtime = f.metadata().ok().as_ref().and_then(mtime_ns);
+    let mut bytes = Vec::new();
+    f.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Reason::Unreadable)?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(Reason::TooLarge);
+    }
     let (content_hash, size_bytes) =
-        metadata::content_hash(&mut f).map_err(|_| Reason::Unreadable)?;
-    f.seek(SeekFrom::Start(0)).map_err(|_| Reason::Unreadable)?;
-    let meta = metadata::extract(&mut f).map_err(|_| Reason::Unreadable)?;
+        metadata::content_hash(bytes.as_slice()).map_err(|_| Reason::Unreadable)?;
+    let meta = metadata::extract(&mut Cursor::new(&bytes)).map_err(|_| Reason::Unreadable)?;
+    match decode::decode(&bytes) {
+        Ok(_) => {}
+        Err(DecodeError::TooLarge) => return Err(Reason::ImageTooLarge),
+        Err(_) => return Err(Reason::NotAnImage),
+    }
     if meta.width.is_none() || meta.height.is_none() {
         return Err(Reason::NotAnImage);
     }
@@ -152,6 +178,7 @@ fn read_photo(file: &Located) -> Result<NewPhoto, Reason> {
         orientation: meta.orientation,
         width: meta.width,
         height: meta.height,
+        mtime_ns: mtime,
     })
 }
 
@@ -186,7 +213,14 @@ fn commit(store: &Mutex<Store>, pending: &mut Vec<Pending>, report: &mut Report)
         let here = (root_id, p.photo.rel_path.clone());
         let owner = match claimed.get(&p.photo.content_hash) {
             Some(owner) => Some(owner.clone()),
-            None => store.find_by_hash(&p.photo.content_hash).ok().flatten(),
+            None => match store.find_by_hash(&p.photo.content_hash) {
+                Ok(owner) => owner,
+                Err(_) => {
+                    // Without the lookup, a duplicate cannot be ruled out: do not add it.
+                    report.problem(p.photo.rel_path, Reason::Database);
+                    continue;
+                }
+            },
         };
         if owner.as_ref().is_some_and(|o| *o != here) {
             report.problem(p.photo.rel_path, Reason::Duplicate);
@@ -262,19 +296,52 @@ pub fn original_path(root: &str, rel: &str) -> PathBuf {
     path
 }
 
-/// Marks each photo present only when its original still exists with the recorded size, so a
-/// different file that took the same name is not silently trusted. Never deletes anything.
+/// The original for a stored root and relative path, only if it still resolves (after links) to
+/// a regular file inside that root. A link that now points outside the root counts as missing.
+pub fn resolve_original(root: &str, rel: &str) -> Option<PathBuf> {
+    crate::catalog::check_rel_path(rel).ok()?;
+    let real_root = std::fs::canonicalize(root).ok()?;
+    let real = std::fs::canonicalize(original_path(root, rel)).ok()?;
+    (real.starts_with(&real_root) && real.is_file()).then_some(real)
+}
+
+/// Whether `path` holds exactly the imported bytes. Reads at most the recorded size plus one byte.
+fn same_content(path: &Path, size: i64, hash: &str) -> bool {
+    let Ok(f) = File::open(path) else {
+        return false;
+    };
+    let limit = u64::try_from(size).unwrap_or(0) + 1;
+    metadata::content_hash(f.take(limit))
+        .is_ok_and(|(h, n)| i64::try_from(n) == Ok(size) && h == hash)
+}
+
+/// Re-checks every original. One still present with its recorded size and modification time is
+/// trusted without re-reading; one that changed, came back, or has no recorded time is re-hashed
+/// and marked present only if its content matches. A link escaping the root, a different size or
+/// different content is marked missing. Never deletes anything or touches the files.
 pub fn check_files(store: &Mutex<Store>) -> crate::db::Result<CatalogCounts> {
     let files = store
         .lock()
         .map_err(|_| crate::db::StoreError::Poisoned)?
         .photo_files()?;
-    let states: Vec<(i64, bool)> = files
+    let states: Vec<(i64, bool, Option<i64>)> = files
         .iter()
         .map(|f| {
-            let present = std::fs::metadata(original_path(&f.root, &f.rel_path))
-                .is_ok_and(|m| m.is_file() && i64::try_from(m.len()) == Ok(f.size_bytes));
-            (f.id, present)
+            let Some(path) = resolve_original(&f.root, &f.rel_path) else {
+                return (f.id, false, None);
+            };
+            let Ok(meta) = std::fs::metadata(&path) else {
+                return (f.id, false, None);
+            };
+            if i64::try_from(meta.len()) != Ok(f.size_bytes) {
+                return (f.id, false, None);
+            }
+            let mtime = mtime_ns(&meta);
+            if f.present && mtime.is_some() && mtime == f.mtime_ns {
+                return (f.id, true, None);
+            }
+            let ok = same_content(&path, f.size_bytes, &f.content_hash);
+            (f.id, ok, if ok { mtime } else { None })
         })
         .collect();
     let mut store = store.lock().map_err(|_| crate::db::StoreError::Poisoned)?;
@@ -285,7 +352,7 @@ pub fn check_files(store: &Mutex<Store>) -> crate::db::Result<CatalogCounts> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metadata::fixtures::{jpeg, Spec};
+    use crate::metadata::fixtures::{jpeg, real_jpeg, Spec};
     use crate::test_support::Scratch;
 
     fn store(dir: &Scratch) -> Mutex<Store> {
@@ -318,14 +385,14 @@ mod tests {
         let src = Scratch::new("import-src");
         let s = store(&lib);
         let mut files: Vec<PathBuf> = (0..3)
-            .map(|i| write(src.path(), &format!("p{i}.jpg"), &jpeg(&photo_spec(i))))
+            .map(|i| write(src.path(), &format!("p{i}.jpg"), &real_jpeg(&photo_spec(i))))
             .collect();
         let no_gps = Spec {
             make: Some("Synthetic"),
             size: (10, 10),
             ..Spec::default()
         };
-        files.push(write(src.path(), "NOGPS.JPEG", &jpeg(&no_gps)));
+        files.push(write(src.path(), "NOGPS.JPEG", &real_jpeg(&no_gps)));
         files.push(write(src.path(), "notes.txt", b"hello"));
         files.push(write(src.path(), "fake.jpg", b"not really a jpeg"));
         files.push(src.path().join("vanished.jpg"));
@@ -365,8 +432,8 @@ mod tests {
         let src = Scratch::new("import-src");
         let s = store(&lib);
         let files = [
-            write(src.path(), "a:b.jpg", &jpeg(&photo_spec(1))),
-            write(src.path(), "ok.jpg", &jpeg(&photo_spec(2))),
+            write(src.path(), "a:b.jpg", &real_jpeg(&photo_spec(1))),
+            write(src.path(), "ok.jpg", &real_jpeg(&photo_spec(2))),
         ];
         let r = import(&s, &files);
         assert_eq!((r.added, r.failed), (1, 1));
@@ -379,12 +446,12 @@ mod tests {
         let src = Scratch::new("import-src");
         let s = store(&lib);
         let files = vec![
-            write(src.path(), "a.jpg", &jpeg(&photo_spec(1))),
-            write(src.path(), "b.jpg", &jpeg(&photo_spec(2))),
+            write(src.path(), "a.jpg", &real_jpeg(&photo_spec(1))),
+            write(src.path(), "b.jpg", &real_jpeg(&photo_spec(2))),
         ];
         let original = std::fs::read(&files[0]).unwrap();
         assert_eq!(import(&s, &files).added, 2);
-        write(src.path(), "b.jpg", &jpeg(&photo_spec(3)));
+        write(src.path(), "b.jpg", &real_jpeg(&photo_spec(3)));
         let r = import(&s, &files);
         assert_eq!((r.added, r.updated, r.unchanged), (0, 1, 1));
         assert_eq!(r.counts.total, 2);
@@ -401,7 +468,7 @@ mod tests {
         let src = Scratch::new("import-src");
         let other = Scratch::new("import-src2");
         let s = store(&lib);
-        let bytes = jpeg(&photo_spec(1));
+        let bytes = real_jpeg(&photo_spec(1));
         let first = write(src.path(), "a.jpg", &bytes);
         let copy = write(src.path(), "a copy.jpg", &bytes);
         let r = import(&s, &[first, copy]);
@@ -418,7 +485,7 @@ mod tests {
         let src = Scratch::new("import-src");
         let s = store(&lib);
         let files: Vec<PathBuf> = (0..120)
-            .map(|i| write(src.path(), &format!("p{i}.jpg"), &jpeg(&photo_spec(i))))
+            .map(|i| write(src.path(), &format!("p{i}.jpg"), &real_jpeg(&photo_spec(i))))
             .collect();
         let cancel = AtomicBool::new(false);
         let r = run(&s, &files, &cancel, |p| {
@@ -440,7 +507,7 @@ mod tests {
         let src = Scratch::new("import-src");
         let links = Scratch::new("import-links");
         let s = store(&lib);
-        let real = write(src.path(), "real.jpg", &jpeg(&photo_spec(1)));
+        let real = write(src.path(), "real.jpg", &real_jpeg(&photo_spec(1)));
         let link = links.path().join("link.jpg");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         assert_eq!(import(&s, &[link]).added, 1);
@@ -455,16 +522,117 @@ mod tests {
         let lib = Scratch::new("import-lib");
         let src = Scratch::new("import-src");
         let s = store(&lib);
-        let a = write(src.path(), "a.jpg", &jpeg(&photo_spec(1)));
-        let b = write(src.path(), "b.jpg", &jpeg(&photo_spec(2)));
+        let a = write(src.path(), "a.jpg", &real_jpeg(&photo_spec(1)));
+        let b = write(src.path(), "b.jpg", &real_jpeg(&photo_spec(2)));
         import(&s, &[a.clone(), b.clone()]);
         std::fs::remove_file(&a).unwrap();
         write(src.path(), "b.jpg", b"a different, shorter file");
         let counts = check_files(&s).unwrap();
         assert_eq!((counts.total, counts.missing), (2, 2));
         // Restoring the original brings it back.
-        write(src.path(), "a.jpg", &jpeg(&photo_spec(1)));
+        write(src.path(), "a.jpg", &real_jpeg(&photo_spec(1)));
         assert_eq!(check_files(&s).unwrap().missing, 1);
+    }
+
+    #[test]
+    fn only_files_that_really_decode_are_imported() {
+        let lib = Scratch::new("import-lib");
+        let src = Scratch::new("import-src");
+        let s = store(&lib);
+        let good = real_jpeg(&photo_spec(1));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(30, 20))
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let files = [
+            // A real PNG with a .jpg name is accepted by content.
+            write(src.path(), "png-named.jpg", &png),
+            // Header and EXIF but no pixels.
+            write(src.path(), "header-only.jpg", &jpeg(&photo_spec(2))),
+            // A real JPEG cut in half.
+            write(src.path(), "truncated.jpg", &good[..good.len() / 2]),
+            // A GIF header renamed .jpg: its dimensions are readable, its format is not supported.
+            write(
+                src.path(),
+                "gif.jpg",
+                b"GIF89a\x28\x00\x1e\x00\x00\x00\x00;",
+            ),
+        ];
+        let r = import(&s, &files);
+        assert_eq!((r.added, r.failed), (1, 3));
+        assert!(
+            r.problems.iter().all(|p| p.reason == Reason::NotAnImage),
+            "{:?}",
+            r.problems
+        );
+    }
+
+    #[test]
+    fn a_failed_duplicate_lookup_is_a_database_error_not_a_new_photo() {
+        let lib = Scratch::new("import-lib");
+        let src = Scratch::new("import-src");
+        let s = store(&lib);
+        let file = write(src.path(), "a.jpg", &real_jpeg(&photo_spec(1)));
+        s.lock()
+            .unwrap()
+            .conn()
+            .execute_batch("ALTER TABLE photo RENAME TO photo_gone")
+            .unwrap();
+        let r = import(&s, &[file]);
+        assert_eq!((r.added, r.failed), (0, 1));
+        assert_eq!(r.problems[0].reason, Reason::Database);
+    }
+
+    #[test]
+    fn a_same_size_replacement_or_returning_file_is_verified_by_content() {
+        let lib = Scratch::new("import-lib");
+        let src = Scratch::new("import-src");
+        let s = store(&lib);
+        let original = real_jpeg(&photo_spec(1));
+        let a = write(src.path(), "a.jpg", &original);
+        import(&s, std::slice::from_ref(&a));
+        assert_eq!(check_files(&s).unwrap().missing, 0);
+
+        // Same length, different bytes, and a different modification time.
+        let mut other = original.clone();
+        let last = other.len() - 3;
+        other[last] ^= 0x55;
+        std::fs::write(&a, &other).unwrap();
+        let f = File::options().write(true).open(&a).unwrap();
+        f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(check_files(&s).unwrap().missing, 1);
+
+        // Gone, then back with the right bytes: present again only after re-hashing.
+        std::fs::remove_file(&a).unwrap();
+        assert_eq!(check_files(&s).unwrap().missing, 1);
+        write(src.path(), "a.jpg", &original);
+        assert_eq!(check_files(&s).unwrap().missing, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_original_replaced_by_a_link_outside_its_folder_is_missing() {
+        let lib = Scratch::new("import-lib");
+        let src = Scratch::new("import-src");
+        let outside = Scratch::new("import-outside");
+        let s = store(&lib);
+        let bytes = real_jpeg(&photo_spec(1));
+        let a = write(src.path(), "a.jpg", &bytes);
+        import(&s, std::slice::from_ref(&a));
+        // Identical bytes elsewhere, linked in place of the original.
+        let elsewhere = write(outside.path(), "a.jpg", &bytes);
+        std::fs::remove_file(&a).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &a).unwrap();
+        assert_eq!(check_files(&s).unwrap().missing, 1);
+        assert_eq!(
+            resolve_original(src.path().to_str().unwrap(), "a.jpg"),
+            None
+        );
+        assert_eq!(
+            resolve_original(src.path().to_str().unwrap(), "../x.jpg"),
+            None
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
 mod catalog;
 mod db;
+mod decode;
 mod import;
 mod metadata;
 mod profile;
@@ -27,6 +28,9 @@ struct AppState {
     import: Mutex<Option<Arc<AtomicBool>>>,
     /// Preview cache inside the library folder.
     thumbs_dir: std::path::PathBuf,
+    /// Held for a whole import or file check, so a check's earlier view of the files can never
+    /// overwrite the state a concurrent import just wrote, or the reverse.
+    file_ops: Mutex<()>,
 }
 
 #[derive(Serialize)]
@@ -84,35 +88,62 @@ enum PointSource {
     Fixtures,
 }
 
+/// A list item. `lat`/`lon` are both set or both absent; only set ones are drawn on the map.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct MapPoint {
+    id: i64,
+    label: String,
+    lat: Option<f64>,
+    lon: Option<f64>,
+    flagged: bool,
+    missing: bool,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MapPoints {
     source: PointSource,
-    points: Vec<Anchor>,
+    points: Vec<MapPoint>,
     counts: catalog::CatalogCounts,
 }
 
-/// What the map and list show: imported photos that have a location and an available original.
-/// Isolated test profiles show the synthetic fixture points until something is imported; a real
-/// library never shows them (rows seeded by a B1 build are kept, not deleted).
+/// What the list shows: every imported photo, including unlocated ones and ones whose original is
+/// missing; the map draws the located subset. Isolated test profiles show the synthetic fixture
+/// points until something is imported; a real library never shows them (rows seeded by a B1
+/// build are kept, not deleted). Fixture and photo ids are separate namespaces, told apart by
+/// `source`.
 fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
     let counts = store.catalog_counts()?;
     if counts.total == 0 && isolated {
+        let points = store
+            .anchors()?
+            .into_iter()
+            .map(|a| MapPoint {
+                id: a.id,
+                label: a.label,
+                lat: Some(a.lat),
+                lon: Some(a.lon),
+                flagged: a.flagged,
+                missing: false,
+            })
+            .collect();
         return Ok(MapPoints {
             source: PointSource::Fixtures,
-            points: store.anchors()?,
+            points,
             counts,
         });
     }
     let points = store
-        .located_photos()?
+        .all_photos()?
         .into_iter()
-        .map(|p| Anchor {
+        .map(|p| MapPoint {
             id: p.id,
             label: p.name,
-            lon: p.lon,
             lat: p.lat,
+            lon: p.lon,
             flagged: p.flagged,
+            missing: p.missing,
         })
         .collect();
     Ok(MapPoints {
@@ -183,6 +214,7 @@ async fn import_photos(
             .filter_map(|f| f.into_path().ok())
             .collect();
         let state = worker.state::<AppState>();
+        let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
         let mut last_sent = Instant::now();
         Some(import::run(&state.store, &files, &cancel, |p| {
             // A message per file would flood the IPC bridge on large selections.
@@ -225,7 +257,9 @@ async fn thumbnail(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Resp
 #[tauri::command]
 async fn check_files(app: tauri::AppHandle) -> CmdResult<catalog::CatalogCounts> {
     tauri::async_runtime::spawn_blocking(move || {
-        import::check_files(&app.state::<AppState>().store).map_err(|e| e.to_string())
+        let state = app.state::<AppState>();
+        let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
+        import::check_files(&state.store).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -293,6 +327,7 @@ pub fn run() {
                 isolated_profile: isolated,
                 import: Mutex::new(None),
                 thumbs_dir: dir.join("thumbs"),
+                file_ops: Mutex::new(()),
             });
             // The window is built here rather than from config so that an isolated profile also
             // holds the WebView's own data (WebView2 and WebKitGTK caches, storage).
@@ -342,6 +377,7 @@ mod tests {
             orientation: None,
             width: Some(1),
             height: Some(1),
+            mtime_ns: None,
         }
     }
 
@@ -370,8 +406,9 @@ mod tests {
             .unwrap();
         let p = map_points(&store, true).unwrap();
         assert_eq!(p.source, PointSource::Photos);
-        assert_eq!(p.points.len(), 1, "only located photos are drawn");
-        assert_eq!((p.points[0].label.as_str(), p.counts.total), ("a.jpg", 2));
+        assert_eq!(p.points.len(), 2, "unlocated photos are listed too");
+        assert_eq!((p.points[0].lat, p.points[1].lat), (Some(1.0), None));
+        assert_eq!(p.counts.total, 2);
 
         store.set_photo_flag(p.points[0].id, true).unwrap();
         assert!(map_points(&store, true).unwrap().points[0].flagged);
@@ -379,5 +416,48 @@ mod tests {
             store.set_photo_flag(999, true),
             Err(StoreError::UnknownId(999))
         ));
+    }
+
+    /// One original disappears while another comes back: the missing count is unchanged, but the
+    /// snapshot must say which photo is which.
+    #[test]
+    fn a_swap_of_missing_photos_changes_the_snapshot_not_the_count() {
+        let dir = Scratch::new("points-swap");
+        let mut store = open_library(dir.path(), false).unwrap();
+        let root = store.add_root("r", "/r").unwrap();
+        let located = |lat| Gps::Located { lat, lon: 0.0 };
+        store
+            .import_batch(
+                root,
+                &[
+                    photo("a.jpg", "h1", located(1.0)),
+                    photo("b.jpg", "h2", located(2.0)),
+                    photo("c.jpg", "h3", Gps::Invalid),
+                ],
+            )
+            .unwrap();
+        let ids: Vec<i64> = map_points(&store, false)
+            .unwrap()
+            .points
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        let missing = |store: &Store| -> Vec<String> {
+            let p = map_points(store, false).unwrap();
+            p.points
+                .into_iter()
+                .filter(|p| p.missing)
+                .map(|p| p.label)
+                .collect()
+        };
+        store.set_file_states(&[(ids[0], false, None)]).unwrap();
+        assert_eq!(missing(&store), ["a.jpg"]);
+        store
+            .set_file_states(&[(ids[0], true, None), (ids[1], false, None)])
+            .unwrap();
+        assert_eq!(missing(&store), ["b.jpg"]);
+        assert_eq!(map_points(&store, false).unwrap().counts.missing, 1);
+        // Missing and invalid photos stay listed.
+        assert_eq!(map_points(&store, false).unwrap().points.len(), 3);
     }
 }
