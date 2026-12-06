@@ -85,3 +85,60 @@ checks idle behaviour with online maps off only, not map tile requests with the 
   remaining build-tool provenance checks (pinned tool versions, sources and hashes), and acceptance of
   an installed app on a synthetic library (import, filters, previews, reopened catalog, themes,
   scaling, keyboard access).
+
+## Ad-hoc signing config result
+
+Branch `claude/b4-adhoc-signing` at `0b11bae` adds `bundle.macOS.signingIdentity: "-"`. Rebuilt on the same
+machine (macOS 27.0.1 arm64, same tool versions as above) with `npm ci` and
+`npx tauri build --bundles app` (57 s, 6.00 MiB). Tauri skipped notarization (no Apple credentials set).
+
+- Bundle now has `Contents/_CodeSignature/CodeResources` besides the binary, Info.plist and icon.
+- `codesign -dv --verbose=4`: `Signature=adhoc`, flags `0x10002(adhoc,runtime)`, `Info.plist entries=15`,
+  `Sealed Resources version=2 rules=13 files=1`, `TeamIdentifier=not set`.
+- `codesign --verify --deep --strict --verbose=2`: passes ("valid on disk", "satisfies its Designated
+  Requirement"). Before the change it failed.
+- `spctl --assess --type execute -vv`: `rejected` (exit 3), as expected without Developer ID and notarization.
+- SHA-256 of the binary: `a5116f77acd94a714b77421b1852c1fe90b1de019d85c4eeda38255a9c7950c1`; of the
+  `ditto -c -k --keepParent` zip (3,323,001 B): `5ed54801a13271eeb1098bc28f41c52f3cddce21c42b3d98db038b23f51e81a4`.
+- Simulated download (quarantine flag set with `xattr`, started with `open` and an isolated profile): the
+  app was translocated and macOS showed a dialog titled "“Photo Mapper” Not Opened": "Apple could not
+  verify “Photo Mapper” is free of malware that may harm your Mac or compromise your privacy." Buttons:
+  Move to Trash (default) and Done. The user chose Done and the app did not open. The wording changed from
+  "damaged and can't be opened" (unsigned bundle) to the standard unverified-developer wording, so the bundle
+  is no longer reported as damaged.
+
+Limits: the quarantine flag was written by `xattr`, not by a real browser download, so a real download is not
+proven to behave the same. The dialog offers no Open button, so opening such a copy needs the user's own
+action in System Settings (Privacy & Security), which was not tried or recommended here.
+
+Project rule: no paid services, and no Developer ID or notarization is planned unless the owner decides to
+pay. That is a project decision, not a finding. The simulated quarantine result does not show how every
+downloaded copy behaves, and it does not show that a manual override will be permitted on every machine or
+policy. Distribution acceptance stays open; the supported route today is a trusted local build and launch
+(`npx tauri build --bundles app` on the target Mac, then open the resulting app). Signature validity
+(`codesign --verify`) and Gatekeeper approval (`spctl`, notarization) are different things: the first now
+passes, the second does not.
+
+The launch of the ad-hoc-signed bundle is recorded below.
+
+## Signed-bundle local launch result
+
+Build: `npx tauri build --bundles app` from a clean checkout of d938d5a (`npm ci` first), arm64.
+- `codesign -dv --verbose=4`: `Signature=adhoc`, CodeDirectory `flags=0x10002(adhoc,runtime)`, TeamIdentifier not
+  set, Identifier `app.photomapper.desktop`.
+- `codesign --verify --deep --strict`: valid on disk, satisfies its Designated Requirement.
+- Launched with `open -n --env PHOTO_MAPPER_PROFILE=<isolated temp dir>`, no quarantine flag (trusted local build
+  route). The isolated profile was accepted and its library and webview folders were created there.
+- The window appeared (1280x800) and the WebView rendered: window screenshot (`screencapture -l`) shows the sidebar,
+  the Map/Import/Settings UI, the offline tiles-off grid, cluster and single-point markers and the fixture list.
+  The app process and its WebKit helper processes (WebContent, GPU, Networking) stayed up for well over 35 s, and
+  the app quit cleanly on request.
+
+Import and preview, second run (build of 206d059, same ad-hoc signature, isolated profile, no quarantine): the
+Import button opened the native file picker. Three synthetic JPEGs with EXIF GPS (generated, 320x240, no real
+photos) were selected and opened. The app reported "Import finished for 3 selected files. 3 new photos added.
+3 photos in the library, 3 with a location." The map showed 3 markers and the list showed the 3 photos with
+the right coordinates. Selecting a photo loaded its preview image in the side panel and centered the map on it.
+The preview image shown was the synthetic photo's solid color. This covers one import and one preview load; it
+is not a wider test. The first run could not import (screen-control access was not granted then); the picker
+also needed full-screen control for the folder-path shortcut.
