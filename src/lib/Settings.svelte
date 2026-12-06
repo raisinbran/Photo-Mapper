@@ -65,6 +65,11 @@
       nothing is requested at launch or import. The service is best effort and may pause or
       refuse requests; tiles are cached on this computer.
     </p>
+    <p class="note">
+      Map data © OpenStreetMap contributors. Licence and credit details:
+      <span class="mono">https://www.openstreetmap.org/copyright</span>. Cached tiles stay on this
+      computer when the map is turned off but are not shown until it is turned on again.
+    </p>
     {#if onlineError}
       <p class="note" role="alert">{onlineError}</p>
     {/if}

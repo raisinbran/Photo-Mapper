@@ -80,9 +80,13 @@
   });
 
   onMount(async () => {
+    // An unreadable optional setting leaves online maps off; it must not stop the library opening.
+    api
+      .onlineMaps()
+      .then((on) => (online = on))
+      .catch(() => (online = false));
     try {
       info = await api.appInfo();
-      online = await api.onlineMaps();
       await loadPoints();
     } catch (e) {
       error = `The library could not be opened: ${e}`;

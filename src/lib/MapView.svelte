@@ -22,7 +22,9 @@
   setWorkerUrl(workerUrl);
   // Tiles for the online layer come from native code through this protocol; MapLibre never opens
   // a network connection itself. The native side refuses the request while online maps are off.
-  addProtocol(TILE_SCHEME, async (params) => {
+  addProtocol(TILE_SCHEME, async (params, abort) => {
+    // MapLibre cancels tiles that scrolled out of view; don't ask the service for those.
+    if (abort.signal.aborted) throw new DOMException('Tile no longer wanted.', 'AbortError');
     const t = parseTileUrl(params.url);
     if (!t) throw new Error('Unsupported tile address.');
     return { data: await api.onlineTile(t.z, t.x, t.y) };
@@ -366,9 +368,12 @@
 
 <div class="map" bind:this={container} role="region" aria-label={label}></div>
 {#if online}
-  <p class="credit" role="status">
-    {#if onlineProblem}Online map unavailable. Photos still show on the blank map.{:else}{ATTRIBUTION}{/if}
-  </p>
+  <div class="credit">
+    {#if onlineProblem}
+      <p role="status">Online map tiles unavailable right now. Photos still show.</p>
+    {/if}
+    <p>{ATTRIBUTION}</p>
+  </div>
 {/if}
 {#if stack}
   <StackPopover
@@ -400,13 +405,16 @@
     position: absolute;
     right: var(--space-2);
     bottom: var(--space-2);
-    margin: 0;
     padding: 0 var(--space-2);
     border-radius: var(--radius-control);
     background: var(--color-card);
     color: var(--color-text);
     font-size: var(--text-xs);
+    text-align: right;
     z-index: 1;
+  }
+  .credit p {
+    margin: 0;
   }
   .failure {
     position: absolute;
