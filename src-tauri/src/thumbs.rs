@@ -191,19 +191,27 @@ fn read_capped(path: &Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
 }
 
 /// Whether the cache folder and the entry's two-hex subfolder are real directories, not links,
-/// so reads and writes stay inside the app's own cache. With `create`, missing folders are made
-/// first.
+/// so reads and writes stay inside the app's own cache. With `create`, each missing folder is
+/// made in order, and only after the folder above it was confirmed real, so nothing is created
+/// behind a link.
 fn cache_dir_ok(cache: &Path, entry: &Path, create: bool) -> bool {
     let Some(sub) = entry.parent() else {
         return false;
     };
-    if create && std::fs::create_dir_all(sub).is_err() {
+    if sub.parent() != Some(cache) {
         return false;
     }
     let real_dir = |p: &Path| {
         std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
     };
-    sub.parent() == Some(cache) && real_dir(cache) && real_dir(sub)
+    let ensure = |p: &Path| {
+        if create && std::fs::symlink_metadata(p).is_err() {
+            // Not recursive: the parent was already checked (the library folder exists).
+            let _ = std::fs::create_dir(p);
+        }
+        real_dir(p)
+    };
+    ensure(cache) && ensure(sub)
 }
 
 /// A cached preview, only if it sits in the app's own cache folders, is a small regular file,
@@ -596,5 +604,19 @@ mod tests {
         let err = write_via_temp(&dir.path().join("u.jpg"), b"x", [taken.clone()]).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(taken.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_cache_folder_gets_nothing_created_behind_it() {
+        let lib = Scratch::new("thumb-lib");
+        let src = Scratch::new("thumb-src");
+        let outside = Scratch::new("thumb-outside");
+        let cache = lib.path().join("thumbs");
+        let (store, id) = imported(&lib, &src, &source_png());
+        std::os::unix::fs::symlink(outside.path(), &cache).unwrap();
+        let preview = get(&store, &cache, id).unwrap();
+        assert_eq!(decode(&preview).dimensions(), (320, 240));
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 }
