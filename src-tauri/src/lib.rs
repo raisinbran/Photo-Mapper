@@ -307,17 +307,7 @@ async fn export_photos(
                 .map_err(|e| e.to_string())?
                 .into_iter()
                 .filter(|f| wanted.contains(&f.id))
-                .map(|f| export::Item {
-                    id: f.id,
-                    source: std::path::Path::new(&f.root).join(&f.rel_path),
-                    name: f
-                        .rel_path
-                        .rsplit(['/', '\\'])
-                        .next()
-                        .unwrap_or("")
-                        .to_string(),
-                    hash: f.content_hash,
-                })
+                .map(|f| export::item_for(&f))
                 .collect();
             let policy = if rename {
                 export::OnConflict::Rename

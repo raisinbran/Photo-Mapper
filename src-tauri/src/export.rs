@@ -22,11 +22,15 @@ pub enum OnConflict {
 #[derive(Clone, Debug)]
 pub struct Item {
     pub id: i64,
-    pub source: PathBuf,
+    /// The original, already resolved inside its approved root; `None` if it no longer resolves
+    /// to a regular file there.
+    pub source: Option<PathBuf>,
     /// The original file name; made safe for any supported OS before use.
     pub name: String,
     /// Hex SHA-256 recorded at import.
     pub hash: String,
+    /// Byte length recorded at import; no more than this (plus one) is ever read.
+    pub size: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -52,6 +56,8 @@ pub struct FileResult {
     pub outcome: Outcome,
     /// The final file name in the destination, for copied files.
     pub saved_as: Option<String>,
+    /// The copy is in place but its temporary file could not be removed from the folder.
+    pub temp_left: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -116,36 +122,106 @@ fn numbered(name: &str, n: u32) -> String {
     }
 }
 
-fn temp_path(dest: &Path) -> PathBuf {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    dest.join(format!(".pm-export-{}-{n}.part", std::process::id()))
+/// The export item for a catalogued photo. The original is resolved inside its approved root the
+/// same way previews and the file check do, so a redirected root or a leaf link that now points
+/// elsewhere resolves to nothing and is reported as unavailable.
+pub fn item_for(f: &crate::catalog::PhotoFile) -> Item {
+    Item {
+        id: f.id,
+        source: crate::import::resolve_original(&f.root, &f.rel_path),
+        name: f
+            .rel_path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("")
+            .to_string(),
+        hash: f.content_hash.clone(),
+        size: u64::try_from(f.size_bytes).unwrap_or(0),
+    }
+}
+
+/// A temporary file this export created itself. It is removed on drop unless `keep` was called,
+/// and only ever this exact path: a pre-existing file at a colliding name is never touched.
+struct Temp {
+    path: PathBuf,
+    file: File,
+    armed: bool,
+}
+
+impl Temp {
+    fn create(dest: &Path) -> std::io::Result<Temp> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        for _ in 0..100 {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = dest.join(format!(
+                ".pm-export-{}-{nanos}-{n}.part",
+                std::process::id()
+            ));
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => {
+                    return Ok(Temp {
+                        path,
+                        file,
+                        armed: true,
+                    })
+                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(ErrorKind::AlreadyExists.into())
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 enum Copy {
-    Done,
+    Done(Temp),
     Source(Outcome),
     Write,
 }
 
-/// Copies `source` to `temp`, hashing the bytes read, and accepts only a copy whose hash matches.
-fn copy_verified(source: &Path, temp: &Path, expected: &str) -> Copy {
-    let Ok(mut input) = File::open(source) else {
+/// Copies `source` into a new temporary file, hashing the bytes read, and accepts only a copy
+/// whose size and hash match the import. The source must be a regular file of the recorded size,
+/// and at most one byte more than that is read from it.
+fn copy_verified(source: &Path, dest: &Path, size: u64, expected: &str) -> Copy {
+    let Ok(input) = File::open(source) else {
         return Copy::Source(Outcome::SourceUnavailable);
     };
-    let Ok(mut out) = OpenOptions::new().write(true).create_new(true).open(temp) else {
+    match input.metadata() {
+        Ok(m) if m.is_file() => {
+            if m.len() != size {
+                return Copy::Source(Outcome::SourceChanged);
+            }
+        }
+        _ => return Copy::Source(Outcome::SourceUnavailable),
+    }
+    let mut input = input.take(size + 1);
+    let Ok(mut temp) = Temp::create(dest) else {
         return Copy::Write;
     };
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
+    let mut total = 0u64;
     loop {
         let n = match input.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => n,
             Err(_) => return Copy::Source(Outcome::SourceUnavailable),
         };
+        total += n as u64;
         hasher.update(&buf[..n]);
-        if out.write_all(&buf[..n]).is_err() {
+        if temp.file.write_all(&buf[..n]).is_err() {
             return Copy::Write;
         }
     }
@@ -157,29 +233,31 @@ fn copy_verified(source: &Path, temp: &Path, expected: &str) -> Copy {
             let _ = write!(s, "{b:02x}");
             s
         });
-    if hex != expected {
+    if total != size || hex != expected {
         return Copy::Source(Outcome::SourceChanged);
     }
-    if out.sync_all().is_err() {
+    if temp.file.sync_all().is_err() {
         return Copy::Write;
     }
-    Copy::Done
+    Copy::Done(temp)
 }
 
-/// Gives `temp` the final name `name` without replacing anything. A hard link fails if the name
-/// exists, which makes the check and the creation one step; file systems without hard links fall
-/// back to a check followed by a rename.
-fn place(temp: &Path, final_path: &Path) -> std::io::Result<()> {
-    match std::fs::hard_link(temp, final_path) {
-        Ok(()) => std::fs::remove_file(temp),
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(e),
-        Err(_) => {
-            if final_path.symlink_metadata().is_ok() {
-                return Err(ErrorKind::AlreadyExists.into());
-            }
-            std::fs::rename(temp, final_path)
-        }
-    }
+fn hard_link(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to)
+}
+
+/// Gives the temporary file its final name without ever replacing anything: a hard link fails if
+/// the name exists, so the check and the creation are one atomic step. A file system that cannot
+/// make hard links is not exported to; there is no check-then-rename fallback, because another
+/// program could create the name in between and the rename would replace it. Returns whether the
+/// temporary name could also be removed.
+fn place(
+    temp: &Path,
+    final_path: &Path,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<bool> {
+    link(temp, final_path)?;
+    Ok(std::fs::remove_file(temp).is_ok())
 }
 
 /// Copies every item into `dest`, which must already be a folder. `progress` gets (done, total)
@@ -204,6 +282,7 @@ pub fn run(
                     id: rest.id,
                     outcome: Outcome::NotStarted,
                     saved_as: None,
+                    temp_left: false,
                 });
             }
             break;
@@ -225,49 +304,63 @@ fn export_one(item: &Item, dest: &Path, policy: OnConflict) -> FileResult {
         id: item.id,
         outcome,
         saved_as: None,
+        temp_left: false,
+    };
+    let Some(source) = &item.source else {
+        return fail(Outcome::SourceUnavailable);
     };
     let name = safe_name(&item.name);
     if policy == OnConflict::Skip && dest.join(&name).symlink_metadata().is_ok() {
         return fail(Outcome::SkippedExists);
     }
-    let temp = temp_path(dest);
-    match copy_verified(&item.source, &temp, &item.hash) {
-        Copy::Done => {}
-        Copy::Source(outcome) => {
-            let _ = std::fs::remove_file(&temp);
-            return fail(outcome);
-        }
-        Copy::Write => {
-            let _ = std::fs::remove_file(&temp);
-            return fail(Outcome::WriteFailed);
-        }
-    }
+    let temp = match copy_verified(source, dest, item.size, &item.hash) {
+        Copy::Done(temp) => temp,
+        Copy::Source(outcome) => return fail(outcome),
+        Copy::Write => return fail(Outcome::WriteFailed),
+    };
+    publish(item, dest, &name, policy, temp, hard_link)
+}
+
+/// Tries the final name (and, when renaming, the next free numbered ones) until one is created.
+fn publish(
+    item: &Item,
+    dest: &Path,
+    name: &str,
+    policy: OnConflict,
+    mut temp: Temp,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> FileResult {
+    let fail = |outcome| FileResult {
+        id: item.id,
+        outcome,
+        saved_as: None,
+        temp_left: false,
+    };
     let mut n = 1;
     loop {
         let candidate = if n == 1 {
-            name.clone()
+            name.to_string()
         } else {
-            numbered(&name, n)
+            numbered(name, n)
         };
-        match place(&temp, &dest.join(&candidate)) {
-            Ok(()) => {
+        match place(&temp.path, &dest.join(&candidate), &link) {
+            Ok(removed) => {
+                // The copy is in place; the temporary name is only dropped if it was removed.
+                temp.armed = false;
                 return FileResult {
                     id: item.id,
                     outcome: Outcome::Copied,
                     saved_as: Some(candidate),
-                }
+                    temp_left: !removed,
+                };
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 if policy == OnConflict::Skip || n >= 9999 {
-                    let _ = std::fs::remove_file(&temp);
                     return fail(Outcome::SkippedExists);
                 }
                 n += 1;
             }
-            Err(_) => {
-                let _ = std::fs::remove_file(&temp);
-                return fail(Outcome::WriteFailed);
-            }
+            Err(_) => return fail(Outcome::WriteFailed),
         }
     }
 }
@@ -283,9 +376,10 @@ mod tests {
         std::fs::write(&source, bytes).unwrap();
         Item {
             id,
-            source,
+            source: Some(source),
             name: name.into(),
             hash: content_hash(bytes).unwrap().0,
+            size: bytes.len() as u64,
         }
     }
 
@@ -313,7 +407,7 @@ mod tests {
         assert_eq!(r.results[0].saved_as.as_deref(), Some("a.jpg"));
         assert_eq!(std::fs::read(dst.path().join("a.jpg")).unwrap(), bytes);
         assert_eq!(files_in(dst.path()), ["a.jpg"]);
-        assert_eq!(std::fs::read(&a.source).unwrap(), bytes);
+        assert_eq!(std::fs::read(a.source.as_ref().unwrap()).unwrap(), bytes);
     }
 
     #[test]
@@ -341,9 +435,9 @@ mod tests {
         let src = Scratch::new("exp-src");
         let dst = Scratch::new("exp-dst");
         let changed = item(1, src.path(), "c.jpg", b"original");
-        std::fs::write(&changed.source, b"edited later").unwrap();
+        std::fs::write(changed.source.as_ref().unwrap(), b"edited later").unwrap();
         let mut gone = item(2, src.path(), "g.jpg", b"x");
-        gone.source = src.path().join("does-not-exist");
+        gone.source = None;
         let r = go(&[changed, gone], dst.path(), OnConflict::Rename);
         assert_eq!(r.failed, 2);
         assert_eq!(r.results[0].outcome, Outcome::SourceChanged);
@@ -384,6 +478,112 @@ mod tests {
             |_, _| {}
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_name_taken_after_the_check_is_never_replaced_and_failure_is_safe() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let a = item(1, src.path(), "a.jpg", b"new bytes");
+        let source = a.source.clone().unwrap();
+        let temp = copy_verified(&source, dst.path(), a.size, &a.hash);
+        let Copy::Done(temp) = temp else {
+            panic!("copy should verify")
+        };
+        // Another program creates the name after our "does it exist" check but before placement.
+        std::fs::write(dst.path().join("a.jpg"), b"theirs").unwrap();
+        let r = publish(&a, dst.path(), "a.jpg", OnConflict::Skip, temp, hard_link);
+        assert_eq!(r.outcome, Outcome::SkippedExists);
+        assert_eq!(std::fs::read(dst.path().join("a.jpg")).unwrap(), b"theirs");
+        assert_eq!(
+            files_in(dst.path()),
+            ["a.jpg"],
+            "our temporary file is removed"
+        );
+
+        // A file system without hard links: fail, do not fall back to a replacing rename.
+        let Copy::Done(temp) = copy_verified(&source, dst.path(), a.size, &a.hash) else {
+            panic!("copy should verify")
+        };
+        let no_links = |_: &Path, _: &Path| Err(std::io::Error::from(ErrorKind::Unsupported));
+        let r = publish(&a, dst.path(), "b.jpg", OnConflict::Rename, temp, no_links);
+        assert_eq!(r.outcome, Outcome::WriteFailed);
+        assert_eq!(files_in(dst.path()), ["a.jpg"]);
+        assert_eq!(std::fs::read(dst.path().join("a.jpg")).unwrap(), b"theirs");
+    }
+
+    #[test]
+    fn cleanup_only_removes_files_this_export_created() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        // A file the person (or another program) keeps in the folder, on both failure paths.
+        let sentinel = dst.path().join(".pm-export-sentinel.part");
+        std::fs::write(&sentinel, b"keep me").unwrap();
+        let mut gone = item(1, src.path(), "g.jpg", b"x");
+        gone.source = Some(src.path().join("does-not-exist"));
+        let changed = item(2, src.path(), "c.jpg", b"original");
+        std::fs::write(changed.source.as_ref().unwrap(), b"edited").unwrap();
+        let r = go(&[gone, changed], dst.path(), OnConflict::Rename);
+        assert_eq!(r.failed, 2);
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep me");
+        assert_eq!(files_in(dst.path()), [".pm-export-sentinel.part"]);
+    }
+
+    #[test]
+    fn only_the_recorded_size_is_read_and_only_regular_files_are_copied() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        // A replacement that is larger than what was imported is refused before any copy.
+        let big = item(1, src.path(), "big.jpg", b"1234");
+        std::fs::write(big.source.as_ref().unwrap(), vec![7u8; 10_000]).unwrap();
+        // A directory where the original used to be is not a regular file.
+        let mut dir = item(2, src.path(), "dir.jpg", b"1234");
+        let d = src.path().join("a-directory");
+        std::fs::create_dir(&d).unwrap();
+        dir.source = Some(d);
+        let r = go(&[big, dir], dst.path(), OnConflict::Rename);
+        assert_eq!(r.results[0].outcome, Outcome::SourceChanged);
+        assert_eq!(r.results[1].outcome, Outcome::SourceUnavailable);
+        assert!(files_in(dst.path()).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_redirected_root_or_original_is_not_exported() {
+        use crate::catalog::PhotoFile;
+        let area = Scratch::new("exp-area");
+        let dst = Scratch::new("exp-dst");
+        let real = std::fs::canonicalize(area.path()).unwrap();
+        let root = real.join("root");
+        let outside = real.join("outside");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        let bytes = b"secret outside the library";
+        std::fs::write(outside.join("o.jpg"), bytes).unwrap();
+        std::os::unix::fs::symlink(outside.join("o.jpg"), root.join("leaf.jpg")).unwrap();
+        let hash = content_hash(&bytes[..]).unwrap().0;
+        let file = |root: &Path, rel: &str| PhotoFile {
+            id: 1,
+            root: root.to_str().unwrap().into(),
+            rel_path: rel.into(),
+            size_bytes: bytes.len() as i64,
+            content_hash: hash.clone(),
+            stamp: None,
+            present: true,
+        };
+        // The original became a link to a file outside its root.
+        let leaf = item_for(&file(&root, "leaf.jpg"));
+        // The root itself was replaced by a link to another folder.
+        let link = real.join("root-link");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let moved = item_for(&file(&link, "o.jpg"));
+        let r = go(&[leaf, moved], dst.path(), OnConflict::Rename);
+        assert_eq!(r.failed, 2);
+        assert!(r
+            .results
+            .iter()
+            .all(|x| x.outcome == Outcome::SourceUnavailable));
+        assert!(files_in(dst.path()).is_empty());
     }
 
     #[test]
