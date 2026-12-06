@@ -64,12 +64,12 @@ Seven samples over 30 s, covering the app process and its `msedgewebview2.exe` c
 - App process: no TCP connections and no UDP endpoints.
 - UDP endpoints: none for any of the processes.
 - WebView2 network-service utility process: one established TCP connection to a remote address on port 443 in 6 of 7 samples, plus a bound listener-style entry on the same local port with no remote. Nothing else.
-- The remote address appears to belong to a Microsoft range, but that was not verified, and the destination host name is unknown. The WebView2 runtime does its own background traffic (for example component or telemetry services) which is outside the app's code. Whether the app itself triggers it, or whether it would occur with no app page loaded, was not isolated.
-- No connection from the app's own process, and no non-Microsoft remote address, was seen in this window. A longer capture would be needed to say more.
+- This connection is **unattributed**: the destination, host name, trigger and data flow are unknown. The address was not verified as belonging to anyone, and process ownership does not show that it is harmless or unrelated to the app. Whether the app triggers it, or whether it would occur with no app page loaded, was not isolated.
+- No connection from the app's own process was seen in this window. Offline/privacy acceptance for the whole process tree stays **open**: it needs a capture that identifies destination, trigger and data flow, and a check of required offline behaviour. That investigation can be a separate task.
 
 ## Findings and follow-ups
 
-1. Local release exe builds cleanly on current Windows with MSVC, is small, and needs no VC++ redistributable.
-2. It runs without any policy dialog when built locally, but an unsigned copy carrying MotW triggers an "Unknown Publisher" prompt. Docs for testers should say so and tell them to download only from the project release page.
+1. Local release exe builds cleanly on current Windows with MSVC, is small, and on the tested machine its direct DLL imports needed no VC++ redistributable (indirect dependencies and other machines were not checked).
+2. It runs without any policy dialog when built locally, but a copy with a simulated Mark-of-the-Web (a Zone.Identifier stream written locally, not a real download) triggered an "Unknown Publisher" prompt. A real download may behave differently, and behaviour after Run and any SmartScreen reputation check were not observed. Do not tell testers what a real download will do until that is checked.
 3. WebView2 runtime must be present. It was already installed here (158.0.4370.61). Behaviour on a machine without it was not tested.
 4. The WebView2 background connection should be confirmed with a packet capture or firewall log if the "no network by default" claim is to be made for the whole process tree, not only the app process.
