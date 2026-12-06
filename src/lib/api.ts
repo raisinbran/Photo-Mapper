@@ -12,6 +12,8 @@ export type Point = {
   flagged: boolean;
   /** The original file was not found at the last check; the catalogue entry is kept. */
   missing: boolean;
+  /** Content revision (fingerprint) for previews; null for fixture points. */
+  rev: string | null;
 };
 
 export type PointSource = 'photos' | 'fixtures';
@@ -85,4 +87,6 @@ export const api = {
   },
   cancelImport: () => invoke<void>('cancel_import'),
   checkFiles: () => invoke<CatalogCounts>('check_files'),
+  /** JPEG bytes of a small preview, made from the original on first use and then cached. */
+  thumbnail: (id: number) => invoke<ArrayBuffer>('thumbnail', { id }),
 };

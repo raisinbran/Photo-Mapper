@@ -6,6 +6,7 @@ mod metadata;
 mod profile;
 #[cfg(test)]
 mod test_support;
+mod thumbs;
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -25,6 +26,8 @@ struct AppState {
     isolated_profile: bool,
     /// Cancel flag of the running import; `None` when idle.
     import: Mutex<Option<Arc<AtomicBool>>>,
+    /// Preview cache inside the library folder.
+    thumbs_dir: std::path::PathBuf,
     /// Held for a whole import or file check, so a check's earlier view of the files can never
     /// overwrite the state a concurrent import just wrote, or the reverse.
     file_ops: Mutex<()>,
@@ -95,6 +98,8 @@ struct MapPoint {
     lon: Option<f64>,
     flagged: bool,
     missing: bool,
+    /// Content revision for previews: the photo's fingerprint, or `None` for fixture points.
+    rev: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -123,6 +128,7 @@ fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
                 lon: Some(a.lon),
                 flagged: a.flagged,
                 missing: false,
+                rev: None,
             })
             .collect();
         return Ok(MapPoints {
@@ -141,6 +147,7 @@ fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
             lon: p.lon,
             flagged: p.flagged,
             missing: p.missing,
+            rev: Some(p.content_hash),
         })
         .collect();
     Ok(MapPoints {
@@ -237,6 +244,19 @@ fn cancel_import(state: tauri::State<'_, AppState>) {
     }
 }
 
+/// A small JPEG preview of an imported photo, sent as raw bytes.
+#[tauri::command]
+async fn thumbnail(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Response> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        thumbs::get(&state.store, &state.thumbs_dir, id)
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Re-checks that each original still exists with its recorded size.
 #[tauri::command]
 async fn check_files(app: tauri::AppHandle) -> CmdResult<catalog::CatalogCounts> {
@@ -310,6 +330,7 @@ pub fn run() {
                 bench: isolated && std::env::var_os("PHOTO_MAPPER_BENCH").is_some(),
                 isolated_profile: isolated,
                 import: Mutex::new(None),
+                thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
             });
             // The window is built here rather than from config so that an isolated profile also
@@ -335,7 +356,8 @@ pub fn run() {
             report_metrics,
             import_photos,
             cancel_import,
-            check_files
+            check_files,
+            thumbnail
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");

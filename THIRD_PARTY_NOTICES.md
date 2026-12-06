@@ -14,7 +14,7 @@ and `src-tauri/Cargo.lock`.
 | [serde](https://github.com/serde-rs/serde), serde_json | MIT or Apache-2.0 | Serialization |
 | [kamadak-exif](https://github.com/kamadak/exif-rs) | BSD-2-Clause | Reading photo EXIF metadata |
 | [imagesize](https://github.com/Roughsketch/imagesize) | MIT | Reading image dimensions from headers |
-| [image](https://github.com/image-rs/image) with zune-jpeg and png | MIT or Apache-2.0 | Confirming photos decode at import |
+| [image](https://github.com/image-rs/image) with zune-jpeg and png | MIT or Apache-2.0 | Confirming photos decode at import; decoding and encoding cached previews |
 | [RustCrypto sha2](https://github.com/RustCrypto/hashes) | MIT or Apache-2.0 | SHA-256 content fingerprint for duplicate detection |
 | [windows-sys](https://github.com/microsoft/windows-rs) (Windows only) | MIT or Apache-2.0 | Reading a file's change time for the startup file check |
 
