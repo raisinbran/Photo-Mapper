@@ -3,7 +3,6 @@
 //! two requests at once, and a disk cache that honours `Cache-Control`. Callers pass numbers only;
 //! no URL, path or photo-derived value can reach a request. See docs/b3-provider-evidence.md.
 
-#![allow(dead_code)] // Reached from a command in the next B3 slice; this one lands the boundary and its tests.
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
