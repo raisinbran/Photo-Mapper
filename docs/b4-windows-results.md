@@ -1,0 +1,75 @@
+# B4 Windows packaging check
+
+Issue #13. One run on a developer Windows machine. Evidence is snapshots, not a security audit.
+
+## Limits
+
+- Mark-of-the-Web (MotW) was simulated by adding a `Zone.Identifier` stream (`ZoneId=3`) to a copy of the exe. A real browser download may differ.
+- The downloaded-copy test stopped at the first prompt. The "Run" path was not exercised, so behaviour after approval is unknown, and SmartScreen reputation checks were not observed.
+- Network data is a 30 s snapshot (7 samples, 5 s apart) of TCP/UDP endpoints. No packet capture, no DNS or SNI attribution.
+- No installer was built or tested (`--no-bundle`). No code signing (no paid signing, per owner rule).
+- One machine, one OS build. Nothing was installed or changed on it.
+
+## Environment
+
+| Item | Value |
+| --- | --- |
+| Commit | `bdd4b20d8b35645049c1b77809ffb17cce41c3f5` (origin/main, detached) |
+| OS | Windows 11 Pro for Workstations, build 26300, x64 |
+| Node / npm | v26.13.0 / 11.20.0 |
+| Rust / Cargo | 1.99.1 / 1.99.1 |
+| MSVC toolset | 14.44.35207 (Build Tools) |
+| tauri-cli | 2.13.0 (`tauri` crate 2.13.0) |
+| WebView2 runtime (registry `pv`) | 158.0.4370.61 (folders 158.0.4370.45 and 158.0.4370.61 present, system-wide install) |
+
+## Build
+
+- `npm ci`: about 12 s, 0 vulnerabilities reported.
+- `npx tauri build --no-bundle`: about 159 s wall clock (Cargo reported 2m 31s), from a cold `target/`.
+- Output `photo-mapper.exe`: 6,621,696 bytes (about 6.3 MiB), x64, Windows GUI subsystem.
+- SHA-256: `D06049EB1C529FBC21C03F963D548F7D8D9A14B0CF5BB59FE9B6E2B715B26335`
+  (a local build; not asserted to be reproducible).
+- Authenticode status: `NotSigned`. File version `0.1.0`.
+
+### Linked DLLs (`dumpbin /dependents`)
+
+All are Windows system libraries or UCRT API sets. There is no `VCRUNTIME140`/`MSVCP140` dependency, so no Visual C++ redistributable is needed.
+
+`shell32`, `combase`, `kernel32`, `comctl32`, `oleaut32`, `ole32`, `shlwapi`, `ntdll`, `bcryptprimitives`, `user32`, `gdi32`, `msimg32`, `dwmapi`, `advapi32`, `imm32`, `bcrypt`, `ws2_32`, and API sets `api-ms-win-core-synch-l1-2-0`, `api-ms-win-core-winrt-error-l1-1-0`, `api-ms-win-crt-{math,string,convert,heap,utility,time,runtime,stdio,locale}-l1-1-0`.
+
+`WebView2Loader.dll` is not linked; the loader is statically linked or loaded at run time. WebView2 itself comes from the installed runtime.
+
+## Launch (local build, isolated profile)
+
+Launched with `PHOTO_MAPPER_PROFILE` pointing at an empty temp directory.
+
+- No SmartScreen, Smart App Control or other policy dialog appeared.
+- A window titled "Photo Mapper" appeared within 8 s.
+- The process was still running at 35 s, with a WebView2 process tree under it (browser, GPU, network utility, one more utility, renderer, crashpad handler).
+- Closing the main window exited the app, and no WebView2 processes remained for that profile.
+- The WebView2 user-data folder was created inside the isolated profile.
+
+## Downloaded-copy simulation
+
+A copy of the exe in a separate temp folder got `[ZoneTransfer]` / `ZoneId=3`, then was started with `Start-Process`.
+
+- The app did not start. A dialog titled **"Open File - Security Warning"** appeared, with the text: "The publisher could not be verified. Are you sure you want to run this software?" It showed Publisher "Unknown Publisher", Type "Application", and the buttons "Run" and "Cancel". The footer read: "This file does not have a valid digital signature that verifies its publisher. You should only run software from publishers you trust."
+- This is the Windows attachment-execution prompt, not SmartScreen. I did not click Run. I used Cancel to dismiss the dialog so the shell was not left blocked. No process was started.
+- Consequence: an unsigned exe delivered through a browser will show this "Unknown Publisher" warning, and likely a SmartScreen warning on first run as well (not tested here).
+
+## Idle network snapshot (online maps off)
+
+Seven samples over 30 s, covering the app process and its `msedgewebview2.exe` children for that profile.
+
+- App process: no TCP connections and no UDP endpoints.
+- UDP endpoints: none for any of the processes.
+- WebView2 network-service utility process: one established TCP connection to a remote address on port 443 in 6 of 7 samples, plus a bound listener-style entry on the same local port with no remote. Nothing else.
+- This connection is **unattributed**: the destination, host name, trigger and data flow are unknown. The address was not verified as belonging to anyone, and process ownership does not show that it is harmless or unrelated to the app. Whether the app triggers it, or whether it would occur with no app page loaded, was not isolated.
+- No connection from the app's own process was seen in this window. Offline/privacy acceptance for the whole process tree stays **open**: it needs a capture that identifies destination, trigger and data flow, and a check of required offline behaviour. That investigation can be a separate task.
+
+## Findings and follow-ups
+
+1. Local release exe builds cleanly on current Windows with MSVC, is small, and on the tested machine its direct DLL imports needed no VC++ redistributable (indirect dependencies and other machines were not checked).
+2. It runs without any policy dialog when built locally, but a copy with a simulated Mark-of-the-Web (a Zone.Identifier stream written locally, not a real download) triggered an "Unknown Publisher" prompt. A real download may behave differently, and behaviour after Run and any SmartScreen reputation check were not observed. Do not tell testers what a real download will do until that is checked.
+3. WebView2 runtime must be present. It was already installed here (158.0.4370.61). Behaviour on a machine without it was not tested.
+4. The WebView2 background connection should be confirmed with a packet capture or firewall log if the "no network by default" claim is to be made for the whole process tree, not only the app process.
