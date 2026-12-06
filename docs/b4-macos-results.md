@@ -134,6 +134,11 @@ Build: `npx tauri build --bundles app` from a clean checkout of d938d5a (`npm ci
   The app process and its WebKit helper processes (WebContent, GPU, Networking) stayed up for well over 35 s, and
   the app quit cleanly on request.
 
-Not checked: importing synthetic photos and loading a preview or thumbnail. Driving the UI needed screen-control
-approval for the app, which was not granted in time, so no input was sent to the app. The markers seen are the
-built-in fixture points, not imported photos. Import and preview on the signed bundle remain unchecked.
+Import and preview, second run (build of 206d059, same ad-hoc signature, isolated profile, no quarantine): the
+Import button opened the native file picker. Three synthetic JPEGs with EXIF GPS (generated, 320x240, no real
+photos) were selected and opened. The app reported "Import finished for 3 selected files. 3 new photos added.
+3 photos in the library, 3 with a location." The map showed 3 markers and the list showed the 3 photos with
+the right coordinates. Selecting a photo loaded its preview image in the side panel and centered the map on it.
+The preview image shown was the synthetic photo's solid color. This covers one import and one preview load; it
+is not a wider test. The first run could not import (screen-control access was not granted then); the picker
+also needed full-screen control for the folder-path shortcut.
