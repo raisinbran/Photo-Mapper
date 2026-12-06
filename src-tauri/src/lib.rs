@@ -355,7 +355,9 @@ fn open_library(dir: &Path, seed_fixture: bool) -> Result<Store, Box<dyn std::er
     std::fs::create_dir_all(dir)?;
     let mut store = Store::open(&dir.join("library.sqlite3")).map_err(|e| e.to_string())?;
     if seed_fixture {
-        store.seed_fixture().map_err(|e| e.to_string())?;
+        // Only an isolated profile reaches here, so a measurement run may choose its size.
+        let n = db::fixture_count(std::env::var("PHOTO_MAPPER_FIXTURES").ok().as_deref());
+        store.seed_fixture_n(n).map_err(|e| e.to_string())?;
     }
     Ok(store)
 }
