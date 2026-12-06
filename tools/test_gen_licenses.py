@@ -50,13 +50,33 @@ class Licences(unittest.TestCase):
 
     def test_unreadable_file_is_reported(self):
         def build(t):
-            p = pkg(t, "bad", {})
-            (t / "bad" / "LICENSE").mkdir()  # matches the name but cannot be read as a file
-            (t / "bad" / "COPYING").symlink_to(t / "missing")
+            p = pkg(t, "bad", {"LICENSE": "text"})
+            (t / "bad" / "LICENSE").unlink()
+            (t / "bad" / "LICENSE").mkdir()  # matches the name but is not a readable file
             return [p]
 
         _, report = self.collect(build)
-        self.assertIn("bad 1", report["no_file"] + report["unreadable"])
+        # A directory named LICENSE is not a file, so it is reported as having no licence file.
+        self.assertEqual(report["no_file"], ["bad 1"])
+
+    def test_missing_explicit_license_path_is_reported_even_with_other_files(self):
+        def build(t):
+            p = pkg(t, "m", {"LICENSE": "text"})
+            return [(p[0], p[1], ["named-in-manifest.txt"])]
+
+        texts, report = self.collect(build)
+        self.assertEqual(texts["text"], {"m 1"})
+        self.assertEqual(report["unreadable"], ["m 1"])
+
+    def test_read_error_is_reported(self):
+        from unittest import mock
+
+        def build(t):
+            return [pkg(t, "e", {"LICENSE": "text"})]
+
+        with mock.patch.object(g, "read_notice", side_effect=OSError("denied")):
+            _, report = self.collect(build)
+        self.assertEqual(report["unreadable"], ["e 1"])
 
     def test_explicit_license_file_is_used(self):
         def build(t):

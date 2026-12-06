@@ -72,6 +72,9 @@ def collect(sources):
             report["no_file"].add(label)
             continue
         usable = False
+        for e in explicit:
+            if not (directory / e).is_file():
+                report["unreadable"].add(label)  # the manifest names a licence file that is not there
         for name in sorted(names):
             try:
                 text, lossy = read_notice(directory / name)
