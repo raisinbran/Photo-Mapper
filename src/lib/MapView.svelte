@@ -18,6 +18,7 @@
   import { api } from './api';
   import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
+  import { HoverTracker, worldShift } from './hover';
   import { ATTRIBUTION, parseTileUrl, TILE_SCHEME, TILE_URL } from './online';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
@@ -62,30 +63,27 @@
   const HOVER_HEIGHT = 170;
   const thumbs = new ThumbCache((id) => api.thumbnail(id));
   let hover = $state<{ p: Located; shared: number; x: number; y: number; below: boolean } | null>(null);
-  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
 
   function hideHover() {
-    clearTimeout(hoverTimer);
     hover = null;
   }
 
-  /** Shows the preview card after a short pause, so sweeping the pointer across the map stays quiet. */
-  function showHover(id: number) {
-    clearTimeout(hoverTimer);
-    hoverTimer = setTimeout(() => {
-      const p = points.find((x) => x.id === id);
-      if (!map || !p || stack) return;
-      const { x, y } = map.project([p.lon, p.lat]);
-      const w = container.clientWidth;
-      hover = {
-        p,
-        shared: coLocated(points, p.lon, p.lat).length,
-        x: Math.min(Math.max(x, HOVER_HALF), w - HOVER_HALF),
-        y,
-        below: y < HOVER_HEIGHT,
-      };
-    }, HOVER_DELAY_MS);
+  /** Shows the card for the photo the tracker settled on, on the world copy under the pointer. */
+  function showHover({ id, shift }: { id: number; shift: number }) {
+    const p = points.find((x) => x.id === id);
+    if (!map || !p || stack) return;
+    const { x, y } = map.project([p.lon + shift, p.lat]);
+    const w = container.clientWidth;
+    hover = {
+      p,
+      shared: coLocated(points, p.lon, p.lat).length,
+      x: Math.min(Math.max(x, HOVER_HALF), w - HOVER_HALF),
+      y,
+      below: y < HOVER_HEIGHT,
+    };
   }
+
+  const tracker = new HoverTracker(HOVER_DELAY_MS, showHover, hideHover);
 
   const POPOVER_HALF = 150;
   const POPOVER_HEIGHT = 240;
@@ -278,7 +276,7 @@
     });
     m.on('movestart', () => {
       stack = null;
-      hideHover();
+      tracker.leave();
     });
     m.on('moveend', () => {
       emitBounds();
@@ -316,24 +314,30 @@
         closeStack();
       }
     });
-    m.on('resize', closeStack);
+    m.on('resize', () => {
+      closeStack();
+      tracker.leave();
+    });
     for (const layer of ['clusters', 'points']) {
       m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
       m.on('mouseleave', layer, () => {
         m.getCanvas().style.cursor = '';
-        hideHover();
+        tracker.leave();
       });
     }
-    m.on('mouseenter', 'points', (e: MapLayerMouseEvent) => {
-      const id = e.features?.[0]?.properties.id;
-      if (typeof id === 'number') showHover(id);
+    m.on('mousemove', 'points', (e: MapLayerMouseEvent) => {
+      const f = e.features?.[0];
+      const id = f?.properties.id;
+      if (!f || typeof id !== 'number') return;
+      const p = points.find((x) => x.id === id);
+      if (p) tracker.move(id, worldShift(e.lngLat.lng, p.lon));
     });
-    m.on('mousedown', hideHover);
+    m.on('mousedown', () => tracker.leave());
     const themeWatch = new MutationObserver(applyPalette);
     themeWatch.observe(document.documentElement, { attributeFilter: ['data-theme'] });
     return () => {
       themeWatch.disconnect();
-      hideHover();
+      tracker.leave();
       thumbs.clear();
       m.remove();
     };
@@ -344,6 +348,7 @@
   $effect(() => {
     if (!loaded) return;
     stack = null;
+    tracker.leave();
     (map?.getSource('items') as GeoJSONSource | undefined)?.setData(toFeatureCollection(points));
   });
   $effect(() => {

@@ -62,3 +62,24 @@ describe('ThumbCache', () => {
     expect(revoked.sort()).toEqual(['blob:1', 'blob:2']);
   });
 });
+
+describe('ThumbCache clear while loading', () => {
+  it('drops an answer that arrives after clear, creates no address for it, and keeps a newer request', async () => {
+    const waiting: ((b: ArrayBuffer) => void)[] = [];
+    const fetch = vi.fn(() => new Promise<ArrayBuffer>((r) => waiting.push(r)));
+    const c = new ThumbCache(fetch);
+    const old = c.load(1, null);
+    c.clear();
+    const fresh = c.load(1, null);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    waiting[0](new ArrayBuffer(1));
+    await expect(old).rejects.toThrow('cleared');
+    expect(made).toBe(0);
+    expect(c.peek(1, null)).toBeUndefined();
+    // The old request finishing must not have removed the newer request's shared entry.
+    expect(c.load(1, null)).toBe(fresh);
+    waiting[1](new ArrayBuffer(1));
+    expect(await fresh).toBe('blob:1');
+    expect(c.peek(1, null)).toBe('blob:1');
+  });
+});

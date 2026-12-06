@@ -6,6 +6,8 @@ export type Fetcher = (id: number) => Promise<ArrayBuffer>;
 export class ThumbCache {
   private urls = new Map<string, string>();
   private pending = new Map<string, Promise<string>>();
+  /** Bumped by `clear`; an answer that began before it must not touch the cache. */
+  private epoch = 0;
 
   constructor(
     private fetch: Fetcher,
@@ -31,8 +33,10 @@ export class ThumbCache {
     if (hit !== undefined) return Promise.resolve(hit);
     const inflight = this.pending.get(key);
     if (inflight) return inflight;
-    const p = this.fetch(id)
+    const epoch = this.epoch;
+    const p: Promise<string> = this.fetch(id)
       .then((bytes) => {
+        if (epoch !== this.epoch) throw new DOMException('Cache was cleared.', 'AbortError');
         const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
         this.urls.set(key, url);
         while (this.urls.size > this.limit) {
@@ -42,12 +46,17 @@ export class ThumbCache {
         }
         return url;
       })
-      .finally(() => this.pending.delete(key));
+      .finally(() => {
+        // Only the request that is still the current one for this key may remove its entry.
+        if (this.pending.get(key) === p) this.pending.delete(key);
+      });
     this.pending.set(key, p);
     return p;
   }
 
   clear() {
+    this.epoch++;
+    this.pending.clear();
     for (const url of this.urls.values()) URL.revokeObjectURL(url);
     this.urls.clear();
   }
