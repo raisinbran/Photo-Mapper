@@ -36,7 +36,6 @@ struct AppInfo {
     app_version: String,
     sqlite_version: String,
     schema_version: i64,
-    fixture_only: bool,
     isolated_profile: bool,
     bench: bool,
     backend_ready_ms: u128,
@@ -73,28 +72,102 @@ fn app_info(state: tauri::State<'_, AppState>) -> CmdResult<AppInfo> {
         app_version: env!("CARGO_PKG_VERSION").into(),
         sqlite_version: rusqlite::version().into(),
         schema_version,
-        fixture_only: true,
         isolated_profile: state.isolated_profile,
         bench: state.bench,
         backend_ready_ms: state.started.elapsed().as_millis(),
     })
 }
 
-#[tauri::command]
-fn list_anchors(state: tauri::State<'_, AppState>) -> CmdResult<Vec<Anchor>> {
-    // Fixture points belong to test profiles; a real library seeded by a B1 build keeps its rows
-    // (nothing is deleted) but does not show them.
-    if !state.isolated_profile {
-        return Ok(Vec::new());
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum PointSource {
+    Photos,
+    Fixtures,
+}
+
+/// A list item. `lat`/`lon` are both set or both absent; only set ones are drawn on the map.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct MapPoint {
+    id: i64,
+    label: String,
+    lat: Option<f64>,
+    lon: Option<f64>,
+    flagged: bool,
+    missing: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MapPoints {
+    source: PointSource,
+    points: Vec<MapPoint>,
+    counts: catalog::CatalogCounts,
+}
+
+/// What the list shows: every imported photo, including unlocated ones and ones whose original is
+/// missing; the map draws the located subset. Isolated test profiles show the synthetic fixture
+/// points until something is imported; a real library never shows them (rows seeded by a B1
+/// build are kept, not deleted). Fixture and photo ids are separate namespaces, told apart by
+/// `source`.
+fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
+    let counts = store.catalog_counts()?;
+    if counts.total == 0 && isolated {
+        let points = store
+            .anchors()?
+            .into_iter()
+            .map(|a| MapPoint {
+                id: a.id,
+                label: a.label,
+                lat: Some(a.lat),
+                lon: Some(a.lon),
+                flagged: a.flagged,
+                missing: false,
+            })
+            .collect();
+        return Ok(MapPoints {
+            source: PointSource::Fixtures,
+            points,
+            counts,
+        });
     }
-    lock(&state)?.anchors().map_err(|e| e.to_string())
+    let points = store
+        .all_photos()?
+        .into_iter()
+        .map(|p| MapPoint {
+            id: p.id,
+            label: p.name,
+            lat: p.lat,
+            lon: p.lon,
+            flagged: p.flagged,
+            missing: p.missing,
+        })
+        .collect();
+    Ok(MapPoints {
+        source: PointSource::Photos,
+        points,
+        counts,
+    })
 }
 
 #[tauri::command]
-fn set_flag(state: tauri::State<'_, AppState>, id: i64, flagged: bool) -> CmdResult<()> {
-    lock(&state)?
-        .set_flag(id, flagged)
-        .map_err(|e| e.to_string())
+fn list_points(state: tauri::State<'_, AppState>) -> CmdResult<MapPoints> {
+    map_points(&*lock(&state)?, state.isolated_profile).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_flag(
+    state: tauri::State<'_, AppState>,
+    source: PointSource,
+    id: i64,
+    flagged: bool,
+) -> CmdResult<()> {
+    let store = lock(&state)?;
+    match source {
+        PointSource::Photos => store.set_photo_flag(id, flagged),
+        PointSource::Fixtures => store.set_flag(id, flagged),
+    }
+    .map_err(|e| e.to_string())
 }
 
 /// Opens the native file picker, then imports the chosen files on a worker thread. Returns `None`
@@ -257,7 +330,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
-            list_anchors,
+            list_points,
             set_flag,
             report_metrics,
             import_photos,
@@ -266,4 +339,107 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::{Gps, NewPhoto};
+    use crate::test_support::Scratch;
+
+    fn photo(rel: &str, hash: &str, gps: Gps) -> NewPhoto {
+        NewPhoto {
+            rel_path: rel.into(),
+            size_bytes: 10,
+            content_hash: hash.into(),
+            gps,
+            captured: None,
+            make: None,
+            model: None,
+            orientation: None,
+            width: Some(1),
+            height: Some(1),
+            stamp: None,
+        }
+    }
+
+    #[test]
+    fn fixtures_show_only_in_an_empty_isolated_library() {
+        let dir = Scratch::new("points");
+        let mut store = open_library(dir.path(), true).unwrap();
+        let p = map_points(&store, true).unwrap();
+        assert_eq!(
+            (p.source, p.points.len()),
+            (PointSource::Fixtures, FIXTURE_COUNT)
+        );
+        let p = map_points(&store, false).unwrap();
+        assert_eq!((p.source, p.points.len()), (PointSource::Photos, 0));
+
+        let root = store.add_root("r", "/r").unwrap();
+        let located = Gps::Located { lat: 1.0, lon: 2.0 };
+        store
+            .import_batch(
+                root,
+                &[
+                    photo("a.jpg", "h1", located),
+                    photo("b.jpg", "h2", Gps::Absent),
+                ],
+            )
+            .unwrap();
+        let p = map_points(&store, true).unwrap();
+        assert_eq!(p.source, PointSource::Photos);
+        assert_eq!(p.points.len(), 2, "unlocated photos are listed too");
+        assert_eq!((p.points[0].lat, p.points[1].lat), (Some(1.0), None));
+        assert_eq!(p.counts.total, 2);
+
+        store.set_photo_flag(p.points[0].id, true).unwrap();
+        assert!(map_points(&store, true).unwrap().points[0].flagged);
+        assert!(matches!(
+            store.set_photo_flag(999, true),
+            Err(StoreError::UnknownId(999))
+        ));
+    }
+
+    /// One original disappears while another comes back: the missing count is unchanged, but the
+    /// snapshot must say which photo is which.
+    #[test]
+    fn a_swap_of_missing_photos_changes_the_snapshot_not_the_count() {
+        let dir = Scratch::new("points-swap");
+        let mut store = open_library(dir.path(), false).unwrap();
+        let root = store.add_root("r", "/r").unwrap();
+        let located = |lat| Gps::Located { lat, lon: 0.0 };
+        store
+            .import_batch(
+                root,
+                &[
+                    photo("a.jpg", "h1", located(1.0)),
+                    photo("b.jpg", "h2", located(2.0)),
+                    photo("c.jpg", "h3", Gps::Invalid),
+                ],
+            )
+            .unwrap();
+        let ids: Vec<i64> = map_points(&store, false)
+            .unwrap()
+            .points
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        let missing = |store: &Store| -> Vec<String> {
+            let p = map_points(store, false).unwrap();
+            p.points
+                .into_iter()
+                .filter(|p| p.missing)
+                .map(|p| p.label)
+                .collect()
+        };
+        store.set_file_states(&[(ids[0], false, None)]).unwrap();
+        assert_eq!(missing(&store), ["a.jpg"]);
+        store
+            .set_file_states(&[(ids[0], true, None), (ids[1], false, None)])
+            .unwrap();
+        assert_eq!(missing(&store), ["b.jpg"]);
+        assert_eq!(map_points(&store, false).unwrap().counts.missing, 1);
+        // Missing and invalid photos stay listed.
+        assert_eq!(map_points(&store, false).unwrap().points.len(), 3);
+    }
 }

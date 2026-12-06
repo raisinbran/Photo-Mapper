@@ -1,17 +1,18 @@
 <script lang="ts">
   import type { SvelteSet } from 'svelte/reactivity';
-  import type { Anchor } from './api';
+  import type { Point } from './api';
   import Icon from './Icon.svelte';
   import { activeDescendant, nextIndex } from './listnav';
 
   type Props = {
-    items: Anchor[];
+    items: Point[];
     flagged: SvelteSet<number>;
     selectedId: number | null;
     onselect: (id: number) => void;
     onactivate: (id: number) => void;
+    label: string;
   };
-  let { items, flagged, selectedId, onselect, onactivate }: Props = $props();
+  let { items, flagged, selectedId, onselect, onactivate, label }: Props = $props();
 
   // Only the visible rows are in the DOM; rows have one fixed height (--list-row-height).
   const ROW = 44;
@@ -53,7 +54,8 @@
     }
   }
 
-  const coords = (a: Anchor) => `${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}`;
+  const where = (a: Point) =>
+    a.lat === null || a.lon === null ? 'No location' : `${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}`;
 </script>
 
 <div
@@ -63,7 +65,7 @@
   onscroll={() => (scrollTop = viewport.scrollTop)}
   role="listbox"
   tabindex="0"
-  aria-label="Fixture points"
+  aria-label={label}
   aria-activedescendant={activeIndex === null ? undefined : `point-${items[activeIndex].id}`}
   {onkeydown}
 >
@@ -87,7 +89,10 @@
       >
         <span class="label">{a.label}</span>
         <span class="meta">
-          {coords(a)}
+          {where(a)}
+          {#if a.missing}
+            <span class="missing">Original missing</span>
+          {/if}
           {#if flagged.has(a.id)}
             <span class="flag"><Icon name="flag" /> Flagged</span>
           {/if}
@@ -135,6 +140,9 @@
     gap: var(--space-2);
     font-size: var(--text-sm);
     color: var(--color-text-muted);
+  }
+  .missing {
+    color: var(--color-text);
   }
   .flag {
     display: inline-flex;

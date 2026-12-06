@@ -42,3 +42,17 @@ export function libraryLine(c: ImportReport['counts']): string {
   if (c.missing) parts.push(`${c.missing} with missing originals`);
   return `${parts.join(', ')}.`;
 }
+
+/**
+ * What the map leaves out or cannot open, or null when nothing needs saying. Photos without a
+ * usable location are listed but not drawn; photos whose original is missing are still drawn
+ * from the catalogue, so they are noted, not counted as off the map.
+ */
+export function offMapLine(c: ImportReport['counts']): string | null {
+  const parts: string[] = [];
+  const unlocated = c.total - c.located;
+  if (unlocated) parts.push(`Not on the map: ${plural(unlocated, 'photo')} without a usable location.`);
+  if (c.missing)
+    parts.push(`${plural(c.missing, 'photo')} ${c.missing === 1 ? 'has' : 'have'} a missing original.`);
+  return parts.length ? parts.join(' ') : null;
+}

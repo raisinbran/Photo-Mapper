@@ -2,13 +2,24 @@
 // src-tauri/capabilities/default.json.
 import { Channel, invoke } from '@tauri-apps/api/core';
 
-export type Anchor = { id: number; label: string; lon: number; lat: number; flagged: boolean };
+/** A map and list item: an imported photo, or a synthetic fixture point in test profiles. */
+/** A listed photo or fixture. Coordinates are both null when the photo has no usable location. */
+export type Point = {
+  id: number;
+  label: string;
+  lon: number | null;
+  lat: number | null;
+  flagged: boolean;
+  /** The original file was not found at the last check; the catalogue entry is kept. */
+  missing: boolean;
+};
+
+export type PointSource = 'photos' | 'fixtures';
 
 export type AppInfo = {
   appVersion: string;
   sqliteVersion: string;
   schemaVersion: number;
-  fixtureOnly: boolean;
   isolatedProfile: boolean;
   bench: boolean;
   backendReadyMs: number;
@@ -61,8 +72,10 @@ export type ImportProgress = { done: number; total: number };
 
 export const api = {
   appInfo: () => invoke<AppInfo>('app_info'),
-  listAnchors: () => invoke<Anchor[]>('list_anchors'),
-  setFlag: (id: number, flagged: boolean) => invoke<void>('set_flag', { id, flagged }),
+  listPoints: () =>
+    invoke<{ source: PointSource; points: Point[]; counts: CatalogCounts }>('list_points'),
+  setFlag: (source: PointSource, id: number, flagged: boolean) =>
+    invoke<void>('set_flag', { source, id, flagged }),
   reportMetrics: (metrics: Metrics) => invoke<void>('report_metrics', { metrics }),
   /** Opens the native picker; resolves to null when the user closes it without choosing. */
   importPhotos: (onProgress: (p: ImportProgress) => void) => {

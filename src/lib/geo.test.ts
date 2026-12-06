@@ -1,7 +1,53 @@
 import { describe, expect, it } from 'vitest';
-import { inBounds, percentile, toFeatureCollection } from './geo';
+import { inBounds, isLocated, listed, withMissing, percentile, toFeatureCollection } from './geo';
 
-const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false });
+const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false, missing: false });
+
+describe('isLocated', () => {
+  it('needs both coordinates, and accepts zero', () => {
+    expect(isLocated(at(0, 0))).toBe(true);
+    expect(isLocated({ ...at(0, 0), lat: null, lon: null })).toBe(false);
+  });
+});
+
+describe('listed', () => {
+  // Located, located outside the view, no location (absent or invalid), and missing original.
+  const points = [
+    { ...at(0.5, 0.5), id: 1 },
+    { ...at(50, 50), id: 2 },
+    { ...at(0, 0), id: 3, lat: null, lon: null },
+    { ...at(0.2, 0.2), id: 4, missing: true },
+  ];
+  const view = { west: 0, south: 0, east: 1, north: 1 };
+  const ids = (ps: { id: number }[]) => ps.map((p) => p.id);
+
+  it('lists every photo under All', () => {
+    expect(ids(listed(points, 'all', view))).toEqual([1, 2, 3, 4]);
+  });
+
+  it('lists only located photos in view, including ones whose original is missing', () => {
+    expect(ids(listed(points, 'view', view))).toEqual([1, 4]);
+  });
+
+  it('lists nothing in view until a map reports its bounds', () => {
+    expect(listed(points, 'view', null)).toEqual([]);
+  });
+
+  it('lists nothing in view for a library where no photo has a location', () => {
+    const unlocated = points.map((p) => ({ ...p, lat: null, lon: null }));
+    expect(ids(listed(unlocated, 'all', null))).toEqual([1, 2, 3, 4]);
+    expect(listed(unlocated, 'view', null)).toEqual([]);
+    expect(listed(unlocated, 'view', view)).toEqual([]);
+  });
+});
+
+describe('withMissing', () => {
+  it('keeps or drops photos whose original is missing', () => {
+    const ps = [at(0, 0), { ...at(1, 1), id: 2, missing: true }];
+    expect(withMissing(ps, true)).toBe(ps);
+    expect(withMissing(ps, false).map((p) => p.id)).toEqual([1]);
+  });
+});
 
 describe('inBounds', () => {
   it('keeps the zero point and edges', () => {

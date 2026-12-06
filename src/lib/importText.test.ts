@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ImportReport } from './api';
-import { libraryLine, reasonText, summaryLines } from './importText';
+import { libraryLine, offMapLine, reasonText, summaryLines } from './importText';
 
 const base: ImportReport = {
   selected: 0,
@@ -39,5 +39,16 @@ describe('import summary', () => {
 
   it('has a reader-facing reason for every outcome', () => {
     expect(reasonText('duplicate')).toMatch(/Already in the library/);
+  });
+
+  it('explains why photos are off the map', () => {
+    const counts = { total: 5, located: 4, absent: 1, invalid: 0, missing: 2 };
+    expect(offMapLine(counts)).toBe(
+      'Not on the map: 1 photo without a usable location. 2 photos have a missing original.',
+    );
+    expect(offMapLine({ ...counts, located: 5, absent: 0, missing: 1 })).toBe(
+      '1 photo has a missing original.',
+    );
+    expect(offMapLine({ ...counts, located: 5, absent: 0, missing: 0 })).toBeNull();
   });
 });

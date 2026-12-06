@@ -3,6 +3,6 @@
   "identifier": "default",
   "description": "The main window may call only the app's own library commands. No core or plugin permissions: the native photo picker is opened by Rust, not by the renderer.",
   "windows": ["main"],
-  "permissions": ["allow-app-info", "allow-list-anchors", "allow-set-flag", "allow-report-metrics",
+  "permissions": ["allow-app-info", "allow-list-points", "allow-set-flag", "allow-report-metrics",
     "allow-import-photos", "allow-cancel-import", "allow-check-files"]
 }

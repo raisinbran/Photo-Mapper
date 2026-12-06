@@ -53,9 +53,12 @@ pub struct ImportSummary {
 pub struct MapPhoto {
     pub id: i64,
     pub name: String,
-    pub lat: f64,
-    pub lon: f64,
+    /// Both set for located photos, both `None` otherwise.
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
     pub flagged: bool,
+    /// The original is unavailable; metadata and any cached preview remain.
+    pub missing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -271,11 +274,21 @@ impl Store {
         Ok(())
     }
 
-    /// Photos the map can draw: located and present.
-    pub fn located_photos(&self) -> Result<Vec<MapPhoto>> {
+    pub fn set_photo_flag(&self, id: i64, flagged: bool) -> Result<()> {
+        let changed = self.conn().execute(
+            "UPDATE photo SET flagged = ?2 WHERE id = ?1",
+            params![id, flagged],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::UnknownId(id));
+        }
+        Ok(())
+    }
+
+    /// Every catalogued photo, located or not, available or not, in import order.
+    pub fn all_photos(&self) -> Result<Vec<MapPhoto>> {
         let mut stmt = self.conn().prepare(
-            "SELECT id, rel_path, lat, lon, flagged FROM photo
-             WHERE gps_state = 'located' AND file_state = 'present' ORDER BY id",
+            "SELECT id, rel_path, lat, lon, flagged, file_state = 'missing' FROM photo ORDER BY id",
         )?;
         let rows = stmt.query_map([], |r| {
             let rel: String = r.get(1)?;
@@ -285,6 +298,7 @@ impl Store {
                 lat: r.get(2)?,
                 lon: r.get(3)?,
                 flagged: r.get(4)?,
+                missing: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -364,9 +378,14 @@ mod tests {
             .map(String::from)
             .into();
         assert_eq!(s.mark_missing(root, &seen).unwrap(), 1);
-        let located = s.located_photos().unwrap();
+        let located: Vec<_> = s
+            .all_photos()
+            .unwrap()
+            .into_iter()
+            .filter(|p| p.lat.is_some() && !p.missing)
+            .collect();
         assert_eq!(located.len(), 1);
-        assert_eq!((located[0].lat, located[0].lon), (0.0, 0.0));
+        assert_eq!((located[0].lat, located[0].lon), (Some(0.0), Some(0.0)));
         assert_eq!(located[0].name, "zero.jpg");
         assert_eq!(
             s.catalog_counts().unwrap(),
@@ -389,7 +408,7 @@ mod tests {
         let first = photo("x.jpg", "h1", Gps::Located { lat: 1.0, lon: 2.0 });
         s.import_batch(root, &[first.clone(), photo("y.jpg", "h2", Gps::Absent)])
             .unwrap();
-        let id = s.located_photos().unwrap()[0].id;
+        let id = s.all_photos().unwrap()[0].id;
         s.conn()
             .execute("UPDATE photo SET flagged = 1 WHERE id = ?1", [id])
             .unwrap();
@@ -407,8 +426,8 @@ mod tests {
                 unchanged: 1
             }
         );
-        let after = &s.located_photos().unwrap()[0];
-        assert_eq!((after.id, after.lat, after.flagged), (id, 3.0, true));
+        let after = &s.all_photos().unwrap()[0];
+        assert_eq!((after.id, after.lat, after.flagged), (id, Some(3.0), true));
     }
 
     #[test]

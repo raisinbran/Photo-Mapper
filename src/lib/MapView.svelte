@@ -9,22 +9,24 @@
   } from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-  import { onMount } from 'svelte';
-  import type { Anchor } from './api';
+  import { onMount, untrack } from 'svelte';
+  import type { Located } from './geo';
   import { percentile, toFeatureCollection, type Bounds } from './geo';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
   setWorkerUrl(workerUrl);
 
   type Props = {
-    anchors: Anchor[];
+    points: Located[];
     selectedId: number | null;
     onselect: (id: number) => void;
     onbounds: (b: Bounds) => void;
     /** `rendered` counts drawn points and clusters; it is zero if the worker never built tiles. */
     onready: (ms: number, rendered: number) => void;
+    /** Accessible name, such as "Map of photos". */
+    label: string;
   };
-  let { anchors, selectedId, onselect, onbounds, onready }: Props = $props();
+  let { points, selectedId, onselect, onbounds, onready, label }: Props = $props();
 
   let container: HTMLDivElement;
   let map: MapLibreMap | undefined;
@@ -49,7 +51,7 @@
     };
   }
 
-  function dataBounds(list: Anchor[]): [[number, number], [number, number]] {
+  function dataBounds(list: Located[]): [[number, number], [number, number]] {
     const lons = list.map((a) => a.lon);
     const lats = list.map((a) => a.lat);
     return [
@@ -79,7 +81,7 @@
 
   // Cluster counts as DOM labels, because the blank basemap ships no glyph server.
   function updateCounts() {
-    if (!map || !map.isSourceLoaded('anchors')) return;
+    if (!map || !map.isSourceLoaded('items')) return;
     const seen = new Set<number>();
     // Rendered features only: source queries also return clusters from tiles kept for fading.
     for (const f of map.queryRenderedFeatures({ layers: ['clusters'] })) {
@@ -106,8 +108,8 @@
     try {
       map = new MapLibreMap({
         container,
-        bounds: dataBounds(anchors),
-        fitBoundsOptions: { padding: 48 },
+        bounds: dataBounds(points),
+        fitBoundsOptions: { padding: 48, maxZoom: 15 },
         attributionControl: false,
         // North-up and flat, so the list's bounding-box In view check matches what is visible.
         maxPitch: 0,
@@ -118,9 +120,9 @@
           version: 8,
           sources: {
             graticule: { type: 'geojson', data: graticule() },
-            anchors: {
+            items: {
               type: 'geojson',
-              data: toFeatureCollection(anchors),
+              data: toFeatureCollection(points),
               cluster: true,
               clusterRadius: 48,
               clusterMaxZoom: 14,
@@ -132,7 +134,7 @@
             {
               id: 'clusters',
               type: 'circle',
-              source: 'anchors',
+              source: 'items',
               filter: ['has', 'point_count'],
               paint: {
                 'circle-radius': ['step', ['get', 'point_count'], 14, 25, 18, 100, 24],
@@ -142,14 +144,14 @@
             {
               id: 'points',
               type: 'circle',
-              source: 'anchors',
+              source: 'items',
               filter: ['!', ['has', 'point_count']],
               paint: { 'circle-radius': 6, 'circle-stroke-width': 2 },
             },
             {
               id: 'selected',
               type: 'circle',
-              source: 'anchors',
+              source: 'items',
               filter: ['==', ['get', 'id'], -1],
               paint: { 'circle-radius': 10, 'circle-opacity': 0, 'circle-stroke-width': 3 },
             },
@@ -183,7 +185,7 @@
     m.on('click', 'clusters', async (e: MapLayerMouseEvent) => {
       const f = e.features?.[0];
       if (!f) return;
-      const source = m.getSource('anchors') as GeoJSONSource;
+      const source = m.getSource('items') as GeoJSONSource;
       const zoom = await source.getClusterExpansionZoom(f.properties.cluster_id);
       const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
       m.easeTo({ center: [lon, lat], zoom });
@@ -204,13 +206,23 @@
     };
   });
 
+  // New data after an import: redraw and frame it. The first list is drawn by the constructor.
+  const initialPoints = untrack(() => points);
+  $effect(() => {
+    const list = points;
+    if (!loaded || !map || list === initialPoints) return;
+    (map.getSource('items') as GeoJSONSource | undefined)?.setData(toFeatureCollection(list));
+    if (list.length > 0) map.fitBounds(dataBounds(list), { padding: 48, maxZoom: 15 });
+  });
+
   $effect(() => {
     const id = selectedId ?? -1;
     if (loaded) map?.setFilter('selected', ['==', ['get', 'id'], id]);
   });
 
+  /** Only located points are here, so an unlocated photo's id leaves the camera where it is. */
   export function flyTo(id: number) {
-    const a = anchors.find((x) => x.id === id);
+    const a = points.find((x) => x.id === id);
     if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15) });
   }
 
@@ -251,7 +263,7 @@
   }
 </script>
 
-<div class="map" bind:this={container} role="region" aria-label="Map of fixture points"></div>
+<div class="map" bind:this={container} role="region" aria-label={label}></div>
 {#if failure}
   <div class="failure" role="alert">
     <p><strong>The map could not start.</strong></p>
