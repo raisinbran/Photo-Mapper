@@ -17,7 +17,13 @@
   import { createFlagger } from './lib/flags';
   import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
-  import { snapshotForExport, type ExportSnapshot } from './lib/exportJob';
+  import {
+    canOpenExport,
+    canStartExport,
+    canStartImport,
+    snapshotForExport,
+    type ExportSnapshot,
+  } from './lib/exportJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
@@ -133,7 +139,7 @@
   }
 
   async function importPhotos() {
-    if (importing || exportStage !== null) return;
+    if (!canStartImport(jobs)) return;
     importing = true;
     cancelling = false;
     importProgress = null;
@@ -151,14 +157,17 @@
     }
   }
 
+  const jobs = $derived({ importing, exportStage });
+
   function openExport() {
+    if (!canOpenExport(jobs)) return;
     exportSnapshot = snapshotForExport(visible);
     exportReport = null;
     exportStage = 'confirm';
   }
 
   async function startExport(rename: boolean) {
-    if (exportStage !== 'confirm') return;
+    if (!canStartExport(jobs, exportSnapshot)) return;
     exportStage = 'running';
     exportCancelling = false;
     exportProgress = null;
@@ -271,7 +280,7 @@
     </button>
     <button
       class="nav"
-      disabled={importing || exportStage !== null}
+      disabled={!canStartImport(jobs)}
       use:tooltip={'Add JPEG or PNG photos. Originals stay where they are and are never changed.'}
       onclick={importPhotos}
     >
@@ -390,7 +399,7 @@
           {#if !fixtures && visible.length > 0}
             <button
               class="export-btn"
-              disabled={importing || exportStage !== null}
+              disabled={!canOpenExport(jobs)}
               use:tooltip={'Copy the original files of the photos listed here to a folder. Nothing is replaced.'}
               onclick={openExport}
             >

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ExportReport, Point } from './api';
-import { resultRows, snapshotForExport } from './exportJob';
+import {
+  canOpenExport,
+  canStartExport,
+  canStartImport,
+  resultRows,
+  runningView,
+  snapshotForExport,
+} from './exportJob';
 
 const pt = (id: number, label: string, missing = false): Point => ({
   id,
@@ -53,5 +60,30 @@ describe('per-file results', () => {
       'c.jpg: Skipped: a file with this name was already there',
       'd.jpg: Not copied: the original changed since import',
     ]);
+  });
+});
+
+describe('running state', () => {
+  it('shows Cancel as soon as the first (0 of N) event arrives, not only after a file finishes', () => {
+    expect(runningView(null)).toEqual({ stage: 'choosing', canCancel: false });
+    expect(runningView({ done: 0, total: 5 })).toEqual({ stage: 'copying', canCancel: true });
+  });
+});
+
+describe('job gating', () => {
+  const snap = snapshotForExport([pt(1, 'a.jpg')]);
+  it('never overlaps import and export', () => {
+    for (const exportStage of ['confirm', 'running', 'done'] as const) {
+      expect(canStartImport({ importing: false, exportStage })).toBe(false);
+      expect(canOpenExport({ importing: false, exportStage })).toBe(false);
+    }
+    expect(canStartImport({ importing: false, exportStage: null })).toBe(true);
+    expect(canOpenExport({ importing: true, exportStage: null })).toBe(false);
+  });
+  it('starts an export only from a confirmed, non-empty selection and not during an import', () => {
+    expect(canStartExport({ importing: false, exportStage: 'confirm' }, snap)).toBe(true);
+    expect(canStartExport({ importing: true, exportStage: 'confirm' }, snap)).toBe(false);
+    expect(canStartExport({ importing: false, exportStage: 'running' }, snap)).toBe(false);
+    expect(canStartExport({ importing: false, exportStage: 'confirm' }, snapshotForExport([]))).toBe(false);
   });
 });

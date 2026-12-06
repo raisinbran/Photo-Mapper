@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ExportReport, ImportProgress } from './api';
-  import { resultRows, type ExportSnapshot } from './exportJob';
+  import { resultRows, runningView, type ExportSnapshot } from './exportJob';
   import { exportLines } from './exportText';
 
   let {
@@ -24,6 +24,7 @@
   } = $props();
 
   let rename = $state(false);
+  const view = $derived(runningView(progress));
 </script>
 
 <div class="panel" role="status">
@@ -48,10 +49,10 @@
       <button class="btn" onclick={ondismiss}>Cancel</button>
     </div>
   {:else if stage === 'running'}
-    {#if progress}
+    {#if view.stage === 'copying' && progress}
       <div class="row">
         <span class="grow">Exporting {progress.done} of {progress.total} files</span>
-        <button class="btn" onclick={oncancel} disabled={cancelling}>{cancelling ? 'Cancelling' : 'Cancel'}</button>
+        <button class="btn" onclick={oncancel} disabled={cancelling || !view.canCancel}>{cancelling ? 'Cancelling' : 'Cancel'}</button>
       </div>
       <progress max={progress.total} value={progress.done} aria-label="Export progress"></progress>
     {:else}

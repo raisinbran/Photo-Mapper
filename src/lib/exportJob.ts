@@ -36,3 +36,20 @@ export function resultRows(report: ExportReport, snapshot: ExportSnapshot): Resu
     return { id: r.id, label, text: `${OUTCOME_TEXT[r.outcome]}${saved}${note}` };
   });
 }
+
+/** What the running panel shows. Before the first event the folder picker is still open. */
+export function runningView(progress: { done: number; total: number } | null): {
+  stage: 'choosing' | 'copying';
+  canCancel: boolean;
+} {
+  return progress ? { stage: 'copying', canCancel: true } : { stage: 'choosing', canCancel: false };
+}
+
+export type JobState = { importing: boolean; exportStage: 'confirm' | 'running' | 'done' | null };
+
+/** Import and export never overlap: either one blocks the other from starting. */
+export const canStartImport = (s: JobState): boolean => !s.importing && s.exportStage === null;
+export const canOpenExport = (s: JobState): boolean => !s.importing && s.exportStage === null;
+/** Starting needs a confirmed selection that still has something to copy. */
+export const canStartExport = (s: JobState, snapshot: ExportSnapshot): boolean =>
+  !s.importing && s.exportStage === 'confirm' && snapshot.items.length > 0;
