@@ -101,6 +101,9 @@ struct MapPoint {
     missing: bool,
     /// Content revision for previews: the photo's fingerprint, or `None` for fixture points.
     rev: Option<String>,
+    camera: Option<String>,
+    /// Camera calendar date, `YYYY-MM-DD`, with no time zone applied.
+    taken: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -130,6 +133,8 @@ fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
                 flagged: a.flagged,
                 missing: false,
                 rev: None,
+                camera: None,
+                taken: None,
             })
             .collect();
         return Ok(MapPoints {
@@ -149,6 +154,8 @@ fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
             flagged: p.flagged,
             missing: p.missing,
             rev: Some(p.content_hash),
+            camera: p.camera,
+            taken: p.taken,
         })
         .collect();
     Ok(MapPoints {

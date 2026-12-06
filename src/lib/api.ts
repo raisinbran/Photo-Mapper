@@ -14,6 +14,10 @@ export type Point = {
   missing: boolean;
   /** Content revision (fingerprint) for previews; null for fixture points. */
   rev: string | null;
+  /** Camera make and model as recorded, or null. */
+  camera: string | null;
+  /** Calendar date the camera printed (YYYY-MM-DD). No time zone is applied or assumed. */
+  taken: string | null;
 };
 
 export type PointSource = 'photos' | 'fixtures';
