@@ -39,3 +39,43 @@ the WebView redraw after `setData` was not measured.
 - 1,280×720 versus 1,000 px layouts and both themes, which need a manual pass.
 - Real OpenStreetMap tiles drawing inside the app. A standalone TLS fetch of tile 0/0/0 passed on
   this Mac on 2026-12-06 (`cargo test live -- --ignored`).
+
+## Re-run on main after the B3 interaction work (2026-12-06, same Mac)
+
+Build: `npx tauri build --no-bundle` at main 312264b (includes the undated filter, clear-cache action,
+OSM credit link and hover preview). Isolated profile, 3 runs per size, fixtures confirmed by the
+metrics line (`points` 1000 and 10000). WebGL2 true on every run; a single socket snapshot taken after load showed no open internet sockets (this is not proof of zero outbound traffic during the run).
+
+| Fixtures | Frame p50 | Frame p95 | Max frame | Launch to map (first / median) | Footprint after pan/zoom | Footprint 10 s later | Idle footprint |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | 17 ms | 18 ms | 19–21 ms | 2,741 / 1,162 ms | about 310 MiB | 196–208 MiB | 181 MiB |
+| 10,000 | 17 ms | 18 ms | 19–28 ms | 1,181 / 1,017 ms | about 335 MiB | 211–218 MiB | 211 MiB |
+
+p95 stays at 18 ms against the 33 ms target. The first launch at 1,000 points was slower (2.7 s)
+and later ones were about 1 s, consistent with the earlier first-launch note; no failures this time.
+
+## Interactive acceptance on main (2026-12-06, same Mac, macOS dark appearance)
+
+Run with the release binary from main 312264b, an isolated temporary profile with 1,000 synthetic
+photos, and the app driven by computer use. The bare binary cannot be driven that way, so it was
+copied into a throwaway `.app` wrapper (binary unchanged) and removed afterwards. The app's own
+Theme setting (System, Light, Dark) was used inside the temporary profile; macOS appearance was not
+changed.
+
+| Check | Result |
+| --- | --- |
+| Hover on a single marker | Card with the file name appears as soon as the pointer is on it ("No preview" for fixtures, which have no image file). |
+| Hover on a stack of six co-located photos | Card reads "6 photos at this spot". |
+| Escape on a card; moving the pointer away | Escape hides it (the selection ring stays); moving away hides it. |
+| Online maps on (Settings) | Real OpenStreetMap tiles drew under the markers; "© OpenStreetMap contributors" showed bottom right. |
+| Click the credit | Opened Google Chrome (the default https handler) at https://www.openstreetmap.org/copyright. Tab closed afterwards. |
+| Clear cached map tiles | "Deleted 16 cached map tiles (0.5 MiB)." |
+| 1,280×720, light and dark | No clipping or overlap in the map, list, filter bar, Settings or sidebar. |
+| Hover card near the top and right edges (1,280 and about 1,000 px) | Card stayed inside the map (checked in dark at both widths, light at 1,280). |
+| About 1,000 px wide, Settings and map, light and dark | Fine. |
+| About 1,000 px wide, list scope toggle | **Fault:** "In current view" wrapped to two lines and the second line was clipped over the next row, in both themes. Fixed separately by letting the buttons size to their labels without wrapping (verified at 900, 1,000 and 1,280 px in both themes in a mocked-backend browser run; not re-run in the desktop app). |
+
+Not covered: the Import page at these sizes, hover on an uncached photo with a real image (fixtures
+have none), the light-theme hover card at about 1,000 px, and a re-run of the scope toggle fix in the
+desktop app. Filter-to-redraw and cached-hover latency still have no measurement; the measuring tool
+does not report them. The earlier socket result above is one snapshot after load.
