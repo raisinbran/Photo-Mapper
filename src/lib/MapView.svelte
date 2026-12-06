@@ -6,12 +6,14 @@
     setWorkerUrl,
     type GeoJSONSource,
     type MapLayerMouseEvent,
+    type MapMouseEvent,
   } from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
   import type { Located } from './geo';
-  import { percentile, toFeatureCollection, type Bounds } from './geo';
+  import { coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
+  import StackPopover from './StackPopover.svelte';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
   setWorkerUrl(workerUrl);
@@ -34,6 +36,11 @@
   let map: MapLibreMap | undefined;
   let loaded = $state(false);
   let failure = $state<string | null>(null);
+  /** Photos drawn on top of each other, listed so each stays reachable. */
+  let stack = $state<{ items: Located[]; x: number; y: number; below: boolean } | null>(null);
+  const CLUSTER_MAX_ZOOM = 14;
+  const POPOVER_HALF = 150;
+  const POPOVER_HEIGHT = 240;
   const countMarkers = new Map<number, Marker>();
 
   const cssVar = (name: string) =>
@@ -106,6 +113,24 @@
     }
   }
 
+  /** Opens the stack for a spot holding several photos; false when it holds only one. */
+  function openStack(lon: number, lat: number): boolean {
+    const items = coLocated(points, lon, lat);
+    if (!map || items.length < 2) return false;
+    const { x, y } = map.project([lon, lat]);
+    const w = container.clientWidth;
+    // Keep the popover inside the map: nudge it sideways, and open below a marker near the top.
+    stack = { items, x: Math.min(Math.max(x, POPOVER_HALF), w - POPOVER_HALF), y, below: y < POPOVER_HEIGHT };
+    return true;
+  }
+
+  /** Closes the stack and returns focus to the map, so keyboard users are not left behind. */
+  function closeStack() {
+    if (!stack) return;
+    stack = null;
+    map?.getCanvas().focus();
+  }
+
   onMount(() => {
     try {
       map = new MapLibreMap({
@@ -127,7 +152,7 @@
               data: toFeatureCollection(points),
               cluster: true,
               clusterRadius: 48,
-              clusterMaxZoom: 14,
+              clusterMaxZoom: CLUSTER_MAX_ZOOM,
             },
           },
           layers: [
@@ -179,6 +204,7 @@
         onready(performance.now(), m.queryRenderedFeatures({ layers: ['clusters', 'points'] }).length),
       );
     });
+    m.on('movestart', () => (stack = null));
     m.on('moveend', () => {
       emitBounds();
       updateCounts();
@@ -188,14 +214,34 @@
       const f = e.features?.[0];
       if (!f) return;
       const source = m.getSource('items') as GeoJSONSource;
-      const zoom = await source.getClusterExpansionZoom(f.properties.cluster_id);
       const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
+      const zoom = await source.getClusterExpansionZoom(f.properties.cluster_id);
+      // Only a cluster that outlives clustering can hold photos at one spot; reading its
+      // members costs time in proportion to its size, so ordinary clusters just zoom.
+      if (zoom > CLUSTER_MAX_ZOOM) {
+        const leaves = await source.getClusterLeaves(f.properties.cluster_id, f.properties.point_count, 0);
+        const coords = leaves.map((l) => (l.geometry as GeoJSON.Point).coordinates);
+        if (shareOneSpot(coords)) {
+          openStack(coords[0][0], coords[0][1]);
+          return;
+        }
+      }
       m.easeTo({ center: [lon, lat], zoom });
     });
     m.on('click', 'points', (e: MapLayerMouseEvent) => {
       const id = e.features?.[0]?.properties.id;
-      if (typeof id === 'number') onselect(id);
+      if (typeof id !== 'number') return;
+      // Rendered features are rebuilt from tiles and their coordinates are rounded, so find the
+      // photo's stored position by id before looking for others at the same spot.
+      const p = points.find((x) => x.id === id);
+      if (!p || !openStack(p.lon, p.lat)) onselect(id);
     });
+    m.on('click', (e: MapMouseEvent) => {
+      if (m.queryRenderedFeatures(e.point, { layers: ['clusters', 'points'] }).length === 0) {
+        closeStack();
+      }
+    });
+    m.on('resize', closeStack);
     for (const layer of ['clusters', 'points']) {
       m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
       m.on('mouseleave', layer, () => (m.getCanvas().style.cursor = ''));
@@ -212,12 +258,19 @@
   const initialFrame = untrack(() => frame);
   $effect(() => {
     if (!loaded) return;
+    stack = null;
     (map?.getSource('items') as GeoJSONSource | undefined)?.setData(toFeatureCollection(points));
   });
   $effect(() => {
     const list = frame;
     if (!loaded || !map || list === initialFrame) return;
     if (list.length > 0) map.fitBounds(dataBounds(list), { padding: 48, maxZoom: 15 });
+  });
+
+  // A selection made elsewhere (the list) leaves the popover describing stale content.
+  $effect(() => {
+    void selectedId;
+    untrack(() => (stack = null));
   });
 
   $effect(() => {
@@ -269,6 +322,20 @@
 </script>
 
 <div class="map" bind:this={container} role="region" aria-label={label}></div>
+{#if stack}
+  <StackPopover
+    items={stack.items}
+    x={stack.x}
+    y={stack.y}
+    {selectedId}
+    below={stack.below}
+    onpick={(id) => {
+      onselect(id);
+      closeStack();
+    }}
+    onclose={closeStack}
+  />
+{/if}
 {#if failure}
   <div class="failure" role="alert">
     <p><strong>The map could not start.</strong></p>
