@@ -180,6 +180,24 @@
     }
   }
 
+  /**
+   * Times the filter path in bench runs: a date bound that hides every photo, then clearing it.
+   * Each time runs from the filter change until the map settles (data redrawn and list updated).
+   */
+  async function runFilterBench() {
+    const timeIt = async (apply: () => void) => {
+      const t0 = performance.now();
+      const settled = mapView?.whenIdle();
+      apply();
+      await tick();
+      const ok = settled ? await settled : false;
+      return ok ? performance.now() - t0 : -1;
+    };
+    const filterHideMs = await timeIt(() => (filters = { ...noFilters, from: '9999-12-31' }));
+    const filterRestoreMs = await timeIt(() => (filters = { ...noFilters }));
+    return { filterHideMs, filterRestoreMs };
+  }
+
   async function onready(ms: number, rendered: number) {
     readyMs = ms;
     if (!info?.bench) return;
@@ -187,8 +205,9 @@
     await new Promise((r) => setTimeout(r, 1000));
     const result = await runBench('map');
     if (!result) return;
+    const filterTimes = await runFilterBench();
     const webgl2 = document.createElement('canvas').getContext('webgl2') !== null;
-    await api.reportMetrics({ readyMs: ms, webgl2, rendered, points: points.length, ...result, sentMs: performance.now() });
+    await api.reportMetrics({ readyMs: ms, webgl2, rendered, points: points.length, ...result, ...filterTimes, sentMs: performance.now() });
   }
 </script>
 

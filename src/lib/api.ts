@@ -41,6 +41,9 @@ export type Metrics = {
   rendered: number;
   /** Photos or fixture points the app loaded, so a run can confirm its catalogue size. */
   points: number;
+  /** Filter applied to map settled (all photos hidden), and filter cleared to map settled; -1 if it never settled. */
+  filterHideMs: number;
+  filterRestoreMs: number;
   sentMs: number;
 };
 
