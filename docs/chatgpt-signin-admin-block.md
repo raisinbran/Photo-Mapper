@@ -15,6 +15,10 @@ A sign-in proof from an open-source app, using a Business-type ChatGPT workspace
 - Plan, workspace and per-app restrictions also apply, so the toggle alone may not be enough.
 - Only the workspace owner or an admin can change it, in their own admin console. Agents must not attempt it. The owner has decided to plan on it staying off: treat this as a standing constraint, and write no plan that expects it to change.
 
+## Value of the route
+
+The block happens because the repo owner is not the workspace admin, and the admin is not expected to approve third-party access to the business account. Personal accounts may not hit it, but few users are expected to have one, so Sign in with ChatGPT is a low-value route and should not be a planned feature.
+
 ## Rules for any future feature
 
 1. A feature that depends on Sign in with ChatGPT needs a fallback: the local Codex CLI route, a local model, or the feature stays off.
