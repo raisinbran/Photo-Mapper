@@ -39,3 +39,22 @@ the WebView redraw after `setData` was not measured.
 - 1,280×720 versus 1,000 px layouts and both themes, which need a manual pass.
 - Real OpenStreetMap tiles drawing inside the app. A standalone TLS fetch of tile 0/0/0 passed on
   this Mac on 2026-12-06 (`cargo test live -- --ignored`).
+
+## Re-run on main after the B3 interaction work (2026-12-06, same Mac)
+
+Build: `npx tauri build --no-bundle` at main 312264b (includes the undated filter, clear-cache action,
+OSM credit link and hover preview). Isolated profile, 3 runs per size, fixtures confirmed by the
+metrics line (`points` 1000 and 10000). WebGL2 true on every run; no open internet sockets after load.
+
+| Fixtures | Frame p50 | Frame p95 | Max frame | Launch to map (first / median) | Footprint after pan/zoom | Footprint 10 s later | Idle footprint |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | 17 ms | 18 ms | 19–21 ms | 2,741 / 1,162 ms | about 310 MiB | 196–208 MiB | 181 MiB |
+| 10,000 | 17 ms | 18 ms | 19–28 ms | 1,181 / 1,017 ms | about 335 MiB | 211–218 MiB | 211 MiB |
+
+p95 stays at 18 ms against the 33 ms target. The first launch at 1,000 points was slower (2.7 s)
+and later ones were about 1 s, consistent with the earlier first-launch note; no failures this time.
+
+Still not measured: filter-to-redraw and cached-hover latency in the real WebView (the measuring
+tool reports neither), 1,280×720 and 1,000 px layouts in both themes, and real OSM tiles drawing in
+the app. The OSM credit click was not exercised in the app; only `open <copyright address>` was run
+from a shell, which checks the default-browser handoff and not the link itself.
