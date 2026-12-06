@@ -44,8 +44,26 @@ with the app's own Theme select. No Windows settings were changed.
   and the licence address breaks mid-word. Not fixed here.
 - The launches were from a script (`Start-Process`), so SmartScreen, Smart App Control and WebView2
   behaviour on a double-click launch is untested. None appeared on the scripted launches.
-- A tool-launched second instance of the app ran for about 30 seconds without the temporary-profile
-  environment and was killed. It may have opened the default profile; no library was opened or
-  imported from it, and whether it created or touched files in the real profile was not checked.
+- **Unintended non-isolated launch.** A computer-use `open_application` call started a second copy
+  of this build for about 30 seconds without the temporary-profile environment variable. At this
+  build, startup with no profile variable automatically opens or creates the default profile's
+  SQLite library (`lib.rs` `open_library`, `db.rs` `Store::open`), which sets WAL mode and runs the
+  schema migrations; it seeds no fixture photos into a non-isolated profile. So, whether or not a
+  person touched anything, the following may have happened to the regular profile: the profile
+  folder and library file were created if absent, or an existing library was opened and, if it was
+  on an older schema, migrated to the current one, with WAL side files created. It is unknown
+  whether startup reached that point before the process was killed, and which of those happened if
+  so. What is known from the session: no photo import was started (one Import click opened a file
+  dialog that was cancelled), no photos were deleted or edited, and no library contents were read
+  out, copied or published. Nothing was done to check the regular profile, on purpose: proving the
+  negative would mean opening the real library. If a real library exists on this PC, a local check
+  by its owner of the library file's modified time and the app's own Settings schema version is the
+  proportionate way to learn more; this report makes no claim of damage.
+- **Prevention for interactive tests.** Launch only through a script that sets the isolated profile
+  and fixture variables and confirm the Settings page says "Isolated temporary profile" before any
+  other step. Do not use an application-launch tool that starts the executable without that
+  environment; if a second window is needed, use the already running instance. Kill any instance that
+  starts without the isolated-profile banner before touching it. Running these checks from an
+  account or profile location with no real library would remove the risk altogether.
 - Not covered: a dedicated filter bar check (only the scope toggle was seen), the Import page, real
   image hover previews, filter-to-redraw and cached-hover latency numbers.
