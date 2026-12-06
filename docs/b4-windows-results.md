@@ -130,7 +130,7 @@ Follow-up to the 443 connection that the previous section could not attribute. T
 - Sampling: about every 0.5 to 1.5 s, `Get-NetTCPConnection` and `Get-NetUDPEndpoint` for the app and every `msedgewebview2.exe` whose command line contained that run's profile folder, plus `Win32_Process` command lines.
 - Attribution rule: from the converted text I kept only packets whose source or destination port equalled a local port sampled for that process tree in that run, and recorded remote IP:port, protocol, direction and packet counts. This is a port match, not process attribution. Another program that happened to use the same port number in the same run would be counted. No flow-level link to the process was available from `pktmon`.
 - Packet counts below are the highest count at any single `pktmon` component, because one packet is logged at several components. They are approximate.
-- Reverse DNS (`Resolve-DnsName` PTR) was run for each remote IP seen. The DNS client cache was read, not cleared. No WHOIS/RDAP or other external lookup was made.
+- Reverse DNS (`Resolve-DnsName` PTR) was run for each remote IP seen. The DNS client cache was read, not cleared. No WHOIS/RDAP or other external lookup was made during the capture session itself (see the later registry lookup below).
 
 ### Process tree
 
@@ -170,4 +170,5 @@ What was observed:
 
 - Offline-privacy acceptance for the WebView2 process tree stays **open**. The idle tree contacts remote addresses on port 443 on this machine, and destination ownership, trigger and data are unknown.
 - Limits: header-only capture, port-matched attribution, polling snapshots, 5 runs on one machine and one WebView2 runtime build, 90 s per run, and the earlier connection may not be the same one.
-- Next steps, each needing explicit approval: look up the owners of the remote addresses (WHOIS/RDAP, which is an external lookup), try the WebView2 flags that disable background networking and component updates and check whether the connection disappears, and capture a longer idle period and the import flow.
+- Registry lookup (owner authorized, done afterwards from a separate machine): ARIN RDAP for `150.171.28.11` returned Microsoft Corporation, `150.171.0.0/16`, direct allocation; `52.123.249.192` returned Microsoft Corporation, `52.120.0.0/14`, direct allocation. The other two observed addresses fall in the same two registered ranges (`150.171.27.11` in `150.171.0.0/16`; `52.123.249.150`, `.154` and `.181` in `52.120.0.0/14`) but were not queried one by one. Only IP addresses were sent. This shows who the address blocks are registered to, not which Microsoft service answered, what triggered the traffic, or what data it carried, and it does not show the traffic is harmless or unrelated to the app. The traffic stays unexplained.
+- Next steps, each needing explicit approval: try the WebView2 flags that disable background networking and component updates and check whether the connection disappears, capture a longer idle period and the import flow, and attribute traffic per process (for example ETW network events), then confirm required offline behaviour.
