@@ -26,7 +26,10 @@ import sys
 import tempfile
 import time
 
-DEADLINE_S = 90
+# The app reports after the map is ready, 5 s of panning, and the filter samples. Each of the 10 filter
+# samples can spend up to 5 s waiting to settle and 5 s waiting for the map to settle again, so the
+# worst case is about 115 s of app time before the line prints; leave room for launch.
+DEADLINE_S = 150
 IS_MAC = sys.platform == "darwin"
 _webkit_before = set()
 
