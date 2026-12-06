@@ -16,6 +16,7 @@ const COMMANDS: &[&str] = &[
     "set_online_maps",
     "online_tile",
     "clear_tile_cache",
+    "open_osm_copyright",
 ];
 
 fn main() {
