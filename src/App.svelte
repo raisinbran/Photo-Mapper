@@ -12,6 +12,7 @@
   } from './lib/api';
   import FilterBar from './lib/FilterBar.svelte';
   import { applyFilters, cameras, noFilters, type Filters } from './lib/filters';
+  import { runFilterBench } from './lib/filterBench';
   import { createFlagger } from './lib/flags';
   import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
@@ -180,6 +181,31 @@
     }
   }
 
+  /**
+   * Times the filter path in bench runs: a date bound that hides every photo, then clearing it,
+   * repeated. Each sample starts from a confirmed settled map, offline, and counts only if the map
+   * settles again and the photo counts come out right. The first number (filter to updated list and
+   * counts) is the one the plan's filter target is about; the second (filter to map settled) also
+   * includes the map redraw.
+   */
+  function benchFilters() {
+    const want = (step: 'hide' | 'restore') => (step === 'hide' ? 0 : unfiltered.length);
+    return runFilterBench({
+      now: () => performance.now(),
+      baseline: async () => !!mapView && (await mapView.settled()),
+      mapSettledAfterChange: () => mapView?.whenIdle() ?? Promise.resolve(false),
+      change: (step) => {
+        filters = step === 'hide' ? { ...noFilters, from: '9999-12-31' } : { ...noFilters };
+      },
+      uiUpdated: async () => {
+        await tick();
+        await new Promise((r) => requestAnimationFrame(() => r(null)));
+      },
+      countsOk: (step) => shown.length === want(step) && plottable.length === want(step),
+      isolated: () => !online,
+    });
+  }
+
   async function onready(ms: number, rendered: number) {
     readyMs = ms;
     if (!info?.bench) return;
@@ -187,8 +213,9 @@
     await new Promise((r) => setTimeout(r, 1000));
     const result = await runBench('map');
     if (!result) return;
+    const f = await benchFilters();
     const webgl2 = document.createElement('canvas').getContext('webgl2') !== null;
-    await api.reportMetrics({ readyMs: ms, webgl2, rendered, points: points.length, ...result, sentMs: performance.now() });
+    await api.reportMetrics({ readyMs: ms, webgl2, rendered, points: points.length, ...result, filterUiP50Ms: f.uiP50Ms, filterIdleP50Ms: f.idleP50Ms, filterSamples: f.total, filterValid: f.valid, sentMs: performance.now() });
   }
 </script>
 

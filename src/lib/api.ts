@@ -41,6 +41,13 @@ export type Metrics = {
   rendered: number;
   /** Photos or fixture points the app loaded, so a run can confirm its catalogue size. */
   points: number;
+  /** Median ms from a filter change to the list and counts updating; -1 when no sample was valid. */
+  filterUiP50Ms: number;
+  /** Median ms from a filter change to the map settling again; -1 when no sample was valid. */
+  filterIdleP50Ms: number;
+  /** Samples tried and samples that started settled, finished settled and had the right counts. */
+  filterSamples: number;
+  filterValid: number;
   sentMs: number;
 };
 
