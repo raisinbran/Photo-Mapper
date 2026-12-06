@@ -17,11 +17,21 @@
   </label>
   <label>
     From
-    <input type="date" bind:value={filters.from} max={filters.to || undefined} />
+    <input
+      type="date"
+      bind:value={filters.from}
+      max={filters.to || undefined}
+      disabled={filters.undated === 'only'}
+    />
   </label>
   <label>
     To
-    <input type="date" bind:value={filters.to} min={filters.from || undefined} />
+    <input
+      type="date"
+      bind:value={filters.to}
+      min={filters.from || undefined}
+      disabled={filters.undated === 'only'}
+    />
   </label>
   <label>
     No date
@@ -36,7 +46,11 @@
 <p class="hint" role="status">
   {#if isActive(filters)}
     {matched} of {total} match. Dates are the camera's own calendar date, no time zone applied.
-    Photos without a date are hidden while a date is set, unless "No date" says otherwise.
+    {#if filters.undated === 'only'}
+      Showing only photos without a date; From and To are not used.
+    {:else}
+      Photos without a date are hidden while a date is set, unless "No date" says otherwise.
+    {/if}
   {:else}
     Dates are the camera's own calendar date, no time zone applied.
   {/if}
