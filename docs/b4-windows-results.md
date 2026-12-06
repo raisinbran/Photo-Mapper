@@ -33,7 +33,7 @@ Issue #13. One run on a developer Windows machine. Evidence is snapshots, not a 
 
 ### Linked DLLs (`dumpbin /dependents`)
 
-All are Windows system libraries or UCRT API sets. There is no `VCRUNTIME140`/`MSVCP140` dependency, so no Visual C++ redistributable is needed.
+All are Windows system libraries or UCRT API sets. There is no `VCRUNTIME140`/`MSVCP140` dependency, so on the tested machine no Visual C++ redistributable was needed for these direct imports (indirect dependencies and other machines were not checked).
 
 `shell32`, `combase`, `kernel32`, `comctl32`, `oleaut32`, `ole32`, `shlwapi`, `ntdll`, `bcryptprimitives`, `user32`, `gdi32`, `msimg32`, `dwmapi`, `advapi32`, `imm32`, `bcrypt`, `ws2_32`, and API sets `api-ms-win-core-synch-l1-2-0`, `api-ms-win-core-winrt-error-l1-1-0`, `api-ms-win-crt-{math,string,convert,heap,utility,time,runtime,stdio,locale}-l1-1-0`.
 
@@ -55,7 +55,7 @@ A copy of the exe in a separate temp folder got `[ZoneTransfer]` / `ZoneId=3`, t
 
 - The app did not start. A dialog titled **"Open File - Security Warning"** appeared, with the text: "The publisher could not be verified. Are you sure you want to run this software?" It showed Publisher "Unknown Publisher", Type "Application", and the buttons "Run" and "Cancel". The footer read: "This file does not have a valid digital signature that verifies its publisher. You should only run software from publishers you trust."
 - This is the Windows attachment-execution prompt, not SmartScreen. I did not click Run. I used Cancel to dismiss the dialog so the shell was not left blocked. No process was started.
-- Consequence: an unsigned exe delivered through a browser will show this "Unknown Publisher" warning, and likely a SmartScreen warning on first run as well (not tested here).
+- Limit: this was a simulated Mark-of-the-Web, not a real download. A real download may behave differently, and behaviour after Run and any SmartScreen reputation check were not observed.
 
 ## Idle network snapshot (online maps off)
 
