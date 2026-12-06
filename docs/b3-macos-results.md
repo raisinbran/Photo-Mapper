@@ -44,7 +44,7 @@ the WebView redraw after `setData` was not measured.
 
 Build: `npx tauri build --no-bundle` at main 312264b (includes the undated filter, clear-cache action,
 OSM credit link and hover preview). Isolated profile, 3 runs per size, fixtures confirmed by the
-metrics line (`points` 1000 and 10000). WebGL2 true on every run; no open internet sockets after load.
+metrics line (`points` 1000 and 10000). WebGL2 true on every run; a single socket snapshot taken after load showed no open internet sockets (this is not proof of zero outbound traffic during the run).
 
 | Fixtures | Frame p50 | Frame p95 | Max frame | Launch to map (first / median) | Footprint after pan/zoom | Footprint 10 s later | Idle footprint |
 | --- | --- | --- | --- | --- | --- | --- | --- |
