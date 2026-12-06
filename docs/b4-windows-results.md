@@ -116,3 +116,58 @@ Seven processes: the app, and six `msedgewebview2.exe` of types `browser`, `gpu-
 - The earlier 443 connection: **still unattributed.** One earlier observation, 0 of 7 reproductions.
 - Control comparison: **inconclusive** (the connection did not occur in the default runs, so there was nothing for the flags to remove).
 - Offline-privacy acceptance for the WebView2 process tree: **stays open.** Closing it needs a capture that identifies destination, trigger and data flow, ideally taken while the connection is occurring. Possible next steps, each needing explicit approval because they exceed the non-invasive scope: a Windows Firewall log or an ETW/packet capture (admin), a longer idle observation, and a run just after a WebView2 runtime update. The last is only a hypothesis from the two runtime folders noted in the Environment table, not something this follow-up tested.
+
+## Follow-up: header-only packet capture of the idle process tree (online maps off)
+
+Follow-up to the 443 connection that the previous section could not attribute. This one used the built-in `pktmon` (admin) with headers only. Evidence is a capture of a few runs on one machine. It is not a security audit.
+
+### What was done
+
+- Local `--no-bundle` build of `origin/main` at `bcfb020` (6,621,696 bytes, SHA-256 `8C1D6FCDF8E9F25E709EF3E6AD75CC87421B8DAE26598527EE5B09AA54D0F0CB`). The exe was built after that commit was checked out. It was not rebuilt just before these runs.
+- 5 idle runs of 90 s, each with a new empty `PHOTO_MAPPER_PROFILE` temp folder and online maps off (the default). The app was launched and not touched.
+- Capture: `pktmon start --capture --pkt-size 64`, all components, no filter. This logs only the first 64 bytes of each packet, so payloads are not captured. It is host-wide, so other programs' packets are in it. Raw captures and text conversions were deleted after analysis and never committed.
+- Elevation: a helper script started with elevation ran only `pktmon start`, `pktmon stop`, `pktmon etl2txt` and, at the end, `pktmon reset`. No firewall, Defender, adapter, proxy, DNS or logging setting was changed and nothing was installed.
+- Sampling: about every 0.5 to 1.5 s, `Get-NetTCPConnection` and `Get-NetUDPEndpoint` for the app and every `msedgewebview2.exe` whose command line contained that run's profile folder, plus `Win32_Process` command lines.
+- Attribution rule: from the converted text I kept only packets whose source or destination port equalled a local port sampled for that process tree in that run, and recorded remote IP:port, protocol, direction and packet counts. This is a port match, not process attribution. Another program that happened to use the same port number in the same run would be counted. No flow-level link to the process was available from `pktmon`.
+- Packet counts below are the highest count at any single `pktmon` component, because one packet is logged at several components. They are approximate.
+- Reverse DNS (`Resolve-DnsName` PTR) was run for each remote IP seen. The DNS client cache was read, not cleared. No WHOIS/RDAP or other external lookup was made.
+
+### Process tree
+
+Same as before in all 5 runs: the app, plus six `msedgewebview2.exe` (browser, gpu-process, renderer, two utility processes `network.mojom.NetworkService` and `storage.mojom.StorageService`, crashpad-handler). Only the network-service utility process owned any sampled TCP/UDP endpoint. The app process owned none. The effective flags (names only) included `--disable-features`, `--embedded-browser-webview`, `--user-data-dir`. No `--disable-background-networking`, `--disable-component-update`, `--proxy-*` or `--enable-features` flag was present. The values of `--disable-features` were not recorded.
+
+### Results
+
+Sampled endpoints of the network-service utility process, and remote endpoints that matched them in the capture:
+
+| Run | Sampled TCP to a remote | Sampled UDP socket | Remote endpoints with matching packets (approx. packets in / out) |
+| --- | --- | --- | --- |
+| 1 | `150.171.28.11:443` Established, seen 60 s to 88 s; one `SynSent` to `52.123.249.192:443` in the first sample (t=0) | unconnected, seen 0 s to 30 s | TCP `150.171.28.11:443` (38 / 28); TCP `52.123.249.192:443` (16 / 12); UDP `52.123.249.192:443` (26 / 26) |
+| 2 | `150.171.27.11:443` Established, 60 s to 89 s | unconnected, seen 0 s to 30 s | TCP `150.171.27.11:443` (38 / 26); UDP `52.123.249.181:443` (26 / 26) |
+| 3 | `150.171.28.11:443` Established, 60 s to 89 s | none seen | TCP `150.171.28.11:443` (38 / 28) |
+| 4 | `150.171.28.11:443` Established, 60 s to 89 s | unconnected, seen 2 s to 29 s | TCP `150.171.28.11:443` (39 / 28); UDP `52.123.249.154:443` (26 / 26) |
+| 5 | `150.171.27.11:443` Established, 60 s to 89 s | unconnected, seen 0 s to 29 s | TCP `150.171.27.11:443` (38 / 28); UDP `52.123.249.150:443` (26 / 28) |
+
+What was observed:
+
+- **Remote addresses did appear in all 5 idle runs.** With online maps off and no user action, the WebView2 network-service process had a TCP connection to port 443 on `150.171.27.11` or `150.171.28.11` in every run. A port-443 connection of the kind seen earlier appeared in 5 of 5 runs, first sampled about 60 s after launch.
+- In 4 of 5 runs a UDP socket in the same process, with no remote address in the sample, was followed in the capture by packets in both directions between that local port and one `52.123.249.x:443` address. In run 1 a TCP connection attempt to the same `52.123.249.192:443` also appeared. UDP on port 443 is commonly QUIC, but the header-only capture does not show the protocol.
+- These are small packet counts (tens). Payload, host names (SNI) and bytes were not captured, so the content, purpose and trigger are unknown. The 60 s timing and the early UDP exchange are observations, not explanations.
+- Reverse DNS returned no PTR record for any of the 6 addresses. The DNS client cache held no entry for them. Nothing in this run shows who operates these addresses, and no external lookup was made. They are **unattributed**. This report does not call this traffic harmless, Microsoft-owned or unrelated to the app.
+- The previous section's runs (A and B) did not see this connection in 7 of 7 runs and sampled 61 s each. These runs lasted 90 s and saw it at about 60 s, which fits a late-starting connection, but the earlier runs may also have differed in other ways (build, time of day, network). Whether the original observation was the same connection is not shown.
+
+### Not done
+
+- The planned run that imports 3 synthetic EXIF-GPS JPEGs through the UI, opens a preview, quits and restarts with the same profile was **not run**. It needs desktop control of the app, and the access request was not answered. Import, preview and restart traffic and persistence are therefore not observed.
+- No run with online maps on, and no run with the WebView2 flags that disable background networking.
+
+### Process notes
+
+- Elevation on this PC is silent: `ConsentPromptBehaviorAdmin=0`, so a UAC prompt is not a safeguard here. The elevated launch of the capture helper showed no prompt.
+- An earlier attempt finished 3 idle captures and then stopped. Those captures were deleted without being analysed, so they carry no results. `pktmon reset` had not been run after that stop. This run's helper ran `pktmon stop` after every run and `pktmon reset` at the end. The helper's log then read "All counters reset to 0." and "Packet Monitor is not running."
+
+### Status
+
+- Offline-privacy acceptance for the WebView2 process tree stays **open**. The idle tree contacts remote addresses on port 443 on this machine, and destination ownership, trigger and data are unknown.
+- Limits: header-only capture, port-matched attribution, polling snapshots, 5 runs on one machine and one WebView2 runtime build, 90 s per run, and the earlier connection may not be the same one.
+- Next steps, each needing explicit approval: look up the owners of the remote addresses (WHOIS/RDAP, which is an external lookup), try the WebView2 flags that disable background networking and component updates and check whether the connection disappears, and capture a longer idle period and the import flow.
