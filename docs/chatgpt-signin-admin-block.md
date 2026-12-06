@@ -13,7 +13,7 @@ A sign-in proof from an open-source app, using a Business-type ChatGPT workspace
 
 - A workspace admin must enable the open-source **Use ChatGPT plan** toggle (External access → All Open Source Software) before members can sign in from such an app. While it is off, sign-in is refused before the app receives anything.
 - Plan, workspace and per-app restrictions also apply, so the toggle alone may not be enough.
-- Only the workspace owner or an admin can change it, in their own admin console. Agents must not attempt it.
+- Only the workspace owner or an admin can change it, in their own admin console. Agents must not attempt it. The owner has decided to plan on it staying off: treat this as a standing constraint, and write no plan that expects it to change.
 
 ## Rules for any future feature
 
