@@ -5,5 +5,5 @@
   "windows": ["main"],
   "permissions": ["allow-app-info", "allow-list-points", "allow-set-flag", "allow-report-metrics",
     "allow-import-photos", "allow-cancel-import", "allow-check-files",
-    "allow-thumbnail", "allow-online-maps", "allow-set-online-maps", "allow-online-tile"]
+    "allow-thumbnail", "allow-online-maps", "allow-set-online-maps", "allow-online-tile", "allow-clear-tile-cache"]
 }
