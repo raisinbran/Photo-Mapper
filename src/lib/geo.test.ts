@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coLocated, inBounds, isLocated, listed, withMissing, percentile, toFeatureCollection } from './geo';
+import { coLocated, inBounds, shareOneSpot, isLocated, listed, withMissing, percentile, toFeatureCollection } from './geo';
 
 const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false, missing: false, rev: null, camera: null, taken: null });
 
@@ -117,5 +117,14 @@ describe('coLocated', () => {
   });
   it('finds nothing at an empty spot', () => {
     expect(coLocated(pts, 0, 0)).toEqual([]);
+  });
+});
+
+describe('shareOneSpot', () => {
+  it('is true only when all pairs are identical', () => {
+    expect(shareOneSpot([[1, 2], [1, 2], [1, 2]])).toBe(true);
+    expect(shareOneSpot([[1, 2], [1, 2.0000001]])).toBe(false);
+    expect(shareOneSpot([[5, 5]])).toBe(true);
+    expect(shareOneSpot([])).toBe(false);
   });
 });

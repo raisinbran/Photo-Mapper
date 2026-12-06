@@ -5,11 +5,13 @@
     items: { id: number; label: string }[];
     x: number;
     y: number;
+    /** Open under the marker instead of over it, when there is no room above. */
+    below: boolean;
     selectedId: number | null;
     onpick: (id: number) => void;
     onclose: () => void;
   };
-  let { items, x, y, selectedId, onpick, onclose }: Props = $props();
+  let { items, x, y, below, selectedId, onpick, onclose }: Props = $props();
   let root: HTMLDivElement;
 
   onMount(() => {
@@ -31,11 +33,13 @@
   }
 </script>
 
+<!-- Modeless on purpose: the map stays usable, and Escape, a pick or any map action closes it. -->
 <div
   class="stack"
   bind:this={root}
   style:left="{x}px"
   style:top="{y}px"
+  class:below
   role="dialog"
   aria-label="{items.length} photos at this spot"
   tabindex="-1"
@@ -66,6 +70,9 @@
     background: var(--color-card);
     color: var(--color-text);
     z-index: 2;
+  }
+  .stack.below {
+    transform: translate(-50%, 14px);
   }
   .count {
     margin: 0 0 var(--space-1);

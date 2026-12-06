@@ -68,3 +68,8 @@ export function coLocated(points: Located[], lon: number, lat: number): Located[
   const w = wrap(lon);
   return points.filter((p) => p.lat === lat && wrap(p.lon) === w);
 }
+
+/** True when every coordinate pair is identical, so the group can never split by zooming. */
+export function shareOneSpot(coords: number[][]): boolean {
+  return coords.length > 0 && coords.every((c) => c[0] === coords[0][0] && c[1] === coords[0][1]);
+}
