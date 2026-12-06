@@ -2,6 +2,7 @@ mod catalog;
 mod db;
 mod decode;
 mod import;
+mod link;
 mod metadata;
 mod profile;
 #[cfg(test)]
@@ -331,6 +332,12 @@ async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     .map_err(|e| e.to_string())?
 }
 
+/// Opens the OpenStreetMap copyright page in the browser. Takes no input: the address is fixed.
+#[tauri::command]
+fn open_osm_copyright() -> CmdResult<()> {
+    link::open_osm_copyright()
+}
+
 /// Re-checks that each original still exists with its recorded size.
 #[tauri::command]
 async fn check_files(app: tauri::AppHandle) -> CmdResult<catalog::CatalogCounts> {
@@ -440,7 +447,8 @@ pub fn run() {
             online_maps,
             set_online_maps,
             online_tile,
-            clear_tile_cache
+            clear_tile_cache,
+            open_osm_copyright
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");
