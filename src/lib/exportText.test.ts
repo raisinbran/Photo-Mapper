@@ -8,7 +8,7 @@ const r = (over: Partial<ExportReport>, outcomes: ExportReport['results'][number
   failed: 0,
   notStarted: 0,
   cancelled: false,
-  results: outcomes.map((outcome, id) => ({ id, outcome, savedAs: null })),
+  results: outcomes.map((outcome, id) => ({ id, outcome, savedAs: null, tempLeft: false })),
   ...over,
 });
 

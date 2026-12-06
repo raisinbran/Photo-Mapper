@@ -99,7 +99,7 @@ export type ExportReport = {
   failed: number;
   notStarted: number;
   cancelled: boolean;
-  results: { id: number; outcome: ExportOutcome; savedAs: string | null }[];
+  results: { id: number; outcome: ExportOutcome; savedAs: string | null; tempLeft: boolean }[];
 };
 
 export const api = {

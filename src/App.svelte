@@ -17,6 +17,7 @@
   import { createFlagger } from './lib/flags';
   import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
+  import { snapshotForExport, type ExportSnapshot } from './lib/exportJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
@@ -58,6 +59,7 @@
   let exportStage = $state<'confirm' | 'running' | 'done' | null>(null);
   let exportProgress = $state<ImportProgress | null>(null);
   let exportReport = $state<ExportReport | null>(null);
+  let exportSnapshot = $state<ExportSnapshot>({ items: [], missing: 0 });
   let exportCancelling = $state(false);
 
   /** Photos without a usable location are listed but cannot be drawn. */
@@ -131,7 +133,7 @@
   }
 
   async function importPhotos() {
-    if (importing) return;
+    if (importing || exportStage !== null) return;
     importing = true;
     cancelling = false;
     importProgress = null;
@@ -149,15 +151,21 @@
     }
   }
 
+  function openExport() {
+    exportSnapshot = snapshotForExport(visible);
+    exportReport = null;
+    exportStage = 'confirm';
+  }
+
   async function startExport(rename: boolean) {
-    if (exportStage === 'running') return;
+    if (exportStage !== 'confirm') return;
     exportStage = 'running';
     exportCancelling = false;
     exportProgress = null;
     exportReport = null;
     try {
       const report = await api.exportPhotos(
-        visible.map((p) => p.id),
+        exportSnapshot.items.map((i) => i.id),
         rename,
         (p) => (exportProgress = p),
       );
@@ -171,7 +179,12 @@
 
   async function cancelExport() {
     exportCancelling = true;
-    await api.cancelExport();
+    try {
+      await api.cancelExport();
+    } catch (e) {
+      exportCancelling = false;
+      error = `The export could not be cancelled: ${e}`;
+    }
   }
 
   async function cancelImport() {
@@ -258,7 +271,7 @@
     </button>
     <button
       class="nav"
-      disabled={importing}
+      disabled={importing || exportStage !== null}
       use:tooltip={'Add JPEG or PNG photos. Originals stay where they are and are never changed.'}
       onclick={importPhotos}
     >
@@ -313,7 +326,7 @@
         />
         {#if exportStage}
           <ExportPanel
-            count={visible.length}
+            snapshot={exportSnapshot}
             stage={exportStage}
             progress={exportProgress}
             cancelling={exportCancelling}
@@ -379,7 +392,7 @@
               class="export-btn"
               disabled={importing || exportStage !== null}
               use:tooltip={'Copy the original files of the photos listed here to a folder. Nothing is replaced.'}
-              onclick={() => (exportStage = 'confirm')}
+              onclick={openExport}
             >
               Export originals ({visible.length})…
             </button>

@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { ExportReport, ImportProgress } from './api';
+  import { resultRows, type ExportSnapshot } from './exportJob';
   import { exportLines } from './exportText';
 
   let {
-    count,
+    snapshot,
     stage,
     progress,
     cancelling,
@@ -12,7 +13,7 @@
     oncancel,
     ondismiss,
   }: {
-    count: number;
+    snapshot: ExportSnapshot;
     stage: 'confirm' | 'running' | 'done';
     progress: ImportProgress | null;
     cancelling: boolean;
@@ -28,16 +29,22 @@
 <div class="panel" role="status">
   {#if stage === 'confirm'}
     <p>
-      Copy the original files of {count} {count === 1 ? 'photo' : 'photos'} to a folder you choose. Originals are
+      Copy the original files of {snapshot.items.length} {snapshot.items.length === 1 ? 'photo' : 'photos'} to a folder you choose. Originals are
       copied unchanged, so they keep their GPS location and camera details. Nothing already in that folder is
       replaced.
     </p>
+    {#if snapshot.missing > 0}
+      <p class="muted">
+        {snapshot.missing} listed {snapshot.missing === 1 ? 'photo has' : 'photos have'} a missing original and will
+        not be exported.
+      </p>
+    {/if}
     <label class="opt">
       <input type="checkbox" bind:checked={rename} />
       If a file with the same name exists, keep both (save as “name (2)”). Otherwise it is skipped.
     </label>
     <div class="row">
-      <button class="btn primary" onclick={() => onstart(rename)}>Choose folder…</button>
+      <button class="btn primary" disabled={snapshot.items.length === 0} onclick={() => onstart(rename)}>Choose folder…</button>
       <button class="btn" onclick={ondismiss}>Cancel</button>
     </div>
   {:else if stage === 'running'}
@@ -59,6 +66,14 @@
       </div>
       <button class="btn" onclick={ondismiss}>Dismiss</button>
     </div>
+    <details>
+      <summary>Each photo ({report.results.length})</summary>
+      <ul>
+        {#each resultRows(report, snapshot) as row (row.id)}
+          <li><span class="name">{row.label}</span> <span class="muted">{row.text}</span></li>
+        {/each}
+      </ul>
+    </details>
   {/if}
 </div>
 
@@ -95,6 +110,19 @@
     display: flex;
     gap: var(--space-2);
     font-size: var(--text-sm);
+  }
+  .muted {
+    color: var(--color-text-muted);
+    font-size: var(--text-sm);
+  }
+  details ul {
+    max-height: 200px;
+    overflow: auto;
+    margin: var(--space-2) 0 0;
+    padding-left: var(--space-3);
+  }
+  .name {
+    overflow-wrap: anywhere;
   }
   progress {
     width: 100%;
