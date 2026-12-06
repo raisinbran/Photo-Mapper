@@ -7,6 +7,7 @@ mod profile;
 #[cfg(test)]
 mod test_support;
 mod thumbs;
+mod tiles;
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
