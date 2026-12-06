@@ -52,6 +52,16 @@
   let failure = $state<string | null>(null);
   /** The online layer could not load tiles; the blank map stays usable underneath. */
   let onlineProblem = $state<string | null>(null);
+  let linkProblem = $state<string | null>(null);
+
+  async function openCredit() {
+    linkProblem = null;
+    try {
+      await api.openOsmCopyright();
+    } catch {
+      linkProblem = 'Could not open the web browser.';
+    }
+  }
   /** Photos drawn on top of each other, listed so each stays reachable. */
   let stack = $state<{ items: Located[]; x: number; y: number; below: boolean } | null>(null);
   const CLUSTER_MAX_ZOOM = 14;
@@ -372,7 +382,15 @@
     {#if onlineProblem}
       <p role="status">Online map tiles unavailable right now. Photos still show.</p>
     {/if}
-    <p>{ATTRIBUTION}</p>
+    {#if linkProblem}
+      <p role="status">{linkProblem}</p>
+    {/if}
+    <p>
+      ©
+      <button type="button" class="credit-link" onclick={openCredit}
+        >OpenStreetMap contributors</button
+      >
+    </p>
   </div>
 {/if}
 {#if stack}
@@ -415,6 +433,15 @@
   }
   .credit p {
     margin: 0;
+  }
+  .credit-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
   }
   .failure {
     position: absolute;
