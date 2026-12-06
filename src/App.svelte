@@ -476,12 +476,18 @@
   .segmented button,
   .flag-btn {
     flex: 1;
+    white-space: nowrap;
     height: calc(var(--control-height) - var(--space-2));
     border: none;
     border-radius: var(--radius-control);
     background: none;
     color: var(--color-text-muted);
     cursor: pointer;
+  }
+  /* Size to the label first, so "In current view" never wraps in the narrow list column. */
+  .segmented button {
+    flex: 1 1 auto;
+    padding: 0 var(--space-2);
   }
   .segmented button[aria-pressed='true'] {
     background: var(--color-card);
