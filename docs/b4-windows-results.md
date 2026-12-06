@@ -172,3 +172,64 @@ What was observed:
 - Limits: truncated (64-byte) host-wide capture, only matching traffic analyzed, port-matched attribution, polling snapshots, 5 runs on one machine and one WebView2 runtime build, 90 s per run, and the earlier connection may not be the same one.
 - Registry lookup (owner authorized, done afterwards from a separate machine): ARIN RDAP for `150.171.28.11` returned Microsoft Corporation, `150.171.0.0/16`, direct allocation; `52.123.249.192` returned Microsoft Corporation, `52.120.0.0/14`, direct allocation. The other four observed addresses fall in the same two registered ranges (`150.171.27.11` in `150.171.0.0/16`; `52.123.249.150`, `.154` and `.181` in `52.120.0.0/14`) but were not queried one by one. Only IP addresses were sent. This shows who the address blocks are registered to, not which Microsoft service answered, what triggered the traffic, or what data it carried, and it does not show the traffic is harmless or unrelated to the app. The traffic stays unexplained.
 - Next steps, each needing explicit approval: try the WebView2 flags that disable background networking and component updates and check whether the connection disappears, capture a longer idle period and the import flow, and attribute traffic per process (for example ETW network events), then confirm required offline behaviour.
+
+## Follow-up: UI import run and WebView2 flag control (truncated capture)
+
+Same method and limits as the previous section: built-in `pktmon` (admin) with `--pkt-size 64`, a host-wide capture that is truncated to 64 bytes per packet, not header-only, so it can contain payload bytes and unrelated host traffic. Only remote IP, port, protocol and packet counts for traffic whose port matched a sampled local port of the app's process tree were extracted. Raw captures and text conversions were deleted and never committed. Matching ports against a truncated capture is not true per-process attribution: another program using the same port number in the same window would be counted. No PTR, WHOIS or RDAP lookup was made in this follow-up.
+
+### What was done
+
+- Build: `--no-bundle` build of `origin/claude/b4-webview2-capture` at `e1c6d1b` (6,621,696 bytes, SHA-256 `1C8C1781EE857A32FAAEE73DF60B5E1912FB33722F5CB8D390B8ACE87746405F`). It differs from the previous section's build (`bcfb020`).
+- Every run used a new existing isolated `PHOTO_MAPPER_PROFILE` folder in the temp directory and online maps off (the default).
+- Sampling about every 0.5 s plus the query time (so roughly 1 s per cycle): `Get-NetTCPConnection` and `Get-NetUDPEndpoint` for the app and every `msedgewebview2.exe` whose command line contained the run's profile folder, and `Win32_Process` command lines. Offsets below are seconds from sampler start; the app was launched about 2 s after it.
+- Elevation was a helper started with elevation by BC's authorization in the thread, running only `pktmon start`, `stop`, `etl2txt` and `reset`. No firewall, Defender, adapter, proxy, DNS or logging setting was changed and nothing was installed. No security prompt appeared.
+- Packet counts are the highest count at any single `pktmon` component for TCP lines, approximate.
+
+### Run A: import, preview, quit and restart (about 7 minutes of capture)
+
+The run did not go cleanly, so it is a messy observation, not a controlled one:
+
+- 3 synthetic EXIF-GPS JPEGs (64x48, made on the spot, no real photos) were imported through the native picker from a temp folder. The first import took one file; a second took two. The library then showed 3 photos with locations, and a preview of one opened.
+- My first attempt to quit and restart left the first app instance running (cause not investigated). A relaunch with the same profile and one launched without the profile (through the desktop-control tool, so it used the default profile and showed the 1000 fixture points) ran at the same time, so up to 3 app instances overlapped for about 50 s (sampler offsets about 193 s to 241 s). All three were then closed with a normal window-close request.
+- After that restart the app showed fixture points and the profile database held 0 photo rows (read from a copy of the database files). The earlier imports were not there; why is unknown and was not investigated. I imported all 3 again ("3 new photos added"), closed the window, read the database copy again (3 photo rows), restarted with the same profile and the list showed the same 3 photos. So persistence across a clean quit and restart held on the second attempt. The first attempt's loss is unexplained and is left open.
+- The sampler followed only the profile's WebView2 processes and, for the app, any process of that exe, so the default-profile instance's WebView2 processes were not sampled. Its traffic, if any, is in the host-wide capture.
+
+Remote endpoints sampled for the profile's network-service process:
+
+| Remote | Sampled TCP state and offsets | Matching capture packets (TCP, approx. out / in) |
+| --- | --- | --- |
+| `150.171.27.11:443` | first tree: Established 63 s to 241 s; second tree (started 256 s): Established 316 s to 407 s | about 91 / 103 |
+| `199.232.214.172:80` | first tree only: Established 148 s to 241 s | about 134 / 3,077 |
+
+- The port-443 connection to `150.171.27.11` appeared about 61 s after each of the two profile-A app starts that had a network-service process I could sample, matching the idle runs in the previous section.
+- The port-80 connection to `199.232.214.172` was new: it was not in the 5 idle default runs. It began about 146 s after launch, which was around when I was in the import and preview steps, but I did not timestamp UI actions, so no link to import or preview is established. It carried far more inbound packets than the 443 connection (thousands, truncated, so sizes and content are unknown). Its purpose, owner and trigger are unknown. The previous section's registry lookup covers only the `150.171.0.0/16` and `52.120.0.0/14` blocks, not this address.
+- No UDP endpoint was sampled for the tree in this run. The capture also matched a UDP multicast send to `239.255.255.250:3702` on a port equal to a sampled local port. Since the tree had no sampled UDP socket, this is probably a port-number coincidence with another program, but that is not shown.
+- The converted capture text listed a second set of matching lines at exactly twice the TCP counts for the same remotes. I read those as duplicate header lines of the same packets (no UDP endpoint was sampled), not as UDP traffic, but did not verify that.
+
+### Runs B1 to B3: idle 90 s with flags
+
+Env `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--disable-background-networking --disable-component-update --disable-sync --disable-default-apps"`, online maps off, app launched and not touched, sampler about 97 s each.
+
+| Process type | All four flags on its command line? |
+| --- | --- |
+| `browser` | yes (3 of 3 runs) |
+| `gpu-process`, `renderer`, both `utility` (network, storage), `crashpad-handler` | no (3 of 3 runs) |
+| app | no (the app does not take WebView2 flags) |
+
+Whether child processes honour the flags without carrying them on their command lines was not checked.
+
+| Run | TCP/UDP endpoints sampled for the tree | Port-443 TCP at about 60 s | UDP exchange |
+| --- | --- | --- | --- |
+| B1 | none | not seen | not seen |
+| B2 | none | not seen | not seen |
+| B3 | none | not seen | not seen |
+
+- In these 3 runs no remote TCP connection and no UDP endpoint was sampled for the tree at all, so there was no port to match and the capture analysis had nothing to extract. The capture was not scanned for unrelated traffic.
+- Previous section: the port-443 connection appeared in 5 of 5 default idle runs and a UDP exchange in 4 of 5. With the flags it appeared in 0 of 3. That is a difference in this small sample (8 runs, one machine, one runtime), and the two sections used different builds, times of day and networks. It does not show which flag, if any, matters, that the flags remove all background traffic, or that the connection is harmless. These flags are not proposed as a production fix.
+- Polling snapshots can miss short connections, and the capture saw nothing to match.
+
+### Status
+
+- Offline-privacy acceptance for the WebView2 process tree stays **open.** The default tree still connects to `150.171.27.11:443` about 60 s after launch, including after an import and restart, and a port-80 connection to `199.232.214.172` was seen once during the import run. Ownership, trigger and data are unknown for the latter.
+- Limits: truncated (64-byte) host-wide capture, port-matched attribution, polling snapshots, one machine and one WebView2 runtime, one messy UI run, 3 flag runs, and different builds between sections.
+- Open items: why the first import did not persist across the multi-instance restart; what the port-80 connection is; whether the flags or something else explains the missing connection; a per-process method such as ETW network events.
