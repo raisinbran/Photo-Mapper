@@ -1,6 +1,7 @@
 mod catalog;
 mod db;
 mod decode;
+mod export;
 mod import;
 mod link;
 mod metadata;
@@ -28,6 +29,8 @@ struct AppState {
     isolated_profile: bool,
     /// Cancel flag of the running import; `None` when idle.
     import: Mutex<Option<Arc<AtomicBool>>>,
+    /// Cancel flag of the running export; `None` when idle.
+    export: Mutex<Option<Arc<AtomicBool>>>,
     /// Preview cache inside the library folder.
     thumbs_dir: std::path::PathBuf,
     /// Held for a whole import or file check, so a check's earlier view of the files can never
@@ -264,6 +267,78 @@ fn cancel_import(state: tauri::State<'_, AppState>) {
     }
 }
 
+/// Opens the native folder picker, then copies the originals of the given photos there, unchanged.
+/// Returns `None` when the person closes the picker. An existing file is never replaced: with
+/// `rename` set a copy is saved as "name (2).ext", otherwise that photo is skipped.
+#[tauri::command]
+async fn export_photos(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    ids: Vec<i64>,
+    rename: bool,
+    progress: Channel<export::Progress>,
+) -> CmdResult<Option<export::Report>> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let state = app.state::<AppState>();
+        let mut running = state.export.lock().map_err(|_| "export lock poisoned")?;
+        if running.is_some() {
+            return Err("An export is already running.".into());
+        }
+        *running = Some(cancel.clone());
+    }
+    let worker = app.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || -> CmdResult<Option<export::Report>> {
+            let Some(picked) = worker
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .set_title("Export originals to")
+                .blocking_pick_folder()
+            else {
+                return Ok(None);
+            };
+            let dest = picked.into_path().map_err(|e| e.to_string())?;
+            let state = worker.state::<AppState>();
+            let wanted: std::collections::HashSet<i64> = ids.into_iter().collect();
+            let items: Vec<export::Item> = lock(&state)?
+                .photo_files()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter(|f| wanted.contains(&f.id))
+                .map(|f| export::item_for(&f))
+                .collect();
+            let policy = if rename {
+                export::OnConflict::Rename
+            } else {
+                export::OnConflict::Skip
+            };
+            let mut last_sent = Instant::now();
+            export::run(&items, &dest, policy, &cancel, |done, total| {
+                if done == total || last_sent.elapsed() >= Duration::from_millis(100) {
+                    last_sent = Instant::now();
+                    let _ = progress.send(export::Progress { done, total });
+                }
+            })
+            .map(Some)
+        })
+        .await;
+    if let Ok(mut running) = app.state::<AppState>().export.lock() {
+        *running = None;
+    }
+    result.map_err(|e| format!("The export stopped unexpectedly: {e}"))?
+}
+
+#[tauri::command]
+fn cancel_export(state: tauri::State<'_, AppState>) {
+    if let Ok(running) = state.export.lock() {
+        if let Some(flag) = running.as_ref() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 /// A small JPEG preview of an imported photo, sent as raw bytes.
 #[tauri::command]
 async fn thumbnail(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Response> {
@@ -424,6 +499,7 @@ pub fn run() {
                 bench: isolated && std::env::var_os("PHOTO_MAPPER_BENCH").is_some(),
                 isolated_profile: isolated,
                 import: Mutex::new(None),
+                export: Mutex::new(None),
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
                 tiles: Mutex::new(None),
@@ -452,6 +528,8 @@ pub fn run() {
             report_metrics,
             import_photos,
             cancel_import,
+            export_photos,
+            cancel_export,
             check_files,
             thumbnail,
             online_maps,
