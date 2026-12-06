@@ -95,7 +95,9 @@ showed no open internet sockets.
 | 10,000 | 19.5–20 ms | 33–34 ms (about two frames) |
 
 Launch to map was about 0.9 s at both sizes (1.57 s on the first, cold launch). Footprint 10 s after
-the pan/zoom run was about 200–230 MiB at 1,000 and 215–235 MiB at 10,000.
+the metrics line was about 200–230 MiB at 1,000 and 215–235 MiB at 10,000. The tool takes its
+first memory reading when the metrics line arrives, which now comes after the filter timing as well
+as the pan/zoom run, so these readings are not directly comparable with the earlier tables.
 
 Limits: these are medians of 10 samples on synthetic points, not a p95 on a warm real 10,000-photo
 library, and the filter being timed hides or restores every photo at once rather than a typical
