@@ -427,6 +427,30 @@ mod tests {
     }
 
     #[test]
+    fn imported_photos_survive_a_restart_and_a_second_open_of_the_same_library() {
+        let lib = Scratch::new("persist-lib");
+        let src = Scratch::new("persist-src");
+        let files: Vec<PathBuf> = (0..3)
+            .map(|i| write(src.path(), &format!("p{i}.jpg"), &real_jpeg(&photo_spec(i))))
+            .collect();
+        let path = lib.path().join("library.sqlite3");
+        let first = store(&lib);
+        let r = import(&first, &files);
+        assert_eq!((r.added, r.counts.total, r.counts.located), (3, 3, 3));
+
+        // A second app instance opening the same profile while the first still runs (a quit that
+        // did not end the process) sees the committed photos, and the data is intact after both exit.
+        let second = Store::open(&path).unwrap();
+        assert_eq!(second.catalog_counts().unwrap().total, 3);
+        drop(second);
+        drop(first);
+
+        let reopened = Store::open(&path).unwrap();
+        let c = reopened.catalog_counts().unwrap();
+        assert_eq!((c.total, c.located), (3, 3));
+    }
+
+    #[test]
     fn imports_photos_and_reports_every_file() {
         let lib = Scratch::new("import-lib");
         let src = Scratch::new("import-src");
