@@ -38,3 +38,6 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[dev-dependencies]
+rcgen = { version = "=0.14.11", default-features = false, features = ["ring", "pem"] }
