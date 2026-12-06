@@ -62,10 +62,12 @@ struct Metrics {
     rendered: u32,
     /// Points the renderer loaded.
     points: u32,
-    /// Time from emptying the map with a filter to the map settling, and from clearing it to the
-    /// photos being back; -1 when the map did not settle in time.
-    filter_hide_ms: f64,
-    filter_restore_ms: f64,
+    /// Median ms from a filter change to the list and counts updating, and to the map settling;
+    /// -1 when no sample was valid. Samples are valid only from a settled start with right counts.
+    filter_ui_p50_ms: f64,
+    filter_idle_p50_ms: f64,
+    filter_samples: u32,
+    filter_valid: u32,
     /// performance.now() when the report was sent; lets the native side place ready_ms on its clock.
     sent_ms: f64,
 }
@@ -361,7 +363,7 @@ fn report_metrics(state: tauri::State<'_, AppState>, metrics: Metrics) {
         let since_ready_ms = (metrics.sent_ms - metrics.ready_ms).max(0.0);
         let launch_to_map_ms = state.started.elapsed().as_secs_f64() * 1000.0 - since_ready_ms;
         println!(
-            "[pm-metrics] launch_to_map_ms={:.0} page_ready_ms={:.0} frames={} p50_ms={:.1} p95_ms={:.1} max_ms={:.1} webgl2={} rendered={} points={} filter_hide_ms={:.0} filter_restore_ms={:.0}",
+            "[pm-metrics] launch_to_map_ms={:.0} page_ready_ms={:.0} frames={} p50_ms={:.1} p95_ms={:.1} max_ms={:.1} webgl2={} rendered={} points={} filter_ui_p50_ms={:.1} filter_idle_p50_ms={:.1} filter_valid={}/{}",
             launch_to_map_ms,
             metrics.ready_ms,
             metrics.frames,
@@ -371,8 +373,10 @@ fn report_metrics(state: tauri::State<'_, AppState>, metrics: Metrics) {
             metrics.webgl2,
             metrics.rendered,
             metrics.points,
-            metrics.filter_hide_ms,
-            metrics.filter_restore_ms
+            metrics.filter_ui_p50_ms,
+            metrics.filter_idle_p50_ms,
+            metrics.filter_valid,
+            metrics.filter_samples
         );
     }
 }

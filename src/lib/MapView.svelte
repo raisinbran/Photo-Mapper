@@ -392,6 +392,20 @@
     if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15) });
   }
 
+  /** True once the map has stayed settled for two frames (no motion, nothing loading); false on timeout. */
+  export async function settled(timeoutMs = 5000): Promise<boolean> {
+    if (!map) return false;
+    const m = map;
+    const end = performance.now() + timeoutMs;
+    let stable = 0;
+    while (performance.now() < end) {
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      stable = m.loaded() && !m.isMoving() ? stable + 1 : 0;
+      if (stable >= 2) return true;
+    }
+    return false;
+  }
+
   /** Resolves when the map next settles after a data change, or with false after `timeoutMs`. */
   export function whenIdle(timeoutMs = 5000): Promise<boolean> {
     return new Promise((resolve) => {
