@@ -119,5 +119,21 @@ policy. Distribution acceptance stays open; the supported route today is a trust
 (`codesign --verify`) and Gatekeeper approval (`spctl`, notarization) are different things: the first now
 passes, the second does not.
 
-The launch of the ad-hoc-signed bundle itself (hardened-runtime flag set) has not been recorded yet; it needs
-a native smoke test, see below.
+The launch of the ad-hoc-signed bundle is recorded below.
+
+## Signed-bundle local launch result
+
+Build: `npx tauri build --bundles app` from a clean checkout of d938d5a (`npm ci` first), arm64.
+- `codesign -dv --verbose=4`: `Signature=adhoc`, CodeDirectory `flags=0x10002(adhoc,runtime)`, TeamIdentifier not
+  set, Identifier `app.photomapper.desktop`.
+- `codesign --verify --deep --strict`: valid on disk, satisfies its Designated Requirement.
+- Launched with `open -n --env PHOTO_MAPPER_PROFILE=<isolated temp dir>`, no quarantine flag (trusted local build
+  route). The isolated profile was accepted and its library and webview folders were created there.
+- The window appeared (1280x800) and the WebView rendered: window screenshot (`screencapture -l`) shows the sidebar,
+  the Map/Import/Settings UI, the offline tiles-off grid, cluster and single-point markers and the fixture list.
+  The app process and its WebKit helper processes (WebContent, GPU, Networking) stayed up for well over 35 s, and
+  the app quit cleanly on request.
+
+Not checked: importing synthetic photos and loading a preview or thumbnail. Driving the UI needed screen-control
+approval for the app, which was not granted in time, so no input was sent to the app. The markers seen are the
+built-in fixture points, not imported photos. Import and preview on the signed bundle remain unchecked.
