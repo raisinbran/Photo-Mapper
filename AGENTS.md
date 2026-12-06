@@ -27,6 +27,9 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
 - Install the privacy hook (`python3 tools/install_privacy_hook.py`) and commit with the
   repository's public-safe identity. No attribution trailers in commits or PR text.
 - Independent review before merge; the owner merges.
+- Model choice: use Opus only for critical backend or infrastructure work (for example the initial
+  backend and scaffolding). Other new tasks run in their own Sonnet 5.5 Medium-effort thread.
+  Running several threads in parallel is fine; do not limit them without evidence of higher cost.
 
 ## Commands
 
