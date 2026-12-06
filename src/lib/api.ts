@@ -91,11 +91,11 @@ export const api = {
   },
   cancelImport: () => invoke<void>('cancel_import'),
   checkFiles: () => invoke<CatalogCounts>('check_files'),
-  /** JPEG bytes of a small preview, made from the original on first use and then cached. */
   /** Whether this library may contact the online map service. Off until turned on. */
   onlineMaps: () => invoke<boolean>('online_maps'),
   setOnlineMaps: (enabled: boolean) => invoke<void>('set_online_maps', { enabled }),
   /** PNG bytes of one OpenStreetMap tile; refused natively while online maps are off. */
   onlineTile: (z: number, x: number, y: number) => invoke<ArrayBuffer>('online_tile', { z, x, y }),
+  /** JPEG bytes of a small preview, made from the original on first use and then cached. */
   thumbnail: (id: number) => invoke<ArrayBuffer>('thumbnail', { id }),
 };

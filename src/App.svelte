@@ -38,6 +38,8 @@
   let bounds = $state<Bounds | null>(null);
   let scope = $state<Scope>(localStorage.getItem('pm.scope') === 'view' ? 'view' : 'all');
   let filters = $state<Filters>({ ...noFilters });
+  let online = $state(false);
+  let onlineError = $state<string | null>(null);
   let showMissing = $state(localStorage.getItem('pm.showMissing') !== 'false');
   let readyMs = $state<number | null>(null);
   let error = $state<string | null>(null);
@@ -78,6 +80,11 @@
   });
 
   onMount(async () => {
+    // An unreadable optional setting leaves online maps off; it must not stop the library opening.
+    api
+      .onlineMaps()
+      .then((on) => (online = on))
+      .catch(() => (online = false));
     try {
       info = await api.appInfo();
       await loadPoints();
@@ -138,6 +145,16 @@
   async function cancelImport() {
     cancelling = true;
     await api.cancelImport();
+  }
+
+  async function setOnline(on: boolean) {
+    onlineError = null;
+    try {
+      await api.setOnlineMaps(on);
+      online = on;
+    } catch (e) {
+      onlineError = `The setting could not be saved: ${e}`;
+    }
   }
 
   async function toggleFlag(id: number) {
@@ -208,6 +225,7 @@
               bind:this={mapView}
               points={plottable}
               frame={framed}
+              {online}
               label={`Map of ${listName.toLowerCase()}`}
             {selectedId}
               onselect={(id) => (selectedId = id)}
@@ -314,6 +332,9 @@
       <Settings
         bind:theme
         {info}
+        {online}
+        onsetonline={setOnline}
+        {onlineError}
         contents={fixtures
           ? `${points.length} synthetic fixture points. Nothing imported yet.`
           : libraryLine(counts ?? { total: 0, located: 0, absent: 0, invalid: 0, missing: 0 })}
