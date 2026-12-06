@@ -62,6 +62,26 @@ pub struct MapPhoto {
     /// SHA-256 of the imported content; changes when a changed file is re-imported under the
     /// same id, so a preview made from older content can be told apart.
     pub content_hash: String,
+    /// Camera make and model, joined; `None` when neither was recorded.
+    pub camera: Option<String>,
+    /// Calendar date as printed by the camera (`YYYY-MM-DD`), with no time zone applied.
+    pub taken: Option<String>,
+}
+
+/// The calendar date of a camera wall-clock stamp (`YYYY:MM:DD hh:mm:ss`), or `None` if the text
+/// does not start with a plausible date. The stamp carries no zone, so none is assumed.
+pub fn wall_date(wall: &str) -> Option<String> {
+    let d = wall.get(..10)?;
+    let b = d.as_bytes();
+    if b[4] != b':' || b[7] != b':' {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| d[r].parse::<u32>().ok();
+    let (y, m, day) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    if y == 0 || !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+        return None;
+    }
+    Some(format!("{y:04}-{m:02}-{day:02}"))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -291,12 +311,24 @@ impl Store {
     /// Every catalogued photo, located or not, available or not, in import order.
     pub fn all_photos(&self) -> Result<Vec<MapPhoto>> {
         let mut stmt = self.conn().prepare(
-            "SELECT id, rel_path, lat, lon, flagged, file_state = 'missing', content_hash
+            "SELECT id, rel_path, lat, lon, flagged, file_state = 'missing', content_hash,
+                    make, model, captured_wall
              FROM photo ORDER BY id",
         )?;
         let rows = stmt.query_map([], |r| {
             let rel: String = r.get(1)?;
+            let make: Option<String> = r.get(7)?;
+            let model: Option<String> = r.get(8)?;
+            let wall: Option<String> = r.get(9)?;
+            let camera = [make, model]
+                .into_iter()
+                .flatten()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>();
             Ok(MapPhoto {
+                camera: (!camera.is_empty()).then(|| camera.join(" ")),
+                taken: wall.as_deref().and_then(wall_date),
                 id: r.get(0)?,
                 name: rel.rsplit('/').next().unwrap_or(&rel).to_string(),
                 lat: r.get(2)?,
@@ -333,6 +365,20 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wall_date_reads_the_printed_date_and_rejects_junk() {
+        assert_eq!(
+            wall_date("2024:06:01 14:30:05").as_deref(),
+            Some("2024-06-01")
+        );
+        assert_eq!(wall_date("2024:06:01").as_deref(), Some("2024-06-01"));
+        assert_eq!(wall_date("0000:00:00 00:00:00"), None);
+        assert_eq!(wall_date("2024-06-01 14:30:05"), None);
+        assert_eq!(wall_date("2024:13:01 00:00:00"), None);
+        assert_eq!(wall_date("20é4:06:01"), None);
+        assert_eq!(wall_date(""), None);
+    }
+
     use super::*;
     use crate::test_support::Scratch;
 
