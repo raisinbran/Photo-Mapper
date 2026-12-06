@@ -1,0 +1,805 @@
+//! The only route for map tiles to leave the app. It fetches OpenStreetMap standard tiles for a
+//! validated z/x/y, from one fixed host over HTTPS, with no redirects, a bounded response, a
+//! conservative two requests at once, a pause after the service refuses us, and a disk cache that
+//! honours `Cache-Control` and revalidates stale tiles with `ETag`/`Last-Modified`. Callers pass
+//! numbers only; no URL, path or photo-derived value can reach a request. See
+//! docs/b3-provider-evidence.md.
+
+#![allow(dead_code)] // Reached from a command in the next B3 slice; this one lands the boundary and its tests.
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+
+/// Highest zoom the OSM standard layer serves.
+pub const MAX_ZOOM: u32 = 19;
+/// Largest tile accepted from the network or from the cache.
+const MAX_TILE_BYTES: u64 = 512 * 1024;
+/// Our own conservative cap on simultaneous requests; the OSM policy states no figure.
+const MAX_PARALLEL: usize = 2;
+/// Cache lifetime when the response gives none: the policy minimum.
+const DEFAULT_TTL: u64 = 7 * 24 * 3600;
+/// Never trust a lifetime beyond this.
+const MAX_TTL: u64 = 30 * 24 * 3600;
+/// Disk cache budget; the oldest tiles go first.
+const CACHE_BUDGET: u64 = 256 * 1024 * 1024;
+/// After a refusal (429, 403, 5xx) or a network failure, no request leaves for this long.
+const COOLDOWN: Duration = Duration::from_secs(5 * 60);
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+const PRODUCTION_BASE: &str = "https://tile.openstreetmap.org";
+
+#[derive(Debug, PartialEq)]
+pub enum TileError {
+    /// z, x or y is outside the world grid for that zoom.
+    BadCoordinates,
+    /// The server answered something other than a small PNG, or redirected.
+    BadResponse(String),
+    Network(String),
+    Cache(String),
+}
+
+impl std::fmt::Display for TileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TileError::BadCoordinates => f.write_str("tile coordinates are out of range"),
+            TileError::BadResponse(e) => write!(f, "the map service sent an unusable tile: {e}"),
+            TileError::Network(e) => write!(f, "the map service could not be reached: {e}"),
+            TileError::Cache(e) => write!(f, "tile cache error: {e}"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileKey {
+    z: u8,
+    x: u32,
+    y: u32,
+}
+
+impl TileKey {
+    pub fn new(z: u32, x: u32, y: u32) -> Result<Self, TileError> {
+        if z > MAX_ZOOM || x >= 1 << z || y >= 1 << z {
+            return Err(TileError::BadCoordinates);
+        }
+        Ok(TileKey { z: z as u8, x, y })
+    }
+
+    fn path(&self) -> String {
+        format!("{}/{}/{}.png", self.z, self.x, self.y)
+    }
+}
+
+struct Gate {
+    busy: Mutex<usize>,
+    free: Condvar,
+}
+
+/// One of the allowed request slots; released when dropped, even if the request panics.
+struct Slot<'a>(&'a Gate);
+
+impl<'a> Slot<'a> {
+    fn take(gate: &'a Gate) -> Self {
+        let mut busy = gate.busy.lock().unwrap_or_else(|e| e.into_inner());
+        while *busy >= MAX_PARALLEL {
+            busy = gate.free.wait(busy).unwrap_or_else(|e| e.into_inner());
+        }
+        *busy += 1;
+        Slot(gate)
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.0.busy.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        self.0.free.notify_one();
+    }
+}
+
+/// What the cache remembers about a tile besides its bytes.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Meta {
+    /// Unix seconds after which the tile must be revalidated.
+    expires: u64,
+    etag: Option<String>,
+    modified: Option<String>,
+}
+
+/// A validator we may echo back: short printable ASCII, so a hostile header cannot inject lines.
+fn clean_validator(v: Option<&str>) -> Option<String> {
+    v.map(str::trim)
+        .filter(|t| !t.is_empty() && t.len() <= 200 && t.bytes().all(|b| (0x20..0x7f).contains(&b)))
+        .map(String::from)
+}
+
+impl Meta {
+    fn encode(&self) -> String {
+        format!(
+            "{}\n{}\n{}\n",
+            self.expires,
+            self.etag.as_deref().unwrap_or(""),
+            self.modified.as_deref().unwrap_or("")
+        )
+    }
+
+    fn decode(text: &str) -> Option<Meta> {
+        let mut lines = text.lines();
+        let expires = lines.next()?.trim().parse().ok()?;
+        let etag = clean_validator(lines.next());
+        let modified = clean_validator(lines.next());
+        Some(Meta {
+            expires,
+            etag,
+            modified,
+        })
+    }
+}
+
+pub struct TileClient {
+    agent: ureq::Agent,
+    base: String,
+    cache: PathBuf,
+    gate: Gate,
+    writes: Mutex<u32>,
+    cooldown: Duration,
+    paused_until: Mutex<Option<Instant>>,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Seconds a response may be reused without asking again: its `max-age`, else the policy default,
+/// capped. `no-cache` gives 0 (revalidate every time) and `no-store` gives `None` (do not keep it).
+fn ttl(cache_control: Option<&str>) -> Option<u64> {
+    let Some(cc) = cache_control else {
+        return Some(DEFAULT_TTL);
+    };
+    let mut max_age = None;
+    let mut no_cache = false;
+    for part in cc.split(',').map(|p| p.trim().to_ascii_lowercase()) {
+        if part == "no-store" {
+            return None;
+        }
+        no_cache |= part == "no-cache";
+        if let Some(v) = part.strip_prefix("max-age=") {
+            max_age = v.trim_matches('"').parse::<u64>().ok();
+        }
+    }
+    if no_cache {
+        return Some(0);
+    }
+    Some(max_age.unwrap_or(DEFAULT_TTL).min(MAX_TTL))
+}
+
+/// rustls marks this constructor deprecated only because the ring provider lacks post-quantum key
+/// exchange. Classical key exchange is what the map host needs, and ring avoids the C/cmake build
+/// that aws-lc needs on Windows.
+#[allow(deprecated)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
+/// TLS settings for the real service: rustls with the ring provider handed over explicitly (ureq
+/// never picks one from crate features alone) and the bundled Mozilla roots, not the OS store.
+fn production_tls() -> TlsConfig {
+    TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(Arc::new(ring_provider()))
+        .root_certs(RootCerts::WebPki)
+        .build()
+}
+
+impl TileClient {
+    /// The production client. `cache` is a folder the app owns; it is created if missing.
+    pub fn new(cache: &Path) -> Result<Self, TileError> {
+        Self::build(PRODUCTION_BASE, cache, true, production_tls(), COOLDOWN)
+    }
+
+    fn build(
+        base: &str,
+        cache: &Path,
+        https_only: bool,
+        tls: TlsConfig,
+        cooldown: Duration,
+    ) -> Result<Self, TileError> {
+        std::fs::create_dir_all(cache).map_err(|e| TileError::Cache(e.to_string()))?;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .user_agent(concat!(
+                "PhotoMapper/",
+                env!("CARGO_PKG_VERSION"),
+                " (desktop app; +https://github.com/raisinbran/Photo-Mapper)"
+            ))
+            .tls_config(tls)
+            .max_redirects(0)
+            .https_only(https_only)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(10)))
+            .build()
+            .into();
+        Ok(TileClient {
+            agent,
+            base: base.to_string(),
+            cache: cache.to_path_buf(),
+            gate: Gate {
+                busy: Mutex::new(0),
+                free: Condvar::new(),
+            },
+            writes: Mutex::new(0),
+            cooldown,
+            paused_until: Mutex::new(None),
+        })
+    }
+
+    fn file(&self, key: TileKey) -> PathBuf {
+        self.cache.join(key.path())
+    }
+
+    fn meta_file(&self, key: TileKey) -> PathBuf {
+        self.file(key).with_extension("exp")
+    }
+
+    /// The cached tile and what we know about it, whether fresh or stale. An oversize or non-PNG
+    /// file, or one without readable metadata, counts as absent.
+    fn cached(&self, key: TileKey) -> Option<(Vec<u8>, Meta)> {
+        let file = self.file(key);
+        if std::fs::metadata(&file).ok()?.len() > MAX_TILE_BYTES {
+            return None;
+        }
+        let meta = Meta::decode(&std::fs::read_to_string(self.meta_file(key)).ok()?)?;
+        let bytes = std::fs::read(&file).ok()?;
+        bytes.starts_with(PNG).then_some((bytes, meta))
+    }
+
+    fn write_meta(&self, key: TileKey, meta: &Meta) -> Result<(), TileError> {
+        std::fs::write(self.meta_file(key), meta.encode())
+            .map_err(|e| TileError::Cache(e.to_string()))
+    }
+
+    fn store(&self, key: TileKey, bytes: &[u8], meta: &Meta) -> Result<(), TileError> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let file = self.file(key);
+        let io = |e: std::io::Error| TileError::Cache(e.to_string());
+        std::fs::create_dir_all(file.parent().unwrap_or(&self.cache)).map_err(io)?;
+        // A name no other thread or process shares, so two fetches of one tile cannot interleave.
+        let tmp = file.with_extension(format!(
+            "{}-{}.tmp",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut f = std::fs::File::create(&tmp).map_err(io)?;
+        f.write_all(bytes).map_err(io)?;
+        std::fs::rename(&tmp, &file).map_err(io)?;
+        self.write_meta(key, meta)?;
+        let mut writes = self.writes.lock().unwrap_or_else(|e| e.into_inner());
+        *writes += 1;
+        if *writes % 64 == 0 {
+            prune(&self.cache, CACHE_BUDGET);
+        }
+        Ok(())
+    }
+
+    fn paused(&self) -> bool {
+        let mut until = self.paused_until.lock().unwrap_or_else(|e| e.into_inner());
+        match *until {
+            Some(t) if t > Instant::now() => true,
+            Some(_) => {
+                *until = None;
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn pause(&self) {
+        *self.paused_until.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Instant::now() + self.cooldown);
+    }
+
+    /// PNG bytes for one tile: from the cache while fresh, otherwise from the network (asking the
+    /// server whether a stale copy is still good).
+    pub fn tile(&self, key: TileKey) -> Result<Vec<u8>, TileError> {
+        let stale = match self.cached(key) {
+            Some((bytes, meta)) if meta.expires > now() => return Ok(bytes),
+            other => other,
+        };
+        if self.paused() {
+            return Err(TileError::Network(
+                "paused for a few minutes after the map service refused or failed".into(),
+            ));
+        }
+        let _slot = Slot::take(&self.gate);
+        let result = self.download(key, stale);
+        if matches!(result, Err(TileError::Network(_))) {
+            self.pause();
+        }
+        result
+    }
+
+    fn download(&self, key: TileKey, stale: Option<(Vec<u8>, Meta)>) -> Result<Vec<u8>, TileError> {
+        let url = format!("{}/{}", self.base, key.path());
+        let mut req = self.agent.get(&url);
+        if let Some((_, meta)) = &stale {
+            if let Some(etag) = &meta.etag {
+                req = req.header("If-None-Match", etag);
+            }
+            if let Some(modified) = &meta.modified {
+                req = req.header("If-Modified-Since", modified);
+            }
+        }
+        let mut resp = req.call().map_err(|e| TileError::Network(e.to_string()))?;
+        let status = resp.status().as_u16();
+        let header = |name: &str| {
+            resp.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(String::from)
+        };
+        let lifetime = ttl(header("cache-control").as_deref());
+        if status == 304 {
+            let (bytes, mut meta) =
+                stale.ok_or_else(|| TileError::BadResponse("status 304".into()))?;
+            meta.expires = now() + lifetime.unwrap_or(0);
+            self.write_meta(key, &meta)?;
+            return Ok(bytes);
+        }
+        if status != 200 {
+            // Refusals and server trouble stop us asking again for a while; other codes do not.
+            if matches!(status, 403 | 429 | 500..=599) {
+                self.pause();
+            }
+            return Err(TileError::BadResponse(format!("status {status}")));
+        }
+        let kind = header("content-type").unwrap_or_default();
+        if !kind.eq_ignore_ascii_case("image/png") {
+            return Err(TileError::BadResponse("not a PNG".into()));
+        }
+        let meta = Meta {
+            expires: now() + lifetime.unwrap_or(0),
+            etag: clean_validator(header("etag").as_deref()),
+            modified: clean_validator(header("last-modified").as_deref()),
+        };
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(MAX_TILE_BYTES)
+            .read_to_vec()
+            .map_err(|e| TileError::BadResponse(e.to_string()))?;
+        if !bytes.starts_with(PNG) {
+            return Err(TileError::BadResponse("not a PNG".into()));
+        }
+        if lifetime.is_some() {
+            self.store(key, &bytes, &meta)?;
+        }
+        Ok(bytes)
+    }
+}
+
+/// Removes the oldest tile files until the cache is within `budget` bytes.
+fn prune(root: &Path, budget: u64) {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            match entry.metadata() {
+                Ok(m) if m.is_dir() => stack.push(path),
+                Ok(m) if path.extension().is_some_and(|e| e == "png") => {
+                    files.push((m.modified().unwrap_or(UNIX_EPOCH), m.len(), path));
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    files.sort();
+    for (_, len, path) in files {
+        if total <= budget {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            let _ = std::fs::remove_file(path.with_extension("exp"));
+            total -= len;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Scratch;
+    use std::io::{BufRead, BufReader, Read};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    fn png(extra: usize) -> Vec<u8> {
+        let mut v = PNG.to_vec();
+        v.extend(std::iter::repeat_n(0u8, extra));
+        v
+    }
+
+    /// A loopback server answering every request with `reply(path)`; returns (base, hits, agent log).
+    fn serve(
+        reply: impl Fn(&str, &str) -> Vec<u8> + Send + 'static,
+    ) -> (String, Arc<AtomicUsize>, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let agents = Arc::new(Mutex::new(Vec::new()));
+        let (h, a) = (hits.clone(), agents.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let path = line.split(' ').nth(1).unwrap_or("").to_string();
+                let mut all = String::new();
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).unwrap();
+                    if header.trim().is_empty() {
+                        break;
+                    }
+                    all.push_str(&header.to_ascii_lowercase());
+                    if header.to_ascii_lowercase().starts_with("user-agent:") {
+                        a.lock().unwrap().push(header.trim().to_string());
+                    }
+                }
+                h.fetch_add(1, Ordering::SeqCst);
+                let mut s = stream;
+                s.write_all(&reply(&path, &all)).unwrap();
+                let _ = s.flush();
+                let _ = reader.read(&mut [0u8; 1]);
+            }
+        });
+        (base, hits, agents)
+    }
+
+    fn response(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
+        let mut r = format!(
+            "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        r.extend_from_slice(body);
+        r
+    }
+
+    fn client(base: &str, dir: &Scratch) -> TileClient {
+        TileClient::build(
+            base,
+            &dir.path().join("tiles"),
+            false,
+            production_tls(),
+            Duration::from_secs(60),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn coordinates_are_validated_against_the_world_grid() {
+        assert!(TileKey::new(0, 0, 0).is_ok());
+        assert!(TileKey::new(19, (1 << 19) - 1, 0).is_ok());
+        assert_eq!(TileKey::new(20, 0, 0), Err(TileError::BadCoordinates));
+        assert_eq!(TileKey::new(0, 1, 0), Err(TileError::BadCoordinates));
+        assert_eq!(TileKey::new(3, 0, 8), Err(TileError::BadCoordinates));
+        assert_eq!(TileKey::new(u32::MAX, 0, 0), Err(TileError::BadCoordinates));
+    }
+
+    #[test]
+    fn lifetime_follows_cache_control_within_bounds() {
+        assert_eq!(ttl(None), Some(DEFAULT_TTL));
+        assert_eq!(ttl(Some("public, max-age=86400")), Some(86400));
+        assert_eq!(ttl(Some("max-age=1")), Some(1));
+        assert_eq!(ttl(Some("max-age=99999999999")), Some(MAX_TTL));
+        assert_eq!(ttl(Some("no-cache")), Some(0));
+        assert_eq!(ttl(Some("private, no-store")), None);
+        assert_eq!(ttl(Some("max-age=junk")), Some(DEFAULT_TTL));
+    }
+
+    #[test]
+    fn fetches_once_then_serves_from_cache_with_an_identifying_agent() {
+        let dir = Scratch::new("tiles-ok");
+        let body = png(10);
+        let b = body.clone();
+        let (base, hits, agents) = serve(move |path, _| {
+            assert_eq!(path, "/4/5/6.png");
+            response(
+                "200 OK",
+                "Content-Type: image/png\r\nCache-Control: max-age=3600\r\n",
+                &b,
+            )
+        });
+        let c = client(&base, &dir);
+        let key = TileKey::new(4, 5, 6).unwrap();
+        assert_eq!(c.tile(key).unwrap(), body);
+        assert_eq!(c.tile(key).unwrap(), body);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let agent = agents.lock().unwrap()[0].clone();
+        assert!(
+            agent.contains("PhotoMapper/") && !agent.contains("ureq"),
+            "{agent}"
+        );
+    }
+
+    #[test]
+    fn a_stale_cache_entry_is_fetched_again() {
+        let dir = Scratch::new("tiles-stale");
+        let (base, hits, _) =
+            serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
+        let c = client(&base, &dir);
+        let key = TileKey::new(1, 0, 1).unwrap();
+        c.tile(key).unwrap();
+        std::fs::write(c.meta_file(key), "1\n\n\n").unwrap();
+        c.tile(key).unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn redirects_errors_wrong_types_and_oversize_bodies_are_refused_and_not_cached() {
+        let dir = Scratch::new("tiles-bad");
+        let big = png(MAX_TILE_BYTES as usize + 1);
+        let (base, _, _) = serve(move |path, _| match path {
+            "/1/0/0.png" => response("302 Found", "Location: http://127.0.0.1:1/x.png\r\n", b""),
+            "/1/0/1.png" => response("404 Not Found", "", b"no"),
+            "/1/1/0.png" => response("200 OK", "Content-Type: text/html\r\n", &png(4)),
+            "/1/1/1.png" => response("200 OK", "Content-Type: image/png\r\n", &big),
+            _ => response("200 OK", "Content-Type: image/png\r\n", b"not a png at all"),
+        });
+        let c = client(&base, &dir);
+        for (x, y) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            let key = TileKey::new(1, x, y).unwrap();
+            assert!(
+                matches!(c.tile(key), Err(TileError::BadResponse(_))),
+                "{x},{y}"
+            );
+            assert!(!c.file(key).exists());
+        }
+        let key = TileKey::new(2, 0, 0).unwrap();
+        assert!(matches!(c.tile(key), Err(TileError::BadResponse(_))));
+    }
+
+    #[test]
+    fn production_refuses_plain_http() {
+        let dir = Scratch::new("tiles-https");
+        let c = TileClient::build(
+            "http://127.0.0.1:9",
+            &dir.path().join("t"),
+            true,
+            production_tls(),
+            COOLDOWN,
+        )
+        .unwrap();
+        assert!(matches!(
+            c.tile(TileKey::new(0, 0, 0).unwrap()),
+            Err(TileError::Network(_))
+        ));
+    }
+
+    #[test]
+    fn a_stale_tile_is_revalidated_and_kept_on_304() {
+        let dir = Scratch::new("tiles-304");
+        let body = png(6);
+        let b = body.clone();
+        let (base, hits, _) = serve(move |_, headers| {
+            if headers.contains("if-none-match: \"v1\"")
+                && headers.contains("if-modified-since: wed, 01 jan 2025")
+            {
+                response("304 Not Modified", "Cache-Control: max-age=3600\r\n", b"")
+            } else {
+                response(
+                    "200 OK",
+                    "Content-Type: image/png\r\nETag: \"v1\"\r\nLast-Modified: Wed, 01 Jan 2025 00:00:00 GMT\r\nCache-Control: max-age=0\r\n",
+                    &b,
+                )
+            }
+        });
+        let c = client(&base, &dir);
+        let key = TileKey::new(2, 1, 1).unwrap();
+        assert_eq!(c.tile(key).unwrap(), body);
+        // max-age=0 made it stale at once; the second call must ask, and get a 304.
+        assert_eq!(c.tile(key).unwrap(), body);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        // Now fresh for an hour: served without a request.
+        assert_eq!(c.tile(key).unwrap(), body);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn no_store_is_not_kept_and_validators_are_sanitised() {
+        let dir = Scratch::new("tiles-nostore");
+        let (base, hits, _) = serve(|_, _| {
+            response(
+                "200 OK",
+                "Content-Type: image/png\r\nCache-Control: no-store\r\n",
+                &png(3),
+            )
+        });
+        let c = client(&base, &dir);
+        let key = TileKey::new(1, 0, 0).unwrap();
+        c.tile(key).unwrap();
+        c.tile(key).unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert!(!c.file(key).exists());
+        assert_eq!(
+            clean_validator(Some("W/\"abc\"")).as_deref(),
+            Some("W/\"abc\"")
+        );
+        assert_eq!(clean_validator(Some("a\r\nb")), None);
+        assert_eq!(clean_validator(Some(&"x".repeat(201))), None);
+        let m = Meta {
+            expires: 5,
+            etag: Some("e".into()),
+            modified: None,
+        };
+        assert_eq!(Meta::decode(&m.encode()), Some(m));
+        assert_eq!(Meta::decode("junk"), None);
+    }
+
+    #[test]
+    fn a_refusal_pauses_network_requests_but_not_cached_tiles() {
+        let dir = Scratch::new("tiles-pause");
+        let (base, hits, _) = serve(|path, _| {
+            if path == "/3/0/0.png" {
+                response("200 OK", "Content-Type: image/png\r\n", &png(2))
+            } else {
+                response("429 Too Many Requests", "", b"slow down")
+            }
+        });
+        let c = client(&base, &dir);
+        let cached = TileKey::new(3, 0, 0).unwrap();
+        c.tile(cached).unwrap();
+        let before = hits.load(Ordering::SeqCst);
+        assert!(matches!(
+            c.tile(TileKey::new(3, 1, 1).unwrap()),
+            Err(TileError::BadResponse(_))
+        ));
+        // Paused: this one never reaches the server.
+        assert!(matches!(
+            c.tile(TileKey::new(3, 2, 2).unwrap()),
+            Err(TileError::Network(_))
+        ));
+        assert_eq!(hits.load(Ordering::SeqCst), before + 1);
+        // A fresh cached tile is still served.
+        assert!(c.tile(cached).is_ok());
+        assert_eq!(hits.load(Ordering::SeqCst), before + 1);
+    }
+
+    #[test]
+    fn a_panicking_request_gives_its_slot_back() {
+        let gate = Gate {
+            busy: Mutex::new(0),
+            free: Condvar::new(),
+        };
+        for _ in 0..5 {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _slot = Slot::take(&gate);
+                panic!("request failed");
+            }));
+            assert!(r.is_err());
+        }
+        assert_eq!(*gate.busy.lock().unwrap(), 0);
+        let _a = Slot::take(&gate);
+        let _b = Slot::take(&gate);
+    }
+
+    #[test]
+    fn concurrent_fetches_of_one_tile_leave_a_valid_file() {
+        let dir = Scratch::new("tiles-race");
+        let body = png(200_000);
+        let b = body.clone();
+        let (base, _, _) = serve(move |_, _| response("200 OK", "Content-Type: image/png\r\n", &b));
+        let c = Arc::new(client(&base, &dir));
+        let key = TileKey::new(5, 3, 3).unwrap();
+        let threads: Vec<_> = (0..2)
+            .map(|_| {
+                let c = c.clone();
+                std::thread::spawn(move || c.download(key, None).unwrap().len())
+            })
+            .collect();
+        for t in threads {
+            assert_eq!(t.join().unwrap(), body.len());
+        }
+        assert_eq!(std::fs::read(c.file(key)).unwrap(), body);
+    }
+
+    #[test]
+    fn https_completes_a_handshake_with_the_explicit_ring_provider() {
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+        let dir = Scratch::new("tiles-tls");
+        let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let cert_der: CertificateDer<'static> = certified.cert.der().clone();
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+            certified.signing_key.serialize_der(),
+        ));
+        let provider = Arc::new(ring_provider());
+        let server = Arc::new(
+            rustls::ServerConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![cert_der.clone()], key)
+                .unwrap(),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for tcp in listener.incoming().flatten() {
+                let conn = rustls::ServerConnection::new(server.clone()).unwrap();
+                let mut tls = rustls::StreamOwned::new(conn, tcp);
+                let mut buf = [0u8; 2048];
+                if tls.read(&mut buf).unwrap_or(0) == 0 {
+                    continue;
+                }
+                let reply = response("200 OK", "Content-Type: image/png\r\n", &png(8));
+                let _ = tls.write_all(&reply);
+                let _ = tls.flush();
+                tls.conn.send_close_notify();
+                let _ = tls.flush();
+            }
+        });
+        let roots = RootCerts::Specific(Arc::new(vec![ureq::tls::Certificate::from_der(
+            cert_der.as_ref(),
+        )
+        .to_owned()]));
+        let tls = TlsConfig::builder()
+            .provider(TlsProvider::Rustls)
+            .unversioned_rustls_crypto_provider(Arc::new(ring_provider()))
+            .root_certs(roots)
+            .build();
+        let c = TileClient::build(
+            &format!("https://localhost:{port}"),
+            &dir.path().join("t"),
+            true,
+            tls,
+            COOLDOWN,
+        )
+        .unwrap();
+        assert!(c
+            .tile(TileKey::new(0, 0, 0).unwrap())
+            .unwrap()
+            .starts_with(PNG));
+        // The production configuration carries its own provider; ureq would panic without one.
+        assert!(production_tls()
+            .unversioned_rustls_crypto_provider()
+            .is_some());
+    }
+
+    #[test]
+    fn pruning_removes_the_oldest_tiles_first() {
+        let dir = Scratch::new("tiles-prune");
+        let root = dir.path();
+        for n in 0..4 {
+            let f = root.join(format!("{n}.png"));
+            std::fs::write(&f, [0u8; 100]).unwrap();
+            std::fs::write(f.with_extension("exp"), "1").unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        prune(root, 250);
+        assert!(!root.join("0.png").exists() && !root.join("1.png").exists());
+        assert!(root.join("2.png").exists() && root.join("3.png").exists());
+        assert!(!root.join("0.exp").exists());
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+    /// Manual check of real TLS to the production host: `cargo test live -- --ignored`.
+    #[test]
+    #[ignore = "contacts tile.openstreetmap.org"]
+    fn production_host_serves_a_valid_tile_over_tls() {
+        let dir = crate::test_support::Scratch::new("tiles-live");
+        let c = TileClient::new(&dir.path().join("t")).unwrap();
+        let bytes = c.tile(TileKey::new(0, 0, 0).unwrap()).unwrap();
+        assert!(bytes.starts_with(PNG));
+    }
+}
