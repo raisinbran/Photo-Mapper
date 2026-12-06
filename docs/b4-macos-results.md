@@ -14,7 +14,7 @@ Info.plist keys: CFBundleIdentifier `app.photomapper.desktop`, CFBundleExecutabl
 CFBundleName/DisplayName `Photo Mapper`, CFBundleShortVersionString/CFBundleVersion `0.1.0`,
 CFBundleIconFile `icon.icns`, CFBundlePackageType `APPL`, CFBundleDevelopmentRegion `English`,
 CFBundleInfoDictionaryVersion `6.0`, LSApplicationCategoryType `public.app-category.photography`,
-LSMinimumSystemVersion `10.13`, LSRequiresCarbon, NSHighResolutionCapable, CSResourcesFileMapped.
+LSMinimumSystemVersion `10.13` (a Tauri default written into the plist; it is not a tested or supported minimum, only macOS 27.0.1 was run), LSRequiresCarbon, NSHighResolutionCapable, CSResourcesFileMapped.
 
 `otool -L` links only system libraries: AppKit, WebKit, ApplicationServices, CoreGraphics, Carbon,
 CoreVideo, CoreFoundation, QuartzCore, UniformTypeIdentifiers, Foundation, ColorSync,
@@ -77,3 +77,11 @@ checks idle behaviour with online maps off only, not map tile requests with the 
   re-sign the bundle after build (`signingIdentity: "-"` in the Tauri macOS config, to be tested), or a
   Developer ID signature plus notarization.
 - A launch of a re-signed, quarantined copy still needs a real-download test.
+- Ad-hoc signing, even when verified, does not promise that a downloaded copy will open: `spctl` still
+  rejected the re-signed copy. Developer ID signing and notarization are not available here and no
+  signing or security setting was changed.
+- Other B4 items still open, so this report is evidence of a packaging blocker, not B4 acceptance: the
+  complete upstream licence notices (`THIRD_PARTY_LICENSES.txt` is a partial, redacted review copy), the
+  remaining build-tool provenance checks (pinned tool versions, sources and hashes), and acceptance of
+  an installed app on a synthetic library (import, filters, previews, reopened catalog, themes,
+  scaling, keyboard access).
