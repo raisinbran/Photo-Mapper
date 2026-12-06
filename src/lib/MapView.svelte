@@ -18,6 +18,8 @@
 
   type Props = {
     points: Located[];
+    /** The points to frame the camera on; filters change `points` but not this, so the view stays put. */
+    frame: Located[];
     selectedId: number | null;
     onselect: (id: number) => void;
     onbounds: (b: Bounds) => void;
@@ -26,7 +28,7 @@
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, selectedId, onselect, onbounds, onready, label }: Props = $props();
+  let { points, frame, selectedId, onselect, onbounds, onready, label }: Props = $props();
 
   let container: HTMLDivElement;
   let map: MapLibreMap | undefined;
@@ -108,7 +110,7 @@
     try {
       map = new MapLibreMap({
         container,
-        bounds: dataBounds(points),
+        bounds: dataBounds(frame),
         fitBoundsOptions: { padding: 48, maxZoom: 15 },
         attributionControl: false,
         // North-up and flat, so the list's bounding-box In view check matches what is visible.
@@ -207,11 +209,14 @@
   });
 
   // New data after an import: redraw and frame it. The first list is drawn by the constructor.
-  const initialPoints = untrack(() => points);
+  const initialFrame = untrack(() => frame);
   $effect(() => {
-    const list = points;
-    if (!loaded || !map || list === initialPoints) return;
-    (map.getSource('items') as GeoJSONSource | undefined)?.setData(toFeatureCollection(list));
+    if (!loaded) return;
+    (map?.getSource('items') as GeoJSONSource | undefined)?.setData(toFeatureCollection(points));
+  });
+  $effect(() => {
+    const list = frame;
+    if (!loaded || !map || list === initialFrame) return;
     if (list.length > 0) map.fitBounds(dataBounds(list), { padding: 48, maxZoom: 15 });
   });
 
