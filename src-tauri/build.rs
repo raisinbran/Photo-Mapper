@@ -15,6 +15,7 @@ const COMMANDS: &[&str] = &[
     "online_maps",
     "set_online_maps",
     "online_tile",
+    "clear_tile_cache",
 ];
 
 fn main() {

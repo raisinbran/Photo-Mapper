@@ -98,6 +98,8 @@ export const api = {
   setOnlineMaps: (enabled: boolean) => invoke<void>('set_online_maps', { enabled }),
   /** PNG bytes of one OpenStreetMap tile; refused natively while online maps are off. */
   onlineTile: (z: number, x: number, y: number) => invoke<ArrayBuffer>('online_tile', { z, x, y }),
+  /** Deletes cached online map tiles; they are fetched again when needed. */
+  clearTileCache: () => invoke<{ files: number; bytes: number }>('clear_tile_cache'),
   /** JPEG bytes of a small preview, made from the original on first use and then cached. */
   thumbnail: (id: number) => invoke<ArrayBuffer>('thumbnail', { id }),
 };

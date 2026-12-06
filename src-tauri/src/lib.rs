@@ -320,6 +320,17 @@ async fn online_tile(
     .map_err(|e| e.to_string())?
 }
 
+/// Deletes the cached online map tiles. Safe at any time: they are fetched again when needed.
+#[tauri::command]
+async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        tiles::clear_cache(&state.tiles_dir).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Re-checks that each original still exists with its recorded size.
 #[tauri::command]
 async fn check_files(app: tauri::AppHandle) -> CmdResult<catalog::CatalogCounts> {
@@ -428,7 +439,8 @@ pub fn run() {
             thumbnail,
             online_maps,
             set_online_maps,
-            online_tile
+            online_tile,
+            clear_tile_cache
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");

@@ -378,6 +378,62 @@ impl TileClient {
     }
 }
 
+/// What `clear_cache` removed.
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cleared {
+    pub files: u32,
+    pub bytes: u64,
+}
+
+fn is_zoom_dir(name: &str) -> bool {
+    name.parse::<u32>().is_ok_and(|z| z <= MAX_ZOOM) && !name.starts_with('+')
+}
+
+fn is_tile_file(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    // Tiles `<y>.png`, their `<y>.exp` metadata, and interrupted writes `<y>.<pid>-<n>.tmp`.
+    (matches!(ext, "png" | "exp") && stem.bytes().all(|b| b.is_ascii_digit()) && !stem.is_empty())
+        || (ext == "tmp" && stem.contains('.'))
+}
+
+/// Deletes cached tiles under `root` and nothing else: only `<zoom>/<x>/<y>.png|.exp|.tmp` files
+/// in numerically named folders, then any of those folders left empty. A missing folder is fine.
+pub fn clear_cache(root: &Path) -> Result<Cleared, TileError> {
+    let io = |e: std::io::Error| TileError::Cache(e.to_string());
+    let mut out = Cleared::default();
+    let Ok(zooms) = std::fs::read_dir(root) else {
+        return Ok(out);
+    };
+    for z in zooms.flatten() {
+        let (zp, zn) = (z.path(), z.file_name().to_string_lossy().into_owned());
+        if !is_zoom_dir(&zn) || !z.file_type().map_err(io)?.is_dir() {
+            continue;
+        }
+        for x in std::fs::read_dir(&zp).map_err(io)?.flatten() {
+            let (xp, xn) = (x.path(), x.file_name().to_string_lossy().into_owned());
+            if xn.parse::<u32>().is_err() || !x.file_type().map_err(io)?.is_dir() {
+                continue;
+            }
+            for f in std::fs::read_dir(&xp).map_err(io)?.flatten() {
+                let name = f.file_name().to_string_lossy().into_owned();
+                let meta = f.metadata().map_err(io)?;
+                if meta.is_file() && is_tile_file(&name) && std::fs::remove_file(f.path()).is_ok() {
+                    if name.ends_with(".png") {
+                        out.files += 1;
+                    }
+                    out.bytes += meta.len();
+                }
+            }
+            let _ = std::fs::remove_dir(&xp);
+        }
+        let _ = std::fs::remove_dir(&zp);
+    }
+    Ok(out)
+}
+
 /// Removes the oldest tile files until the cache is within `budget` bytes.
 fn prune(root: &Path, budget: u64) {
     let mut files = Vec::new();
@@ -770,6 +826,42 @@ mod tests {
         assert!(production_tls()
             .unversioned_rustls_crypto_provider()
             .is_some());
+    }
+
+    #[test]
+    fn clearing_removes_only_tile_files_and_empty_tile_folders() {
+        let dir = Scratch::new("tiles-clear");
+        let root = dir.path();
+        let tile = root.join("3").join("4");
+        std::fs::create_dir_all(&tile).unwrap();
+        std::fs::write(tile.join("5.png"), [1u8; 40]).unwrap();
+        std::fs::write(tile.join("5.exp"), "1\n\n\n").unwrap();
+        std::fs::write(tile.join("6.123-0.tmp"), [0u8; 4]).unwrap();
+        std::fs::write(tile.join("notes.txt"), "keep").unwrap();
+        std::fs::create_dir_all(root.join("5").join("1")).unwrap();
+        std::fs::write(root.join("5").join("1").join("2.png"), [1u8; 10]).unwrap();
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        std::fs::write(root.join("other").join("1.png"), "keep").unwrap();
+        std::fs::write(root.join("top.png"), "keep").unwrap();
+        let cleared = clear_cache(root).unwrap();
+        assert_eq!(
+            cleared,
+            Cleared {
+                files: 2,
+                bytes: 40 + 4 + 4 + 10
+            }
+        );
+        assert!(!root.join("5").exists(), "emptied folders go");
+        assert!(
+            tile.join("notes.txt").exists() && tile.exists(),
+            "foreign files stay"
+        );
+        assert!(root.join("other").join("1.png").exists() && root.join("top.png").exists());
+        assert_eq!(
+            clear_cache(&root.join("missing")).unwrap(),
+            Cleared::default()
+        );
+        assert_eq!(clear_cache(root).unwrap().files, 0);
     }
 
     #[test]
