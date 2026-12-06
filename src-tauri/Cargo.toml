@@ -24,8 +24,8 @@ sha2 = "=0.11.3"
 # Used from Rust only; the renderer is granted no dialog permission.
 tauri-plugin-dialog = "=2.9.0"
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
-ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 
 
 # Windows only: reads a file's change time (not exposed by stable std) for the startup file check.

@@ -17,6 +17,7 @@ and `src-tauri/Cargo.lock`.
 | [image](https://github.com/image-rs/image) with zune-jpeg and png | MIT or Apache-2.0 | Confirming photos decode at import; decoding and encoding cached previews |
 | [RustCrypto sha2](https://github.com/RustCrypto/hashes) | MIT or Apache-2.0 | SHA-256 content fingerprint for duplicate detection |
 | [ureq](https://github.com/algesten/ureq), [rustls](https://github.com/rustls/rustls) and [ring](https://github.com/briansmith/ring) | MIT or Apache-2.0 / Apache-2.0 and ISC-style | Native tile requests to the one approved map host (B3 online basemap) |
+| [webpki-roots](https://github.com/rustls/webpki-roots) | CDLA-Permissive-2.0 | Bundled Mozilla root certificates for those requests |
 | [windows-sys](https://github.com/microsoft/windows-rs) (Windows only) | MIT or Apache-2.0 | Reading a file's change time for the startup file check |
 
 The Rust dependency tree (428 packages) is permissively licensed (MIT, Apache-2.0, BSD, ISC,
