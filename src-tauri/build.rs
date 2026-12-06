@@ -10,6 +10,8 @@ const COMMANDS: &[&str] = &[
     "report_metrics",
     "import_photos",
     "cancel_import",
+    "export_photos",
+    "cancel_export",
     "check_files",
     "thumbnail",
     "online_maps",

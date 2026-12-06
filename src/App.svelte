@@ -5,6 +5,7 @@
     api,
     type AppInfo,
     type CatalogCounts,
+    type ExportReport,
     type ImportProgress,
     type ImportReport,
     type Point,
@@ -16,6 +17,7 @@
   import { createFlagger } from './lib/flags';
   import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
+  import ExportPanel from './lib/ExportPanel.svelte';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
@@ -53,6 +55,10 @@
   let cancelling = $state(false);
   let importProgress = $state<ImportProgress | null>(null);
   let importReport = $state<ImportReport | null>(null);
+  let exportStage = $state<'confirm' | 'running' | 'done' | null>(null);
+  let exportProgress = $state<ImportProgress | null>(null);
+  let exportReport = $state<ExportReport | null>(null);
+  let exportCancelling = $state(false);
 
   /** Photos without a usable location are listed but cannot be drawn. */
   /** Photos whose original is missing are shown unless the person hides them. */
@@ -141,6 +147,31 @@
     } finally {
       importing = false;
     }
+  }
+
+  async function startExport(rename: boolean) {
+    if (exportStage === 'running') return;
+    exportStage = 'running';
+    exportCancelling = false;
+    exportProgress = null;
+    exportReport = null;
+    try {
+      const report = await api.exportPhotos(
+        visible.map((p) => p.id),
+        rename,
+        (p) => (exportProgress = p),
+      );
+      exportReport = report;
+      exportStage = report ? 'done' : null;
+    } catch (e) {
+      error = `Photos could not be exported: ${e}`;
+      exportStage = null;
+    }
+  }
+
+  async function cancelExport() {
+    exportCancelling = true;
+    await api.cancelExport();
   }
 
   async function cancelImport() {
@@ -280,6 +311,18 @@
           oncancel={cancelImport}
           ondismiss={() => (importReport = null)}
         />
+        {#if exportStage}
+          <ExportPanel
+            count={visible.length}
+            stage={exportStage}
+            progress={exportProgress}
+            cancelling={exportCancelling}
+            report={exportReport}
+            onstart={startExport}
+            oncancel={cancelExport}
+            ondismiss={() => (exportStage = null)}
+          />
+        {/if}
         {#if error}
           <div class="error" role="alert">{error}</div>
         {/if}
@@ -331,6 +374,16 @@
             {/if}
           </div>
           <p class="hint count">{visible.length} of {points.length} shown</p>
+          {#if !fixtures && visible.length > 0}
+            <button
+              class="export-btn"
+              disabled={importing || exportStage !== null}
+              use:tooltip={'Copy the original files of the photos listed here to a folder. Nothing is replaced.'}
+              onclick={() => (exportStage = 'confirm')}
+            >
+              Export originals ({visible.length})…
+            </button>
+          {/if}
         </header>
         {#if visible.length > 0}
           <PointList
@@ -486,6 +539,20 @@
     margin: 0;
     font-size: var(--text-sm);
     color: var(--color-text-muted);
+  }
+  .export-btn {
+    align-self: flex-start;
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+    cursor: pointer;
+  }
+  .export-btn:disabled {
+    cursor: default;
+    opacity: 0.6;
   }
   .toggle {
     display: flex;
