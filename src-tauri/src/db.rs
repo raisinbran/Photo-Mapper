@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 pub const FIXTURE_COUNT: usize = 1000;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -95,6 +95,11 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     // v3: B2c. Filesystem stamp (see `import::file_stamp`) seen when the content was last
     // verified, so the startup check re-hashes only originals that changed or came back.
     "ALTER TABLE photo ADD COLUMN file_stamp INTEGER;",
+    // v4: B3. Per-library settings. Only known keys, so a stray write cannot invent one.
+    "CREATE TABLE setting (
+         key TEXT PRIMARY KEY CHECK (key IN ('online_maps')),
+         value TEXT NOT NULL
+     );",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.
@@ -128,6 +133,28 @@ impl Store {
             tx.pragma_update(None, "user_version", target as i64 + 1)?;
             tx.commit()?;
         }
+        Ok(())
+    }
+
+    /// Whether this library may contact the online map service. Off until the person turns it on.
+    pub fn online_maps(&self) -> Result<bool> {
+        let value: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM setting WHERE key = 'online_maps'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(value.as_deref() == Some("on"))
+    }
+
+    pub fn set_online_maps(&self, on: bool) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO setting (key, value) VALUES ('online_maps', ?1)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [if on { "on" } else { "off" }],
+        )?;
         Ok(())
     }
 
@@ -346,7 +373,7 @@ mod tests {
             .unwrap();
         }
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
         let (flagged, stamp): (bool, Option<i64>) = store
             .conn()
             .query_row("SELECT flagged, file_stamp FROM photo", [], |r| {
@@ -354,6 +381,26 @@ mod tests {
             })
             .unwrap();
         assert_eq!((flagged, stamp), (true, None));
+    }
+
+    #[test]
+    fn online_maps_is_off_by_default_and_remembered() {
+        let dir = Scratch::new("online-maps");
+        let path = dir.path().join("library.sqlite3");
+        {
+            let store = Store::open(&path).unwrap();
+            assert!(!store.online_maps().unwrap());
+            store.set_online_maps(true).unwrap();
+            assert!(store.online_maps().unwrap());
+        }
+        let store = Store::open(&path).unwrap();
+        assert!(store.online_maps().unwrap());
+        store.set_online_maps(false).unwrap();
+        assert!(!store.online_maps().unwrap());
+        assert!(store
+            .conn()
+            .execute("INSERT INTO setting (key, value) VALUES ('other', 'x')", [])
+            .is_err());
     }
 
     #[test]

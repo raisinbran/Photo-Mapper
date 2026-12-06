@@ -32,6 +32,9 @@ struct AppState {
     /// Held for a whole import or file check, so a check's earlier view of the files can never
     /// overwrite the state a concurrent import just wrote, or the reverse.
     file_ops: Mutex<()>,
+    /// Built on the first online tile request, never before.
+    tiles: Mutex<Option<Arc<tiles::TileClient>>>,
+    tiles_dir: std::path::PathBuf,
 }
 
 #[derive(Serialize)]
@@ -265,6 +268,56 @@ async fn thumbnail(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Resp
     .map_err(|e| e.to_string())?
 }
 
+/// Whether this library may contact the online map service. Off by default.
+#[tauri::command]
+fn online_maps(state: tauri::State<'_, AppState>) -> CmdResult<bool> {
+    lock(&state)?.online_maps().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResult<()> {
+    lock(&state)?
+        .set_online_maps(enabled)
+        .map_err(|e| e.to_string())
+}
+
+/// PNG bytes of one OpenStreetMap tile. The setting is checked here on every call, so a renderer
+/// that never asked, or asked before the person said yes, cannot cause a request.
+#[tauri::command]
+async fn online_tile(
+    app: tauri::AppHandle,
+    z: u32,
+    x: u32,
+    y: u32,
+) -> CmdResult<tauri::ipc::Response> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let key = tiles::TileKey::new(z, x, y).map_err(|e| e.to_string())?;
+        if !lock(&state)?.online_maps().map_err(|e| e.to_string())? {
+            return Err("Online maps are off for this library.".to_string());
+        }
+        let client = {
+            let mut slot = state.tiles.lock().map_err(|_| "tile lock poisoned")?;
+            match &*slot {
+                Some(c) => c.clone(),
+                None => {
+                    let c = Arc::new(
+                        tiles::TileClient::new(&state.tiles_dir).map_err(|e| e.to_string())?,
+                    );
+                    *slot = Some(c.clone());
+                    c
+                }
+            }
+        };
+        client
+            .tile(key)
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Re-checks that each original still exists with its recorded size.
 #[tauri::command]
 async fn check_files(app: tauri::AppHandle) -> CmdResult<catalog::CatalogCounts> {
@@ -340,6 +393,8 @@ pub fn run() {
                 import: Mutex::new(None),
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
+                tiles: Mutex::new(None),
+                tiles_dir: dir.join("tiles-osm"),
             });
             // The window is built here rather than from config so that an isolated profile also
             // holds the WebView's own data (WebView2 and WebKitGTK caches, storage).
@@ -365,7 +420,10 @@ pub fn run() {
             import_photos,
             cancel_import,
             check_files,
-            thumbnail
+            thumbnail,
+            online_maps,
+            set_online_maps,
+            online_tile
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");

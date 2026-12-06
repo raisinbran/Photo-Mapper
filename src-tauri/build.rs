@@ -12,6 +12,9 @@ const COMMANDS: &[&str] = &[
     "cancel_import",
     "check_files",
     "thumbnail",
+    "online_maps",
+    "set_online_maps",
+    "online_tile",
 ];
 
 fn main() {
