@@ -7,6 +7,10 @@
   type Props = {
     theme: ThemeSetting;
     info: AppInfo | null;
+    online: boolean;
+    onsetonline: (on: boolean) => void;
+    /** Why the last change failed, if it did. */
+    onlineError: string | null;
     /** One sentence describing what the library holds. */
     contents: string;
     readyMs: number | null;
@@ -14,7 +18,7 @@
     benchRunning: boolean;
     onrunbench: () => void;
   };
-  let { theme = $bindable(), info, contents, readyMs, bench, benchRunning, onrunbench }: Props =
+  let { theme = $bindable(), info, online, onsetonline, onlineError, contents, readyMs, bench, benchRunning, onrunbench }: Props =
     $props();
 
   function probeWebGl() {
@@ -42,6 +46,28 @@
         <option value="dark">Dark</option>
       </select>
     </label>
+  </section>
+
+  <section class="card" aria-labelledby="online">
+    <h2 id="online">Online map</h2>
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={online}
+        onchange={(e) => onsetonline(e.currentTarget.checked)}
+      />
+      Show the OpenStreetMap street map under my photos
+    </label>
+    <p class="note">
+      Off by default and set per library. While on, each map view requests the visible tiles from
+      OpenStreetMap's public servers, which can see the map area you look at and your network
+      address. No photos or photo details are sent. The map stays blank when this is off, and
+      nothing is requested at launch or import. The service is best effort and may pause or
+      refuse requests; tiles are cached on this computer.
+    </p>
+    {#if onlineError}
+      <p class="note" role="alert">{onlineError}</p>
+    {/if}
   </section>
 
   <section class="card" aria-labelledby="library">
@@ -111,6 +137,17 @@
     flex-direction: column;
     align-items: flex-start;
     gap: var(--space-3);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .note {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+    max-width: 60ch;
   }
   .field {
     display: flex;

@@ -3,6 +3,7 @@
     Map as MapLibreMap,
     Marker,
     NavigationControl,
+    addProtocol,
     setWorkerUrl,
     type GeoJSONSource,
     type MapLayerMouseEvent,
@@ -14,9 +15,18 @@
   import type { Located } from './geo';
   import { coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
+  import { api } from './api';
+  import { ATTRIBUTION, parseTileUrl, TILE_SCHEME, TILE_URL } from './online';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
   setWorkerUrl(workerUrl);
+  // Tiles for the online layer come from native code through this protocol; MapLibre never opens
+  // a network connection itself. The native side refuses the request while online maps are off.
+  addProtocol(TILE_SCHEME, async (params) => {
+    const t = parseTileUrl(params.url);
+    if (!t) throw new Error('Unsupported tile address.');
+    return { data: await api.onlineTile(t.z, t.x, t.y) };
+  });
 
   type Props = {
     points: Located[];
@@ -27,15 +37,19 @@
     onbounds: (b: Bounds) => void;
     /** `rendered` counts drawn points and clusters; it is zero if the worker never built tiles. */
     onready: (ms: number, rendered: number) => void;
+    /** Show the OpenStreetMap layer under the photos. Off unless the person turned it on. */
+    online: boolean;
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, frame, selectedId, onselect, onbounds, onready, label }: Props = $props();
+  let { points, frame, selectedId, onselect, onbounds, onready, online, label }: Props = $props();
 
   let container: HTMLDivElement;
   let map: MapLibreMap | undefined;
   let loaded = $state(false);
   let failure = $state<string | null>(null);
+  /** The online layer could not load tiles; the blank map stays usable underneath. */
+  let onlineProblem = $state<string | null>(null);
   /** Photos drawn on top of each other, listed so each stays reachable. */
   let stack = $state<{ items: Located[]; x: number; y: number; below: boolean } | null>(null);
   const CLUSTER_MAX_ZOOM = 14;
@@ -80,6 +94,25 @@
       map.setPaintProperty(id, 'circle-stroke-color', ring);
     }
     map.setPaintProperty('selected', 'circle-stroke-color', cssVar('--color-text'));
+  }
+
+  function applyOnline(on: boolean) {
+    if (!map) return;
+    const present = map.getSource('osm') !== undefined;
+    if (on && !present) {
+      map.addSource('osm', {
+        type: 'raster',
+        tiles: [TILE_URL],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: ATTRIBUTION,
+      });
+      map.addLayer({ id: 'osm', type: 'raster', source: 'osm' }, 'graticule');
+    } else if (!on && present) {
+      map.removeLayer('osm');
+      map.removeSource('osm');
+      onlineProblem = null;
+    }
   }
 
   function emitBounds() {
@@ -193,11 +226,16 @@
     m.touchZoomRotate.disableRotation();
     m.keyboard.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-left');
-    m.on('error', (e: { error?: { message?: string } }) => {
-      if (!loaded) failure = e.error?.message ?? 'The map failed to load.';
+    m.on('error', (e: { error?: { message?: string }; sourceId?: string }) => {
+      if (e.sourceId === 'osm') onlineProblem = e.error?.message ?? 'Online map tiles are unavailable.';
+      else if (!loaded) failure = e.error?.message ?? 'The map failed to load.';
+    });
+    m.on('sourcedata', (e: { sourceId?: string; isSourceLoaded?: boolean; tile?: unknown }) => {
+      if (e.sourceId === 'osm' && e.tile) onlineProblem = null;
     });
     m.on('load', () => {
       applyPalette();
+      applyOnline(online);
       loaded = true;
       emitBounds();
       m.once('idle', () =>
@@ -267,6 +305,11 @@
     if (list.length > 0) map.fitBounds(dataBounds(list), { padding: 48, maxZoom: 15 });
   });
 
+  $effect(() => {
+    const on = online;
+    if (loaded) applyOnline(on);
+  });
+
   // A selection made elsewhere (the list) leaves the popover describing stale content.
   $effect(() => {
     void selectedId;
@@ -322,6 +365,11 @@
 </script>
 
 <div class="map" bind:this={container} role="region" aria-label={label}></div>
+{#if online}
+  <p class="credit" role="status">
+    {#if onlineProblem}Online map unavailable. Photos still show on the blank map.{:else}{ATTRIBUTION}{/if}
+  </p>
+{/if}
 {#if stack}
   <StackPopover
     items={stack.items}
@@ -347,6 +395,18 @@
   .map {
     position: absolute;
     inset: 0;
+  }
+  .credit {
+    position: absolute;
+    right: var(--space-2);
+    bottom: var(--space-2);
+    margin: 0;
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-control);
+    background: var(--color-card);
+    color: var(--color-text);
+    font-size: var(--text-xs);
+    z-index: 1;
   }
   .failure {
     position: absolute;
