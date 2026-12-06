@@ -10,6 +10,8 @@
     type Point,
     type PointSource,
   } from './lib/api';
+  import FilterBar from './lib/FilterBar.svelte';
+  import { applyFilters, cameras, noFilters, type Filters } from './lib/filters';
   import { createFlagger } from './lib/flags';
   import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
@@ -35,6 +37,7 @@
   let selectedId = $state<number | null>(null);
   let bounds = $state<Bounds | null>(null);
   let scope = $state<Scope>(localStorage.getItem('pm.scope') === 'view' ? 'view' : 'all');
+  let filters = $state<Filters>({ ...noFilters });
   let showMissing = $state(localStorage.getItem('pm.showMissing') !== 'false');
   let readyMs = $state<number | null>(null);
   let error = $state<string | null>(null);
@@ -50,10 +53,17 @@
 
   /** Photos without a usable location are listed but cannot be drawn. */
   /** Photos whose original is missing are shown unless the person hides them. */
-  const shown = $derived(withMissing(points, showMissing));
+  const unfiltered = $derived(withMissing(points, showMissing));
+  const shown = $derived(applyFilters(unfiltered, filters));
+  const cameraList = $derived(cameras(points));
+  // A camera that left the catalogue can't stay selected: the picker would show blank while filtering.
+  $effect(() => {
+    if (filters.camera !== '' && !cameraList.includes(filters.camera)) filters.camera = '';
+  });
   const plottable = $derived(shown.filter(isLocated));
+  const framed = $derived(unfiltered.filter(isLocated));
   // Bounds belong to a mounted map; with nothing to draw there is no map and so no view.
-  const visible = $derived(listed(shown, scope, plottable.length > 0 ? bounds : null));
+  const visible = $derived(listed(shown, scope, framed.length > 0 ? bounds : null));
   const selected = $derived(points.find((a) => a.id === selectedId) ?? null);
   const fixtures = $derived(source === 'fixtures');
   const listName = $derived(fixtures ? 'Fixture points' : 'Photos');
@@ -62,9 +72,9 @@
   $effect(() => applyTheme(theme));
   $effect(() => localStorage.setItem('pm.scope', scope));
   $effect(() => localStorage.setItem('pm.showMissing', String(showMissing)));
-  // A photo hidden by the toggle can't stay selected: its header and preview would linger.
+  // A photo hidden by the toggle or a filter can't stay selected: its header and preview would linger.
   $effect(() => {
-    if (!showMissing && selected?.missing) selectedId = null;
+    if (selectedId !== null && !shown.some((p) => p.id === selectedId)) selectedId = null;
   });
 
   onMount(async () => {
@@ -192,11 +202,12 @@
   <main class="workspace">
     <div class="map-screen" class:hidden={screen !== 'map'}>
       <section class="card map-card" aria-label="Map">
-        {#if plottable.length > 0}
+        {#if framed.length > 0}
           {#key source}
             <MapView
               bind:this={mapView}
               points={plottable}
+              frame={framed}
               label={`Map of ${listName.toLowerCase()}`}
             {selectedId}
               onselect={(id) => (selectedId = id)}
@@ -205,7 +216,7 @@
             />
           {/key}
         {/if}
-        {#if info && plottable.length === 0 && !error}
+        {#if info && framed.length === 0 && !error}
           <p class="empty map-empty">
             {#if counts && counts.total > 0 && points.some(isLocated)}
               The photos with a location all have a missing original, and those are hidden.
@@ -242,6 +253,9 @@
               <input type="checkbox" bind:checked={showMissing} />
               Show photos whose original is missing
             </label>
+          {/if}
+          {#if !fixtures && points.length > 0}
+            <FilterBar bind:filters cameras={cameraList} matched={shown.length} total={unfiltered.length} />
           {/if}
           <div class="segmented" role="group" aria-label="List scope">
             <button aria-pressed={scope === 'all'} onclick={() => (scope = 'all')}>All</button>
@@ -284,7 +298,9 @@
           />
         {:else}
           <p class="empty">
-            {#if scope === 'view' && shown.length > 0 && plottable.length === 0}
+            {#if unfiltered.length > 0 && shown.length === 0}
+              No {listName.toLowerCase()} match the filters.
+            {:else if scope === 'view' && shown.length > 0 && framed.length === 0}
               None of these {listName.toLowerCase()} has a location, so none is in the map view.
             {:else}
               No {listName.toLowerCase()} {scope === 'view' ? 'in this view' : 'yet'}.
