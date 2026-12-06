@@ -5,6 +5,17 @@ use std::path::Path;
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
 pub const SCHEMA_VERSION: i64 = 4;
 pub const FIXTURE_COUNT: usize = 1000;
+/// Most synthetic points a measurement run may ask for.
+pub const MAX_FIXTURES: usize = 20_000;
+
+/// Fixture size for an isolated measurement profile: `PHOTO_MAPPER_FIXTURES`, a whole number from
+/// 1 to `MAX_FIXTURES`; anything else, or no value, gives the default.
+pub fn fixture_count(requested: Option<&str>) -> usize {
+    requested
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| (1..=MAX_FIXTURES).contains(n))
+        .unwrap_or(FIXTURE_COUNT)
+}
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Anchor {
@@ -174,6 +185,11 @@ impl Store {
 
     /// Inserts the synthetic anchors once per library. Returns how many were added.
     pub fn seed_fixture(&mut self) -> Result<usize> {
+        self.seed_fixture_n(FIXTURE_COUNT)
+    }
+
+    /// Like `seed_fixture` with a chosen size, for measurement profiles.
+    pub fn seed_fixture_n(&mut self, count: usize) -> Result<usize> {
         let tx = self.conn.transaction()?;
         let seeded: Option<String> = tx
             .query_row("SELECT value FROM meta WHERE key = 'fixture'", [], |r| {
@@ -187,16 +203,16 @@ impl Store {
             let mut insert = tx.prepare(
                 "INSERT INTO anchor (id, label, lon, lat, fixture) VALUES (?1, ?2, ?3, ?4, 1)",
             )?;
-            for a in fixture_anchors(FIXTURE_COUNT) {
+            for a in fixture_anchors(count) {
                 insert.execute(params![a.id, a.label, a.lon, a.lat])?;
             }
         }
         tx.execute(
             "INSERT INTO meta (key, value) VALUES ('fixture', ?1)",
-            [FIXTURE_COUNT.to_string()],
+            [count.to_string()],
         )?;
         tx.commit()?;
-        Ok(FIXTURE_COUNT)
+        Ok(count)
     }
 
     pub fn anchors(&self) -> Result<Vec<Anchor>> {
@@ -381,6 +397,20 @@ mod tests {
             })
             .unwrap();
         assert_eq!((flagged, stamp), (true, None));
+    }
+
+    #[test]
+    fn fixture_count_accepts_only_a_sane_whole_number() {
+        assert_eq!(fixture_count(None), FIXTURE_COUNT);
+        assert_eq!(fixture_count(Some("10000")), 10_000);
+        assert_eq!(fixture_count(Some(" 250 ")), 250);
+        for bad in ["0", "20001", "-5", "1e4", "many", ""] {
+            assert_eq!(fixture_count(Some(bad)), FIXTURE_COUNT, "{bad}");
+        }
+        let dir = Scratch::new("fixture-n");
+        let mut store = Store::open(&dir.path().join("library.sqlite3")).unwrap();
+        assert_eq!(store.seed_fixture_n(25).unwrap(), 25);
+        assert_eq!(store.anchors().unwrap().len(), 25);
     }
 
     #[test]
