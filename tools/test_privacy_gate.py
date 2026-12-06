@@ -145,6 +145,18 @@ class HookTest(unittest.TestCase):
         self.commit("synthetic email fixture")
         self.blocked("main")
 
+    def test_email_allowed_in_the_licence_file(self):
+        self.write("THIRD_PARTY_LICENSES.txt", "Copyright (c) Someone " + UNSAFE)
+        self.commit("licence texts with an upstream address")
+        self.git("push", "-q", "origin", "main")
+        self.assertEqual(self.tip("main"), self.git("rev-parse", "HEAD"))
+
+    def test_same_email_in_the_licence_file_and_elsewhere_is_blocked(self):
+        self.write("THIRD_PARTY_LICENSES.txt", "Copyright (c) Someone " + UNSAFE)
+        self.write("sample.txt", "Copyright (c) Someone " + UNSAFE)
+        self.commit("same text in two files")
+        self.blocked("main")
+
     def test_attribution_trailer(self):
         for trailer in (TRAILER, "Generated" + "-by: Fixture", "Reviewed" + "-by: Fixture"):
             with self.subTest(trailer=trailer):

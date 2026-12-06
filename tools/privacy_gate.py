@@ -17,6 +17,10 @@ TRAILER = re.compile(r"(?im)^[ \t]*(?:co[- ]?authored|authored|generated|ai[- ]g
                      r"acked|reported|suggested|committed|attributed)[- ]by[ \t]*:")
 SECRET = re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
                     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[0-9A-Za-z_-]{30,})")
+# The only file whose email addresses are not rejected: upstream copyright holders' addresses
+# inside dependency licence texts, produced by tools/gen_licenses.py. Every other rule still
+# applies to it, and the same content anywhere else is still rejected.
+EMAIL_EXEMPT_PATHS = (b"THIRD_PARTY_LICENSES.txt",)
 MAX_BYTES = 32 * 1024 * 1024
 
 
@@ -115,13 +119,13 @@ class Gate:
         self.seen_blobs = set()
         self.seen_commits = set()
 
-    def text(self, data):
+    def text(self, data, emails=False):
         text = inspectable_text(data)
         # Normalize line boundaries for the trailer rule without changing the
         # input used by configured expressions.
         lines = (text.replace("\r\n", "\n").replace("\r", "\n")
                  .replace("\f", "\n").replace("\u2028", "\n").replace("\u2029", "\n"))
-        if any(not SAFE.fullmatch(m.group().rstrip(".")) for m in EMAIL.finditer(text)):
+        if not emails and any(not SAFE.fullmatch(m.group().rstrip(".")) for m in EMAIL.finditer(text)):
             raise Blocked("Email rule")
         if TRAILER.search(lines):
             raise Blocked("Attribution trailer rule")
@@ -157,13 +161,14 @@ class Gate:
             raise Blocked("Only commit-based refs are allowed")
         return oid
 
-    def blob(self, oid):
-        if oid in self.seen_blobs:
+    def blob(self, oid, emails=False):
+        # A blob checked with the email exemption is not "seen" for the same content elsewhere.
+        if (oid, emails) in self.seen_blobs or (oid, False) in self.seen_blobs:
             return
         if int(git("cat-file", "-s", oid)) > MAX_BYTES:
             raise Blocked("Blob exceeds inspection limit")
-        self.text(git("cat-file", "blob", oid))
-        self.seen_blobs.add(oid)
+        self.text(git("cat-file", "blob", oid), emails)
+        self.seen_blobs.add((oid, emails))
 
     def commit(self, oid):
         if oid in self.seen_commits:
@@ -186,7 +191,7 @@ class Gate:
             self.text(path)
             if kind != b"blob":
                 raise Blocked("Uninspected tree entry")
-            self.blob(blob.decode("ascii"))
+            self.blob(blob.decode("ascii"), path in EMAIL_EXEMPT_PATHS)
         self.seen_commits.add(oid)
 
     def range(self, base, head):
