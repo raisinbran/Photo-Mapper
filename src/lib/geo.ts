@@ -58,3 +58,13 @@ export function percentile(values: number[], p: number): number {
   const rank = Math.ceil((p / 100) * sorted.length) - 1;
   return sorted[Math.min(sorted.length - 1, Math.max(0, rank))];
 }
+
+/**
+ * Every located point at exactly the same coordinates as (lon, lat), in the order given. The
+ * map draws these on top of one another, so this is how all of them stay reachable. Coordinates
+ * are never altered; +180 and -180 are the same meridian.
+ */
+export function coLocated(points: Located[], lon: number, lat: number): Located[] {
+  const w = wrap(lon);
+  return points.filter((p) => p.lat === lat && wrap(p.lon) === w);
+}

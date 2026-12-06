@@ -11,7 +11,8 @@
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
   import type { Located } from './geo';
-  import { percentile, toFeatureCollection, type Bounds } from './geo';
+  import { coLocated, percentile, toFeatureCollection, type Bounds } from './geo';
+  import StackPopover from './StackPopover.svelte';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
   setWorkerUrl(workerUrl);
@@ -34,6 +35,8 @@
   let map: MapLibreMap | undefined;
   let loaded = $state(false);
   let failure = $state<string | null>(null);
+  /** Photos drawn on top of each other, listed so each stays reachable. */
+  let stack = $state<{ items: Located[]; x: number; y: number } | null>(null);
   const countMarkers = new Map<number, Marker>();
 
   const cssVar = (name: string) =>
@@ -104,6 +107,15 @@
         countMarkers.delete(id);
       }
     }
+  }
+
+  /** Opens the stack for a spot holding several photos; false when it holds only one. */
+  function openStack(lon: number, lat: number): boolean {
+    const items = coLocated(points, lon, lat);
+    if (!map || items.length < 2) return false;
+    const { x, y } = map.project([lon, lat]);
+    stack = { items, x, y };
+    return true;
   }
 
   onMount(() => {
@@ -179,6 +191,7 @@
         onready(performance.now(), m.queryRenderedFeatures({ layers: ['clusters', 'points'] }).length),
       );
     });
+    m.on('movestart', () => (stack = null));
     m.on('moveend', () => {
       emitBounds();
       updateCounts();
@@ -188,13 +201,23 @@
       const f = e.features?.[0];
       if (!f) return;
       const source = m.getSource('items') as GeoJSONSource;
-      const zoom = await source.getClusterExpansionZoom(f.properties.cluster_id);
       const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
+      const leaves = await source.getClusterLeaves(f.properties.cluster_id, f.properties.point_count, 0);
+      const first = leaves[0]?.geometry as GeoJSON.Point | undefined;
+      // A cluster whose members share one spot never splits however far you zoom.
+      if (first && leaves.every((l) => (l.geometry as GeoJSON.Point).coordinates.join() === first.coordinates.join())) {
+        openStack(first.coordinates[0], first.coordinates[1]);
+        return;
+      }
+      const zoom = await source.getClusterExpansionZoom(f.properties.cluster_id);
       m.easeTo({ center: [lon, lat], zoom });
     });
     m.on('click', 'points', (e: MapLayerMouseEvent) => {
-      const id = e.features?.[0]?.properties.id;
-      if (typeof id === 'number') onselect(id);
+      const f = e.features?.[0];
+      const id = f?.properties.id;
+      if (!f || typeof id !== 'number') return;
+      const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
+      if (!openStack(lon, lat)) onselect(id);
     });
     for (const layer of ['clusters', 'points']) {
       m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
@@ -212,6 +235,7 @@
   const initialFrame = untrack(() => frame);
   $effect(() => {
     if (!loaded) return;
+    stack = null;
     (map?.getSource('items') as GeoJSONSource | undefined)?.setData(toFeatureCollection(points));
   });
   $effect(() => {
@@ -269,6 +293,19 @@
 </script>
 
 <div class="map" bind:this={container} role="region" aria-label={label}></div>
+{#if stack}
+  <StackPopover
+    items={stack.items}
+    x={stack.x}
+    y={stack.y}
+    {selectedId}
+    onpick={(id) => {
+      onselect(id);
+      stack = null;
+    }}
+    onclose={() => (stack = null)}
+  />
+{/if}
 {#if failure}
   <div class="failure" role="alert">
     <p><strong>The map could not start.</strong></p>

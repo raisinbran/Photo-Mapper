@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inBounds, isLocated, listed, withMissing, percentile, toFeatureCollection } from './geo';
+import { coLocated, inBounds, isLocated, listed, withMissing, percentile, toFeatureCollection } from './geo';
 
 const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false, missing: false, rev: null, camera: null, taken: null });
 
@@ -95,5 +95,27 @@ describe('percentile', () => {
     expect(percentile(v, 95)).toBe(95);
     expect(percentile(v, 50)).toBe(50);
     expect(percentile([], 95)).toBe(0);
+  });
+});
+
+describe('coLocated', () => {
+  const pts = [
+    { ...at(10, 20), id: 1 },
+    { ...at(10, 20), id: 2 },
+    { ...at(10, 20.0001), id: 3 },
+    { ...at(180, 5), id: 4 },
+    { ...at(-180, 5), id: 5 },
+  ];
+  it('returns every point at the same coordinates, in order', () => {
+    expect(coLocated(pts, 10, 20).map((p) => p.id)).toEqual([1, 2]);
+  });
+  it('does not merge merely nearby points', () => {
+    expect(coLocated(pts, 10, 20.0001).map((p) => p.id)).toEqual([3]);
+  });
+  it('treats +180 and -180 as one place', () => {
+    expect(coLocated(pts, 180, 5).map((p) => p.id)).toEqual([4, 5]);
+  });
+  it('finds nothing at an empty spot', () => {
+    expect(coLocated(pts, 0, 0)).toEqual([]);
   });
 });
