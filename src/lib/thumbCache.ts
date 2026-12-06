@@ -1,0 +1,99 @@
+// A small memory cache of photo previews for the hover card, so a second look at a photo is
+// instant. It holds object URLs, so every eviction revokes one; nothing else keeps them alive.
+
+export type Fetcher = (id: number) => Promise<ArrayBuffer>;
+
+export class ThumbCache {
+  private urls = new Map<string, string>();
+  private pending = new Map<string, Promise<string>>();
+  /** Bumped by `clear`; an answer that began before it must not touch the cache. */
+  private epoch = 0;
+  private active = 0;
+  /** Sweeping over many markers must not queue a decode for each: only the newest one waits. */
+  private waiting: { start: () => void; drop: () => void } | null = null;
+
+  constructor(
+    private fetch: Fetcher,
+    private limit = 32,
+    private maxActive = 2,
+  ) {}
+
+  /** Runs `job` now if a slot is free, else keeps it as the one waiting job, replacing any older one. */
+  private schedule(job: () => Promise<ArrayBuffer>): Promise<ArrayBuffer> {
+    return new Promise((resolve, reject) => {
+      const start = () => {
+        this.active++;
+        job()
+          .then(resolve, reject)
+          .finally(() => {
+            this.active--;
+            const next = this.waiting;
+            this.waiting = null;
+            next?.start();
+          });
+      };
+      if (this.active < this.maxActive) return start();
+      this.waiting?.drop();
+      this.waiting = {
+        start,
+        drop: () =>
+          reject(new DOMException("A newer preview was wanted.", "AbortError")),
+      };
+    });
+  }
+
+  /** The cached address, if this photo and revision were already loaded. */
+  peek(id: number, rev: string | null): string | undefined {
+    const key = `${id}:${rev ?? ""}`;
+    const url = this.urls.get(key);
+    if (url !== undefined) {
+      // Most recently used moves to the back.
+      this.urls.delete(key);
+      this.urls.set(key, url);
+    }
+    return url;
+  }
+
+  /** Loads a preview once; callers asking while it loads share the one request. */
+  load(id: number, rev: string | null): Promise<string> {
+    const key = `${id}:${rev ?? ""}`;
+    const hit = this.peek(id, rev);
+    if (hit !== undefined) return Promise.resolve(hit);
+    const inflight = this.pending.get(key);
+    if (inflight) return inflight;
+    const epoch = this.epoch;
+    const p: Promise<string> = this.schedule(() => this.fetch(id))
+      .then((bytes) => {
+        if (epoch !== this.epoch)
+          throw new DOMException("Cache was cleared.", "AbortError");
+        const url = URL.createObjectURL(
+          new Blob([bytes], { type: "image/jpeg" }),
+        );
+        this.urls.set(key, url);
+        while (this.urls.size > this.limit) {
+          const [oldKey, oldUrl] = this.urls.entries().next().value as [
+            string,
+            string,
+          ];
+          this.urls.delete(oldKey);
+          URL.revokeObjectURL(oldUrl);
+        }
+        return url;
+      })
+      .finally(() => {
+        // Only the request that is still the current one for this key may remove its entry.
+        if (this.pending.get(key) === p) this.pending.delete(key);
+      });
+    this.pending.set(key, p);
+    return p;
+  }
+
+  clear() {
+    this.epoch++;
+    this.pending.clear();
+    this.waiting?.drop();
+    this.waiting = null;
+    for (const url of this.urls.values()) URL.revokeObjectURL(url);
+    this.urls.clear();
+  }
+}
