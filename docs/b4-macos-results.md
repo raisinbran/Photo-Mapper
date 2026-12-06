@@ -85,3 +85,32 @@ checks idle behaviour with online maps off only, not map tile requests with the 
   remaining build-tool provenance checks (pinned tool versions, sources and hashes), and acceptance of
   an installed app on a synthetic library (import, filters, previews, reopened catalog, themes,
   scaling, keyboard access).
+
+## Ad-hoc signing config result
+
+Branch `claude/b4-adhoc-signing` at `0b11bae` adds `bundle.macOS.signingIdentity: "-"`. Rebuilt on the same
+machine (macOS 27.0.1 arm64, same tool versions as above) with `npm ci` and
+`npx tauri build --bundles app` (57 s, 6.00 MiB). Tauri skipped notarization (no Apple credentials set).
+
+- Bundle now has `Contents/_CodeSignature/CodeResources` besides the binary, Info.plist and icon.
+- `codesign -dv --verbose=4`: `Signature=adhoc`, flags `0x10002(adhoc,runtime)`, `Info.plist entries=15`,
+  `Sealed Resources version=2 rules=13 files=1`, `TeamIdentifier=not set`.
+- `codesign --verify --deep --strict --verbose=2`: passes ("valid on disk", "satisfies its Designated
+  Requirement"). Before the change it failed.
+- `spctl --assess --type execute -vv`: `rejected` (exit 3), as expected without Developer ID and notarization.
+- SHA-256 of the binary: `a5116f77acd94a714b77421b1852c1fe90b1de019d85c4eeda38255a9c7950c1`; of the
+  `ditto -c -k --keepParent` zip (3,323,001 B): `5ed54801a13271eeb1098bc28f41c52f3cddce21c42b3d98db038b23f51e81a4`.
+- Simulated download (quarantine flag set with `xattr`, started with `open` and an isolated profile): the
+  app was translocated and macOS showed a dialog titled "“Photo Mapper” Not Opened": "Apple could not
+  verify “Photo Mapper” is free of malware that may harm your Mac or compromise your privacy." Buttons:
+  Move to Trash (default) and Done. The user chose Done and the app did not open. The wording changed from
+  "damaged and can't be opened" (unsigned bundle) to the standard unverified-developer wording, so the bundle
+  is no longer reported as damaged.
+
+Limits: the quarantine flag was written by `xattr`, not by a real browser download, so a real download is not
+proven to behave the same. The dialog offers no Open button, so opening such a copy needs the user's own
+action in System Settings (Privacy & Security), which was not tried or recommended here.
+
+Project rule: no paid services, and no Developer ID or notarization is planned unless the owner decides to
+pay. Under that rule a downloaded copy will be blocked by Gatekeeper until the user overrides it manually,
+and the release notes should say so.
