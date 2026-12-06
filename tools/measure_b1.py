@@ -5,7 +5,10 @@ Linux, under a display:
 macOS (quit Safari and other WebKit apps first so their helpers are not counted):
     python3 tools/measure_b1.py src-tauri/target/release/photo-mapper
 
-Set PM_FIXTURES=10000 to measure a larger synthetic catalogue (1 to 20000). Every launch uses a fresh isolated profile under the OS temporary directory. Memory is the sum
+Set PM_FIXTURES=10000 to measure a larger synthetic catalogue (1 to 20000; anything else
+means 1,000).
+
+Every launch uses a fresh isolated profile under the OS temporary directory. Memory is the sum
 over the app and its WebView helpers. Linux: the app and every descendant, RSS and PSS from
 /proc. macOS: WebKit runs as XPC services owned by launchd, not the app, so the app's helpers
 are the com.apple.WebKit processes that appeared after launch; RSS from ps, and phys_footprint
