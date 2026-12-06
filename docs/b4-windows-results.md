@@ -73,3 +73,46 @@ Seven samples over 30 s, covering the app process and its `msedgewebview2.exe` c
 2. It runs without any policy dialog when built locally, but a copy with a simulated Mark-of-the-Web (a Zone.Identifier stream written locally, not a real download) triggered an "Unknown Publisher" prompt. A real download may behave differently, and behaviour after Run and any SmartScreen reputation check were not observed. Do not tell testers what a real download will do until that is checked.
 3. WebView2 runtime must be present. It was already installed here (158.0.4370.61). Behaviour on a machine without it was not tested.
 4. The WebView2 background connection should be confirmed with a packet capture or firewall log if the "no network by default" claim is to be made for the whole process tree, not only the app process.
+
+## Follow-up: WebView2 port-443 connection attribution (idle, online maps off)
+
+Follow-up to the "unattributed" connection above. Non-invasive only: no admin tools, no packet capture, no firewall or security changes, no installs. Evidence is polling snapshots, not packet capture.
+
+### Method and limits
+
+- Fresh `--no-bundle` build of `origin/main` at `e258c62` (SHA-256 `98F76A4CBE33E059C612111678CAB3E32911898D05B72BF6D3AED4FF61F79B41`, 6,621,696 bytes, local build, not asserted to be reproducible). Same machine, OS build and WebView2 runtime as above.
+- Each run used a new, empty `PHOTO_MAPPER_PROFILE` temp directory and a 61 s window with online maps off (default). The app was launched idle and not touched.
+- Sampling: `Get-NetTCPConnection` and `Get-NetUDPEndpoint`, filtered to the app process and every `msedgewebview2.exe` whose command line contains that run's profile directory. Process types came from the command line (`--type=`, `--utility-sub-type=`) via `Get-CimInstance Win32_Process`. Samples at roughly 1 s intervals for the first 10 s, then roughly 2 s. In practice the process query made each cycle 1.5 to 2.5 s, so the interval was not exactly 2 s. The first sample was at about 0.2 s, when only 2 processes existed; the next was at 2.6 to 2.8 s with the full 7-process tree.
+- Connections shorter than the interval, or opened and closed between samples, could be missed. Connections in a closed state are owned by no process on Windows and would not be attributed to the tree.
+- `Get-DnsClientCache` was read (not cleared) before and after every run.
+- No reverse DNS lookup and no external WHOIS/RDAP lookup was made, because no remote address was observed in this follow-up (see below). Nothing was sent to an external service.
+- Run A (default): 5 runs. Run B (control): 2 runs with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--disable-background-networking --disable-component-update --disable-sync --disable-default-apps"`. Run B did not check that the runtime honoured those flags (for example by reading the process command lines for them). Too few runs to estimate rates.
+- No SmartScreen, Defender, firewall or other security prompt appeared in any run.
+
+### Process tree (all runs)
+
+Seven processes: the app, and six `msedgewebview2.exe` of types `browser`, `gpu-process`, `renderer`, `utility` (network service, `network.mojom.NetworkService`), `utility` (storage service, `storage.mojom.StorageService`) and `crashpad-handler`.
+
+### Results
+
+| Run | Env | Samples | TCP seen | UDP seen |
+| --- | --- | --- | --- | --- |
+| A1 | default | 27 | none | network service, `0.0.0.0` bound, no remote, in 14 samples (2.8 s to 29.4 s) |
+| A2 | default | 28 | none | none |
+| A3 | default | 28 | none | none |
+| A4 | default | 28 | none | network service, `0.0.0.0` bound, no remote, in 15 samples (2.6 s to 30.3 s) |
+| A5 | default | 28 | none | none |
+| B1 | control flags | 28 | none | none |
+| B2 | control flags | 28 | none | none |
+
+- **The earlier TCP port-443 connection did not reproduce in any of the 7 runs.** Its remote address, trigger and owner therefore remain unknown. It is still unattributed. A single earlier observation cannot be explained by these runs.
+- The app's own process had no TCP connections and no UDP endpoints in any run.
+- In 2 of 5 default runs the network-service process held an unconnected UDP socket bound to `0.0.0.0` on an ephemeral port for roughly 27 s. A socket with no remote address shows no destination, so these snapshots cannot say what it is for or whether it sent anything. It did not appear in the 2 control runs, but 2 of 5 versus 0 of 2 is too little data to say the flags had any effect.
+- DNS client cache: no new entries appeared in any run, so there was no host name to associate with any process in the tree. This does not show that no lookup happened (a cache read would not show short-lived entries or lookups that do not use the system cache).
+- Because no remote address was seen, no hostname or ownership evidence exists. This report does not claim the earlier connection, or the UDP socket, is harmless, Microsoft-owned or unrelated to the app.
+
+### Status
+
+- The earlier 443 connection: **still unattributed.** One earlier observation, 0 of 7 reproductions.
+- Control comparison: **inconclusive** (the connection did not occur in the default runs, so there was nothing for the flags to remove).
+- Offline-privacy acceptance for the WebView2 process tree: **stays open.** Closing it needs a capture that identifies destination, trigger and data flow, ideally taken while the connection is occurring. Possible next steps, each needing explicit approval because they exceed the non-invasive scope: a Windows Firewall log or an ETW/packet capture (admin), a longer idle observation, and a run just after a WebView2 runtime update. The last is only a hypothesis from the two runtime folders noted in the Environment table, not something this follow-up tested.
