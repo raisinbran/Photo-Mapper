@@ -11,6 +11,8 @@
     onsetonline: (on: boolean) => void;
     /** Why the last change failed, if it did. */
     onlineError: string | null;
+    /** Deletes cached map tiles; resolves to what was removed. */
+    onclearcache: () => Promise<{ files: number; bytes: number }>;
     /** One sentence describing what the library holds. */
     contents: string;
     readyMs: number | null;
@@ -18,7 +20,7 @@
     benchRunning: boolean;
     onrunbench: () => void;
   };
-  let { theme = $bindable(), info, online, onsetonline, onlineError, contents, readyMs, bench, benchRunning, onrunbench }: Props =
+  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, contents, readyMs, bench, benchRunning, onrunbench }: Props =
     $props();
 
   function probeWebGl() {
@@ -29,6 +31,24 @@
     return { webgl2: true, renderer: String(renderer) };
   }
   const gl = probeWebGl();
+
+  let clearing = $state(false);
+  let cleared = $state<string | null>(null);
+  async function clearCache() {
+    clearing = true;
+    cleared = null;
+    try {
+      const r = await onclearcache();
+      cleared =
+        r.files === 0
+          ? 'No cached map tiles to delete.'
+          : `Deleted ${r.files} cached map tile${r.files === 1 ? '' : 's'} (${(r.bytes / 1048576).toFixed(1)} MiB).`;
+    } catch (e) {
+      cleared = `The cache could not be cleared: ${e}`;
+    } finally {
+      clearing = false;
+    }
+  }
 
   const ms = (v: number) => `${v.toFixed(1)} ms`;
 </script>
@@ -70,6 +90,12 @@
       <span class="mono">https://www.openstreetmap.org/copyright</span>. Cached tiles stay on this
       computer when the map is turned off but are not shown until it is turned on again.
     </p>
+    <button class="button" onclick={clearCache} disabled={clearing}>
+      {clearing ? 'Clearing…' : 'Clear cached map tiles'}
+    </button>
+    {#if cleared}
+      <p class="note" role="status">{cleared}</p>
+    {/if}
     {#if onlineError}
       <p class="note" role="alert">{onlineError}</p>
     {/if}
