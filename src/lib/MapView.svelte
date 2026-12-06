@@ -72,7 +72,6 @@
   /** Photos drawn on top of each other, listed so each stays reachable. */
   let stack = $state<{ items: Located[]; x: number; y: number; below: boolean } | null>(null);
   const CLUSTER_MAX_ZOOM = 14;
-  const HOVER_DELAY_MS = 120;
   const HOVER_HALF = 76;
   const HOVER_HEIGHT = 170;
   const thumbs = new ThumbCache((id) => api.thumbnail(id));
@@ -82,7 +81,7 @@
     hover = null;
   }
 
-  /** Shows the card for the photo the tracker settled on, on the world copy under the pointer. */
+  /** Shows the card for the photo under the pointer, on the world copy under the pointer. */
   function showHover({ id, shift }: { id: number; shift: number }) {
     const p = points.find((x) => x.id === id);
     if (!map || !p || stack) return;
@@ -97,7 +96,7 @@
     };
   }
 
-  const tracker = new HoverTracker(HOVER_DELAY_MS, showHover, hideHover);
+  const tracker = new HoverTracker(showHover, hideHover);
 
   const POPOVER_HALF = 150;
   const POPOVER_HEIGHT = 240;
@@ -430,6 +429,7 @@
   }
 </script>
 
+<svelte:window onkeydown={(e) => e.key === 'Escape' && tracker.dismiss()} />
 <div class="map" bind:this={container} role="region" aria-label={label}></div>
 {#if online}
   <div class="credit">
