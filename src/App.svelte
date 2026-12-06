@@ -62,6 +62,10 @@
   $effect(() => applyTheme(theme));
   $effect(() => localStorage.setItem('pm.scope', scope));
   $effect(() => localStorage.setItem('pm.showMissing', String(showMissing)));
+  // A photo hidden by the toggle can't stay selected: its header and preview would linger.
+  $effect(() => {
+    if (!showMissing && selected?.missing) selectedId = null;
+  });
 
   onMount(async () => {
     try {
