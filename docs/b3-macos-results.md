@@ -79,3 +79,25 @@ Not covered: the Import page at these sizes, hover on an uncached photo with a r
 have none), the light-theme hover card at about 1,000 px, and a re-run of the scope toggle fix in the
 desktop app. Filter-to-redraw and cached-hover latency still have no measurement; the measuring tool
 does not report them. The earlier socket result above is one snapshot after load.
+
+## Filter timing on main (2026-12-06, same Mac)
+
+Build: main c9632ea (includes the bench filter timing from #38), `npx tauri build --no-bundle`,
+`tools/measure_b1.py` with an isolated profile and synthetic photos, three invocations of three runs at
+each size (9 runs per size). Every run reported `filter_valid=10/10` (a hide-all and restore cycle
+repeated 5 times; each sample started from a settled map, offline, and ended with the right counts), no
+timeouts and no -1 values. Frame interval p95 was 18 ms in every run. One socket snapshot after load
+showed no open internet sockets.
+
+| Photos | Filter change to updated list and counts (p50 of 10 samples) | Filter change to map settled (p50) |
+| --- | --- | --- |
+| 1,000 | 16–17 ms (one frame) | 16–18 ms |
+| 10,000 | 19.5–20 ms | 33–34 ms (about two frames) |
+
+Launch to map was about 0.9 s at both sizes (1.57 s on the first, cold launch). Footprint 10 s after
+the pan/zoom run was about 200–230 MiB at 1,000 and 215–235 MiB at 10,000.
+
+Limits: these are medians of 10 samples on synthetic points, not a p95 on a warm real 10,000-photo
+library, and the filter being timed hides or restores every photo at once rather than a typical
+selective filter. They are diagnostics against the 250 ms filter target, not proof of it. Cached-hover
+latency is still unmeasured because fixture photos have no image files.
