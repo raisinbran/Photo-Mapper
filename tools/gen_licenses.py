@@ -4,11 +4,13 @@
 Rust sources come from `cargo metadata --locked` (run `cargo fetch --locked` first so every
 platform's packages are present); npm sources from node_modules (run `npm ci` first). Identical
 texts are written once, followed by the packages that carry them. Every package in the lockfiles
-is included, because shipped status is not known until the built package is inspected. A package
-with no licence file is listed at the end so it is visible, not silently skipped.
+is included, because shipped status is not known until the built package is inspected. Packages with no, empty or unreadable licence files, and any text altered by redaction, are
+listed at the end, so the file is explicitly a partial collection.
 
-Email addresses in copyright lines are replaced with "[email omitted]" because the repository's
-privacy gate rejects them; the names and years stay.
+The result is a partial, redacted REVIEW copy, not a distribution notice. Any email-like string in
+the text is replaced with "[email omitted]" because the repository's privacy gate rejects emails,
+and the affected packages are listed in the file. Preserving the exact upstream notices without
+publishing addresses is a packaging-time step, done locally and not committed.
 
     python3 tools/gen_licenses.py          # rewrite the file
     python3 tools/gen_licenses.py --check  # exit 1 if the file is out of date
@@ -26,22 +28,19 @@ EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 WANTED = re.compile(r"^(licen[cs]e|copying|notice|unlicense|copyright)([-_.].*)?$", re.I)
 
 
-def notice_files(directory):
-    """Licence and notice files directly inside `directory`, sorted by name."""
-    found = []
-    for f in sorted(Path(directory).iterdir()) if Path(directory).is_dir() else []:
-        if f.is_file() and WANTED.match(f.name):
-            try:
-                found.append((f.name, f.read_text(encoding="utf-8", errors="replace").strip()))
-                found[-1] = (found[-1][0], EMAIL.sub("[email omitted]", found[-1][1]))
-            except OSError:
-                pass
-    return found
+def read_notice(path):
+    """(text, lossy) for a licence file; raises OSError if it cannot be read."""
+    data = Path(path).read_bytes()
+    try:
+        return data.decode("utf-8").strip(), False
+    except UnicodeDecodeError:
+        return data.decode("utf-8", errors="replace").strip(), True
 
 
 def rust_sources(meta):
+    """(label, directory, explicit licence paths from the manifest's `license-file`)."""
     return [
-        (f"{p['name']} {p['version']}", Path(p["manifest_path"]).parent)
+        (f"{p['name']} {p['version']}", Path(p["manifest_path"]).parent, [p["license_file"]] if p.get("license_file") else [])
         for p in meta["packages"]
         if p["source"] is not None
     ]
@@ -49,36 +48,77 @@ def rust_sources(meta):
 
 def npm_sources(lock, root):
     return [
-        (f"{path.rsplit('node_modules/', 1)[-1]} {info.get('version', '?')}", root / path)
+        (f"{path.rsplit('node_modules/', 1)[-1]} {info.get('version', '?')}", root / path, [])
         for path, info in lock["packages"].items()
         if path
     ]
 
 
 def collect(sources):
-    """({text: sorted packages}, packages without any file)."""
-    texts, missing = {}, []
-    for label, directory in sources:
-        files = notice_files(directory)
-        if not files:
-            missing.append(label)
-        for _name, text in files:
-            texts.setdefault(text, set()).add(label)
-    return texts, sorted(missing)
+    """Returns (texts, report). `texts` maps each distinct text to its packages. `report` lists,
+    by label: `unavailable` (source directory not present here), `no_file` (directory present, no
+    licence file), `empty` (only empty files), `unreadable` (a read failed), `redacted` (an email
+    was replaced) and `lossy` (invalid UTF-8 was replaced)."""
+    texts = {}
+    report = {k: set() for k in ("unavailable", "no_file", "empty", "unreadable", "redacted", "lossy")}
+    for label, directory, explicit in sources:
+        directory = Path(directory)
+        if not directory.is_dir():
+            report["unavailable"].add(label)
+            continue
+        names = {f.name for f in directory.iterdir() if f.is_file() and WANTED.match(f.name)}
+        names |= {e for e in explicit if (directory / e).is_file()}
+        if not names:
+            report["no_file"].add(label)
+            continue
+        usable = False
+        for name in sorted(names):
+            try:
+                text, lossy = read_notice(directory / name)
+            except OSError:
+                report["unreadable"].add(label)
+                continue
+            if not text:
+                continue
+            usable = True
+            if lossy:
+                report["lossy"].add(label)
+            redacted = EMAIL.sub("[email omitted]", text)
+            if redacted != text:
+                report["redacted"].add(label)
+            texts.setdefault(redacted, set()).add(label)
+        if not usable and label not in report["unreadable"]:
+            report["empty"].add(label)
+    return texts, {k: sorted(v) for k, v in report.items()}
 
 
-def render(texts, missing):
+SECTIONS = (
+    ("unavailable", "Source not available on the machine that generated this file"),
+    ("no_file", "Source present but contains no licence or notice file (SPDX licence is in the inventory)"),
+    ("empty", "Only empty licence or notice files"),
+    ("unreadable", "A licence or notice file could not be read"),
+    ("lossy", "Text contained invalid UTF-8 and characters were replaced"),
+    ("redacted", "Email addresses in the text were replaced with [email omitted]"),
+)
+
+
+def render(texts, report):
     out = [
-        "Third-party licences and notices",
+        "Third-party licences and notices: PARTIAL, REDACTED REVIEW COPY",
         "",
         "Generated by tools/gen_licenses.py from the Rust and npm lockfiles; do not edit by hand.",
+        "This is NOT a distribution notice. It is a conservative collection of the licence and notice",
+        "files found in the dependencies' sources, for review. It is incomplete: the sections at the end",
+        "list packages whose obligations are unresolved. Email addresses were replaced, and any other",
+        "change is listed at the end, so these are not unmodified upstream texts. A complete,",
+        "installer-specific notice set is a separate packaging step.",
         "Each text below is followed by the packages that carry it.",
         "",
     ]
     for text, pkgs in sorted(texts.items(), key=lambda kv: (-len(kv[1]), min(kv[1]))):
         out += ["=" * 78, text, "", "Packages: " + ", ".join(sorted(pkgs)), ""]
-    out += ["=" * 78, "Packages with no licence file in their source (see the inventory for their SPDX licence):"]
-    out += [", ".join(missing) if missing else "none", ""]
+    for key, title in SECTIONS:
+        out += ["=" * 78, f"{title} ({len(report[key])}):", ", ".join(report[key]) or "none", ""]
     return "\n".join(out)
 
 
@@ -90,8 +130,8 @@ def build():
         ).stdout
     )
     lock = json.loads((ROOT / "package-lock.json").read_text())
-    texts, missing = collect(rust_sources(meta) + npm_sources(lock, ROOT))
-    return render(texts, missing)
+    texts, report = collect(rust_sources(meta) + npm_sources(lock, ROOT))
+    return render(texts, report)
 
 
 def main():
