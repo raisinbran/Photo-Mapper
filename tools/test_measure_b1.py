@@ -32,3 +32,11 @@ class HungApp(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExpectedPoints(unittest.TestCase):
+    def test_matches_what_the_app_will_seed(self):
+        self.assertEqual(measure_b1.expected_points(None), 1000)
+        self.assertEqual(measure_b1.expected_points("10000"), 10000)
+        for bad in ["", "0", "20001", "-5", "1e4", "many"]:
+            self.assertEqual(measure_b1.expected_points(bad), 1000, bad)

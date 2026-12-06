@@ -188,7 +188,7 @@
     const result = await runBench('map');
     if (!result) return;
     const webgl2 = document.createElement('canvas').getContext('webgl2') !== null;
-    await api.reportMetrics({ readyMs: ms, webgl2, rendered, ...result, sentMs: performance.now() });
+    await api.reportMetrics({ readyMs: ms, webgl2, rendered, points: points.length, ...result, sentMs: performance.now() });
   }
 </script>
 

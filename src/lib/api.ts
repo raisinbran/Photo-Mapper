@@ -39,6 +39,8 @@ export type Metrics = {
   maxMs: number;
   webgl2: boolean;
   rendered: number;
+  /** Photos or fixture points the app loaded, so a run can confirm its catalogue size. */
+  points: number;
   sentMs: number;
 };
 
