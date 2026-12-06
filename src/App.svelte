@@ -56,6 +56,10 @@
   const unfiltered = $derived(withMissing(points, showMissing));
   const shown = $derived(applyFilters(unfiltered, filters));
   const cameraList = $derived(cameras(points));
+  // A camera that left the catalogue can't stay selected: the picker would show blank while filtering.
+  $effect(() => {
+    if (filters.camera !== '' && !cameraList.includes(filters.camera)) filters.camera = '';
+  });
   const plottable = $derived(shown.filter(isLocated));
   const framed = $derived(unfiltered.filter(isLocated));
   // Bounds belong to a mounted map; with nothing to draw there is no map and so no view.
