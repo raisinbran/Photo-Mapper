@@ -47,3 +47,6 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+      - name: Dependency inventory is current
+        if: steps.present.outputs.app == 'yes'
+        run: python3 tools/gen_inventory.py --check
