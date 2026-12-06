@@ -314,10 +314,9 @@ async fn export_photos(
             } else {
                 export::OnConflict::Skip
             };
-            let mut last_sent = Instant::now();
+            let mut throttle = export::Throttle::new(Duration::from_millis(100));
             export::run(&items, &dest, policy, &cancel, |done, total| {
-                if done == total || last_sent.elapsed() >= Duration::from_millis(100) {
-                    last_sent = Instant::now();
+                if throttle.admit(done, total, Instant::now()) {
                     let _ = progress.send(export::Progress { done, total });
                 }
             })

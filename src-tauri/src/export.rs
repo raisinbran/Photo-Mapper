@@ -78,6 +78,32 @@ pub struct Progress {
     pub total: usize,
 }
 
+/// Limits how often progress crosses to the window. The start (0 of N, which lets the window show
+/// Cancel while the first file copies) and the end are always sent; events in between are sent at
+/// most once per interval.
+pub struct Throttle {
+    every: std::time::Duration,
+    last: Option<std::time::Instant>,
+}
+
+impl Throttle {
+    pub fn new(every: std::time::Duration) -> Self {
+        Throttle { every, last: None }
+    }
+
+    pub fn admit(&mut self, done: usize, total: usize, now: std::time::Instant) -> bool {
+        let due = self.last.map_or(true, |last| {
+            now.saturating_duration_since(last) >= self.every
+        });
+        if done == 0 || done == total || due {
+            self.last = Some(now);
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// Names Windows refuses for files, whatever the extension.
 const RESERVED: &[&str] = &[
     "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
@@ -491,6 +517,27 @@ mod tests {
         .unwrap();
         // (done, total, files in the folder at that moment)
         assert_eq!(seen, [(0, 2, 0), (1, 2, 1), (2, 2, 2)]);
+    }
+
+    #[test]
+    fn the_throttle_always_forwards_the_start_and_end_and_limits_the_rest() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut t = Throttle::new(Duration::from_millis(100));
+        // The start is forwarded even when it arrives right after the throttle was created.
+        assert!(t.admit(0, 5, ms(0)));
+        // Intermediate events inside the interval are dropped, then one is let through.
+        assert!(!t.admit(1, 5, ms(10)));
+        assert!(!t.admit(2, 5, ms(99)));
+        assert!(t.admit(3, 5, ms(100)));
+        assert!(!t.admit(4, 5, ms(150)));
+        // The final event is always forwarded.
+        assert!(t.admit(5, 5, ms(151)));
+        // A start that follows another event inside the interval is still forwarded.
+        let mut t = Throttle::new(Duration::from_millis(100));
+        assert!(t.admit(1, 5, ms(0)));
+        assert!(t.admit(0, 5, ms(1)));
     }
 
     #[test]
