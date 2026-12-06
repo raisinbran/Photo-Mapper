@@ -112,5 +112,12 @@ proven to behave the same. The dialog offers no Open button, so opening such a c
 action in System Settings (Privacy & Security), which was not tried or recommended here.
 
 Project rule: no paid services, and no Developer ID or notarization is planned unless the owner decides to
-pay. Under that rule a downloaded copy will be blocked by Gatekeeper until the user overrides it manually,
-and the release notes should say so.
+pay. That is a project decision, not a finding. The simulated quarantine result does not show how every
+downloaded copy behaves, and it does not show that a manual override will be permitted on every machine or
+policy. Distribution acceptance stays open; the supported route today is a trusted local build and launch
+(`npx tauri build --bundles app` on the target Mac, then open the resulting app). Signature validity
+(`codesign --verify`) and Gatekeeper approval (`spctl`, notarization) are different things: the first now
+passes, the second does not.
+
+The launch of the ad-hoc-signed bundle itself (hardened-runtime flag set) has not been recorded yet; it needs
+a native smoke test, see below.
