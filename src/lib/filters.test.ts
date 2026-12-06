@@ -29,8 +29,18 @@ describe('applyFilters', () => {
   it('drops undated photos while a date bound is set', () => {
     expect(ids(applyFilters(all, { ...noFilters, to: '2099-01-01' }))).toEqual([1, 2, 3]);
   });
+  it('can include undated photos with a date range, or show only them', () => {
+    const range = { ...noFilters, from: '2024-06-15', undated: 'include' as const };
+    expect(ids(applyFilters(all, range))).toEqual([2, 3, 4]);
+    expect(ids(applyFilters(all, { ...noFilters, undated: 'only' }))).toEqual([4]);
+    // "only" ignores the date bounds but still honours the camera.
+    expect(ids(applyFilters(all, { ...noFilters, from: '2030-01-01', undated: 'only' }))).toEqual([4]);
+    expect(applyFilters(all, { ...noFilters, camera: 'Canon R5', undated: 'only' })).toEqual([]);
+    // Without a date bound, including is the same as showing everything.
+    expect(ids(applyFilters(all, { ...noFilters, undated: 'include' }))).toEqual([1, 2, 3, 4]);
+  });
   it('combines camera and date', () => {
-    expect(ids(applyFilters(all, { camera: 'Canon R5', from: '2024-06-10', to: '' }))).toEqual([2]);
+    expect(ids(applyFilters(all, { camera: 'Canon R5', from: '2024-06-10', to: '', undated: 'hide' }))).toEqual([2]);
   });
   it('matches nothing for a reversed range and ignores half-typed dates', () => {
     expect(applyFilters(all, { ...noFilters, from: '2024-06-15', to: '2024-06-01' })).toEqual([]);

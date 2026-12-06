@@ -23,12 +23,20 @@
     To
     <input type="date" bind:value={filters.to} min={filters.from || undefined} />
   </label>
+  <label>
+    No date
+    <select bind:value={filters.undated}>
+      <option value="hide">Hide when dated</option>
+      <option value="include">Include</option>
+      <option value="only">Only these</option>
+    </select>
+  </label>
   <button disabled={!isActive(filters)} onclick={() => (filters = { ...noFilters })}>Clear</button>
 </div>
 <p class="hint" role="status">
   {#if isActive(filters)}
-    {matched} of {total} match. Dates are the camera's own calendar date, no time zone applied;
-    photos without a date are hidden while a date is set.
+    {matched} of {total} match. Dates are the camera's own calendar date, no time zone applied.
+    Photos without a date are hidden while a date is set, unless "No date" says otherwise.
   {:else}
     Dates are the camera's own calendar date, no time zone applied.
   {/if}
