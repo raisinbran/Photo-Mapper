@@ -176,7 +176,9 @@ def expected_points(want):
 
     The app ignores a bad value, so a run must not be reported as the size that was asked for.
     """
-    return int(want) if want and want.isdigit() and 1 <= int(want) <= 20000 else 1000
+    m = re.fullmatch(r"\+?([0-9]+)", want.strip()) if want else None
+    n = int(m.group(1)) if m else 0
+    return n if 1 <= n <= 20000 else 1000
 
 
 def bench_run(binary):
