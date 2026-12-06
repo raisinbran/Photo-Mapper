@@ -5,616 +5,620 @@ by hand. It lists names, versions and licence expressions. It does not contain l
 copyright notices, which still have to be collected for a distributed package. The hand-written
 summary is in `THIRD_PARTY_NOTICES.md`.
 
-"Ships in the app" for Rust means the package is reachable from the app through normal or build
-dependencies (platform-specific ones included, so a Windows-only package is marked yes even when
-the Linux build does not use it). For npm it is the lockfile's `dev` flag; MapLibre and the Tauri
-API are bundled into the frontend by the build.
+The last column is the lockfile's classification, not proof of what is in a shipped package.
+Whether a package is actually in the distributed app is unknown until the built bundle and binary
+are inspected, so every package here should be treated as a possible notice obligation.
 
-- Rust: 467 registry packages, 449 reachable at run or build time and
-  18 only for tests.
-- npm: 128 packages, 26 not marked dev and 102 dev only.
+- Rust: "normal or build dependency" means reachable from the app through normal or build
+  dependencies (platform-specific ones included). "test-only dependency" means reachable only
+  through dev dependencies.
+- npm: the lockfile's `dev` flag. A dev dependency can still be bundled into the frontend (Svelte's
+  runtime is), so "dev dependency" is not "does not ship".
+
+- Rust: 467 registry packages, 449 normal or build and 18 test-only.
+- npm: 128 packages, 26 runtime and 102 dev.
 
 ## Rust packages
 
-| Package | Version | Licence | Ships in the app |
+| Package | Version | Licence | Lockfile classification |
 | --- | --- | --- | --- |
-| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | yes |
-| aho-corasick | 1.1.5 | Unlicense OR MIT | yes |
-| alloc-no-stdlib | 3.0.0 | BSD-3-Clause | yes |
-| alloc-stdlib | 0.3.0 | BSD-3-Clause | yes |
-| android_system_properties | 0.1.7 | MIT OR Apache-2.0 | yes |
-| anyhow | 1.0.105 | MIT OR Apache-2.0 | yes |
-| asn1-rs | 0.7.2 | MIT OR Apache-2.0 | no (build or test only) |
-| asn1-rs-derive | 0.6.0 | MIT OR Apache-2.0 | no (build or test only) |
-| asn1-rs-impl | 0.2.0 | MIT/Apache-2.0 | no (build or test only) |
-| async-channel | 2.5.0 | Apache-2.0 OR MIT | yes |
-| atk | 0.19.0 | MIT | yes |
-| atk-sys | 0.19.0 | MIT | yes |
-| atomic-waker | 1.1.2 | Apache-2.0 OR MIT | yes |
-| autocfg | 1.5.1 | Apache-2.0 OR MIT | yes |
-| base64 | 0.21.7 | MIT OR Apache-2.0 | yes |
-| base64 | 0.23.1 | MIT OR Apache-2.0 | yes |
-| bit-set | 0.11.1 | Apache-2.0 OR MIT | yes |
-| bit-vec | 0.10.2 | Apache-2.0 OR MIT | yes |
-| bit-vec | 0.9.1 | Apache-2.0 OR MIT | no (build or test only) |
-| bitflags | 2.13.2 | MIT OR Apache-2.0 | yes |
-| block-buffer | 0.12.1 | MIT OR Apache-2.0 | yes |
-| block2 | 0.6.2 | MIT | yes |
-| brotli | 9.1.5 | BSD-3-Clause AND MIT | yes |
-| brotli-decompressor | 6.4.2 | BSD-3-Clause/MIT | yes |
-| bs58 | 0.5.1 | MIT/Apache-2.0 | yes |
-| bumpalo | 3.20.4 | MIT OR Apache-2.0 | yes |
-| bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| byteorder | 1.5.1 | Unlicense OR MIT | yes |
-| byteorder-lite | 0.1.0 | Unlicense OR MIT | yes |
-| bytes | 1.12.2 | MIT | yes |
-| cairo-rs | 0.22.11 | MIT | yes |
-| cairo-sys-rs | 0.22.9 | MIT | yes |
-| camino | 1.2.6 | MIT OR Apache-2.0 | yes |
-| cargo-platform | 0.3.3 | MIT OR Apache-2.0 | yes |
-| cargo_metadata | 0.23.1 | MIT | yes |
-| cargo_toml | 1.0.1 | Apache-2.0 OR MIT | yes |
-| cc | 1.13.0 | MIT OR Apache-2.0 | yes |
-| cesu8 | 1.1.0 | Apache-2.0/MIT | yes |
-| cfb | 0.14.0 | MIT | yes |
-| cfg-expr | 0.20.11 | MIT OR Apache-2.0 | yes |
-| cfg-if | 1.0.5 | MIT OR Apache-2.0 | yes |
-| chrono | 0.4.45 | MIT OR Apache-2.0 | yes |
-| combine | 4.6.9 | MIT | yes |
-| concurrent-queue | 2.5.0 | Apache-2.0 OR MIT | yes |
-| const-oid | 0.10.3 | Apache-2.0 OR MIT | yes |
-| cookie | 0.18.3 | MIT OR Apache-2.0 | yes |
-| core-foundation | 0.10.1 | MIT OR Apache-2.0 | yes |
-| core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 | yes |
-| core-graphics | 0.25.0 | MIT OR Apache-2.0 | yes |
-| core-graphics-types | 0.2.0 | MIT OR Apache-2.0 | yes |
-| cpufeatures | 0.3.1 | MIT OR Apache-2.0 | yes |
-| crc32fast | 1.5.6 | MIT OR Apache-2.0 | yes |
-| crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 | yes |
-| crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | yes |
-| crypto-common | 0.2.2 | MIT OR Apache-2.0 | yes |
-| cssparser | 0.38.0 | MPL-2.0 | yes |
-| cssparser-macros | 0.7.1 | MPL-2.0 | yes |
-| ctor | 1.0.14 | Apache-2.0 OR MIT | yes |
-| darling | 0.24.1 | MIT | yes |
-| darling_core | 0.24.1 | MIT | yes |
-| darling_macro | 0.24.1 | MIT | yes |
-| data-encoding | 2.11.1 | MIT | no (build or test only) |
-| dbus | 0.9.12 | Apache-2.0/MIT | yes |
-| der-parser | 10.0.0 | MIT OR Apache-2.0 | no (build or test only) |
-| deranged | 0.5.9 | MIT OR Apache-2.0 | yes |
-| derive_more | 2.1.1 | MIT | yes |
-| derive_more-impl | 2.1.1 | MIT | yes |
-| digest | 0.11.3 | MIT OR Apache-2.0 | yes |
-| dirs | 7.0.0 | MIT OR Apache-2.0 | yes |
-| dirs-sys | 0.5.0 | MIT OR Apache-2.0 | yes |
-| dispatch2 | 0.3.1 | Zlib OR Apache-2.0 OR MIT | yes |
-| displaydoc | 0.2.7 | MIT OR Apache-2.0 | yes |
-| dlopen2 | 0.8.2 | MIT | yes |
-| dlopen2_derive | 0.4.3 | MIT | yes |
-| dom_query | 0.30.0 | MIT | yes |
-| dpi | 0.1.2 | Apache-2.0 AND MIT | yes |
-| dtoa | 1.0.11 | MIT OR Apache-2.0 | yes |
-| dtoa-short | 0.3.5 | MPL-2.0 | yes |
-| dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | yes |
-| dyn-clone | 1.0.20 | MIT OR Apache-2.0 | yes |
-| embed-resource | 3.0.12 | MIT | yes |
-| embed_plist | 1.2.2 | MIT OR Apache-2.0 | yes |
-| equivalent | 1.0.3 | Apache-2.0 OR MIT | yes |
-| erased-serde | 0.4.11 | MIT OR Apache-2.0 | yes |
-| event-listener | 5.4.2 | Apache-2.0 OR MIT | yes |
-| event-listener-strategy | 0.5.4 | Apache-2.0 OR MIT | yes |
-| fallible-iterator | 0.3.0 | MIT/Apache-2.0 | yes |
-| fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 | yes |
-| fastrand | 2.5.0 | Apache-2.0 OR MIT | yes |
-| fdeflate | 0.3.7 | MIT OR Apache-2.0 | yes |
-| field-offset | 0.3.6 | MIT OR Apache-2.0 | yes |
-| find-msvc-tools | 0.1.17 | MIT OR Apache-2.0 | yes |
-| flate2 | 1.1.11 | MIT OR Apache-2.0 | yes |
-| fnv | 1.0.7 | Apache-2.0 / MIT | yes |
-| foldhash | 0.2.0 | Zlib | yes |
-| foreign-types | 0.5.0 | MIT/Apache-2.0 | yes |
-| foreign-types-macros | 0.2.4 | MIT/Apache-2.0 | yes |
-| foreign-types-shared | 0.3.1 | MIT/Apache-2.0 | yes |
-| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | yes |
-| futures-channel | 0.3.34 | MIT OR Apache-2.0 | yes |
-| futures-core | 0.3.34 | MIT OR Apache-2.0 | yes |
-| futures-executor | 0.3.34 | MIT OR Apache-2.0 | yes |
-| futures-io | 0.3.34 | MIT OR Apache-2.0 | yes |
-| futures-macro | 0.3.34 | MIT OR Apache-2.0 | yes |
-| futures-sink | 0.3.34 | MIT OR Apache-2.0 | yes |
-| futures-task | 0.3.34 | MIT OR Apache-2.0 | yes |
-| futures-util | 0.3.34 | MIT OR Apache-2.0 | yes |
-| gdk | 0.19.0 | MIT | yes |
-| gdk-pixbuf | 0.22.11 | MIT | yes |
-| gdk-pixbuf-sys | 0.22.9 | MIT | yes |
-| gdk-sys | 0.19.0 | MIT | yes |
-| gdkwayland-sys | 0.19.0 | MIT | yes |
-| gdkx11 | 0.19.0 | MIT | yes |
-| gdkx11-sys | 0.19.0 | MIT | yes |
-| getrandom | 0.2.17 | MIT OR Apache-2.0 | yes |
-| getrandom | 0.3.4 | MIT OR Apache-2.0 | yes |
-| getrandom | 0.4.3 | MIT OR Apache-2.0 | yes |
-| gio | 0.22.11 | MIT | yes |
-| gio-sys | 0.22.11 | MIT | yes |
-| glib | 0.22.11 | MIT | yes |
-| glib-macros | 0.22.11 | MIT | yes |
-| glib-sys | 0.22.11 | MIT | yes |
-| glob | 0.3.4 | MIT OR Apache-2.0 | yes |
-| gobject-sys | 0.22.9 | MIT | yes |
-| gtk | 0.19.0 | MIT | yes |
-| gtk-sys | 0.19.0 | MIT | yes |
-| gtk3-macros | 0.19.0 | MIT | yes |
-| hashbrown | 0.12.3 | MIT OR Apache-2.0 | yes |
-| hashbrown | 0.17.2 | MIT OR Apache-2.0 | yes |
-| hashlink | 0.12.2 | MIT OR Apache-2.0 | yes |
-| heck | 0.5.0 | MIT OR Apache-2.0 | yes |
-| hex | 0.4.3 | MIT OR Apache-2.0 | yes |
-| html5ever | 0.40.1 | MIT OR Apache-2.0 | yes |
-| http | 1.6.0 | MIT OR Apache-2.0 | yes |
-| http-body | 1.1.0 | MIT | yes |
-| http-body-util | 0.1.5 | MIT | yes |
-| httparse | 1.10.1 | MIT OR Apache-2.0 | yes |
-| hybrid-array | 0.4.15 | MIT OR Apache-2.0 | yes |
-| hyper | 1.13.0 | MIT | yes |
-| hyper-util | 0.1.21 | MIT | yes |
-| iana-time-zone | 0.1.65 | MIT OR Apache-2.0 | yes |
-| iana-time-zone-haiku | 0.1.2 | MIT OR Apache-2.0 | yes |
-| ico | 0.6.0 | MIT | yes |
-| icu_collections | 2.4.0 | Unicode-3.0 | yes |
-| icu_locale_core | 2.4.0 | Unicode-3.0 | yes |
-| icu_normalizer | 2.4.0 | Unicode-3.0 | yes |
-| icu_normalizer_data | 2.4.0 | Unicode-3.0 | yes |
-| icu_properties | 2.4.0 | Unicode-3.0 | yes |
-| icu_properties_data | 2.4.0 | Unicode-3.0 | yes |
-| icu_provider | 2.4.0 | Unicode-3.0 | yes |
-| ident_case | 1.0.1 | MIT/Apache-2.0 | yes |
-| idna | 1.1.0 | MIT OR Apache-2.0 | yes |
-| idna_adapter | 1.2.2 | Apache-2.0 OR MIT | yes |
-| image | 0.25.10 | MIT OR Apache-2.0 | yes |
-| imagesize | 0.15.0 | MIT | yes |
-| indexmap | 1.9.3 | Apache-2.0 OR MIT | yes |
-| indexmap | 2.14.2 | Apache-2.0 OR MIT | yes |
-| infer | 0.22.0 | MIT | yes |
-| ipnet | 2.12.3 | MIT OR Apache-2.0 | yes |
-| itoa | 1.0.19 | MIT OR Apache-2.0 | yes |
-| javascriptcore-rs | 2.1.0 | MIT | yes |
-| javascriptcore-rs-sys | 2.1.0 | MIT | yes |
-| jiff | 0.2.46 | Unlicense OR MIT | yes |
-| jiff | 1.1.0 | Unlicense OR MIT | yes |
-| jiff-core | 0.1.8 | Unlicense OR MIT | yes |
-| jiff-core | 1.1.0 | Unlicense OR MIT | yes |
-| jiff-static | 0.2.46 | Unlicense OR MIT | yes |
-| jiff-static | 1.1.0 | Unlicense OR MIT | yes |
-| jiff-tzdb | 0.1.10 | Unlicense OR MIT | yes |
-| jiff-tzdb | 1.0.0 | Unlicense OR MIT | yes |
-| jiff-tzdb-platform | 0.1.3 | Unlicense OR MIT | yes |
-| jiff-tzdb-platform | 1.0.0 | Unlicense OR MIT | yes |
-| jni | 0.21.1 | MIT/Apache-2.0 | yes |
-| jni-sys | 0.3.1 | MIT OR Apache-2.0 | yes |
-| jni-sys | 0.4.1 | MIT OR Apache-2.0 | yes |
-| jni-sys-macros | 0.4.1 | MIT OR Apache-2.0 | yes |
-| js-sys | 0.3.107 | MIT OR Apache-2.0 | yes |
-| json-patch | 5.0.0 | MIT/Apache-2.0 | yes |
-| jsonptr | 0.8.2 | MIT OR Apache-2.0 | yes |
-| kamadak-exif | 0.6.2 | BSD-2-Clause | yes |
-| keyboard-types | 0.8.3 | MIT OR Apache-2.0 | yes |
-| lazy_static | 1.5.1 | MIT OR Apache-2.0 | no (build or test only) |
-| libappindicator | 0.10.0 | Apache-2.0 OR MIT | yes |
-| libappindicator-sys | 0.10.0 | Apache-2.0 OR MIT | yes |
-| libc | 0.2.191 | MIT OR Apache-2.0 | yes |
-| libdbus-sys | 0.2.7 | Apache-2.0/MIT | yes |
-| libloading | 0.9.1 | ISC | yes |
-| libredox | 0.1.25 | MIT | yes |
-| libsqlite3-sys | 0.40.0 | MIT | yes |
-| link-section | 0.19.4 | Apache-2.0 OR MIT | yes |
-| litemap | 0.8.3 | Unicode-3.0 | yes |
-| lock_api | 0.4.14 | MIT OR Apache-2.0 | yes |
-| log | 0.4.35 | MIT OR Apache-2.0 | yes |
-| markup5ever | 0.40.0 | MIT OR Apache-2.0 | yes |
-| memchr | 2.8.3 | Unlicense OR MIT | yes |
-| memoffset | 0.9.1 | MIT | yes |
-| mime | 0.3.18 | MIT OR Apache-2.0 | yes |
-| minimal-lexical | 0.2.1 | MIT/Apache-2.0 | no (build or test only) |
-| miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | yes |
-| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | yes |
-| mio | 1.2.5 | MIT | yes |
-| moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 | yes |
-| muda | 0.22.2 | Apache-2.0 OR MIT | yes |
-| mutate_once | 0.1.2 | BSD-2-Clause | yes |
-| ndk | 0.9.0 | MIT OR Apache-2.0 | yes |
-| ndk-context | 0.1.1 | MIT OR Apache-2.0 | yes |
-| ndk-sys | 0.6.0+11769913 | MIT OR Apache-2.0 | yes |
-| new_debug_unreachable | 1.0.6 | MIT | yes |
-| nom | 7.1.3 | MIT | no (build or test only) |
-| num-bigint | 0.4.8 | MIT OR Apache-2.0 | no (build or test only) |
-| num-conv | 0.2.2 | MIT OR Apache-2.0 | yes |
-| num-integer | 0.1.47 | MIT OR Apache-2.0 | no (build or test only) |
-| num-traits | 0.2.19 | MIT OR Apache-2.0 | yes |
-| num_enum | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | yes |
-| num_enum_derive | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | yes |
-| objc2 | 0.6.5 | MIT | yes |
-| objc2-app-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-cloud-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-core-data | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-core-foundation | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-core-graphics | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-core-image | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-core-location | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-core-text | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-encode | 4.1.0 | MIT | yes |
-| objc2-exception-helper | 0.1.1 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-foundation | 0.3.2 | MIT | yes |
-| objc2-io-surface | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-quartz-core | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-ui-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-uniform-type-identifiers | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-user-notifications | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| objc2-web-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | yes |
-| oid-registry | 0.8.1 | MIT OR Apache-2.0 | no (build or test only) |
-| once_cell | 1.21.4 | MIT OR Apache-2.0 | yes |
-| option-ext | 0.2.0 | MPL-2.0 | yes |
-| pango | 0.22.9 | MIT | yes |
-| pango-sys | 0.22.11 | MIT | yes |
-| parking | 2.2.1 | Apache-2.0 OR MIT | yes |
-| parking_lot | 0.12.5 | MIT OR Apache-2.0 | yes |
-| parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | yes |
-| pem | 4.0.0 | MIT | no (build or test only) |
-| percent-encoding | 2.3.2 | MIT OR Apache-2.0 | yes |
-| phf | 0.14.0 | MIT | yes |
-| phf_codegen | 0.14.0 | MIT | yes |
-| phf_generator | 0.14.0 | MIT | yes |
-| phf_macros | 0.14.0 | MIT | yes |
-| phf_shared | 0.14.0 | MIT | yes |
-| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | yes |
-| pkg-config | 0.3.34 | MIT OR Apache-2.0 | yes |
-| plist | 1.10.5 | MIT | yes |
-| png | 0.18.1 | MIT OR Apache-2.0 | yes |
-| portable-atomic | 1.15.0 | Apache-2.0 OR MIT | yes |
-| portable-atomic-util | 0.2.8 | Apache-2.0 OR MIT | yes |
-| potential_utf | 0.1.6 | Unicode-3.0 | yes |
-| powerfmt | 0.2.1 | MIT OR Apache-2.0 | yes |
-| precomputed-hash | 0.1.1 | MIT | yes |
-| proc-macro-crate | 3.5.0 | MIT OR Apache-2.0 | yes |
-| proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | yes |
-| pxfm | 0.1.30 | BSD-3-Clause OR Apache-2.0 | yes |
-| quick-xml | 0.42.0 | MIT | yes |
-| quote | 1.0.47 | MIT OR Apache-2.0 | yes |
-| r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | yes |
-| r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | yes |
-| raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | yes |
-| rcgen | 0.14.11 | MIT OR Apache-2.0 | no (build or test only) |
-| redox_syscall | 0.5.18 | MIT | yes |
-| redox_users | 0.5.3 | MIT | yes |
-| ref-cast | 1.0.27 | MIT OR Apache-2.0 | yes |
-| ref-cast-impl | 1.0.27 | MIT OR Apache-2.0 | yes |
-| regex | 1.13.2 | MIT OR Apache-2.0 | yes |
-| regex-automata | 0.4.19 | MIT OR Apache-2.0 | yes |
-| regex-syntax | 0.8.12 | MIT OR Apache-2.0 | yes |
-| reqwest | 0.13.5 | MIT OR Apache-2.0 | yes |
-| rfd | 0.18.0 | MIT | yes |
-| ring | 0.17.14 | Apache-2.0 AND ISC | yes |
-| rsqlite-vfs | 0.2.0 | MIT | yes |
-| rusqlite | 0.43.0 | MIT | yes |
-| rustc-hash | 2.1.4 | Apache-2.0 OR MIT | yes |
-| rustc_version | 0.4.1 | MIT OR Apache-2.0 | yes |
-| rusticata-macros | 4.1.0 | MIT/Apache-2.0 | no (build or test only) |
-| rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT | yes |
-| rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | yes |
-| rustls-webpki | 0.103.17 | ISC | yes |
-| rustversion | 1.0.23 | MIT OR Apache-2.0 | yes |
-| same-file | 1.0.6 | Unlicense/MIT | yes |
-| schemars | 0.8.22 | MIT | yes |
-| schemars | 0.9.0 | MIT | yes |
-| schemars | 1.2.3 | MIT | yes |
-| schemars_derive | 0.8.22 | MIT | yes |
-| scopeguard | 1.2.0 | MIT OR Apache-2.0 | yes |
-| selectors | 0.41.0 | MPL-2.0 | yes |
-| semver | 1.0.28 | MIT OR Apache-2.0 | yes |
-| serde | 1.0.229 | MIT OR Apache-2.0 | yes |
-| serde-untagged | 0.1.9 | MIT OR Apache-2.0 | yes |
-| serde_core | 1.0.229 | MIT OR Apache-2.0 | yes |
-| serde_derive | 1.0.229 | MIT OR Apache-2.0 | yes |
-| serde_derive_internals | 0.29.1 | MIT OR Apache-2.0 | yes |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | yes |
-| serde_repr | 0.1.21 | MIT OR Apache-2.0 | yes |
-| serde_spanned | 1.1.3 | MIT OR Apache-2.0 | yes |
-| serde_with | 3.25.0 | MIT OR Apache-2.0 | yes |
-| serde_with_macros | 3.25.0 | MIT OR Apache-2.0 | yes |
-| serialize-to-javascript | 0.1.2 | MIT OR Apache-2.0 | yes |
-| serialize-to-javascript-impl | 0.1.2 | MIT OR Apache-2.0 | yes |
-| servo_arc | 0.5.0 | MIT OR Apache-2.0 | yes |
-| sha2 | 0.11.3 | MIT OR Apache-2.0 | yes |
-| shlex | 2.0.1 | MIT OR Apache-2.0 | yes |
-| simd-adler32 | 0.3.10 | MIT | yes |
-| siphasher | 1.0.4 | MIT OR Apache-2.0 | yes |
-| slab | 0.4.12 | MIT | yes |
-| smallvec | 1.16.6 | MIT OR Apache-2.0 | yes |
-| socket2 | 0.6.5 | MIT OR Apache-2.0 | yes |
-| softbuffer | 0.4.8 | MIT OR Apache-2.0 | yes |
-| soup3 | 0.9.0 | MIT | yes |
-| soup3-sys | 0.9.0 | MIT | yes |
-| sqlite-wasm-rs | 0.6.3 | MIT | yes |
-| stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | yes |
-| static_vcruntime | 3.0.0 | MIT OR Apache-2.0 OR Zlib | yes |
-| string_cache | 0.11.0 | MIT OR Apache-2.0 | yes |
-| string_cache_codegen | 0.11.2 | MIT OR Apache-2.0 | yes |
-| strsim | 0.11.1 | MIT | yes |
-| subtle | 2.6.1 | BSD-3-Clause | yes |
-| swift-rs | 1.0.9 | MIT OR Apache-2.0 | yes |
-| syn | 2.0.119 | MIT OR Apache-2.0 | yes |
-| syn | 3.0.10 | MIT OR Apache-2.0 | yes |
-| sync_wrapper | 1.0.2 | Apache-2.0 | yes |
-| synstructure | 0.13.2 | MIT | no (build or test only) |
-| synstructure | 0.14.0 | MIT | yes |
-| system-deps | 7.0.8 | MIT OR Apache-2.0 | yes |
-| system-deps | 9.0.1 | MIT OR Apache-2.0 | yes |
-| tao | 0.38.0 | Apache-2.0 | yes |
-| tao-macros | 0.1.4 | MIT OR Apache-2.0 | yes |
-| target-lexicon | 0.13.5 | Apache-2.0 WITH LLVM-exception | yes |
-| tauri | 2.13.0 | Apache-2.0 OR MIT | yes |
-| tauri-build | 2.8.0 | Apache-2.0 OR MIT | yes |
-| tauri-codegen | 2.8.0 | Apache-2.0 OR MIT | yes |
-| tauri-macros | 2.8.0 | Apache-2.0 OR MIT | yes |
-| tauri-plugin | 2.8.0 | Apache-2.0 OR MIT | yes |
-| tauri-plugin-dialog | 2.9.0 | Apache-2.0 OR MIT | yes |
-| tauri-plugin-fs | 2.8.0 | Apache-2.0 OR MIT | yes |
-| tauri-runtime | 2.13.0 | Apache-2.0 OR MIT | yes |
-| tauri-runtime-wry | 2.13.0 | Apache-2.0 OR MIT | yes |
-| tauri-utils | 2.11.0 | Apache-2.0 OR MIT | yes |
-| tauri-winres | 0.3.7 | MIT | yes |
-| tendril | 0.5.1 | MIT OR Apache-2.0 | yes |
-| thiserror | 1.0.69 | MIT OR Apache-2.0 | yes |
-| thiserror | 2.0.21 | MIT OR Apache-2.0 | yes |
-| thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | yes |
-| thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | yes |
-| time | 0.3.55 | MIT OR Apache-2.0 | yes |
-| time-core | 0.1.9 | MIT OR Apache-2.0 | yes |
-| time-macros | 0.2.32 | MIT OR Apache-2.0 | yes |
-| tinystr | 0.8.5 | Unicode-3.0 | yes |
-| tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | yes |
-| tokio | 1.54.1 | MIT | yes |
-| tokio-util | 0.7.20 | MIT | yes |
-| toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | yes |
-| toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | yes |
-| toml_edit | 0.25.21+spec-1.1.0 | MIT OR Apache-2.0 | yes |
-| toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | yes |
-| toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | yes |
-| tower | 0.5.3 | MIT | yes |
-| tower-http | 0.6.11 | MIT | yes |
-| tower-layer | 0.3.3 | MIT | yes |
-| tower-service | 0.3.3 | MIT | yes |
-| tracing | 0.1.44 | MIT | yes |
-| tracing-core | 0.1.36 | MIT | yes |
-| tray-icon | 0.27.0 | MIT OR Apache-2.0 | yes |
-| try-lock | 0.2.5 | MIT | yes |
-| typeid | 1.0.3 | MIT OR Apache-2.0 | yes |
-| typenum | 1.20.1 | MIT OR Apache-2.0 | yes |
-| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | yes |
-| unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 | yes |
-| untrusted | 0.9.0 | ISC | yes |
-| ureq | 3.6.0 | MIT OR Apache-2.0 | yes |
-| ureq-proto | 0.7.2 | MIT OR Apache-2.0 | yes |
-| url | 2.5.9 | MIT OR Apache-2.0 | yes |
-| urlpattern | 0.6.0 | MIT | yes |
-| utf8-zero | 0.8.1 | MIT OR Apache-2.0 | yes |
-| utf8_iter | 1.1.0 | Apache-2.0 OR MIT | yes |
-| utf_types | 1.0.0 | Apache-2.0 OR MIT | yes |
-| uuid | 1.29.3 | Apache-2.0 OR MIT | yes |
-| vcpkg | 0.2.15 | MIT/Apache-2.0 | yes |
-| version-compare | 0.2.1 | MIT | yes |
-| version_check | 0.9.5 | MIT/Apache-2.0 | yes |
-| vswhom | 0.1.0 | MIT | yes |
-| vswhom-sys | 0.1.3 | MIT | yes |
-| walkdir | 2.5.1 | Unlicense/MIT | yes |
-| want | 0.3.2 | MIT | yes |
-| wasi | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | yes |
-| wasip2 | 1.0.4+wasi-0.2.12 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | yes |
-| wasm-bindgen | 0.2.130 | MIT OR Apache-2.0 | yes |
-| wasm-bindgen-futures | 0.4.80 | MIT OR Apache-2.0 | yes |
-| wasm-bindgen-macro | 0.2.130 | MIT OR Apache-2.0 | yes |
-| wasm-bindgen-macro-support | 0.2.130 | MIT OR Apache-2.0 | yes |
-| wasm-bindgen-shared | 0.2.130 | MIT OR Apache-2.0 | yes |
-| wasm-streams | 0.5.0 | MIT OR Apache-2.0 | yes |
-| web-sys | 0.3.107 | MIT OR Apache-2.0 | yes |
-| web-time | 1.1.0 | MIT OR Apache-2.0 | yes |
-| web_atoms | 0.3.0 | MIT OR Apache-2.0 | yes |
-| webkit2gtk | 3.1.0 | MIT | yes |
-| webkit2gtk-sys | 3.1.0 | MIT | yes |
-| webpki-roots | 1.0.12 | CDLA-Permissive-2.0 | yes |
-| webview2-com | 0.39.1 | MIT | yes |
-| webview2-com-macros | 0.8.1 | MIT | yes |
-| webview2-com-sys | 0.39.1 | MIT | yes |
-| winapi | 0.3.9 | MIT/Apache-2.0 | yes |
-| winapi-i686-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | yes |
-| winapi-util | 0.1.11 | Unlicense OR MIT | yes |
-| winapi-x86_64-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | yes |
-| window-vibrancy | 0.8.1 | Apache-2.0 OR MIT | yes |
-| windows | 0.62.2 | MIT OR Apache-2.0 | yes |
-| windows-collections | 0.3.2 | MIT OR Apache-2.0 | yes |
-| windows-core | 0.62.2 | MIT OR Apache-2.0 | yes |
-| windows-future | 0.3.2 | MIT OR Apache-2.0 | yes |
-| windows-implement | 0.60.2 | MIT OR Apache-2.0 | yes |
-| windows-interface | 0.59.3 | MIT OR Apache-2.0 | yes |
-| windows-link | 0.101.0 | MIT OR Apache-2.0 | yes |
-| windows-link | 0.2.1 | MIT OR Apache-2.0 | yes |
-| windows-numerics | 0.3.1 | MIT OR Apache-2.0 | yes |
-| windows-result | 0.4.1 | MIT OR Apache-2.0 | yes |
-| windows-strings | 0.5.1 | MIT OR Apache-2.0 | yes |
-| windows-sys | 0.101.0 | MIT OR Apache-2.0 | yes |
-| windows-sys | 0.45.0 | MIT OR Apache-2.0 | yes |
-| windows-sys | 0.52.0 | MIT OR Apache-2.0 | yes |
-| windows-sys | 0.61.2 | MIT OR Apache-2.0 | yes |
-| windows-targets | 0.42.2 | MIT OR Apache-2.0 | yes |
-| windows-targets | 0.52.6 | MIT OR Apache-2.0 | yes |
-| windows-threading | 0.2.1 | MIT OR Apache-2.0 | yes |
-| windows-version | 0.1.7 | MIT OR Apache-2.0 | yes |
-| windows_aarch64_gnullvm | 0.42.2 | MIT OR Apache-2.0 | yes |
-| windows_aarch64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | yes |
-| windows_aarch64_msvc | 0.42.2 | MIT OR Apache-2.0 | yes |
-| windows_aarch64_msvc | 0.52.6 | MIT OR Apache-2.0 | yes |
-| windows_i686_gnu | 0.42.2 | MIT OR Apache-2.0 | yes |
-| windows_i686_gnu | 0.52.6 | MIT OR Apache-2.0 | yes |
-| windows_i686_gnullvm | 0.52.6 | MIT OR Apache-2.0 | yes |
-| windows_i686_msvc | 0.42.2 | MIT OR Apache-2.0 | yes |
-| windows_i686_msvc | 0.52.6 | MIT OR Apache-2.0 | yes |
-| windows_x86_64_gnu | 0.42.2 | MIT OR Apache-2.0 | yes |
-| windows_x86_64_gnu | 0.52.6 | MIT OR Apache-2.0 | yes |
-| windows_x86_64_gnullvm | 0.42.2 | MIT OR Apache-2.0 | yes |
-| windows_x86_64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | yes |
-| windows_x86_64_msvc | 0.42.2 | MIT OR Apache-2.0 | yes |
-| windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | yes |
-| winnow | 1.0.5 | MIT | yes |
-| winreg | 0.56.0 | MIT | yes |
-| wit-bindgen | 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | yes |
-| writeable | 0.6.4 | Unicode-3.0 | yes |
-| wry | 0.58.2 | Apache-2.0 OR MIT | yes |
-| x11 | 2.21.0 | MIT | yes |
-| x11-dl | 2.21.0 | MIT | yes |
-| x509-parser | 0.18.1 | MIT OR Apache-2.0 | no (build or test only) |
-| yasna | 0.6.0 | MIT OR Apache-2.0 | no (build or test only) |
-| yoke | 0.8.4 | Unicode-3.0 | yes |
-| yoke-derive | 0.8.4 | Unicode-3.0 | yes |
-| zerofrom | 0.1.8 | Unicode-3.0 | yes |
-| zerofrom-derive | 0.1.8 | Unicode-3.0 | yes |
-| zeroize | 1.9.2 | Apache-2.0 OR MIT | yes |
-| zerotrie | 0.2.5 | Unicode-3.0 | yes |
-| zerovec | 0.11.9 | Unicode-3.0 | yes |
-| zerovec-derive | 0.11.7 | Unicode-3.0 | yes |
-| zlib-rs | 0.6.9 | Zlib | yes |
-| zmij | 1.0.23 | MIT | yes |
-| zune-core | 0.5.4 | MIT OR Apache-2.0 OR Zlib | yes |
-| zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib | yes |
+| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | normal or build dependency |
+| aho-corasick | 1.1.5 | Unlicense OR MIT | normal or build dependency |
+| alloc-no-stdlib | 3.0.0 | BSD-3-Clause | normal or build dependency |
+| alloc-stdlib | 0.3.0 | BSD-3-Clause | normal or build dependency |
+| android_system_properties | 0.1.7 | MIT OR Apache-2.0 | normal or build dependency |
+| anyhow | 1.0.105 | MIT OR Apache-2.0 | normal or build dependency |
+| asn1-rs | 0.7.2 | MIT OR Apache-2.0 | test-only dependency |
+| asn1-rs-derive | 0.6.0 | MIT OR Apache-2.0 | test-only dependency |
+| asn1-rs-impl | 0.2.0 | MIT/Apache-2.0 | test-only dependency |
+| async-channel | 2.5.0 | Apache-2.0 OR MIT | normal or build dependency |
+| atk | 0.19.0 | MIT | normal or build dependency |
+| atk-sys | 0.19.0 | MIT | normal or build dependency |
+| atomic-waker | 1.1.2 | Apache-2.0 OR MIT | normal or build dependency |
+| autocfg | 1.5.1 | Apache-2.0 OR MIT | normal or build dependency |
+| base64 | 0.21.7 | MIT OR Apache-2.0 | normal or build dependency |
+| base64 | 0.23.1 | MIT OR Apache-2.0 | normal or build dependency |
+| bit-set | 0.11.1 | Apache-2.0 OR MIT | normal or build dependency |
+| bit-vec | 0.10.2 | Apache-2.0 OR MIT | normal or build dependency |
+| bit-vec | 0.9.1 | Apache-2.0 OR MIT | test-only dependency |
+| bitflags | 2.13.2 | MIT OR Apache-2.0 | normal or build dependency |
+| block-buffer | 0.12.1 | MIT OR Apache-2.0 | normal or build dependency |
+| block2 | 0.6.2 | MIT | normal or build dependency |
+| brotli | 9.1.5 | BSD-3-Clause AND MIT | normal or build dependency |
+| brotli-decompressor | 6.4.2 | BSD-3-Clause/MIT | normal or build dependency |
+| bs58 | 0.5.1 | MIT/Apache-2.0 | normal or build dependency |
+| bumpalo | 3.20.4 | MIT OR Apache-2.0 | normal or build dependency |
+| bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| byteorder | 1.5.1 | Unlicense OR MIT | normal or build dependency |
+| byteorder-lite | 0.1.0 | Unlicense OR MIT | normal or build dependency |
+| bytes | 1.12.2 | MIT | normal or build dependency |
+| cairo-rs | 0.22.11 | MIT | normal or build dependency |
+| cairo-sys-rs | 0.22.9 | MIT | normal or build dependency |
+| camino | 1.2.6 | MIT OR Apache-2.0 | normal or build dependency |
+| cargo-platform | 0.3.3 | MIT OR Apache-2.0 | normal or build dependency |
+| cargo_metadata | 0.23.1 | MIT | normal or build dependency |
+| cargo_toml | 1.0.1 | Apache-2.0 OR MIT | normal or build dependency |
+| cc | 1.13.0 | MIT OR Apache-2.0 | normal or build dependency |
+| cesu8 | 1.1.0 | Apache-2.0/MIT | normal or build dependency |
+| cfb | 0.14.0 | MIT | normal or build dependency |
+| cfg-expr | 0.20.11 | MIT OR Apache-2.0 | normal or build dependency |
+| cfg-if | 1.0.5 | MIT OR Apache-2.0 | normal or build dependency |
+| chrono | 0.4.45 | MIT OR Apache-2.0 | normal or build dependency |
+| combine | 4.6.9 | MIT | normal or build dependency |
+| concurrent-queue | 2.5.0 | Apache-2.0 OR MIT | normal or build dependency |
+| const-oid | 0.10.3 | Apache-2.0 OR MIT | normal or build dependency |
+| cookie | 0.18.3 | MIT OR Apache-2.0 | normal or build dependency |
+| core-foundation | 0.10.1 | MIT OR Apache-2.0 | normal or build dependency |
+| core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 | normal or build dependency |
+| core-graphics | 0.25.0 | MIT OR Apache-2.0 | normal or build dependency |
+| core-graphics-types | 0.2.0 | MIT OR Apache-2.0 | normal or build dependency |
+| cpufeatures | 0.3.1 | MIT OR Apache-2.0 | normal or build dependency |
+| crc32fast | 1.5.6 | MIT OR Apache-2.0 | normal or build dependency |
+| crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 | normal or build dependency |
+| crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | normal or build dependency |
+| crypto-common | 0.2.2 | MIT OR Apache-2.0 | normal or build dependency |
+| cssparser | 0.38.0 | MPL-2.0 | normal or build dependency |
+| cssparser-macros | 0.7.1 | MPL-2.0 | normal or build dependency |
+| ctor | 1.0.14 | Apache-2.0 OR MIT | normal or build dependency |
+| darling | 0.24.1 | MIT | normal or build dependency |
+| darling_core | 0.24.1 | MIT | normal or build dependency |
+| darling_macro | 0.24.1 | MIT | normal or build dependency |
+| data-encoding | 2.11.1 | MIT | test-only dependency |
+| dbus | 0.9.12 | Apache-2.0/MIT | normal or build dependency |
+| der-parser | 10.0.0 | MIT OR Apache-2.0 | test-only dependency |
+| deranged | 0.5.9 | MIT OR Apache-2.0 | normal or build dependency |
+| derive_more | 2.1.1 | MIT | normal or build dependency |
+| derive_more-impl | 2.1.1 | MIT | normal or build dependency |
+| digest | 0.11.3 | MIT OR Apache-2.0 | normal or build dependency |
+| dirs | 7.0.0 | MIT OR Apache-2.0 | normal or build dependency |
+| dirs-sys | 0.5.0 | MIT OR Apache-2.0 | normal or build dependency |
+| dispatch2 | 0.3.1 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| displaydoc | 0.2.7 | MIT OR Apache-2.0 | normal or build dependency |
+| dlopen2 | 0.8.2 | MIT | normal or build dependency |
+| dlopen2_derive | 0.4.3 | MIT | normal or build dependency |
+| dom_query | 0.30.0 | MIT | normal or build dependency |
+| dpi | 0.1.2 | Apache-2.0 AND MIT | normal or build dependency |
+| dtoa | 1.0.11 | MIT OR Apache-2.0 | normal or build dependency |
+| dtoa-short | 0.3.5 | MPL-2.0 | normal or build dependency |
+| dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | normal or build dependency |
+| dyn-clone | 1.0.20 | MIT OR Apache-2.0 | normal or build dependency |
+| embed-resource | 3.0.12 | MIT | normal or build dependency |
+| embed_plist | 1.2.2 | MIT OR Apache-2.0 | normal or build dependency |
+| equivalent | 1.0.3 | Apache-2.0 OR MIT | normal or build dependency |
+| erased-serde | 0.4.11 | MIT OR Apache-2.0 | normal or build dependency |
+| event-listener | 5.4.2 | Apache-2.0 OR MIT | normal or build dependency |
+| event-listener-strategy | 0.5.4 | Apache-2.0 OR MIT | normal or build dependency |
+| fallible-iterator | 0.3.0 | MIT/Apache-2.0 | normal or build dependency |
+| fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 | normal or build dependency |
+| fastrand | 2.5.0 | Apache-2.0 OR MIT | normal or build dependency |
+| fdeflate | 0.3.7 | MIT OR Apache-2.0 | normal or build dependency |
+| field-offset | 0.3.6 | MIT OR Apache-2.0 | normal or build dependency |
+| find-msvc-tools | 0.1.17 | MIT OR Apache-2.0 | normal or build dependency |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 | normal or build dependency |
+| fnv | 1.0.7 | Apache-2.0 / MIT | normal or build dependency |
+| foldhash | 0.2.0 | Zlib | normal or build dependency |
+| foreign-types | 0.5.0 | MIT/Apache-2.0 | normal or build dependency |
+| foreign-types-macros | 0.2.4 | MIT/Apache-2.0 | normal or build dependency |
+| foreign-types-shared | 0.3.1 | MIT/Apache-2.0 | normal or build dependency |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | normal or build dependency |
+| futures-channel | 0.3.34 | MIT OR Apache-2.0 | normal or build dependency |
+| futures-core | 0.3.34 | MIT OR Apache-2.0 | normal or build dependency |
+| futures-executor | 0.3.34 | MIT OR Apache-2.0 | normal or build dependency |
+| futures-io | 0.3.34 | MIT OR Apache-2.0 | normal or build dependency |
+| futures-macro | 0.3.34 | MIT OR Apache-2.0 | normal or build dependency |
+| futures-sink | 0.3.34 | MIT OR Apache-2.0 | normal or build dependency |
+| futures-task | 0.3.34 | MIT OR Apache-2.0 | normal or build dependency |
+| futures-util | 0.3.34 | MIT OR Apache-2.0 | normal or build dependency |
+| gdk | 0.19.0 | MIT | normal or build dependency |
+| gdk-pixbuf | 0.22.11 | MIT | normal or build dependency |
+| gdk-pixbuf-sys | 0.22.9 | MIT | normal or build dependency |
+| gdk-sys | 0.19.0 | MIT | normal or build dependency |
+| gdkwayland-sys | 0.19.0 | MIT | normal or build dependency |
+| gdkx11 | 0.19.0 | MIT | normal or build dependency |
+| gdkx11-sys | 0.19.0 | MIT | normal or build dependency |
+| getrandom | 0.2.17 | MIT OR Apache-2.0 | normal or build dependency |
+| getrandom | 0.3.4 | MIT OR Apache-2.0 | normal or build dependency |
+| getrandom | 0.4.3 | MIT OR Apache-2.0 | normal or build dependency |
+| gio | 0.22.11 | MIT | normal or build dependency |
+| gio-sys | 0.22.11 | MIT | normal or build dependency |
+| glib | 0.22.11 | MIT | normal or build dependency |
+| glib-macros | 0.22.11 | MIT | normal or build dependency |
+| glib-sys | 0.22.11 | MIT | normal or build dependency |
+| glob | 0.3.4 | MIT OR Apache-2.0 | normal or build dependency |
+| gobject-sys | 0.22.9 | MIT | normal or build dependency |
+| gtk | 0.19.0 | MIT | normal or build dependency |
+| gtk-sys | 0.19.0 | MIT | normal or build dependency |
+| gtk3-macros | 0.19.0 | MIT | normal or build dependency |
+| hashbrown | 0.12.3 | MIT OR Apache-2.0 | normal or build dependency |
+| hashbrown | 0.17.2 | MIT OR Apache-2.0 | normal or build dependency |
+| hashlink | 0.12.2 | MIT OR Apache-2.0 | normal or build dependency |
+| heck | 0.5.0 | MIT OR Apache-2.0 | normal or build dependency |
+| hex | 0.4.3 | MIT OR Apache-2.0 | normal or build dependency |
+| html5ever | 0.40.1 | MIT OR Apache-2.0 | normal or build dependency |
+| http | 1.6.0 | MIT OR Apache-2.0 | normal or build dependency |
+| http-body | 1.1.0 | MIT | normal or build dependency |
+| http-body-util | 0.1.5 | MIT | normal or build dependency |
+| httparse | 1.10.1 | MIT OR Apache-2.0 | normal or build dependency |
+| hybrid-array | 0.4.15 | MIT OR Apache-2.0 | normal or build dependency |
+| hyper | 1.13.0 | MIT | normal or build dependency |
+| hyper-util | 0.1.21 | MIT | normal or build dependency |
+| iana-time-zone | 0.1.65 | MIT OR Apache-2.0 | normal or build dependency |
+| iana-time-zone-haiku | 0.1.2 | MIT OR Apache-2.0 | normal or build dependency |
+| ico | 0.6.0 | MIT | normal or build dependency |
+| icu_collections | 2.4.0 | Unicode-3.0 | normal or build dependency |
+| icu_locale_core | 2.4.0 | Unicode-3.0 | normal or build dependency |
+| icu_normalizer | 2.4.0 | Unicode-3.0 | normal or build dependency |
+| icu_normalizer_data | 2.4.0 | Unicode-3.0 | normal or build dependency |
+| icu_properties | 2.4.0 | Unicode-3.0 | normal or build dependency |
+| icu_properties_data | 2.4.0 | Unicode-3.0 | normal or build dependency |
+| icu_provider | 2.4.0 | Unicode-3.0 | normal or build dependency |
+| ident_case | 1.0.1 | MIT/Apache-2.0 | normal or build dependency |
+| idna | 1.1.0 | MIT OR Apache-2.0 | normal or build dependency |
+| idna_adapter | 1.2.2 | Apache-2.0 OR MIT | normal or build dependency |
+| image | 0.25.10 | MIT OR Apache-2.0 | normal or build dependency |
+| imagesize | 0.15.0 | MIT | normal or build dependency |
+| indexmap | 1.9.3 | Apache-2.0 OR MIT | normal or build dependency |
+| indexmap | 2.14.2 | Apache-2.0 OR MIT | normal or build dependency |
+| infer | 0.22.0 | MIT | normal or build dependency |
+| ipnet | 2.12.3 | MIT OR Apache-2.0 | normal or build dependency |
+| itoa | 1.0.19 | MIT OR Apache-2.0 | normal or build dependency |
+| javascriptcore-rs | 2.1.0 | MIT | normal or build dependency |
+| javascriptcore-rs-sys | 2.1.0 | MIT | normal or build dependency |
+| jiff | 0.2.46 | Unlicense OR MIT | normal or build dependency |
+| jiff | 1.1.0 | Unlicense OR MIT | normal or build dependency |
+| jiff-core | 0.1.8 | Unlicense OR MIT | normal or build dependency |
+| jiff-core | 1.1.0 | Unlicense OR MIT | normal or build dependency |
+| jiff-static | 0.2.46 | Unlicense OR MIT | normal or build dependency |
+| jiff-static | 1.1.0 | Unlicense OR MIT | normal or build dependency |
+| jiff-tzdb | 0.1.10 | Unlicense OR MIT | normal or build dependency |
+| jiff-tzdb | 1.0.0 | Unlicense OR MIT | normal or build dependency |
+| jiff-tzdb-platform | 0.1.3 | Unlicense OR MIT | normal or build dependency |
+| jiff-tzdb-platform | 1.0.0 | Unlicense OR MIT | normal or build dependency |
+| jni | 0.21.1 | MIT/Apache-2.0 | normal or build dependency |
+| jni-sys | 0.3.1 | MIT OR Apache-2.0 | normal or build dependency |
+| jni-sys | 0.4.1 | MIT OR Apache-2.0 | normal or build dependency |
+| jni-sys-macros | 0.4.1 | MIT OR Apache-2.0 | normal or build dependency |
+| js-sys | 0.3.107 | MIT OR Apache-2.0 | normal or build dependency |
+| json-patch | 5.0.0 | MIT/Apache-2.0 | normal or build dependency |
+| jsonptr | 0.8.2 | MIT OR Apache-2.0 | normal or build dependency |
+| kamadak-exif | 0.6.2 | BSD-2-Clause | normal or build dependency |
+| keyboard-types | 0.8.3 | MIT OR Apache-2.0 | normal or build dependency |
+| lazy_static | 1.5.1 | MIT OR Apache-2.0 | test-only dependency |
+| libappindicator | 0.10.0 | Apache-2.0 OR MIT | normal or build dependency |
+| libappindicator-sys | 0.10.0 | Apache-2.0 OR MIT | normal or build dependency |
+| libc | 0.2.191 | MIT OR Apache-2.0 | normal or build dependency |
+| libdbus-sys | 0.2.7 | Apache-2.0/MIT | normal or build dependency |
+| libloading | 0.9.1 | ISC | normal or build dependency |
+| libredox | 0.1.25 | MIT | normal or build dependency |
+| libsqlite3-sys | 0.40.0 | MIT | normal or build dependency |
+| link-section | 0.19.4 | Apache-2.0 OR MIT | normal or build dependency |
+| litemap | 0.8.3 | Unicode-3.0 | normal or build dependency |
+| lock_api | 0.4.14 | MIT OR Apache-2.0 | normal or build dependency |
+| log | 0.4.35 | MIT OR Apache-2.0 | normal or build dependency |
+| markup5ever | 0.40.0 | MIT OR Apache-2.0 | normal or build dependency |
+| memchr | 2.8.3 | Unlicense OR MIT | normal or build dependency |
+| memoffset | 0.9.1 | MIT | normal or build dependency |
+| mime | 0.3.18 | MIT OR Apache-2.0 | normal or build dependency |
+| minimal-lexical | 0.2.1 | MIT/Apache-2.0 | test-only dependency |
+| miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | normal or build dependency |
+| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | normal or build dependency |
+| mio | 1.2.5 | MIT | normal or build dependency |
+| moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 | normal or build dependency |
+| muda | 0.22.2 | Apache-2.0 OR MIT | normal or build dependency |
+| mutate_once | 0.1.2 | BSD-2-Clause | normal or build dependency |
+| ndk | 0.9.0 | MIT OR Apache-2.0 | normal or build dependency |
+| ndk-context | 0.1.1 | MIT OR Apache-2.0 | normal or build dependency |
+| ndk-sys | 0.6.0+11769913 | MIT OR Apache-2.0 | normal or build dependency |
+| new_debug_unreachable | 1.0.6 | MIT | normal or build dependency |
+| nom | 7.1.3 | MIT | test-only dependency |
+| num-bigint | 0.4.8 | MIT OR Apache-2.0 | test-only dependency |
+| num-conv | 0.2.2 | MIT OR Apache-2.0 | normal or build dependency |
+| num-integer | 0.1.47 | MIT OR Apache-2.0 | test-only dependency |
+| num-traits | 0.2.19 | MIT OR Apache-2.0 | normal or build dependency |
+| num_enum | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | normal or build dependency |
+| num_enum_derive | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | normal or build dependency |
+| objc2 | 0.6.5 | MIT | normal or build dependency |
+| objc2-app-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-cloud-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-core-data | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-core-foundation | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-core-graphics | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-core-image | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-core-location | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-core-text | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-encode | 4.1.0 | MIT | normal or build dependency |
+| objc2-exception-helper | 0.1.1 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-foundation | 0.3.2 | MIT | normal or build dependency |
+| objc2-io-surface | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-quartz-core | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-ui-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-uniform-type-identifiers | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-user-notifications | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| objc2-web-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| oid-registry | 0.8.1 | MIT OR Apache-2.0 | test-only dependency |
+| once_cell | 1.21.4 | MIT OR Apache-2.0 | normal or build dependency |
+| option-ext | 0.2.0 | MPL-2.0 | normal or build dependency |
+| pango | 0.22.9 | MIT | normal or build dependency |
+| pango-sys | 0.22.11 | MIT | normal or build dependency |
+| parking | 2.2.1 | Apache-2.0 OR MIT | normal or build dependency |
+| parking_lot | 0.12.5 | MIT OR Apache-2.0 | normal or build dependency |
+| parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | normal or build dependency |
+| pem | 4.0.0 | MIT | test-only dependency |
+| percent-encoding | 2.3.2 | MIT OR Apache-2.0 | normal or build dependency |
+| phf | 0.14.0 | MIT | normal or build dependency |
+| phf_codegen | 0.14.0 | MIT | normal or build dependency |
+| phf_generator | 0.14.0 | MIT | normal or build dependency |
+| phf_macros | 0.14.0 | MIT | normal or build dependency |
+| phf_shared | 0.14.0 | MIT | normal or build dependency |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | normal or build dependency |
+| pkg-config | 0.3.34 | MIT OR Apache-2.0 | normal or build dependency |
+| plist | 1.10.5 | MIT | normal or build dependency |
+| png | 0.18.1 | MIT OR Apache-2.0 | normal or build dependency |
+| portable-atomic | 1.15.0 | Apache-2.0 OR MIT | normal or build dependency |
+| portable-atomic-util | 0.2.8 | Apache-2.0 OR MIT | normal or build dependency |
+| potential_utf | 0.1.6 | Unicode-3.0 | normal or build dependency |
+| powerfmt | 0.2.1 | MIT OR Apache-2.0 | normal or build dependency |
+| precomputed-hash | 0.1.1 | MIT | normal or build dependency |
+| proc-macro-crate | 3.5.0 | MIT OR Apache-2.0 | normal or build dependency |
+| proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | normal or build dependency |
+| pxfm | 0.1.30 | BSD-3-Clause OR Apache-2.0 | normal or build dependency |
+| quick-xml | 0.42.0 | MIT | normal or build dependency |
+| quote | 1.0.47 | MIT OR Apache-2.0 | normal or build dependency |
+| r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | normal or build dependency |
+| r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | normal or build dependency |
+| raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | normal or build dependency |
+| rcgen | 0.14.11 | MIT OR Apache-2.0 | test-only dependency |
+| redox_syscall | 0.5.18 | MIT | normal or build dependency |
+| redox_users | 0.5.3 | MIT | normal or build dependency |
+| ref-cast | 1.0.27 | MIT OR Apache-2.0 | normal or build dependency |
+| ref-cast-impl | 1.0.27 | MIT OR Apache-2.0 | normal or build dependency |
+| regex | 1.13.2 | MIT OR Apache-2.0 | normal or build dependency |
+| regex-automata | 0.4.19 | MIT OR Apache-2.0 | normal or build dependency |
+| regex-syntax | 0.8.12 | MIT OR Apache-2.0 | normal or build dependency |
+| reqwest | 0.13.5 | MIT OR Apache-2.0 | normal or build dependency |
+| rfd | 0.18.0 | MIT | normal or build dependency |
+| ring | 0.17.14 | Apache-2.0 AND ISC | normal or build dependency |
+| rsqlite-vfs | 0.2.0 | MIT | normal or build dependency |
+| rusqlite | 0.43.0 | MIT | normal or build dependency |
+| rustc-hash | 2.1.4 | Apache-2.0 OR MIT | normal or build dependency |
+| rustc_version | 0.4.1 | MIT OR Apache-2.0 | normal or build dependency |
+| rusticata-macros | 4.1.0 | MIT/Apache-2.0 | test-only dependency |
+| rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT | normal or build dependency |
+| rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | normal or build dependency |
+| rustls-webpki | 0.103.17 | ISC | normal or build dependency |
+| rustversion | 1.0.23 | MIT OR Apache-2.0 | normal or build dependency |
+| same-file | 1.0.6 | Unlicense/MIT | normal or build dependency |
+| schemars | 0.8.22 | MIT | normal or build dependency |
+| schemars | 0.9.0 | MIT | normal or build dependency |
+| schemars | 1.2.3 | MIT | normal or build dependency |
+| schemars_derive | 0.8.22 | MIT | normal or build dependency |
+| scopeguard | 1.2.0 | MIT OR Apache-2.0 | normal or build dependency |
+| selectors | 0.41.0 | MPL-2.0 | normal or build dependency |
+| semver | 1.0.28 | MIT OR Apache-2.0 | normal or build dependency |
+| serde | 1.0.229 | MIT OR Apache-2.0 | normal or build dependency |
+| serde-untagged | 0.1.9 | MIT OR Apache-2.0 | normal or build dependency |
+| serde_core | 1.0.229 | MIT OR Apache-2.0 | normal or build dependency |
+| serde_derive | 1.0.229 | MIT OR Apache-2.0 | normal or build dependency |
+| serde_derive_internals | 0.29.1 | MIT OR Apache-2.0 | normal or build dependency |
+| serde_json | 1.0.154 | MIT OR Apache-2.0 | normal or build dependency |
+| serde_repr | 0.1.21 | MIT OR Apache-2.0 | normal or build dependency |
+| serde_spanned | 1.1.3 | MIT OR Apache-2.0 | normal or build dependency |
+| serde_with | 3.25.0 | MIT OR Apache-2.0 | normal or build dependency |
+| serde_with_macros | 3.25.0 | MIT OR Apache-2.0 | normal or build dependency |
+| serialize-to-javascript | 0.1.2 | MIT OR Apache-2.0 | normal or build dependency |
+| serialize-to-javascript-impl | 0.1.2 | MIT OR Apache-2.0 | normal or build dependency |
+| servo_arc | 0.5.0 | MIT OR Apache-2.0 | normal or build dependency |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 | normal or build dependency |
+| shlex | 2.0.1 | MIT OR Apache-2.0 | normal or build dependency |
+| simd-adler32 | 0.3.10 | MIT | normal or build dependency |
+| siphasher | 1.0.4 | MIT OR Apache-2.0 | normal or build dependency |
+| slab | 0.4.12 | MIT | normal or build dependency |
+| smallvec | 1.16.6 | MIT OR Apache-2.0 | normal or build dependency |
+| socket2 | 0.6.5 | MIT OR Apache-2.0 | normal or build dependency |
+| softbuffer | 0.4.8 | MIT OR Apache-2.0 | normal or build dependency |
+| soup3 | 0.9.0 | MIT | normal or build dependency |
+| soup3-sys | 0.9.0 | MIT | normal or build dependency |
+| sqlite-wasm-rs | 0.6.3 | MIT | normal or build dependency |
+| stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | normal or build dependency |
+| static_vcruntime | 3.0.0 | MIT OR Apache-2.0 OR Zlib | normal or build dependency |
+| string_cache | 0.11.0 | MIT OR Apache-2.0 | normal or build dependency |
+| string_cache_codegen | 0.11.2 | MIT OR Apache-2.0 | normal or build dependency |
+| strsim | 0.11.1 | MIT | normal or build dependency |
+| subtle | 2.6.1 | BSD-3-Clause | normal or build dependency |
+| swift-rs | 1.0.9 | MIT OR Apache-2.0 | normal or build dependency |
+| syn | 2.0.119 | MIT OR Apache-2.0 | normal or build dependency |
+| syn | 3.0.10 | MIT OR Apache-2.0 | normal or build dependency |
+| sync_wrapper | 1.0.2 | Apache-2.0 | normal or build dependency |
+| synstructure | 0.13.2 | MIT | test-only dependency |
+| synstructure | 0.14.0 | MIT | normal or build dependency |
+| system-deps | 7.0.8 | MIT OR Apache-2.0 | normal or build dependency |
+| system-deps | 9.0.1 | MIT OR Apache-2.0 | normal or build dependency |
+| tao | 0.38.0 | Apache-2.0 | normal or build dependency |
+| tao-macros | 0.1.4 | MIT OR Apache-2.0 | normal or build dependency |
+| target-lexicon | 0.13.5 | Apache-2.0 WITH LLVM-exception | normal or build dependency |
+| tauri | 2.13.0 | Apache-2.0 OR MIT | normal or build dependency |
+| tauri-build | 2.8.0 | Apache-2.0 OR MIT | normal or build dependency |
+| tauri-codegen | 2.8.0 | Apache-2.0 OR MIT | normal or build dependency |
+| tauri-macros | 2.8.0 | Apache-2.0 OR MIT | normal or build dependency |
+| tauri-plugin | 2.8.0 | Apache-2.0 OR MIT | normal or build dependency |
+| tauri-plugin-dialog | 2.9.0 | Apache-2.0 OR MIT | normal or build dependency |
+| tauri-plugin-fs | 2.8.0 | Apache-2.0 OR MIT | normal or build dependency |
+| tauri-runtime | 2.13.0 | Apache-2.0 OR MIT | normal or build dependency |
+| tauri-runtime-wry | 2.13.0 | Apache-2.0 OR MIT | normal or build dependency |
+| tauri-utils | 2.11.0 | Apache-2.0 OR MIT | normal or build dependency |
+| tauri-winres | 0.3.7 | MIT | normal or build dependency |
+| tendril | 0.5.1 | MIT OR Apache-2.0 | normal or build dependency |
+| thiserror | 1.0.69 | MIT OR Apache-2.0 | normal or build dependency |
+| thiserror | 2.0.21 | MIT OR Apache-2.0 | normal or build dependency |
+| thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | normal or build dependency |
+| thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | normal or build dependency |
+| time | 0.3.55 | MIT OR Apache-2.0 | normal or build dependency |
+| time-core | 0.1.9 | MIT OR Apache-2.0 | normal or build dependency |
+| time-macros | 0.2.32 | MIT OR Apache-2.0 | normal or build dependency |
+| tinystr | 0.8.5 | Unicode-3.0 | normal or build dependency |
+| tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | normal or build dependency |
+| tokio | 1.54.1 | MIT | normal or build dependency |
+| tokio-util | 0.7.20 | MIT | normal or build dependency |
+| toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | normal or build dependency |
+| toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | normal or build dependency |
+| toml_edit | 0.25.21+spec-1.1.0 | MIT OR Apache-2.0 | normal or build dependency |
+| toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | normal or build dependency |
+| toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | normal or build dependency |
+| tower | 0.5.3 | MIT | normal or build dependency |
+| tower-http | 0.6.11 | MIT | normal or build dependency |
+| tower-layer | 0.3.3 | MIT | normal or build dependency |
+| tower-service | 0.3.3 | MIT | normal or build dependency |
+| tracing | 0.1.44 | MIT | normal or build dependency |
+| tracing-core | 0.1.36 | MIT | normal or build dependency |
+| tray-icon | 0.27.0 | MIT OR Apache-2.0 | normal or build dependency |
+| try-lock | 0.2.5 | MIT | normal or build dependency |
+| typeid | 1.0.3 | MIT OR Apache-2.0 | normal or build dependency |
+| typenum | 1.20.1 | MIT OR Apache-2.0 | normal or build dependency |
+| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | normal or build dependency |
+| unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 | normal or build dependency |
+| untrusted | 0.9.0 | ISC | normal or build dependency |
+| ureq | 3.6.0 | MIT OR Apache-2.0 | normal or build dependency |
+| ureq-proto | 0.7.2 | MIT OR Apache-2.0 | normal or build dependency |
+| url | 2.5.9 | MIT OR Apache-2.0 | normal or build dependency |
+| urlpattern | 0.6.0 | MIT | normal or build dependency |
+| utf8-zero | 0.8.1 | MIT OR Apache-2.0 | normal or build dependency |
+| utf8_iter | 1.1.0 | Apache-2.0 OR MIT | normal or build dependency |
+| utf_types | 1.0.0 | Apache-2.0 OR MIT | normal or build dependency |
+| uuid | 1.29.3 | Apache-2.0 OR MIT | normal or build dependency |
+| vcpkg | 0.2.15 | MIT/Apache-2.0 | normal or build dependency |
+| version-compare | 0.2.1 | MIT | normal or build dependency |
+| version_check | 0.9.5 | MIT/Apache-2.0 | normal or build dependency |
+| vswhom | 0.1.0 | MIT | normal or build dependency |
+| vswhom-sys | 0.1.3 | MIT | normal or build dependency |
+| walkdir | 2.5.1 | Unlicense/MIT | normal or build dependency |
+| want | 0.3.2 | MIT | normal or build dependency |
+| wasi | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | normal or build dependency |
+| wasip2 | 1.0.4+wasi-0.2.12 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | normal or build dependency |
+| wasm-bindgen | 0.2.130 | MIT OR Apache-2.0 | normal or build dependency |
+| wasm-bindgen-futures | 0.4.80 | MIT OR Apache-2.0 | normal or build dependency |
+| wasm-bindgen-macro | 0.2.130 | MIT OR Apache-2.0 | normal or build dependency |
+| wasm-bindgen-macro-support | 0.2.130 | MIT OR Apache-2.0 | normal or build dependency |
+| wasm-bindgen-shared | 0.2.130 | MIT OR Apache-2.0 | normal or build dependency |
+| wasm-streams | 0.5.0 | MIT OR Apache-2.0 | normal or build dependency |
+| web-sys | 0.3.107 | MIT OR Apache-2.0 | normal or build dependency |
+| web-time | 1.1.0 | MIT OR Apache-2.0 | normal or build dependency |
+| web_atoms | 0.3.0 | MIT OR Apache-2.0 | normal or build dependency |
+| webkit2gtk | 3.1.0 | MIT | normal or build dependency |
+| webkit2gtk-sys | 3.1.0 | MIT | normal or build dependency |
+| webpki-roots | 1.0.12 | CDLA-Permissive-2.0 | normal or build dependency |
+| webview2-com | 0.39.1 | MIT | normal or build dependency |
+| webview2-com-macros | 0.8.1 | MIT | normal or build dependency |
+| webview2-com-sys | 0.39.1 | MIT | normal or build dependency |
+| winapi | 0.3.9 | MIT/Apache-2.0 | normal or build dependency |
+| winapi-i686-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | normal or build dependency |
+| winapi-util | 0.1.11 | Unlicense OR MIT | normal or build dependency |
+| winapi-x86_64-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | normal or build dependency |
+| window-vibrancy | 0.8.1 | Apache-2.0 OR MIT | normal or build dependency |
+| windows | 0.62.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-collections | 0.3.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-core | 0.62.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-future | 0.3.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-implement | 0.60.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-interface | 0.59.3 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-link | 0.101.0 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-link | 0.2.1 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-numerics | 0.3.1 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-result | 0.4.1 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-strings | 0.5.1 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-sys | 0.101.0 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-sys | 0.45.0 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-sys | 0.52.0 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-sys | 0.61.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-targets | 0.42.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-targets | 0.52.6 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-threading | 0.2.1 | MIT OR Apache-2.0 | normal or build dependency |
+| windows-version | 0.1.7 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_aarch64_gnullvm | 0.42.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_aarch64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_aarch64_msvc | 0.42.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_aarch64_msvc | 0.52.6 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_i686_gnu | 0.42.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_i686_gnu | 0.52.6 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_i686_gnullvm | 0.52.6 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_i686_msvc | 0.42.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_i686_msvc | 0.52.6 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_x86_64_gnu | 0.42.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_x86_64_gnu | 0.52.6 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_x86_64_gnullvm | 0.42.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_x86_64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_x86_64_msvc | 0.42.2 | MIT OR Apache-2.0 | normal or build dependency |
+| windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | normal or build dependency |
+| winnow | 1.0.5 | MIT | normal or build dependency |
+| winreg | 0.56.0 | MIT | normal or build dependency |
+| wit-bindgen | 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | normal or build dependency |
+| writeable | 0.6.4 | Unicode-3.0 | normal or build dependency |
+| wry | 0.58.2 | Apache-2.0 OR MIT | normal or build dependency |
+| x11 | 2.21.0 | MIT | normal or build dependency |
+| x11-dl | 2.21.0 | MIT | normal or build dependency |
+| x509-parser | 0.18.1 | MIT OR Apache-2.0 | test-only dependency |
+| yasna | 0.6.0 | MIT OR Apache-2.0 | test-only dependency |
+| yoke | 0.8.4 | Unicode-3.0 | normal or build dependency |
+| yoke-derive | 0.8.4 | Unicode-3.0 | normal or build dependency |
+| zerofrom | 0.1.8 | Unicode-3.0 | normal or build dependency |
+| zerofrom-derive | 0.1.8 | Unicode-3.0 | normal or build dependency |
+| zeroize | 1.9.2 | Apache-2.0 OR MIT | normal or build dependency |
+| zerotrie | 0.2.5 | Unicode-3.0 | normal or build dependency |
+| zerovec | 0.11.9 | Unicode-3.0 | normal or build dependency |
+| zerovec-derive | 0.11.7 | Unicode-3.0 | normal or build dependency |
+| zlib-rs | 0.6.9 | Zlib | normal or build dependency |
+| zmij | 1.0.23 | MIT | normal or build dependency |
+| zune-core | 0.5.4 | MIT OR Apache-2.0 OR Zlib | normal or build dependency |
+| zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib | normal or build dependency |
 
 ## npm packages
 
-| Package | Version | Licence | Ships in the app |
+| Package | Version | Licence | Lockfile classification |
 | --- | --- | --- | --- |
-| @jridgewell/gen-mapping | 0.3.13 | MIT | no (build or test only) |
-| @jridgewell/remapping | 2.3.5 | MIT | no (build or test only) |
-| @jridgewell/resolve-uri | 3.1.3 | MIT | no (build or test only) |
-| @jridgewell/sourcemap-codec | 1.6.0 | MIT | no (build or test only) |
-| @jridgewell/trace-mapping | 0.3.31 | MIT | no (build or test only) |
-| @mapbox/jsonlint-lines-primitives | 2.0.3 | MIT | yes |
-| @mapbox/point-geometry | 1.1.0 | ISC | yes |
-| @mapbox/tiny-sdf | 2.3.0 | BSD-2-Clause | yes |
-| @mapbox/unitbezier | 1.0.0 | BSD-2-Clause | yes |
-| @mapbox/vector-tile | 3.0.0 | BSD-3-Clause | yes |
-| @maplibre/geojson-vt | 7.0.1 | ISC | yes |
-| @maplibre/maplibre-gl-style-spec | 27.1.0 | ISC | yes |
-| @maplibre/mlt | 1.4.0 | (MIT OR Apache-2.0) | yes |
-| @maplibre/vt-pbf | 4.3.3 | MIT | yes |
-| @oxc-project/types | 0.160.0 | MIT | no (build or test only) |
-| @rolldown/binding-android-arm-eabi | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-android-arm64 | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-darwin-arm64 | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-darwin-x64 | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-freebsd-x64 | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-linux-arm-gnueabihf | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-linux-arm64-gnu | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-linux-arm64-musl | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-linux-ppc64-gnu | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-linux-s390x-gnu | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-linux-x64-gnu | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-linux-x64-musl | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-openharmony-arm64 | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-wasm32-wasi | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-win32-arm64-msvc | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/binding-win32-x64-msvc | 1.3.4 | MIT | no (build or test only) |
-| @rolldown/pluginutils | 1.1.1 | MIT | no (build or test only) |
-| @sveltejs/acorn-typescript | 1.0.13 | MIT | no (build or test only) |
-| @sveltejs/load-config | 0.2.3 | MIT | no (build or test only) |
-| @sveltejs/vite-plugin-svelte | 7.3.3 | MIT | no (build or test only) |
-| @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | yes |
-| @tauri-apps/cli | 2.13.0 | Apache-2.0 OR MIT | no (build or test only) |
-| @tauri-apps/cli-darwin-arm64 | 2.13.0 | Apache-2.0 OR MIT | no (build or test only) |
-| @tauri-apps/cli-darwin-x64 | 2.13.0 | Apache-2.0 OR MIT | no (build or test only) |
-| @tauri-apps/cli-linux-arm-gnueabihf | 2.13.0 | Apache-2.0 OR MIT | no (build or test only) |
-| @tauri-apps/cli-linux-arm64-gnu | 2.13.0 | Apache-2.0 OR MIT | no (build or test only) |
-| @tauri-apps/cli-linux-arm64-musl | 2.13.0 | Apache-2.0 OR MIT | no (build or test only) |
-| @tauri-apps/cli-linux-riscv64-gnu | 2.13.0 | Apache-2.0 OR MIT | no (build or test only) |
-| @tauri-apps/cli-linux-x64-gnu | 2.13.0 | Apache-2.0 OR MIT | no (build or test only) |
-| @tauri-apps/cli-linux-x64-musl | 2.13.0 | Apache-2.0 OR MIT | no (build or test only) |
-| @tauri-apps/cli-win32-arm64-msvc | 2.13.0 | Apache-2.0 OR MIT | no (build or test only) |
-| @tauri-apps/cli-win32-ia32-msvc | 2.13.0 | Apache-2.0 OR MIT | no (build or test only) |
-| @tauri-apps/cli-win32-x64-msvc | 2.13.0 | Apache-2.0 OR MIT | no (build or test only) |
-| @tsconfig/svelte | 5.0.9 | MIT | no (build or test only) |
-| @types/chai | 5.2.3 | MIT | no (build or test only) |
-| @types/deep-eql | 4.0.2 | MIT | no (build or test only) |
-| @types/estree | 1.0.11 | MIT | no (build or test only) |
-| @types/geojson | 7946.0.16 | MIT | yes |
-| @types/node | 24.19.4 | MIT | no (build or test only) |
-| @vitest/mocker | 5.1.2 | MIT | no (build or test only) |
-| @vitest/spy | 5.1.2 | MIT | no (build or test only) |
-| acorn | 8.19.0 | MIT | no (build or test only) |
-| aria-query | 5.3.1 | Apache-2.0 | no (build or test only) |
-| assertion-error | 2.0.1 | MIT | no (build or test only) |
-| axobject-query | 4.1.0 | Apache-2.0 | no (build or test only) |
-| bidi-js | 1.1.0 | MIT | yes |
-| chai | 6.3.0 | MIT | no (build or test only) |
-| chokidar | 4.0.3 | MIT | no (build or test only) |
-| clsx | 2.1.1 | MIT | no (build or test only) |
-| detect-libc | 2.1.2 | Apache-2.0 | no (build or test only) |
-| devalue | 6.0.4 | MIT | no (build or test only) |
-| earcut | 3.2.4 | ISC | yes |
-| es-module-lexer | 2.3.2 | MIT | no (build or test only) |
-| esm-env | 1.2.2 | MIT | no (build or test only) |
-| esrap | 2.4.2 | MIT | no (build or test only) |
-| estree-walker | 3.0.3 | MIT | no (build or test only) |
-| expect-type | 1.4.0 | Apache-2.0 | no (build or test only) |
-| fdir | 6.5.0 | MIT | no (build or test only) |
-| fsevents | 2.3.3 | MIT | no (build or test only) |
-| gl-matrix | 3.4.4 | MIT | yes |
-| is-reference | 3.0.3 | MIT | no (build or test only) |
-| json-stringify-pretty-compact | 4.0.0 | MIT | yes |
-| kdbush | 4.1.0 | ISC | yes |
-| lightningcss | 1.33.0 | MPL-2.0 | no (build or test only) |
-| lightningcss-android-arm64 | 1.33.0 | MPL-2.0 | no (build or test only) |
-| lightningcss-darwin-arm64 | 1.33.0 | MPL-2.0 | no (build or test only) |
-| lightningcss-darwin-x64 | 1.33.0 | MPL-2.0 | no (build or test only) |
-| lightningcss-freebsd-x64 | 1.33.0 | MPL-2.0 | no (build or test only) |
-| lightningcss-linux-arm-gnueabihf | 1.33.0 | MPL-2.0 | no (build or test only) |
-| lightningcss-linux-arm64-gnu | 1.33.0 | MPL-2.0 | no (build or test only) |
-| lightningcss-linux-arm64-musl | 1.33.0 | MPL-2.0 | no (build or test only) |
-| lightningcss-linux-x64-gnu | 1.33.0 | MPL-2.0 | no (build or test only) |
-| lightningcss-linux-x64-musl | 1.33.0 | MPL-2.0 | no (build or test only) |
-| lightningcss-win32-arm64-msvc | 1.33.0 | MPL-2.0 | no (build or test only) |
-| lightningcss-win32-x64-msvc | 1.33.0 | MPL-2.0 | no (build or test only) |
-| locate-character | 3.0.0 | MIT | no (build or test only) |
-| magic-string | 0.30.21 | MIT | no (build or test only) |
-| magic-string | 1.4.5 | MIT | no (build or test only) |
-| magic-string | 1.4.5 | MIT | no (build or test only) |
-| maplibre-gl | 6.21.0 | BSD-3-Clause | yes |
-| minimist | 1.2.8 | MIT | yes |
-| mri | 1.2.0 | MIT | no (build or test only) |
-| murmurhash-js | 1.0.0 | MIT | yes |
-| nanoid | 3.3.20 | MIT | no (build or test only) |
-| napi-windows-process-start-time | 0.1.0 | MIT | no (build or test only) |
-| obug | 3.0.0 | MIT | no (build or test only) |
-| pbf | 5.2.1 | BSD-3-Clause | yes |
-| picocolors | 1.1.1 | ISC | no (build or test only) |
-| picomatch | 4.0.7 | MIT | no (build or test only) |
-| postcss | 8.5.34 | MIT | no (build or test only) |
-| potpack | 2.1.0 | ISC | yes |
-| protocol-buffers-schema | 3.6.1 | MIT | yes |
-| quickselect | 3.0.0 | ISC | yes |
-| readdirp | 4.1.2 | MIT | no (build or test only) |
-| require-from-string | 2.0.2 | MIT | yes |
-| rolldown | 1.3.4 | MIT | no (build or test only) |
-| sade | 1.8.1 | MIT | no (build or test only) |
-| source-map-js | 1.3.0 | BSD-3-Clause | no (build or test only) |
-| std-env | 4.3.0 | MIT | no (build or test only) |
-| svelte | 5.60.2 | MIT | no (build or test only) |
-| svelte-check | 4.7.9 | MIT | no (build or test only) |
-| tinybench | 6.2.5 | MIT | no (build or test only) |
-| tinyexec | 1.4.0 | MIT | no (build or test only) |
-| tinyglobby | 0.2.17 | MIT | no (build or test only) |
-| tinyqueue | 3.0.0 | ISC | yes |
-| typescript | 5.9.3 | Apache-2.0 | no (build or test only) |
-| undici-types | 7.24.6 | MIT | no (build or test only) |
-| vite | 8.4.1 | MIT | no (build or test only) |
-| vitefu | 1.1.4 | MIT | no (build or test only) |
-| vitest | 5.1.2 | MIT | no (build or test only) |
-| why-is-node-running | 3.2.1 | MIT | no (build or test only) |
-| zimmerframe | 1.1.5 | MIT | no (build or test only) |
-| zustand | 5.1.0 | MIT | yes |
+| @jridgewell/gen-mapping | 0.3.13 | MIT | dev dependency (may still be bundled) |
+| @jridgewell/remapping | 2.3.5 | MIT | dev dependency (may still be bundled) |
+| @jridgewell/resolve-uri | 3.1.3 | MIT | dev dependency (may still be bundled) |
+| @jridgewell/sourcemap-codec | 1.6.0 | MIT | dev dependency (may still be bundled) |
+| @jridgewell/trace-mapping | 0.3.31 | MIT | dev dependency (may still be bundled) |
+| @mapbox/jsonlint-lines-primitives | 2.0.3 | MIT | runtime dependency |
+| @mapbox/point-geometry | 1.1.0 | ISC | runtime dependency |
+| @mapbox/tiny-sdf | 2.3.0 | BSD-2-Clause | runtime dependency |
+| @mapbox/unitbezier | 1.0.0 | BSD-2-Clause | runtime dependency |
+| @mapbox/vector-tile | 3.0.0 | BSD-3-Clause | runtime dependency |
+| @maplibre/geojson-vt | 7.0.1 | ISC | runtime dependency |
+| @maplibre/maplibre-gl-style-spec | 27.1.0 | ISC | runtime dependency |
+| @maplibre/mlt | 1.4.0 | (MIT OR Apache-2.0) | runtime dependency |
+| @maplibre/vt-pbf | 4.3.3 | MIT | runtime dependency |
+| @oxc-project/types | 0.160.0 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-android-arm-eabi | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-android-arm64 | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-darwin-arm64 | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-darwin-x64 | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-freebsd-x64 | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-linux-arm-gnueabihf | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-linux-arm64-gnu | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-linux-arm64-musl | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-linux-ppc64-gnu | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-linux-s390x-gnu | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-linux-x64-gnu | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-linux-x64-musl | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-openharmony-arm64 | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-wasm32-wasi | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-win32-arm64-msvc | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/binding-win32-x64-msvc | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| @rolldown/pluginutils | 1.1.1 | MIT | dev dependency (may still be bundled) |
+| @sveltejs/acorn-typescript | 1.0.13 | MIT | dev dependency (may still be bundled) |
+| @sveltejs/load-config | 0.2.3 | MIT | dev dependency (may still be bundled) |
+| @sveltejs/vite-plugin-svelte | 7.3.3 | MIT | dev dependency (may still be bundled) |
+| @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | runtime dependency |
+| @tauri-apps/cli | 2.13.0 | Apache-2.0 OR MIT | dev dependency (may still be bundled) |
+| @tauri-apps/cli-darwin-arm64 | 2.13.0 | Apache-2.0 OR MIT | dev dependency (may still be bundled) |
+| @tauri-apps/cli-darwin-x64 | 2.13.0 | Apache-2.0 OR MIT | dev dependency (may still be bundled) |
+| @tauri-apps/cli-linux-arm-gnueabihf | 2.13.0 | Apache-2.0 OR MIT | dev dependency (may still be bundled) |
+| @tauri-apps/cli-linux-arm64-gnu | 2.13.0 | Apache-2.0 OR MIT | dev dependency (may still be bundled) |
+| @tauri-apps/cli-linux-arm64-musl | 2.13.0 | Apache-2.0 OR MIT | dev dependency (may still be bundled) |
+| @tauri-apps/cli-linux-riscv64-gnu | 2.13.0 | Apache-2.0 OR MIT | dev dependency (may still be bundled) |
+| @tauri-apps/cli-linux-x64-gnu | 2.13.0 | Apache-2.0 OR MIT | dev dependency (may still be bundled) |
+| @tauri-apps/cli-linux-x64-musl | 2.13.0 | Apache-2.0 OR MIT | dev dependency (may still be bundled) |
+| @tauri-apps/cli-win32-arm64-msvc | 2.13.0 | Apache-2.0 OR MIT | dev dependency (may still be bundled) |
+| @tauri-apps/cli-win32-ia32-msvc | 2.13.0 | Apache-2.0 OR MIT | dev dependency (may still be bundled) |
+| @tauri-apps/cli-win32-x64-msvc | 2.13.0 | Apache-2.0 OR MIT | dev dependency (may still be bundled) |
+| @tsconfig/svelte | 5.0.9 | MIT | dev dependency (may still be bundled) |
+| @types/chai | 5.2.3 | MIT | dev dependency (may still be bundled) |
+| @types/deep-eql | 4.0.2 | MIT | dev dependency (may still be bundled) |
+| @types/estree | 1.0.11 | MIT | dev dependency (may still be bundled) |
+| @types/geojson | 7946.0.16 | MIT | runtime dependency |
+| @types/node | 24.19.4 | MIT | dev dependency (may still be bundled) |
+| @vitest/mocker | 5.1.2 | MIT | dev dependency (may still be bundled) |
+| @vitest/spy | 5.1.2 | MIT | dev dependency (may still be bundled) |
+| acorn | 8.19.0 | MIT | dev dependency (may still be bundled) |
+| aria-query | 5.3.1 | Apache-2.0 | dev dependency (may still be bundled) |
+| assertion-error | 2.0.1 | MIT | dev dependency (may still be bundled) |
+| axobject-query | 4.1.0 | Apache-2.0 | dev dependency (may still be bundled) |
+| bidi-js | 1.1.0 | MIT | runtime dependency |
+| chai | 6.3.0 | MIT | dev dependency (may still be bundled) |
+| chokidar | 4.0.3 | MIT | dev dependency (may still be bundled) |
+| clsx | 2.1.1 | MIT | dev dependency (may still be bundled) |
+| detect-libc | 2.1.2 | Apache-2.0 | dev dependency (may still be bundled) |
+| devalue | 6.0.4 | MIT | dev dependency (may still be bundled) |
+| earcut | 3.2.4 | ISC | runtime dependency |
+| es-module-lexer | 2.3.2 | MIT | dev dependency (may still be bundled) |
+| esm-env | 1.2.2 | MIT | dev dependency (may still be bundled) |
+| esrap | 2.4.2 | MIT | dev dependency (may still be bundled) |
+| estree-walker | 3.0.3 | MIT | dev dependency (may still be bundled) |
+| expect-type | 1.4.0 | Apache-2.0 | dev dependency (may still be bundled) |
+| fdir | 6.5.0 | MIT | dev dependency (may still be bundled) |
+| fsevents | 2.3.3 | MIT | dev dependency (may still be bundled) |
+| gl-matrix | 3.4.4 | MIT | runtime dependency |
+| is-reference | 3.0.3 | MIT | dev dependency (may still be bundled) |
+| json-stringify-pretty-compact | 4.0.0 | MIT | runtime dependency |
+| kdbush | 4.1.0 | ISC | runtime dependency |
+| lightningcss | 1.33.0 | MPL-2.0 | dev dependency (may still be bundled) |
+| lightningcss-android-arm64 | 1.33.0 | MPL-2.0 | dev dependency (may still be bundled) |
+| lightningcss-darwin-arm64 | 1.33.0 | MPL-2.0 | dev dependency (may still be bundled) |
+| lightningcss-darwin-x64 | 1.33.0 | MPL-2.0 | dev dependency (may still be bundled) |
+| lightningcss-freebsd-x64 | 1.33.0 | MPL-2.0 | dev dependency (may still be bundled) |
+| lightningcss-linux-arm-gnueabihf | 1.33.0 | MPL-2.0 | dev dependency (may still be bundled) |
+| lightningcss-linux-arm64-gnu | 1.33.0 | MPL-2.0 | dev dependency (may still be bundled) |
+| lightningcss-linux-arm64-musl | 1.33.0 | MPL-2.0 | dev dependency (may still be bundled) |
+| lightningcss-linux-x64-gnu | 1.33.0 | MPL-2.0 | dev dependency (may still be bundled) |
+| lightningcss-linux-x64-musl | 1.33.0 | MPL-2.0 | dev dependency (may still be bundled) |
+| lightningcss-win32-arm64-msvc | 1.33.0 | MPL-2.0 | dev dependency (may still be bundled) |
+| lightningcss-win32-x64-msvc | 1.33.0 | MPL-2.0 | dev dependency (may still be bundled) |
+| locate-character | 3.0.0 | MIT | dev dependency (may still be bundled) |
+| magic-string | 0.30.21 | MIT | dev dependency (may still be bundled) |
+| magic-string | 1.4.5 | MIT | dev dependency (may still be bundled) |
+| magic-string | 1.4.5 | MIT | dev dependency (may still be bundled) |
+| maplibre-gl | 6.21.0 | BSD-3-Clause | runtime dependency |
+| minimist | 1.2.8 | MIT | runtime dependency |
+| mri | 1.2.0 | MIT | dev dependency (may still be bundled) |
+| murmurhash-js | 1.0.0 | MIT | runtime dependency |
+| nanoid | 3.3.20 | MIT | dev dependency (may still be bundled) |
+| napi-windows-process-start-time | 0.1.0 | MIT | dev dependency (may still be bundled) |
+| obug | 3.0.0 | MIT | dev dependency (may still be bundled) |
+| pbf | 5.2.1 | BSD-3-Clause | runtime dependency |
+| picocolors | 1.1.1 | ISC | dev dependency (may still be bundled) |
+| picomatch | 4.0.7 | MIT | dev dependency (may still be bundled) |
+| postcss | 8.5.34 | MIT | dev dependency (may still be bundled) |
+| potpack | 2.1.0 | ISC | runtime dependency |
+| protocol-buffers-schema | 3.6.1 | MIT | runtime dependency |
+| quickselect | 3.0.0 | ISC | runtime dependency |
+| readdirp | 4.1.2 | MIT | dev dependency (may still be bundled) |
+| require-from-string | 2.0.2 | MIT | runtime dependency |
+| rolldown | 1.3.4 | MIT | dev dependency (may still be bundled) |
+| sade | 1.8.1 | MIT | dev dependency (may still be bundled) |
+| source-map-js | 1.3.0 | BSD-3-Clause | dev dependency (may still be bundled) |
+| std-env | 4.3.0 | MIT | dev dependency (may still be bundled) |
+| svelte | 5.60.2 | MIT | dev dependency (may still be bundled) |
+| svelte-check | 4.7.9 | MIT | dev dependency (may still be bundled) |
+| tinybench | 6.2.5 | MIT | dev dependency (may still be bundled) |
+| tinyexec | 1.4.0 | MIT | dev dependency (may still be bundled) |
+| tinyglobby | 0.2.17 | MIT | dev dependency (may still be bundled) |
+| tinyqueue | 3.0.0 | ISC | runtime dependency |
+| typescript | 5.9.3 | Apache-2.0 | dev dependency (may still be bundled) |
+| undici-types | 7.24.6 | MIT | dev dependency (may still be bundled) |
+| vite | 8.4.1 | MIT | dev dependency (may still be bundled) |
+| vitefu | 1.1.4 | MIT | dev dependency (may still be bundled) |
+| vitest | 5.1.2 | MIT | dev dependency (may still be bundled) |
+| why-is-node-running | 3.2.1 | MIT | dev dependency (may still be bundled) |
+| zimmerframe | 1.1.5 | MIT | dev dependency (may still be bundled) |
+| zustand | 5.1.0 | MIT | runtime dependency |

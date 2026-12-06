@@ -54,10 +54,16 @@ def npm_packages(lock):
     return sorted(rows)
 
 
-def table(rows):
-    lines = ["| Package | Version | Licence | Ships in the app |", "| --- | --- | --- | --- |"]
-    for name, version, lic, shipped in rows:
-        lines.append(f"| {name} | {version} | {lic} | {'yes' if shipped else 'no (build or test only)'} |")
+RUST_LABELS = ("test-only dependency", "normal or build dependency")
+NPM_LABELS = ("dev dependency (may still be bundled)", "runtime dependency")
+
+
+def table(rows, labels):
+    """`labels` is (label when the flag is false, label when true). The flag is a lockfile
+    classification, not proof of what ships; see the intro of the generated document."""
+    lines = ["| Package | Version | Licence | Lockfile classification |", "| --- | --- | --- | --- |"]
+    for name, version, lic, flag in rows:
+        lines.append(f"| {name} | {version} | {lic} | {labels[1] if flag else labels[0]} |")
     return "\n".join(lines)
 
 
@@ -72,22 +78,26 @@ by hand. It lists names, versions and licence expressions. It does not contain l
 copyright notices, which still have to be collected for a distributed package. The hand-written
 summary is in `THIRD_PARTY_NOTICES.md`.
 
-"Ships in the app" for Rust means the package is reachable from the app through normal or build
-dependencies (platform-specific ones included, so a Windows-only package is marked yes even when
-the Linux build does not use it). For npm it is the lockfile's `dev` flag; MapLibre and the Tauri
-API are bundled into the frontend by the build.
+The last column is the lockfile's classification, not proof of what is in a shipped package.
+Whether a package is actually in the distributed app is unknown until the built bundle and binary
+are inspected, so every package here should be treated as a possible notice obligation.
 
-- Rust: {len(rust)} registry packages, {count(rust, True)} reachable at run or build time and
-  {count(rust, False)} only for tests.
-- npm: {len(npm)} packages, {count(npm, True)} not marked dev and {count(npm, False)} dev only.
+- Rust: "normal or build dependency" means reachable from the app through normal or build
+  dependencies (platform-specific ones included). "test-only dependency" means reachable only
+  through dev dependencies.
+- npm: the lockfile's `dev` flag. A dev dependency can still be bundled into the frontend (Svelte's
+  runtime is), so "dev dependency" is not "does not ship".
+
+- Rust: {len(rust)} registry packages, {count(rust, True)} normal or build and {count(rust, False)} test-only.
+- npm: {len(npm)} packages, {count(npm, True)} runtime and {count(npm, False)} dev.
 
 ## Rust packages
 
-{table(rust)}
+{table(rust, RUST_LABELS)}
 
 ## npm packages
 
-{table(npm)}
+{table(npm, NPM_LABELS)}
 """
 
 

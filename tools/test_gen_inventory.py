@@ -1,4 +1,8 @@
+import os
+import sys
 import unittest
+
+sys.path.insert(0, os.path.dirname(__file__))
 
 import gen_inventory as g
 
@@ -60,6 +64,13 @@ class Inventory(unittest.TestCase):
         }
         rows = g.npm_packages(lock)
         self.assertEqual(rows, [("@scope/pkg", "1.0.0", "MIT", True), ("b", "2.0.0", "NONE", False)])
+
+
+    def test_dev_flagged_npm_package_is_not_reported_as_not_shipping(self):
+        rows = g.npm_packages({"packages": {"": {}, "node_modules/svelte": {"version": "5", "license": "MIT", "dev": True}}})
+        out = g.table(rows, g.NPM_LABELS)
+        self.assertIn("dev dependency (may still be bundled)", out)
+        self.assertNotIn("no (", out)
 
 
 if __name__ == "__main__":
