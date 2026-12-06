@@ -1,60 +1,132 @@
 # B4 local build and launch procedure (internal beta)
 
-Issue #13. This is the trusted local-build route for macOS arm64 and Windows x64. It is a procedure
-written from the recorded runs in `b4-macos-results.md` and `b4-windows-results.md`, not a new test. It
-does not describe a public installer, signing with a paid identity, or automatic updates.
+Issue #13. This is the trusted local-build route for macOS arm64 and Windows x64. It is written from the
+recorded runs in `b4-macos-results.md` and `b4-windows-results.md`. The commands below were assembled from
+those runs and the repository configuration; the full sequence as written here has not been executed end
+to end. It does not describe a public installer, signing with a paid identity, or automatic updates.
 
-## Before you build
+## Stop conditions
 
-- Check out one exact commit and record it (`git rev-parse HEAD`). Use the lockfiles in the tree
-  (`package-lock.json`, `src-tauri/Cargo.lock`); do not update them for a build.
-- Tools recorded as working: Node 22.23.5 / npm 10.9.9 (macOS) and Node 26.13.0 / npm 11.20.0 (Windows);
-  Rust and Cargo 1.100.1 (macOS) and 1.99.1 (Windows), crate minimum `rust-version = "1.80"`;
-  `tauri-cli` 2.13.0; Windows also MSVC Build Tools 14.44.35207. Other versions are untested.
-- Windows needs the WebView2 runtime. 158.0.4370.61 was already installed on the tested machine; behaviour
-  without it was not tested. macOS uses the system WebKit.
-- Provenance of the build tools themselves (Node, Rust toolchain, MSVC, Xcode tools) has **not** been
-  verified here (source, signature or checksum). Install them from their official sources and record the
-  versions; that provenance check is still open.
-- Build-time downloads (`npm ci`, Cargo crates) come from the locked manifests. The app's own runtime has
-  online maps off by default; see the privacy notes in the results documents.
+Stop and do not distribute or test-launch anything if any of these fails. Do not work around a failed
+check, and do not disable system security.
+
+- A prerequisite below is not verified.
+- `npm ci` or the Cargo build fails, or `package-lock.json` / `src-tauri/Cargo.lock` would change.
+- A required verification (signature, hash recording) fails.
+
+## Prerequisites (must be verified before building)
+
+An unverified toolchain is **not** approved for beta delivery. The full provenance inventory of the build
+tools is a separate open B4 item; until it is done, this procedure may only be used for local testing on a
+machine whose owner has verified the tools as follows.
+
+1. Provision Node, Rust (`rustup`/Cargo), `git`, and the platform toolchain (Xcode Command Line Tools on
+   macOS; Microsoft C++ Build Tools / MSVC on Windows) only from their official distribution, and verify
+   each download's published checksum or vendor signature **before running or installing it**. If the
+   checksum or signature is unavailable or does not match, stop.
+2. Record the versions you ended up with (`node --version`, `npm --version`, `rustc --version`,
+   `cargo --version`). Versions recorded as working: Node 22.23.5 / npm 10.9.9 (macOS) and Node 26.13.0 /
+   npm 11.20.0 (Windows); Rust and Cargo 1.100.1 (macOS) and 1.99.1 (Windows); crate minimum
+   `rust-version = "1.80"`; Windows MSVC 14.44.35207. Other versions are untested.
+3. The Tauri CLI is the project-pinned one (`@tauri-apps/cli` 2.13.0 in `package.json`), installed by
+   `npm ci` from the lockfile. Always run it as `npx tauri`; do not install a global Tauri CLI. After
+   `npm ci`, `npx tauri --version` must report 2.13.0 or the procedure stops.
+4. Windows only: the WebView2 runtime must be present (158.0.4370.61 was installed on the tested
+   machine; behaviour without it was not tested). macOS uses the system WebKit.
+5. Check out one exact commit and record it: `git rev-parse HEAD`. `git status` must be clean.
 
 ## Build
 
-From the repository root on the target machine:
+Run from the repository root. Cargo must resolve from the lockfile (`--locked` makes Cargo fail instead of
+changing `src-tauri/Cargo.lock`). `npm ci` installs exactly `package-lock.json`.
 
-| Platform | Command | Output |
-| --- | --- | --- |
-| macOS arm64 | `npm ci` then `npx tauri build --bundles app` | `src-tauri/target/release/bundle/macos/Photo Mapper.app` |
-| Windows x64 | `npm ci` then `npx tauri build --no-bundle` | `src-tauri/target/release/photo-mapper.exe` |
+macOS arm64:
 
-Do not use plain `cargo build --release`: it points at the dev server. Executable artifacts stay out of Git.
-No Apple credentials are set, so notarization is skipped; the macOS bundle gets an ad-hoc signature from
-`bundle.macOS.signingIdentity: "-"`.
+```sh
+npm ci
+npx tauri --version                       # must print 2.13.0
+npx tauri build --bundles app -- --locked
+git status --porcelain                    # must print nothing (lockfiles unchanged)
+```
+
+Output: `src-tauri/target/release/bundle/macos/Photo Mapper.app`.
+
+Windows x64 (PowerShell):
+
+```powershell
+npm ci
+npx tauri --version                       # must print 2.13.0
+npx tauri build --no-bundle -- --locked
+git status --porcelain                    # must print nothing (lockfiles unchanged)
+```
+
+Output: `src-tauri\target\release\photo-mapper.exe`.
+
+Do not use plain `cargo build --release`: it points at the dev server. Executable artifacts stay out of
+Git. No Apple credentials are set, so notarization is skipped; the macOS bundle gets an ad-hoc signature
+from `bundle.macOS.signingIdentity: "-"`.
 
 ## Verify
 
-- macOS: `codesign -dv --verbose=4 "Photo Mapper.app"` should show `Signature=adhoc`; `codesign --verify --deep
-  --strict --verbose=2 "Photo Mapper.app"` should pass. `spctl --assess --type execute -vv` is expected to
-  report `rejected` (no Developer ID or notarization).
-- Windows: the exe is unsigned (`Get-AuthenticodeSignature` reports `NotSigned`).
-- Record the SHA-256 of the artifact you tested (`shasum -a 256` on macOS, `Get-FileHash` on Windows).
-  Recorded values, each from a different commit and machine, are in the results documents. They are not
-  expected to match across machines, and a rebuild comparison to show reproducibility has not been run.
+macOS (from the repository root):
 
-## Launch
+```sh
+APP="src-tauri/target/release/bundle/macos/Photo Mapper.app"
+codesign -dv --verbose=4 "$APP"                       # expect Signature=adhoc
+codesign --verify --deep --strict --verbose=2 "$APP"  # must succeed; a failure is a signature problem: stop
+spctl --assess --type execute -vv "$APP"              # expected: rejected (no Developer ID or notarization)
+shasum -a 256 "$APP/Contents/MacOS/photo-mapper"      # hash of the executable inside the bundle
+ditto -c -k --keepParent "$APP" /tmp/photo-mapper-app.zip && shasum -a 256 /tmp/photo-mapper-app.zip
+```
 
-- Use an isolated profile for any test run so a real library is not opened or migrated: set
-  `PHOTO_MAPPER_PROFILE` to an empty temporary directory before starting the app. On macOS use
-  `open -n --env PHOTO_MAPPER_PROFILE=<dir> "Photo Mapper.app"`.
-- A locally built, non-quarantined copy launches directly on both systems. A copy that carries a download
-  flag is blocked by Gatekeeper (macOS) or shows an Unknown Publisher prompt (Windows); only simulated
-  flags were tested. Do not disable system security to get past either, and do not tell testers what a real
-  download will do until that is checked.
+The `spctl` rejection is the expected Gatekeeper result for an ad-hoc-signed, non-notarized app and is not a
+signature failure; `codesign --verify` failing is a signature failure and stops the procedure. Record both
+hashes together with the commit (a `.app` is a directory, so hash the inner executable and the archive
+separately).
+
+Windows (PowerShell, from the repository root):
+
+```powershell
+$exe = "src-tauri\target\release\photo-mapper.exe"
+(Get-AuthenticodeSignature $exe).Status      # expect NotSigned (no paid signing)
+(Get-FileHash -Algorithm SHA256 $exe).Hash   # record with the commit
+```
+
+Recorded hashes in the results documents come from different commits and machines. They are not expected
+to match yours, and a rebuild comparison to show reproducibility has not been run.
+
+## Launch (isolated profile)
+
+The app only accepts an isolated profile that **already exists** and lies strictly inside the operating
+system temporary directory (`src-tauri/src/profile.rs`); otherwise it refuses to start and never falls back
+to the normal library. Create a unique empty profile folder first, then launch.
+
+macOS:
+
+```sh
+PROFILE="$(mktemp -d)"
+open -n --env PHOTO_MAPPER_PROFILE="$PROFILE" "$APP"
+# when done: quit the app, then rm -rf "$PROFILE"
+```
+
+Windows (PowerShell):
+
+```powershell
+$profileDir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("pm-" + [guid]::NewGuid()))
+$env:PHOTO_MAPPER_PROFILE = $profileDir.FullName
+Start-Process -FilePath (Resolve-Path $exe)
+# when done: close the app, Remove-Item Env:PHOTO_MAPPER_PROFILE, Remove-Item -Recurse $profileDir
+```
+
+A locally built, non-quarantined copy launches directly on both systems. A copy that carries a download
+flag is blocked by Gatekeeper (macOS) or shows an Unknown Publisher prompt (Windows); only simulated flags
+were tested. Do not disable system security to get past either, and do not tell testers what a real
+download will do until that is checked.
 
 ## Known limitations
 
 - No Developer ID, notarization or Authenticode signing (project rule: no paid services).
+- Build-tool provenance inventory and checksum verification are not yet recorded; see Prerequisites.
 - No installer or auto-update was built or tested.
 - Complete upstream licence notices are not yet collected; `THIRD_PARTY_LICENSES.txt` is a partial,
   redacted review copy (see `THIRD_PARTY_NOTICES.md`).
