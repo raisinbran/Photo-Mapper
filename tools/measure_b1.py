@@ -171,6 +171,16 @@ def read_metrics(proc, deadline):
         sel.close()
 
 
+def expected_points(want):
+    """Points the app should load: PM_FIXTURES when valid (1 to 20000), else its default of 1,000.
+
+    The app ignores a bad value, so a run must not be reported as the size that was asked for.
+    """
+    m = re.fullmatch(r"\+?([0-9]+)", want.strip()) if want else None
+    n = int(m.group(1)) if m else 0
+    return n if 1 <= n <= 20000 else 1000
+
+
 def bench_run(binary):
     proc, t0, profile = launch(binary, bench=True)
     try:
@@ -178,6 +188,9 @@ def bench_run(binary):
         if line is None:
             raise SystemExit(f"no metrics line within {DEADLINE_S} s: the map did not become ready")
         metrics = dict(kv.split("=") for kv in line.split()[1:])
+        expected = expected_points(os.environ.get("PM_FIXTURES"))
+        if int(metrics.get("points", -1)) != expected:
+            raise SystemExit(f"app loaded {metrics.get('points')} points, expected {expected}: check PM_FIXTURES")
         interactive = tree_memory_mib(proc.pid)
         time.sleep(10)
         after_idle = tree_memory_mib(proc.pid)

@@ -30,5 +30,15 @@ class HungApp(unittest.TestCase):
             self.assertEqual(out, "", "child process survived")
 
 
+class ExpectedPoints(unittest.TestCase):
+    def test_matches_what_the_app_will_seed(self):
+        self.assertEqual(measure_b1.expected_points(None), 1000)
+        self.assertEqual(measure_b1.expected_points("10000"), 10000)
+        self.assertEqual(measure_b1.expected_points(" 250 "), 250)
+        self.assertEqual(measure_b1.expected_points("+250"), 250)
+        for bad in ["", "0", "\u00b2", "\u0662\u0665", "20001", "-5", "1e4", "many"]:
+            self.assertEqual(measure_b1.expected_points(bad), 1000, bad)
+
+
 if __name__ == "__main__":
     unittest.main()
