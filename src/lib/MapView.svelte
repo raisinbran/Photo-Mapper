@@ -54,6 +54,10 @@
   let onlineProblem = $state<string | null>(null);
   let linkProblem = $state<string | null>(null);
 
+  $effect(() => {
+    if (!online) linkProblem = null;
+  });
+
   async function openCredit() {
     linkProblem = null;
     try {
