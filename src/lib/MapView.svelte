@@ -16,6 +16,8 @@
   import { coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
   import { api } from './api';
+  import HoverPreview from './HoverPreview.svelte';
+  import { ThumbCache } from './thumbCache';
   import { ATTRIBUTION, parseTileUrl, TILE_SCHEME, TILE_URL } from './online';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
@@ -55,6 +57,36 @@
   /** Photos drawn on top of each other, listed so each stays reachable. */
   let stack = $state<{ items: Located[]; x: number; y: number; below: boolean } | null>(null);
   const CLUSTER_MAX_ZOOM = 14;
+  const HOVER_DELAY_MS = 120;
+  const HOVER_HALF = 76;
+  const HOVER_HEIGHT = 170;
+  const thumbs = new ThumbCache((id) => api.thumbnail(id));
+  let hover = $state<{ p: Located; shared: number; x: number; y: number; below: boolean } | null>(null);
+  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function hideHover() {
+    clearTimeout(hoverTimer);
+    hover = null;
+  }
+
+  /** Shows the preview card after a short pause, so sweeping the pointer across the map stays quiet. */
+  function showHover(id: number) {
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => {
+      const p = points.find((x) => x.id === id);
+      if (!map || !p || stack) return;
+      const { x, y } = map.project([p.lon, p.lat]);
+      const w = container.clientWidth;
+      hover = {
+        p,
+        shared: coLocated(points, p.lon, p.lat).length,
+        x: Math.min(Math.max(x, HOVER_HALF), w - HOVER_HALF),
+        y,
+        below: y < HOVER_HEIGHT,
+      };
+    }, HOVER_DELAY_MS);
+  }
+
   const POPOVER_HALF = 150;
   const POPOVER_HEIGHT = 240;
   const countMarkers = new Map<number, Marker>();
@@ -244,7 +276,10 @@
         onready(performance.now(), m.queryRenderedFeatures({ layers: ['clusters', 'points'] }).length),
       );
     });
-    m.on('movestart', () => (stack = null));
+    m.on('movestart', () => {
+      stack = null;
+      hideHover();
+    });
     m.on('moveend', () => {
       emitBounds();
       updateCounts();
@@ -284,12 +319,22 @@
     m.on('resize', closeStack);
     for (const layer of ['clusters', 'points']) {
       m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
-      m.on('mouseleave', layer, () => (m.getCanvas().style.cursor = ''));
+      m.on('mouseleave', layer, () => {
+        m.getCanvas().style.cursor = '';
+        hideHover();
+      });
     }
+    m.on('mouseenter', 'points', (e: MapLayerMouseEvent) => {
+      const id = e.features?.[0]?.properties.id;
+      if (typeof id === 'number') showHover(id);
+    });
+    m.on('mousedown', hideHover);
     const themeWatch = new MutationObserver(applyPalette);
     themeWatch.observe(document.documentElement, { attributeFilter: ['data-theme'] });
     return () => {
       themeWatch.disconnect();
+      hideHover();
+      thumbs.clear();
       m.remove();
     };
   });
@@ -374,6 +419,18 @@
     {/if}
     <p>{ATTRIBUTION}</p>
   </div>
+{/if}
+{#if hover && !stack}
+  <HoverPreview
+    cache={thumbs}
+    id={hover.p.id}
+    rev={hover.p.rev}
+    label={hover.p.label}
+    shared={hover.shared}
+    x={hover.x}
+    y={hover.y}
+    below={hover.below}
+  />
 {/if}
 {#if stack}
   <StackPopover
