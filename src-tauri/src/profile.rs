@@ -28,6 +28,18 @@ pub fn library_dir(
     Ok((resolved, true))
 }
 
+/// A stable 16-byte WebKit data-store id for an isolated profile (macOS has no data directory
+/// option): the first 16 bytes of the SHA-256 of the resolved profile path, so each profile gets
+/// its own web storage and never shares the normal one.
+#[cfg(any(target_os = "macos", test))]
+pub fn webview_store_id(profile: &Path) -> [u8; 16] {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(profile.as_os_str().as_encoded_bytes());
+    let mut id = [0u8; 16];
+    id.copy_from_slice(&digest[..16]);
+    id
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,5 +101,12 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), &link).unwrap();
         assert!(library_dir(Some(link.as_os_str()), temp.path(), never).is_err());
         assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn webview_store_id_is_stable_and_per_profile() {
+        let a = webview_store_id(Path::new("/tmp/profile-a"));
+        assert_eq!(a, webview_store_id(Path::new("/tmp/profile-a")));
+        assert_ne!(a, webview_store_id(Path::new("/tmp/profile-b")));
     }
 }

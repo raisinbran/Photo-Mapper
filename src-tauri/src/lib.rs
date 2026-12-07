@@ -671,6 +671,12 @@ pub fn run() {
             let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
             if isolated {
                 window = window.data_directory(dir.join("webview"));
+                // WKWebView has no data directory: a per-profile data store keeps an isolated run's
+                // web storage apart from the normal one (macOS 14+; older versions use the default).
+                #[cfg(target_os = "macos")]
+                {
+                    window = window.profile_identifier(profile::webview_store_id(&dir));
+                }
             }
             window.build()?;
             Ok(())
