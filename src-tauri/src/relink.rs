@@ -10,7 +10,7 @@
 
 use crate::catalog::PhotoFile;
 use crate::db::Store;
-use crate::import::{file_stamp, resolve_original, same_content};
+use crate::import::{resolve_original, verified_stamp};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::Mutex;
@@ -90,15 +90,13 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
                 absent += 1;
                 states.push((f.id, false, None));
             }
-            Some(found) if same_content(&found, f.size_bytes, &f.content_hash) => {
-                matched += 1;
-                let stamp = std::fs::File::open(&found)
-                    .ok()
-                    .as_ref()
-                    .and_then(file_stamp);
-                states.push((f.id, true, stamp));
-            }
-            Some(_) => different += 1,
+            Some(found) => match verified_stamp(&found, f.size_bytes, &f.content_hash) {
+                Some(stamp) => {
+                    matched += 1;
+                    states.push((f.id, true, stamp));
+                }
+                None => different += 1,
+            },
         }
     }
     let counts = (matched, absent, different);

@@ -13,4 +13,6 @@ What the backend does (`relink.rs`, commands `list_roots` and `relink_root`):
 
 The check reads every matching file once, so a large folder takes as long as the startup file check does when files have changed. It takes the same file-job lock as import and export, so it waits for a running one and a running export waits for it (the lock is in the command layer and has no automated overlap test). It cannot be cancelled.
 
-Settings > Library > Source folders lists each folder with its photo and missing counts and a "Choose new folder…" button; the app reloads the map afterwards. Not verified: the native folder picker on Windows/macOS.
+Settings > Source folders lists each folder with its photo and missing counts and a "Choose new folder…" button; the app reloads the map afterwards, and import, export and relink block each other in the UI. Not verified: the screen in the real app and the native folder picker on Windows/macOS.
+
+Verification opens each file once and takes its stamp from that handle before and after hashing; if the stamp changes while it is read (or the file is replaced through its path), the photo is not verified and nothing is cached for it, so a replacement can never inherit a stamp for bytes that were not hashed. The same check now backs the startup file check.
