@@ -313,6 +313,8 @@ async fn export_photos(
             };
             let dest = picked.into_path().map_err(|e| e.to_string())?;
             let state = worker.state::<AppState>();
+            // One file job at a time: a relink must not change source paths under a running export.
+            let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
             let wanted: std::collections::HashSet<i64> = ids.into_iter().collect();
             let items: Vec<export::Item> = lock(&state)?
                 .photo_files()
