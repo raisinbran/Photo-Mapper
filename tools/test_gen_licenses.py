@@ -228,6 +228,13 @@ class Platform(unittest.TestCase):
         self.assertIn("svelte", kept)  # dev-marked in the lockfile, bundled by the build
         self.assertNotIn("vitest", kept)
 
+    def test_every_decoding_call_names_utf8(self):
+        """Windows decodes with the ANSI code page by default; cargo and the lockfile are UTF-8."""
+        import re
+        src = Path(g.__file__).read_text(encoding="utf-8")
+        for m in re.finditer(r"text=True[^)\n]*|\.read_text\([^)]*\)", src):
+            self.assertIn("utf-8", m[0], m[0])
+
     def test_no_mapping_evidence_is_an_error(self):
         with tempfile.TemporaryDirectory() as t:
             self.assertEqual(g.bundled_npm_names(t), set())

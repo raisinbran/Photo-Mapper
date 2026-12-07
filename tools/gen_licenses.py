@@ -89,7 +89,7 @@ def frontend_build_names():
     with tempfile.TemporaryDirectory() as out:
         run = subprocess.run(
             [node, str(vite), "build", "--sourcemap", "--outDir", out, "--emptyOutDir"],
-            cwd=ROOT, capture_output=True, text=True,
+            cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
         )
         if run.returncode != 0:
             raise RuntimeError("frontend build failed:\n" + run.stderr[-2000:])
@@ -200,7 +200,7 @@ def platform_labels(platform):
     or dev dependencies; proc-macro crates are listed because they are in that tree)."""
     out = subprocess.run(
         ["cargo", "tree", "--locked", "-e", "normal", "--target", PLATFORMS[platform], "--prefix", "none"],
-        cwd=ROOT / "src-tauri", capture_output=True, text=True, check=True,
+        cwd=ROOT / "src-tauri", capture_output=True, text=True, encoding="utf-8", check=True,
     ).stdout
     return {f"{m[1]} {m[2]}" for m in map(TREE_LINE.match, out.splitlines()) if m}
 
@@ -241,10 +241,10 @@ def build(platform=None):
     meta = json.loads(
         subprocess.run(
             ["cargo", "metadata", "--locked", "--format-version", "1"],
-            cwd=ROOT / "src-tauri", capture_output=True, text=True, check=True,
+            cwd=ROOT / "src-tauri", capture_output=True, text=True, encoding="utf-8", check=True,
         ).stdout
     )
-    lock = json.loads((ROOT / "package-lock.json").read_text())
+    lock = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
     rust, npm = rust_sources(meta), npm_sources(lock, ROOT)
     if platform:
         wanted = platform_labels(platform)
@@ -253,7 +253,7 @@ def build(platform=None):
     texts, report = collect(rust + npm)
     ecosystems = {s[0]: "npm" for s in npm}
     ecosystems.update({s[0]: "cargo" for s in rust})
-    config = json.loads((NOTICES / "sources.json").read_text())
+    config = json.loads((NOTICES / "sources.json").read_text(encoding="utf-8"))
     texts, report = apply_supplements(texts, report, config, NOTICES, ecosystems)
     return render(texts, report, platform)
 
