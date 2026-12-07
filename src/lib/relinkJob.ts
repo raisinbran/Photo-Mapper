@@ -105,6 +105,7 @@ export function rootLine(r: RootInfo): string {
 
 /** What to say when the list has no folders: only a successful read means the library is empty. */
 export function emptyLine(v: RelinkView): string {
-  if (v.loaded && v.roots.length === 0) return 'No photos have been imported yet.';
-  return v.listError ? 'The source folders are not available right now.' : 'Loading source folders…';
+  // A current failure outranks an older successful read: the empty list may be out of date.
+  if (v.listError) return 'The source folders are not available right now.';
+  return v.loaded && v.roots.length === 0 ? 'No photos have been imported yet.' : 'Loading source folders…';
 }

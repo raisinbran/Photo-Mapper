@@ -141,8 +141,10 @@ describe('relinking a source folder', () => {
     expect(emptyLine(v)).toBe('The source folders are not available right now.');
     await refreshRoots(v, { list: async () => [] });
     expect(emptyLine(v)).toBe('No photos have been imported yet.');
+    // A later failure must not be reported as an empty library, even after an empty success.
     await refreshRoots(v, { list: () => Promise.reject('db busy') });
-    expect(v.roots).toEqual([]);
+    expect(emptyLine(v)).toBe('The source folders are not available right now.');
+    await refreshRoots(v, { list: async () => [] });
     expect(emptyLine(v)).toBe('No photos have been imported yet.');
   });
 });
