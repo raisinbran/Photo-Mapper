@@ -8,11 +8,13 @@ export type RelinkView = {
   note: { text: string; error: boolean } | null;
   /** Why the newest folder-list read failed, kept apart from `note` so it never hides an outcome. */
   listError: string | null;
+  /** Whether a folder list has ever been read successfully, so empty can mean empty. */
+  loaded: boolean;
   /** Newest list request; an older answer is dropped. */
   seq: number;
 };
 
-export const idleRelink = (): RelinkView => ({ busy: false, roots: [], note: null, listError: null, seq: 0 });
+export const idleRelink = (): RelinkView => ({ busy: false, roots: [], note: null, listError: null, loaded: false, seq: 0 });
 
 type Calls = {
   list: () => Promise<RootInfo[]>;
@@ -33,6 +35,7 @@ async function loadRoots(view: RelinkView, c: Pick<Calls, 'list'>): Promise<stri
     if (seq === view.seq) {
       view.roots = roots;
       view.listError = null;
+      view.loaded = true;
     }
     return null;
   } catch (e) {
@@ -98,4 +101,11 @@ export function relinkLine(r: Relinked): string {
 export function rootLine(r: RootInfo): string {
   const missing = r.missing > 0 ? `, ${r.missing} missing` : '';
   return `${r.path} (${photos(r.photos)}${missing})`;
+}
+
+/** What to say when the list has no folders: only a successful read means the library is empty. */
+export function emptyLine(v: RelinkView): string {
+  // A current failure outranks an older successful read: the empty list may be out of date.
+  if (v.listError) return 'The source folders are not available right now.';
+  return v.loaded && v.roots.length === 0 ? 'No photos have been imported yet.' : 'Loading source folders…';
 }
