@@ -316,14 +316,25 @@ impl Fault {
     }
 }
 
-/// Whether `path` exists. An error is not "absent": it stops the swap rather than guessing.
-fn exists(path: &Path) -> Result<bool, String> {
-    path.try_exists().map_err(|e| {
-        format!(
-            "Could not tell whether {} exists: {e}",
-            path.file_name().unwrap_or_default().to_string_lossy()
-        )
-    })
+/// Whether a regular file is at `path`. A link, a folder or anything else there is an error, and
+/// so is a failed check: neither is treated as "absent", and nothing is opened or moved through it.
+fn present(path: &Path) -> Result<bool, String> {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_file() => Ok(true),
+        Ok(_) => Err(format!("{name} is not a regular file.")),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("Could not check {name}: {e}")),
+    }
+}
+
+/// A real folder: not a link to one.
+fn real_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
 }
 
 /// Flushes a directory's entries to disk where the platform supports it (Unix). Failures are
@@ -447,20 +458,20 @@ pub fn apply_pending(dir: &Path, stamp: &str) -> Result<Option<Applied>, String>
 fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Applied>, String> {
     let journal_path = dir.join(JOURNAL);
     let pending = dir.join(PENDING);
-    let journal = if exists(&journal_path)? {
+    let journal = if present(&journal_path)? {
         let text = std::fs::read_to_string(&journal_path)
             .map_err(|e| format!("Could not read the restore journal: {e}"))?;
         Journal::parse(&text)
             .ok_or("The restore journal is not understood; nothing was changed.")?
     } else {
-        if !exists(&pending)? {
+        if !present(&pending)? {
             return Ok(None);
         }
         validate(&pending)?;
         settle(&pending)?;
         let mut originals = Vec::new();
         for name in FILES {
-            if exists(&dir.join(name))? {
+            if present(&dir.join(name))? {
                 originals.push(name.to_string());
             }
         }
@@ -477,12 +488,12 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
     let holder = dir.join(&holder_name);
     let finish = |e: String| {
         format!(
-            "{e} Nothing was deleted. The restore will resume at the next start; the previous \
-             library's files are in the library folder or in {holder_name}."
+            "{e} Nothing was deleted by the restore. It will resume at the next start; look in the \
+             library folder and in {holder_name} for the previous library's files."
         )
     };
     // The folder was created before the journal existed; it is never recreated here.
-    if !holder.is_dir() {
+    if !real_dir(&holder) {
         return Err(finish(format!(
             "The previous-library folder {holder_name} is missing."
         )));
@@ -490,7 +501,7 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
     let library = dir.join(LIBRARY);
     check_holder(&holder, &holder_name, &journal.originals).map_err(finish)?;
 
-    if exists(&pending).map_err(finish)? {
+    if present(&pending).map_err(finish)? {
         // Not installed yet: the staged file must be the one that was journalled.
         if sha256_of(&pending).map_err(finish)? != journal.staged_sha256 {
             return Err(finish(
@@ -501,8 +512,8 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
         // together, in this order, resuming where an earlier start stopped.
         for name in FILES {
             let (from, to) = (dir.join(name), holder.join(name));
-            let in_dir = exists(&from).map_err(finish)?;
-            let in_holder = exists(&to).map_err(finish)?;
+            let in_dir = present(&from).map_err(finish)?;
+            let in_holder = present(&to).map_err(finish)?;
             let expected = journal.originals.iter().any(|o| o == name);
             match (expected, in_dir, in_holder) {
                 (true, true, false) => {
@@ -538,30 +549,34 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
             .map_err(finish)?;
         fault.step().map_err(finish)?;
     } else {
-        // Installed by an earlier start: check the complete file set in both folders.
-        let in_place = is_regular_file(&library).map_err(finish)?
-            && sha256_of(&library).map_err(finish)? == journal.staged_sha256;
-        if !in_place {
-            return Err(finish(
-                "The staged restore is gone but the restored library is not in place.".into(),
-            ));
-        }
-        for side in ["library.sqlite3-wal", "library.sqlite3-shm"] {
-            if exists(&dir.join(side)).map_err(finish)? {
-                return Err(finish(format!(
-                    "{side} appeared next to the restored library, which nothing has opened yet."
-                )));
-            }
-        }
-        for name in &journal.originals {
-            if !is_regular_file(&holder.join(name)).map_err(finish)? {
-                return Err(finish(format!("{name} is missing from {holder_name}.")));
-            }
-        }
-        sync_dir(dir)
-            .and_then(|_| sync_dir(&holder))
-            .map_err(finish)?;
+        // Installed by an earlier start; verified below, like a swap finished just now.
     }
+    // Both ways in: the restored library is a regular file with the journalled checksum, has no
+    // WAL or shared-memory file beside it, every recorded old file is a regular file in the
+    // previous folder, nothing else is there, and both folders are flushed.
+    let in_place = present(&library).map_err(finish)?
+        && sha256_of(&library).map_err(finish)? == journal.staged_sha256;
+    if !in_place {
+        return Err(finish(
+            "The staged restore is gone but the restored library is not in place.".into(),
+        ));
+    }
+    for side in ["library.sqlite3-wal", "library.sqlite3-shm"] {
+        if present(&dir.join(side)).map_err(finish)? {
+            return Err(finish(format!(
+                "{side} appeared next to the restored library, which nothing has opened yet."
+            )));
+        }
+    }
+    for name in &journal.originals {
+        if !present(&holder.join(name)).map_err(finish)? {
+            return Err(finish(format!("{name} is missing from {holder_name}.")));
+        }
+    }
+    check_holder(&holder, &holder_name, &journal.originals).map_err(finish)?;
+    sync_dir(dir)
+        .and_then(|_| sync_dir(&holder))
+        .map_err(finish)?;
     std::fs::remove_file(&journal_path)
         .map_err(|e| finish(format!("Could not finish the restore journal: {e}")))?;
     sync_dir(dir).map_err(finish)?;
@@ -1212,5 +1227,65 @@ mod tests {
         assert_eq!(kept, b"keep");
         assert_eq!(count(&lib.path().join("previous-t-2").join(LIBRARY)), 2);
         assert_eq!(count(&lib.path().join(LIBRARY)), 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_pending_file_is_refused_and_nothing_outside_or_live_is_touched() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(3, bk.path());
+        crash_image(lib.path(), 2);
+        let outside = std::fs::read(&file).unwrap();
+        std::os::unix::fs::symlink(&file, lib.path().join(PENDING)).unwrap();
+        let live = std::fs::read(lib.path().join(LIBRARY)).unwrap();
+        let err = apply_pending(lib.path(), "t").unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
+        assert_eq!(std::fs::read(&file).unwrap(), outside);
+        assert_eq!(std::fs::read(lib.path().join(LIBRARY)).unwrap(), live);
+        assert!(!lib.path().join(JOURNAL).exists());
+        assert!(holders(lib.path()).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_journal_is_refused() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(3, bk.path());
+        crash_image(lib.path(), 2);
+        stage(lib.path(), &file).unwrap();
+        let _ = apply_with(lib.path(), "t", &mut Fault::after(3));
+        let journal = lib.path().join(JOURNAL);
+        let text = std::fs::read(&journal).unwrap();
+        let elsewhere = bk.path().join("j");
+        std::fs::write(&elsewhere, &text).unwrap();
+        std::fs::remove_file(&journal).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &journal).unwrap();
+        let err = apply_pending(lib.path(), "later").unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
+        assert_eq!(std::fs::read(&elsewhere).unwrap(), text);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_holder_folder_replaced_by_a_link_is_not_followed() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(3, bk.path());
+        crash_image(lib.path(), 2);
+        stage(lib.path(), &file).unwrap();
+        let _ = apply_with(lib.path(), "t", &mut Fault::after(2));
+        let holder = holders(lib.path()).pop().unwrap();
+        let outside = Scratch::new("rs-out");
+        for e in std::fs::read_dir(&holder).unwrap() {
+            let e = e.unwrap();
+            std::fs::rename(e.path(), outside.path().join(e.file_name())).unwrap();
+        }
+        std::fs::remove_dir(&holder).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &holder).unwrap();
+        let moved = std::fs::read_dir(outside.path()).unwrap().count();
+        assert!(apply_pending(lib.path(), "later").is_err());
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), moved);
     }
 }
