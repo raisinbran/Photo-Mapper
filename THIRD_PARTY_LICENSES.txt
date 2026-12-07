@@ -12346,6 +12346,17 @@ Creator: Person: Daniel Thompson-Yvetot
 Packages: muda 0.22.2
 
 ==============================================================================
+Copyright (c) 2011 Gary Court
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Packages: murmurhash-js 1.0.0
+
+==============================================================================
 Copyright (c) 2019 KAMADA Ken'ichi.
 All rights reserved.
 
@@ -20653,8 +20664,8 @@ Source not available on the machine that generated this file (34):
 @rolldown/binding-android-arm-eabi 1.3.4, @rolldown/binding-android-arm64 1.3.4, @rolldown/binding-darwin-arm64 1.3.4, @rolldown/binding-darwin-x64 1.3.4, @rolldown/binding-freebsd-x64 1.3.4, @rolldown/binding-linux-arm-gnueabihf 1.3.4, @rolldown/binding-linux-arm64-gnu 1.3.4, @rolldown/binding-linux-arm64-musl 1.3.4, @rolldown/binding-linux-ppc64-gnu 1.3.4, @rolldown/binding-linux-s390x-gnu 1.3.4, @rolldown/binding-openharmony-arm64 1.3.4, @rolldown/binding-wasm32-wasi 1.3.4, @rolldown/binding-win32-arm64-msvc 1.3.4, @rolldown/binding-win32-x64-msvc 1.3.4, @tauri-apps/cli-darwin-arm64 2.13.0, @tauri-apps/cli-darwin-x64 2.13.0, @tauri-apps/cli-linux-arm-gnueabihf 2.13.0, @tauri-apps/cli-linux-arm64-gnu 2.13.0, @tauri-apps/cli-linux-arm64-musl 2.13.0, @tauri-apps/cli-linux-riscv64-gnu 2.13.0, @tauri-apps/cli-win32-arm64-msvc 2.13.0, @tauri-apps/cli-win32-ia32-msvc 2.13.0, @tauri-apps/cli-win32-x64-msvc 2.13.0, fsevents 2.3.3, lightningcss-android-arm64 1.33.0, lightningcss-darwin-arm64 1.33.0, lightningcss-darwin-x64 1.33.0, lightningcss-freebsd-x64 1.33.0, lightningcss-linux-arm-gnueabihf 1.33.0, lightningcss-linux-arm64-gnu 1.33.0, lightningcss-linux-arm64-musl 1.33.0, lightningcss-win32-arm64-msvc 1.33.0, lightningcss-win32-x64-msvc 1.33.0, napi-windows-process-start-time 0.1.0
 
 ==============================================================================
-Source present but contains no licence or notice file (SPDX licence is in the inventory) (8):
-@rolldown/binding-linux-x64-gnu 1.3.4, @rolldown/binding-linux-x64-musl 1.3.4, @tauri-apps/cli-linux-x64-gnu 2.13.0, @tauri-apps/cli-linux-x64-musl 2.13.0, is-reference 3.0.3, libappindicator-sys 0.10.0, locate-character 3.0.0, murmurhash-js 1.0.0
+Source present but contains no licence or notice file (SPDX licence is in the inventory) (7):
+@rolldown/binding-linux-x64-gnu 1.3.4, @rolldown/binding-linux-x64-musl 1.3.4, @tauri-apps/cli-linux-x64-gnu 2.13.0, @tauri-apps/cli-linux-x64-musl 2.13.0, is-reference 3.0.3, libappindicator-sys 0.10.0, locate-character 3.0.0
 
 ==============================================================================
 Only empty licence or notice files (0):
@@ -20670,7 +20681,11 @@ none
 
 ==============================================================================
 Licence text copied from the upstream repository (tools/notices/sources.json), not from the package (38):
-alloc-stdlib 0.3.0, asn1-rs-impl 0.2.0, block2 0.6.2, dispatch2 0.3.1, dlopen2 0.8.2, dlopen2_derive 0.4.3, jni-sys-macros 0.4.1, ndk 0.9.0, ndk-context 0.1.1, ndk-sys 0.6.0+11769913, objc2 0.6.5, objc2-app-kit 0.3.2, objc2-cloud-kit 0.3.2, objc2-core-data 0.3.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-core-image 0.3.2, objc2-core-location 0.3.2, objc2-core-text 0.3.2, objc2-encode 4.1.0, objc2-exception-helper 0.1.1, objc2-foundation 0.3.2, objc2-io-surface 0.3.2, objc2-quartz-core 0.3.2, objc2-ui-kit 0.3.2, objc2-uniform-type-identifiers 0.3.2, objc2-user-notifications 0.3.2, objc2-web-kit 0.3.2, r-efi 5.3.0, r-efi 6.0.0, rsqlite-vfs 0.2.0, selectors 0.41.0, tauri-plugin 2.8.0, webview2-com 0.39.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
+alloc-stdlib 0.3.0, asn1-rs-impl 0.2.0, block2 0.6.2, dispatch2 0.3.1, dlopen2 0.8.2, dlopen2_derive 0.4.3, jni-sys-macros 0.4.1, murmurhash-js 1.0.0, ndk 0.9.0, ndk-context 0.1.1, ndk-sys 0.6.0+11769913, objc2 0.6.5, objc2-app-kit 0.3.2, objc2-cloud-kit 0.3.2, objc2-core-data 0.3.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-core-image 0.3.2, objc2-core-location 0.3.2, objc2-core-text 0.3.2, objc2-encode 4.1.0, objc2-exception-helper 0.1.1, objc2-foundation 0.3.2, objc2-io-surface 0.3.2, objc2-quartz-core 0.3.2, objc2-ui-kit 0.3.2, objc2-uniform-type-identifiers 0.3.2, objc2-user-notifications 0.3.2, objc2-web-kit 0.3.2, r-efi 5.3.0, r-efi 6.0.0, rsqlite-vfs 0.2.0, tauri-plugin 2.8.0, webview2-com 0.39.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
+
+==============================================================================
+Standard licence text, not the package's own notice (tools/notices/sources.json) (1):
+selectors 0.41.0
 
 ==============================================================================
 Email addresses in the text were replaced with [email omitted] (30):

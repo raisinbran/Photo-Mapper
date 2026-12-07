@@ -1,38 +1,336 @@
 {
-  "note": "Exact upstream licence texts for crates whose published package ships no licence file. 'file' is in this directory; 'upstream' is the repository and commit the text was copied from (path in 'path'). Only email addresses are replaced, by '[email omitted]', because the privacy gate rejects them. Maps crate name to entry key.",
-  "entries": {
-    "objc2-mit": {"file": "objc2-LICENSE-MIT.txt", "upstream": "https://github.com/madsmtm/objc2", "commit": "b98d2a3e0f7b7adf83cf12c16e834752f16b0b51", "path": "LICENSE-MIT.txt", "note": "Crates dual or triple licensed (Zlib OR Apache-2.0 OR MIT) are used here under the MIT option."},
-    "webview2-rs": {"file": "webview2-rs-LICENSE.txt", "upstream": "https://github.com/wravery/webview2-rs", "commit": "edc2caf886175ccaebe86078c9cfe1ae2a187328", "path": "LICENSE"},
-    "alloc-no-stdlib": {"file": "rust-alloc-no-stdlib-LICENSE.txt", "upstream": "https://github.com/dropbox/rust-alloc-no-stdlib", "commit": "0a81fd6928ea3b33c8cd484aa4575d50ffb98012", "path": "LICENSE"},
-    "asn1-rs": {"file": "asn1-rs-LICENSE-MIT.txt", "upstream": "https://github.com/rusticata/asn1-rs", "commit": "6c5e39d04263ddd7efe1e8c31d4f79d4dd5af636", "path": "LICENSE-MIT", "note": "Used under the MIT option (MIT/Apache-2.0)."},
-    "dlopen2": {"file": "dlopen2-LICENSE.txt", "upstream": "https://github.com/OpenByteDev/dlopen2", "commit": "c1ca06007390d89e9adf2a4400176eba51ba9c28", "path": "LICENSE"},
-    "jni-sys": {"file": "jni-sys-LICENSE-MIT.txt", "upstream": "https://github.com/jni-rs/jni-sys", "commit": "809b4c4939a2a581b84aa17018a5033b71c6d435", "path": "LICENSE-MIT", "note": "Used under the MIT option."},
-    "ndk": {"file": "ndk-LICENSE-MIT.txt", "upstream": "https://github.com/rust-mobile/ndk", "commit": "761020ca5c98e63d7508dc72b9332baee58a36c6", "path": "LICENSE-MIT", "note": "Used under the MIT option."},
-    "android-ndk-rs": {"file": "android-ndk-rs-LICENSE-MIT.txt", "upstream": "https://github.com/rust-windowing/android-ndk-rs", "commit": "761020ca5c98e63d7508dc72b9332baee58a36c6", "path": "LICENSE-MIT", "note": "Used under the MIT option."},
-    "winapi-rs": {"file": "winapi-rs-LICENSE-MIT.txt", "upstream": "https://github.com/retep998/winapi-rs", "commit": "5b1829956ef645f3c2f8236ba18bb198ca4c2468", "path": "LICENSE-MIT", "note": "Used under the MIT option."},
-    "tauri": {"file": "tauri-LICENSE-MIT.txt", "upstream": "https://github.com/tauri-apps/tauri", "commit": "4fcccafa583f080b1412bc6ca169770cbc8ba7af", "path": "LICENSE-MIT", "note": "Used under the MIT option."},
-    "sqlite-wasm-rs": {"file": "sqlite-wasm-rs-LICENSE.txt", "upstream": "https://github.com/Spxg/sqlite-wasm-rs", "commit": "7bf391aefdbd3c1569be28f34ca48551cfe7b8c8", "path": "LICENSE"},
-    "r-efi": {"file": "r-efi-AUTHORS.txt", "upstream": "https://github.com/r-efi/r-efi", "commit": "c0371abfefa6e779867c378f62f750747e320ca9", "path": "AUTHORS", "note": "The repository has no LICENSE file; this AUTHORS file states the licence terms. UEFI only, not in desktop builds."},
-    "mpl-2.0": {"file": "mpl-2.0.txt", "upstream": "https://github.com/servo/rust-cssparser", "commit": "from the cssparser 0.38.0 crate package", "path": "LICENSE", "note": "Standard Mozilla Public License 2.0 text, taken from the cssparser package. selectors (servo/stylo) carries the licence only as per-file headers. Used unmodified."}
+ "note": "Upstream licence texts for packages whose published source ships no licence file. Each package is keyed by ecosystem, name and the exact locked version the text was checked against; a different version stays unresolved until re-checked. 'kind' is 'generic' for a standard licence text that is not that package's own notice; otherwise the text is the upstream repository's notice. Only email addresses are replaced, by '[email omitted]', because the privacy gate rejects them.",
+ "entries": {
+  "objc2-mit": {
+   "file": "objc2-LICENSE-MIT.txt",
+   "upstream": "https://github.com/madsmtm/objc2",
+   "commit": "b98d2a3e0f7b7adf83cf12c16e834752f16b0b51",
+   "path": "LICENSE-MIT.txt",
+   "note": "Crates dual or triple licensed (Zlib OR Apache-2.0 OR MIT) are used here under the MIT option."
   },
-  "packages": {
-    "objc2": "objc2-mit", "block2": "objc2-mit", "dispatch2": "objc2-mit", "objc2-encode": "objc2-mit",
-    "objc2-app-kit": "objc2-mit", "objc2-cloud-kit": "objc2-mit", "objc2-core-data": "objc2-mit",
-    "objc2-core-foundation": "objc2-mit", "objc2-core-graphics": "objc2-mit", "objc2-core-image": "objc2-mit",
-    "objc2-core-location": "objc2-mit", "objc2-core-text": "objc2-mit", "objc2-exception-helper": "objc2-mit",
-    "objc2-foundation": "objc2-mit", "objc2-io-surface": "objc2-mit", "objc2-quartz-core": "objc2-mit",
-    "objc2-ui-kit": "objc2-mit", "objc2-uniform-type-identifiers": "objc2-mit", "objc2-user-notifications": "objc2-mit",
-    "objc2-web-kit": "objc2-mit",
-    "webview2-com": "webview2-rs", "webview2-com-macros": "webview2-rs", "webview2-com-sys": "webview2-rs",
-    "alloc-stdlib": "alloc-no-stdlib",
-    "asn1-rs-impl": "asn1-rs",
-    "dlopen2": "dlopen2", "dlopen2_derive": "dlopen2",
-    "jni-sys-macros": "jni-sys",
-    "ndk": "ndk", "ndk-sys": "ndk", "ndk-context": "android-ndk-rs",
-    "winapi-i686-pc-windows-gnu": "winapi-rs", "winapi-x86_64-pc-windows-gnu": "winapi-rs",
-    "tauri-plugin": "tauri",
-    "rsqlite-vfs": "sqlite-wasm-rs",
-    "r-efi": "r-efi",
-    "selectors": "mpl-2.0"
+  "webview2-rs": {
+   "file": "webview2-rs-LICENSE.txt",
+   "upstream": "https://github.com/wravery/webview2-rs",
+   "commit": "edc2caf886175ccaebe86078c9cfe1ae2a187328",
+   "path": "LICENSE"
+  },
+  "alloc-no-stdlib": {
+   "file": "rust-alloc-no-stdlib-LICENSE.txt",
+   "upstream": "https://github.com/dropbox/rust-alloc-no-stdlib",
+   "commit": "0a81fd6928ea3b33c8cd484aa4575d50ffb98012",
+   "path": "LICENSE"
+  },
+  "asn1-rs": {
+   "file": "asn1-rs-LICENSE-MIT.txt",
+   "upstream": "https://github.com/rusticata/asn1-rs",
+   "commit": "6c5e39d04263ddd7efe1e8c31d4f79d4dd5af636",
+   "path": "LICENSE-MIT",
+   "note": "Used under the MIT option (MIT/Apache-2.0)."
+  },
+  "dlopen2": {
+   "file": "dlopen2-LICENSE.txt",
+   "upstream": "https://github.com/OpenByteDev/dlopen2",
+   "commit": "c1ca06007390d89e9adf2a4400176eba51ba9c28",
+   "path": "LICENSE"
+  },
+  "jni-sys": {
+   "file": "jni-sys-LICENSE-MIT.txt",
+   "upstream": "https://github.com/jni-rs/jni-sys",
+   "commit": "809b4c4939a2a581b84aa17018a5033b71c6d435",
+   "path": "LICENSE-MIT",
+   "note": "Used under the MIT option."
+  },
+  "ndk": {
+   "file": "ndk-LICENSE-MIT.txt",
+   "upstream": "https://github.com/rust-mobile/ndk",
+   "commit": "761020ca5c98e63d7508dc72b9332baee58a36c6",
+   "path": "LICENSE-MIT",
+   "note": "Used under the MIT option."
+  },
+  "android-ndk-rs": {
+   "file": "android-ndk-rs-LICENSE-MIT.txt",
+   "upstream": "https://github.com/rust-windowing/android-ndk-rs",
+   "commit": "761020ca5c98e63d7508dc72b9332baee58a36c6",
+   "path": "LICENSE-MIT",
+   "note": "Used under the MIT option."
+  },
+  "winapi-rs": {
+   "file": "winapi-rs-LICENSE-MIT.txt",
+   "upstream": "https://github.com/retep998/winapi-rs",
+   "commit": "5b1829956ef645f3c2f8236ba18bb198ca4c2468",
+   "path": "LICENSE-MIT",
+   "note": "Used under the MIT option."
+  },
+  "tauri": {
+   "file": "tauri-LICENSE-MIT.txt",
+   "upstream": "https://github.com/tauri-apps/tauri",
+   "commit": "4fcccafa583f080b1412bc6ca169770cbc8ba7af",
+   "path": "LICENSE-MIT",
+   "note": "Used under the MIT option."
+  },
+  "sqlite-wasm-rs": {
+   "file": "sqlite-wasm-rs-LICENSE.txt",
+   "upstream": "https://github.com/Spxg/sqlite-wasm-rs",
+   "commit": "7bf391aefdbd3c1569be28f34ca48551cfe7b8c8",
+   "path": "LICENSE"
+  },
+  "r-efi": {
+   "file": "r-efi-AUTHORS.txt",
+   "upstream": "https://github.com/r-efi/r-efi",
+   "commit": "c0371abfefa6e779867c378f62f750747e320ca9",
+   "path": "AUTHORS",
+   "note": "The repository has no LICENSE file; this AUTHORS file states the licence terms. UEFI only, not in desktop builds."
+  },
+  "mpl-2.0": {
+   "file": "mpl-2.0.txt",
+   "upstream": "https://github.com/servo/rust-cssparser",
+   "commit": "from the cssparser 0.38.0 crate package",
+   "path": "LICENSE",
+   "note": "Standard Mozilla Public License 2.0 text taken from the cssparser 0.38.0 package. It is NOT an upstream notice of selectors (servo/stylo carries the licence only as per-file headers); selectors 0.41.0 is declared MPL-2.0 and used unmodified.",
+   "kind": "generic"
+  },
+  "murmurhash-js": {
+   "file": "murmurhash-js-README-LICENSE.txt",
+   "upstream": "https://github.com/mikolalysenko/murmurhash-js",
+   "commit": "f19136e9f9c17f8cddc216ca3d44ec7c5c502f60",
+   "path": "README.md (section 'License (MIT)', lines 34-40)",
+   "note": "The repository has no LICENSE file; the MIT terms are in its README."
   }
+ },
+ "packages": [
+  {
+   "ecosystem": "cargo",
+   "name": "alloc-stdlib",
+   "version": "0.3.0",
+   "entry": "alloc-no-stdlib"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "asn1-rs-impl",
+   "version": "0.2.0",
+   "entry": "asn1-rs"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "block2",
+   "version": "0.6.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "dispatch2",
+   "version": "0.3.1",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "dlopen2",
+   "version": "0.8.2",
+   "entry": "dlopen2"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "dlopen2_derive",
+   "version": "0.4.3",
+   "entry": "dlopen2"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "jni-sys-macros",
+   "version": "0.4.1",
+   "entry": "jni-sys"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "ndk",
+   "version": "0.9.0",
+   "entry": "ndk"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "ndk-context",
+   "version": "0.1.1",
+   "entry": "android-ndk-rs"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "ndk-sys",
+   "version": "0.6.0+11769913",
+   "entry": "ndk"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2",
+   "version": "0.6.5",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-app-kit",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-cloud-kit",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-core-data",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-core-foundation",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-core-graphics",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-core-image",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-core-location",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-core-text",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-encode",
+   "version": "4.1.0",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-exception-helper",
+   "version": "0.1.1",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-foundation",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-io-surface",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-quartz-core",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-ui-kit",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-uniform-type-identifiers",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-user-notifications",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "objc2-web-kit",
+   "version": "0.3.2",
+   "entry": "objc2-mit"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "r-efi",
+   "version": "5.3.0",
+   "entry": "r-efi"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "r-efi",
+   "version": "6.0.0",
+   "entry": "r-efi"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "rsqlite-vfs",
+   "version": "0.2.0",
+   "entry": "sqlite-wasm-rs"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "selectors",
+   "version": "0.41.0",
+   "entry": "mpl-2.0"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "tauri-plugin",
+   "version": "2.8.0",
+   "entry": "tauri"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "webview2-com",
+   "version": "0.39.1",
+   "entry": "webview2-rs"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "webview2-com-macros",
+   "version": "0.8.1",
+   "entry": "webview2-rs"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "webview2-com-sys",
+   "version": "0.39.1",
+   "entry": "webview2-rs"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "winapi-i686-pc-windows-gnu",
+   "version": "0.4.0",
+   "entry": "winapi-rs"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "winapi-x86_64-pc-windows-gnu",
+   "version": "0.4.0",
+   "entry": "winapi-rs"
+  },
+  {
+   "ecosystem": "npm",
+   "name": "murmurhash-js",
+   "version": "1.0.0",
+   "entry": "murmurhash-js"
+  }
+ ]
 }

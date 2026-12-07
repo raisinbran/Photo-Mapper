@@ -96,24 +96,30 @@ def collect(sources):
     return texts, {k: sorted(v) for k, v in report.items()}
 
 
-def apply_supplements(texts, report, config, directory):
-    """Fills in packages whose published source has no licence file from the committed upstream
-    texts in tools/notices (see sources.json for where each came from). A supplied package leaves
-    `no_file` and is listed under `supplemental`, because the text is not from the package itself."""
-    entries, packages = config["entries"], config["packages"]
-    report["supplemental"] = []
+def apply_supplements(texts, report, config, directory, ecosystems):
+    """Fills in packages whose published source has no licence file from the committed texts in
+    tools/notices (sources.json records where each came from). A package is matched on ecosystem,
+    name AND exact locked version, so an upgrade stays unresolved until the text is re-checked;
+    empty texts are ignored. A matched package leaves `no_file` and is listed under `supplemental`
+    (the upstream repository's notice) or `generic` (a standard licence text that is not the
+    package's own notice)."""
+    entries = config["entries"]
+    known = {(p["ecosystem"], p["name"], p["version"]): p["entry"] for p in config["packages"]}
+    report["supplemental"], report["generic"] = [], []
     for label in list(report["no_file"]):
-        name = label.rsplit(" ", 1)[0]
-        key = packages.get(name)
+        name, version = label.rsplit(" ", 1)
+        key = known.get((ecosystems.get(label), name, version))
         if key is None:
             continue
         text = (Path(directory) / entries[key]["file"]).read_text(encoding="utf-8").strip()
+        if not text:
+            continue
         texts.setdefault(text, set()).add(label)
         report["no_file"].remove(label)
-        report["supplemental"].append(label)
+        report["generic" if entries[key].get("kind") == "generic" else "supplemental"].append(label)
         if "[email omitted]" in text:
             report["redacted"].append(label)
-    for k in ("supplemental", "redacted"):
+    for k in ("supplemental", "generic", "redacted"):
         report[k] = sorted(set(report[k]))
     return texts, report
 
@@ -125,6 +131,7 @@ SECTIONS = (
     ("unreadable", "A licence or notice file could not be read"),
     ("lossy", "Text contained invalid UTF-8 and characters were replaced"),
     ("supplemental", "Licence text copied from the upstream repository (tools/notices/sources.json), not from the package"),
+    ("generic", "Standard licence text, not the package's own notice (tools/notices/sources.json)"),
     ("redacted", "Email addresses in the text were replaced with [email omitted]"),
 )
 
@@ -157,9 +164,12 @@ def build():
         ).stdout
     )
     lock = json.loads((ROOT / "package-lock.json").read_text())
-    texts, report = collect(rust_sources(meta) + npm_sources(lock, ROOT))
+    rust, npm = rust_sources(meta), npm_sources(lock, ROOT)
+    texts, report = collect(rust + npm)
+    ecosystems = {s[0]: "npm" for s in npm}
+    ecosystems.update({s[0]: "cargo" for s in rust})
     config = json.loads((NOTICES / "sources.json").read_text())
-    texts, report = apply_supplements(texts, report, config, NOTICES)
+    texts, report = apply_supplements(texts, report, config, NOTICES, ecosystems)
     return render(texts, report)
 
 
