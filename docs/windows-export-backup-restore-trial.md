@@ -73,3 +73,16 @@ After the real backup was staged, a 36th photo had been imported after the backu
 3. Cancel on a large file waits for that file to finish copying. With files up to the 512 MB import limit that was a few seconds.
 4. A hot `library.sqlite3-journal` after a kill at the moment of first opening the restored library was handled correctly, but worth a test that leaves such a journal beside a freshly swapped-in library.
 5. Still outstanding: macOS trial, power loss, cross-OS restore, relinking source folders.
+
+## Follow-up: startup error dialog (2026-12-07)
+
+Retest of finding 1 on the same Windows machine, at `2ac27e5` (includes #60), built with `npx tauri build --no-bundle`. Two copies of the release exe were started by a script against one temporary, isolated profile holding only the synthetic fixture points. The dialog was seen in a screenshot and dismissed with a mouse click.
+
+| Check | Observed |
+| --- | --- |
+| Second copy | A dialog titled "Photo Mapper cannot open the library" with an error icon, the text "Another Photo Mapper window is already using this library. Close it and try again." and an OK button. It appeared about 0.3 s after launch, in front of the first window. |
+| Window flash | None observed. Polling the second process's visible top-level windows (roughly every 16 ms at first) found only the dialog and the toolkit's small internal event-target window, which the first copy also has. No main window was seen. A window shorter-lived than the polling interval could be missed. |
+| Dismissing with OK | The second process ended with exit code 1, and the same message was on its redirected stderr. |
+| First copy | Still running and responding; its map zoomed on a click afterwards. It later closed normally with exit code 0. |
+
+Finding 1 is resolved for the second-window case on Windows. Not exercised: dismissing with the title-bar close button or the keyboard, a launch by double-click, the other startup failures that use the same dialog (unresumable restore, database error, directory failures), and macOS.
