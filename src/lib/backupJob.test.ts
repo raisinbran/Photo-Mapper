@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BackupInfo } from './api';
 import { idleBackup, runBackup } from './backupJob';
 
-const info: BackupInfo = { fileName: 'b.sqlite3', photos: 2, bytes: 4096, tempLeft: false };
+const info: BackupInfo = { fileName: 'b.sqlite3', photos: 2, bytes: 4096, tempLeft: null };
 
 describe('backup job state', () => {
   it('survives leaving and re-entering Settings, and refuses a second start while pending', async () => {

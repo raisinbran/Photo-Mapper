@@ -22,8 +22,9 @@ pub struct BackupInfo {
     pub file_name: String,
     pub photos: i64,
     pub bytes: u64,
-    /// The backup is in place but its temporary name could not be removed from the folder.
-    pub temp_left: bool,
+    /// File name (not path) of a temporary copy that could not be removed from the folder after
+    /// the backup was published; it holds the same private data.
+    pub temp_left: Option<String>,
 }
 
 /// Allows one backup at a time. Dropping the guard frees the slot, whatever the outcome.
@@ -75,17 +76,29 @@ pub fn create_with(
         Err(message) => {
             // Remove only our own temporary file, and say so if that did not work.
             temp.armed = false;
-            let left = (steps.remove)(&temp.path).is_err() && temp.path.exists();
+            // Warn unless the removal worked or the file is confirmed gone.
+            let left = match (steps.remove)(&temp.path) {
+                Ok(()) => false,
+                Err(e) => e.kind() != ErrorKind::NotFound,
+            };
             Err(if left {
                 format!(
-                    "{message} A temporary file named {} may remain in the folder and can be deleted.",
-                    temp.path.file_name().unwrap_or_default().to_string_lossy()
+                    "{message} A temporary file named {} may remain in the folder; it can hold the \
+                     same private data, so delete it.",
+                    base_name(&temp.path)
                 )
             } else {
                 message
             })
         }
     }
+}
+
+fn base_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn write_and_publish(
@@ -133,7 +146,7 @@ fn write_and_publish(
                     file_name: name,
                     photos,
                     bytes,
-                    temp_left: !removed,
+                    temp_left: (!removed).then(|| base_name(&temp.path)),
                 });
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
@@ -292,11 +305,14 @@ mod tests {
             remove: &stuck,
         };
         let info = create_with(&store, dst.path(), &ok).unwrap();
-        assert!(info.temp_left);
+        let left = info.temp_left.clone().expect("leftover name is reported");
+        assert!(left.starts_with(".pm-export-") && left.ends_with(".part"));
+        let mut expected = vec![info.file_name.clone(), left];
+        expected.sort();
         assert_eq!(
-            names(dst.path()).len(),
-            2,
-            "backup plus the leftover temporary name"
+            names(dst.path()),
+            expected,
+            "the backup plus exactly the named leftover"
         );
         // Failure: the error names the file that may remain.
         let reject = |_: &Path, _: i64| Err("no".to_string());
@@ -305,7 +321,21 @@ mod tests {
             remove: &stuck,
         };
         let err = create_with(&store, dst.path(), &bad).unwrap_err();
-        assert!(err.contains("may remain") && err.contains(".pm-export-"));
+        let leftover = names(dst.path())
+            .into_iter()
+            .find(|n| n.starts_with(".pm-export-") && n != info.temp_left.as_ref().unwrap())
+            .expect("the failed attempt's temporary file is still there");
+        assert!(err.contains("may remain") && err.contains(&leftover));
+
+        // A cleanup that reports "not found" means the file is confirmed gone: no warning.
+        let gone = |_: &Path| Err(std::io::Error::from(ErrorKind::NotFound));
+        let quiet = Steps {
+            verify: &reject,
+            remove: &gone,
+        };
+        assert!(!create_with(&store, dst.path(), &quiet)
+            .unwrap_err()
+            .contains("may remain"));
     }
 
     #[test]
