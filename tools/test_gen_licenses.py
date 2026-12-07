@@ -176,5 +176,27 @@ class Supplements(unittest.TestCase):
             self.assertNotRegex(f.read_text(), g.EMAIL, f.name)
 
 
+class Platform(unittest.TestCase):
+    def test_tree_line_parses_name_and_version(self):
+        m = g.TREE_LINE.match("objc2-app-kit v0.3.2 (*)")
+        self.assertEqual((m[1], m[2]), ("objc2-app-kit", "0.3.2"))
+        self.assertEqual(g.TREE_LINE.match("webview2-com-macros v0.8.1 (proc-macro)")[2], "0.8.1")
+        self.assertIsNone(g.TREE_LINE.match(""))
+
+    def test_npm_runtime_labels_skip_dev_and_root(self):
+        lock = {"packages": {
+            "": {"version": "1"},
+            "node_modules/a": {"version": "1.0"},
+            "node_modules/b": {"version": "2.0", "dev": True},
+            "node_modules/a/node_modules/@s/c": {"version": "3.0"},
+        }}
+        self.assertEqual(g.npm_runtime_labels(lock), {"a 1.0", "@s/c 3.0"})
+
+    def test_render_marks_platform_set_as_unverified(self):
+        out = g.render({}, {}, "windows")
+        self.assertIn("CANDIDATE SET FOR WINDOWS", out)
+        self.assertIn("NOT been checked against the", out)
+
+
 if __name__ == "__main__":
     unittest.main()

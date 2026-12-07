@@ -95,6 +95,21 @@ $exe = "src-tauri\target\release\photo-mapper.exe"
 Recorded hashes in the results documents come from different commits and machines. They are not expected
 to match yours, and a rebuild comparison to show reproducibility has not been run.
 
+## Notice set for the build
+
+After `npm ci` and `cargo fetch --locked`, generate the candidate third-party notice file for the platform
+being packaged (macos or windows) and keep it beside the build; it is not committed:
+
+```sh
+python3 tools/gen_licenses.py --platform macos --out /tmp/third-party-macos.txt
+```
+
+It lists the crates in that target's normal dependency tree and the npm packages not marked dev-only. It is
+a candidate, not a verified distribution notice: it was not compared with the built binary, and
+packages offered under a licence choice are used under the MIT option. At the time of writing the macOS and
+Windows sets have no package without a licence text; `selectors` carries the standard MPL-2.0 text. The
+file also reports texts in which email addresses were replaced. See `THIRD_PARTY_NOTICES.md`.
+
 ## Launch (isolated profile)
 
 The app only accepts an isolated profile that **already exists** and lies strictly inside the operating
@@ -128,8 +143,8 @@ download will do until that is checked.
 - No Developer ID, notarization or Authenticode signing (project rule: no paid services).
 - Build-tool provenance inventory and checksum verification are not yet recorded; see Prerequisites.
 - No installer or auto-update was built or tested.
-- Complete upstream licence notices are not yet collected; `THIRD_PARTY_LICENSES.txt` is a partial,
-  redacted review copy (see `THIRD_PARTY_NOTICES.md`).
+- The per-platform notice set is generated but not verified against the built bundle;
+  `THIRD_PARTY_LICENSES.txt` is a partial, redacted review copy (see `THIRD_PARTY_NOTICES.md`).
 - An unattributed WebView2 network connection was seen once on Windows and did not reproduce; Windows
   offline-privacy acceptance remains open (`b4-windows-results.md`).
 - Native results come from one Mac and one Windows PC; Linux is a CI and feasibility platform only.

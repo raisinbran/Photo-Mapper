@@ -5,7 +5,7 @@ This is NOT a distribution notice. It is a conservative collection of the licenc
 files found in the dependencies' sources, for review. It is incomplete: the sections at the end
 list packages whose obligations are unresolved. Email addresses were replaced, and any other
 change is listed at the end, so these are not unmodified upstream texts. A complete,
-installer-specific notice set is a separate packaging step.
+installer-specific notice set is generated with `--platform` at packaging time.
 Each text below is followed by the packages that carry it.
 
 ==============================================================================
