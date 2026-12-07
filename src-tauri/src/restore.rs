@@ -22,10 +22,11 @@ pub const PENDING: &str = "restore-pending.sqlite3";
 pub const JOURNAL: &str = "restore-journal";
 const LIBRARY: &str = "library.sqlite3";
 /// The database and the side files SQLite keeps for it while it is open.
-const FILES: [&str; 3] = [
+const FILES: [&str; 4] = [
     "library.sqlite3",
     "library.sqlite3-wal",
     "library.sqlite3-shm",
+    "library.sqlite3-journal",
 ];
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -561,7 +562,7 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
             "The staged restore is gone but the restored library is not in place.".into(),
         ));
     }
-    for side in ["library.sqlite3-wal", "library.sqlite3-shm"] {
+    for side in FILES.iter().skip(1) {
         if present(&dir.join(side)).map_err(finish)? {
             return Err(finish(format!(
                 "{side} appeared next to the restored library, which nothing has opened yet."
@@ -681,7 +682,9 @@ mod tests {
         let mut live = Store::open(&live_dir.path().join(LIBRARY)).unwrap();
         fill(&mut live, n);
         for name in FILES {
-            std::fs::copy(live_dir.path().join(name), dir.join(name)).unwrap();
+            if live_dir.path().join(name).exists() {
+                std::fs::copy(live_dir.path().join(name), dir.join(name)).unwrap();
+            }
         }
         drop(live);
         // The database file alone does not hold the rows; they are in the WAL.
@@ -915,6 +918,7 @@ mod tests {
 
             let originals: Vec<(&str, Vec<u8>)> = FILES
                 .iter()
+                .filter(|n| lib.path().join(n).exists())
                 .map(|n| (*n, std::fs::read(lib.path().join(n)).unwrap()))
                 .collect();
             let first = apply_with(lib.path(), "t", &mut Fault::after(stop));
@@ -1226,6 +1230,25 @@ mod tests {
         let kept = std::fs::read(lib.path().join("previous-t").join("keep.txt")).unwrap();
         assert_eq!(kept, b"keep");
         assert_eq!(count(&lib.path().join("previous-t-2").join(LIBRARY)), 2);
+        assert_eq!(count(&lib.path().join(LIBRARY)), 3);
+    }
+
+    #[test]
+    fn an_old_rollback_journal_moves_aside_with_its_database() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(3, bk.path());
+        crash_image(lib.path(), 2);
+        let journal_bytes = b"pretend hot rollback journal".to_vec();
+        std::fs::write(lib.path().join("library.sqlite3-journal"), &journal_bytes).unwrap();
+        stage(lib.path(), &file).unwrap();
+        let applied = apply_pending(lib.path(), "t").unwrap().unwrap();
+        let held = lib.path().join(applied.previous.unwrap());
+        assert_eq!(
+            std::fs::read(held.join("library.sqlite3-journal")).unwrap(),
+            journal_bytes
+        );
+        assert!(!lib.path().join("library.sqlite3-journal").exists());
         assert_eq!(count(&lib.path().join(LIBRARY)), 3);
     }
 
