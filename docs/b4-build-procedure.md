@@ -163,10 +163,11 @@ including ones you do not recognise:
 PROFILE_REAL="$(cd "$PROFILE" && pwd -P)"
 printf %s "$PROFILE_REAL" | shasum -a 256 | cut -c1-32 \
   | sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12})$/\1-\2-\3-\4-\5/'
-ls ~/Library/WebKit/*/WebsiteDataStore/    # the printed id should be listed here, any case
+ls ~/Library/WebKit/*/WebsiteDataStore/    # the printed id should be listed here
 ```
 
-That removes only this test's persistent WebKit store, not every OS trace of the run (logs, caches and
+The listed folder name is the same id in lower case (seen on macOS 27.0.1); if it is not listed, nothing
+persisted and there is nothing to delete. Deleting it removes only this test's persistent WebKit store, not every OS trace of the run (logs, caches and
 system records are untouched). On macOS older than 14 the app falls back to the shared default store, so an
 isolated test run there can read or change the installed app's UI preferences. Do not claim full isolation on
 those versions.
