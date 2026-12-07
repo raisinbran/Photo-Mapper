@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import type { ExportReport } from './api';
+import { exportLines } from './exportText';
+
+const r = (over: Partial<ExportReport>, outcomes: ExportReport['results'][number]['outcome'][]): ExportReport => ({
+  copied: 0,
+  skipped: 0,
+  failed: 0,
+  notStarted: 0,
+  cancelled: false,
+  results: outcomes.map((outcome, id) => ({ id, outcome, savedAs: null, tempLeft: false })),
+  ...over,
+});
+
+describe('export summary', () => {
+  it('reports only what happened', () => {
+    expect(exportLines(r({ copied: 1 }, ['copied']))).toEqual(['Export finished: 1 of 1 original copied.']);
+  });
+
+  it('explains each kind of problem', () => {
+    const lines = exportLines(
+      r({ copied: 1, skipped: 1, failed: 3 }, [
+        'copied',
+        'skippedExists',
+        'sourceUnavailable',
+        'sourceChanged',
+        'writeFailed',
+      ]),
+    );
+    expect(lines).toEqual([
+      'Export finished: 1 of 5 originals copied.',
+      '1 photo skipped because a file with that name was already there.',
+      '1 original could not be read (moved, deleted or no permission).',
+      '1 original changed since import and was not copied.',
+      '1 file could not be written to the folder.',
+    ]);
+  });
+
+  it('says a cancelled export kept finished copies', () => {
+    expect(exportLines(r({ copied: 1, cancelled: true, notStarted: 2 }, ['copied', 'notStarted', 'notStarted']))).toEqual([
+      'Export cancelled. 1 original copied before it stopped.',
+      '2 photos not started.',
+    ]);
+  });
+});

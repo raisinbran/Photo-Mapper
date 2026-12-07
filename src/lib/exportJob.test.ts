@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import type { ExportReport, Point } from './api';
+import {
+  canOpenExport,
+  canStartExport,
+  canStartImport,
+  resultRows,
+  runningView,
+  snapshotForExport,
+} from './exportJob';
+
+const pt = (id: number, label: string, missing = false): Point => ({
+  id,
+  label,
+  lon: 1,
+  lat: 2,
+  flagged: false,
+  missing,
+  rev: 'r',
+  camera: null,
+  taken: null,
+});
+
+describe('export snapshot', () => {
+  it('keeps the confirmed photos and counts known-missing originals separately', () => {
+    const listed = [pt(1, 'a.jpg'), pt(2, 'b.jpg', true), pt(3, 'c.jpg')];
+    const snap = snapshotForExport(listed);
+    expect(snap).toEqual({
+      items: [
+        { id: 1, label: 'a.jpg' },
+        { id: 3, label: 'c.jpg' },
+      ],
+      missing: 1,
+    });
+    // Changing the list afterwards does not change what was confirmed.
+    listed.pop();
+    expect(snap.items).toHaveLength(2);
+  });
+});
+
+describe('per-file results', () => {
+  it('names each photo, its outcome and any saved name', () => {
+    const snap = snapshotForExport([pt(1, 'a.jpg'), pt(2, 'b.jpg'), pt(3, 'c.jpg'), pt(4, 'd.jpg')]);
+    const report: ExportReport = {
+      copied: 2,
+      skipped: 1,
+      failed: 1,
+      notStarted: 0,
+      cancelled: false,
+      results: [
+        { id: 1, outcome: 'copied', savedAs: 'a.jpg', tempLeft: false },
+        { id: 2, outcome: 'copied', savedAs: 'b (2).jpg', tempLeft: true },
+        { id: 3, outcome: 'skippedExists', savedAs: null, tempLeft: false },
+        { id: 4, outcome: 'sourceChanged', savedAs: null, tempLeft: false },
+      ],
+    };
+    expect(resultRows(report, snap).map((r) => `${r.label}: ${r.text}`)).toEqual([
+      'a.jpg: Copied',
+      'b.jpg: Copied as b (2).jpg (a temporary file could not be removed from the folder)',
+      'c.jpg: Skipped: a file with this name was already there',
+      'd.jpg: Not copied: the original changed since import',
+    ]);
+  });
+});
+
+describe('running state', () => {
+  it('shows Cancel as soon as the first (0 of N) event arrives, not only after a file finishes', () => {
+    expect(runningView(null)).toEqual({ stage: 'choosing', canCancel: false });
+    expect(runningView({ done: 0, total: 5 })).toEqual({ stage: 'copying', canCancel: true });
+  });
+});
+
+describe('job gating', () => {
+  const snap = snapshotForExport([pt(1, 'a.jpg')]);
+  it('never overlaps import and export', () => {
+    for (const exportStage of ['confirm', 'running', 'done'] as const) {
+      expect(canStartImport({ importing: false, exportStage })).toBe(false);
+      expect(canOpenExport({ importing: false, exportStage })).toBe(false);
+    }
+    expect(canStartImport({ importing: false, exportStage: null })).toBe(true);
+    expect(canOpenExport({ importing: true, exportStage: null })).toBe(false);
+  });
+  it('starts an export only from a confirmed, non-empty selection and not during an import', () => {
+    expect(canStartExport({ importing: false, exportStage: 'confirm' }, snap)).toBe(true);
+    expect(canStartExport({ importing: true, exportStage: 'confirm' }, snap)).toBe(false);
+    expect(canStartExport({ importing: false, exportStage: 'running' }, snap)).toBe(false);
+    expect(canStartExport({ importing: false, exportStage: 'confirm' }, snapshotForExport([]))).toBe(false);
+  });
+});

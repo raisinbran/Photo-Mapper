@@ -85,6 +85,23 @@ export type ImportReport = {
 
 export type ImportProgress = { done: number; total: number };
 
+export type ExportOutcome =
+  | 'copied'
+  | 'skippedExists'
+  | 'sourceUnavailable'
+  | 'sourceChanged'
+  | 'writeFailed'
+  | 'notStarted';
+
+export type ExportReport = {
+  copied: number;
+  skipped: number;
+  failed: number;
+  notStarted: number;
+  cancelled: boolean;
+  results: { id: number; outcome: ExportOutcome; savedAs: string | null; tempLeft: boolean }[];
+};
+
 export const api = {
   appInfo: () => invoke<AppInfo>('app_info'),
   listPoints: () =>
@@ -99,6 +116,13 @@ export const api = {
     return invoke<ImportReport | null>('import_photos', { progress });
   },
   cancelImport: () => invoke<void>('cancel_import'),
+  /** Opens the native folder picker, then copies the originals there; null if the picker is closed. */
+  exportPhotos: (ids: number[], rename: boolean, onProgress: (p: ImportProgress) => void) => {
+    const progress = new Channel<ImportProgress>();
+    progress.onmessage = onProgress;
+    return invoke<ExportReport | null>('export_photos', { ids, rename, progress });
+  },
+  cancelExport: () => invoke<void>('cancel_export'),
   checkFiles: () => invoke<CatalogCounts>('check_files'),
   /** Whether this library may contact the online map service. Off until turned on. */
   onlineMaps: () => invoke<boolean>('online_maps'),

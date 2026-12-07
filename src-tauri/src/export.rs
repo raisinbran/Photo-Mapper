@@ -78,6 +78,32 @@ pub struct Progress {
     pub total: usize,
 }
 
+/// Limits how often progress crosses to the window. The start (0 of N, which lets the window show
+/// Cancel while the first file copies) and the end are always sent; events in between are sent at
+/// most once per interval.
+pub struct Throttle {
+    every: std::time::Duration,
+    last: Option<std::time::Instant>,
+}
+
+impl Throttle {
+    pub fn new(every: std::time::Duration) -> Self {
+        Throttle { every, last: None }
+    }
+
+    pub fn admit(&mut self, done: usize, total: usize, now: std::time::Instant) -> bool {
+        let due = self.last.map_or(true, |last| {
+            now.saturating_duration_since(last) >= self.every
+        });
+        if done == 0 || done == total || due {
+            self.last = Some(now);
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// Names Windows refuses for files, whatever the extension.
 const RESERVED: &[&str] = &[
     "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
@@ -155,12 +181,16 @@ impl Temp {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
             .unwrap_or(0);
-        for _ in 0..100 {
+        Self::create_with(dest, |_| {
             let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path = dest.join(format!(
-                ".pm-export-{}-{nanos}-{n}.part",
-                std::process::id()
-            ));
+            format!(".pm-export-{}-{nanos}-{n}.part", std::process::id())
+        })
+    }
+
+    /// Tries names from `name_for(attempt)` until one can be created exclusively.
+    fn create_with(dest: &Path, name_for: impl Fn(u32) -> String) -> std::io::Result<Temp> {
+        for attempt in 0..100 {
+            let path = dest.join(name_for(attempt));
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(file) => {
                     return Ok(Temp {
@@ -260,8 +290,8 @@ fn place(
     Ok(std::fs::remove_file(temp).is_ok())
 }
 
-/// Copies every item into `dest`, which must already be a folder. `progress` gets (done, total)
-/// after each file. Cancelling stops before the next file; files already copied stay.
+/// Copies every item into `dest`, which must already be a folder. `progress` gets (0, total)
+/// before the first file and (done, total) after each file. Cancelling stops before the next file; files already copied stay.
 pub fn run(
     items: &[Item],
     dest: &Path,
@@ -273,6 +303,9 @@ pub fn run(
         return Err("The export folder does not exist.".into());
     }
     let mut report = Report::default();
+    // Before the first file is touched, so a window can show the running state and Cancel while a
+    // large first file is still copying.
+    progress(0, items.len());
     for (i, item) in items.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             report.cancelled = true;
@@ -465,6 +498,49 @@ mod tests {
     }
 
     #[test]
+    fn progress_starts_at_zero_before_the_first_file_is_copied() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let items: Vec<Item> = (0..2)
+            .map(|i| item(i, src.path(), &format!("p{i}.jpg"), &[i as u8; 10]))
+            .collect();
+        let mut seen: Vec<(usize, usize, usize)> = Vec::new();
+        run(
+            &items,
+            dst.path(),
+            OnConflict::Skip,
+            &AtomicBool::new(false),
+            |d, t| {
+                seen.push((d, t, files_in(dst.path()).len()));
+            },
+        )
+        .unwrap();
+        // (done, total, files in the folder at that moment)
+        assert_eq!(seen, [(0, 2, 0), (1, 2, 1), (2, 2, 2)]);
+    }
+
+    #[test]
+    fn the_throttle_always_forwards_the_start_and_end_and_limits_the_rest() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut t = Throttle::new(Duration::from_millis(100));
+        // The start is forwarded even when it arrives right after the throttle was created.
+        assert!(t.admit(0, 5, ms(0)));
+        // Intermediate events inside the interval are dropped, then one is let through.
+        assert!(!t.admit(1, 5, ms(10)));
+        assert!(!t.admit(2, 5, ms(99)));
+        assert!(t.admit(3, 5, ms(100)));
+        assert!(!t.admit(4, 5, ms(150)));
+        // The final event is always forwarded.
+        assert!(t.admit(5, 5, ms(151)));
+        // A start that follows another event inside the interval is still forwarded.
+        let mut t = Throttle::new(Duration::from_millis(100));
+        assert!(t.admit(1, 5, ms(0)));
+        assert!(t.admit(0, 5, ms(1)));
+    }
+
+    #[test]
     fn missing_destination_is_an_error() {
         let src = Scratch::new("exp-src");
         let dst = Scratch::new("exp-dst");
@@ -527,6 +603,31 @@ mod tests {
         assert_eq!(r.failed, 2);
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep me");
         assert_eq!(files_in(dst.path()), [".pm-export-sentinel.part"]);
+    }
+
+    #[test]
+    fn a_collision_at_the_generated_temporary_name_is_retried_and_never_deleted() {
+        let dst = Scratch::new("exp-dst");
+        let taken = dst.path().join(".pm-export-taken.part");
+        std::fs::write(&taken, b"not ours").unwrap();
+        let temp = Temp::create_with(dst.path(), |attempt| {
+            if attempt == 0 {
+                ".pm-export-taken.part".into()
+            } else {
+                format!(".pm-export-free-{attempt}.part")
+            }
+        })
+        .unwrap();
+        assert_eq!(temp.path.file_name().unwrap(), ".pm-export-free-1.part");
+        drop(temp);
+        // Our own temporary file is removed on drop; the one that was already there is untouched.
+        assert_eq!(files_in(dst.path()), [".pm-export-taken.part"]);
+        assert_eq!(std::fs::read(&taken).unwrap(), b"not ours");
+
+        // Every name taken: fail, and still delete nothing.
+        let err = Temp::create_with(dst.path(), |_| ".pm-export-taken.part".into());
+        assert!(err.is_err());
+        assert_eq!(std::fs::read(&taken).unwrap(), b"not ours");
     }
 
     #[test]
