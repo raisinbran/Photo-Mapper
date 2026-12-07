@@ -13,4 +13,4 @@ What the backend does (`relink.rs`, commands `list_roots` and `relink_root`):
 
 The check reads every matching file once, so a large folder takes as long as the startup file check does when files have changed. It waits for any running import or export and cannot be cancelled.
 
-Not built yet: the Settings screen that lists source folders and offers the button (the commands exist and are tested), and verifying from a native Windows/macOS picker.
+Settings > Library > Source folders lists each folder with its photo and missing counts and a "Choose new folder…" button; the app reloads the map afterwards. Not verified: the native folder picker on Windows/macOS.
