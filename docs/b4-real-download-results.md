@@ -1,8 +1,11 @@
 # B4 real-download test (2026-12-07)
 
 Issue #13. One build, downloaded through a real browser on each OS, to see what a first-time user meets.
-Build: commit 1544beb, GitHub Actions run 47875373226 (`.github/workflows/dist-build.yml`, manual, 3-day
-artifacts). The Mac app is ad-hoc signed (`signingIdentity "-"`); the Windows exe is unsigned. Each run used an
+Build: commit 1544beb, GitHub Actions run 47875373226, a **push** to the temporary branch `claude/b4-dist-build`
+(the workflow then also triggered on that branch; the merged `.github/workflows/dist-build.yml` is manual
+`workflow_dispatch` only, with 3-day artifacts and read-only contents permission). Repository checks, not this
+workflow, scan pull requests. The workflow is for synthetic test builds only and does not authorize public
+distribution. The Mac app is ad-hoc signed (`signingIdentity "-"`); the Windows exe is unsigned. Each run used an
 empty temporary profile (`PHOTO_MAPPER_PROFILE`) and imported nothing; both showed the synthetic "Fixture
 points". The build log SHA-256 values matched the downloaded files.
 
@@ -41,3 +44,8 @@ through the OS's own override. Neither result says anything about other machines
 versions, Smart App Control, other antivirus products, or a SmartScreen reputation that may change with
 download volume. Intel Macs, the `.app` as an installer, and an installer package were not tested. Nothing
 here changes the project rule of no paid signing.
+
+## Follow-ups
+
+- macOS: the temporary profile does not isolate `~/Library/WebKit/app.photomapper.desktop` (UI preferences
+  only). Tracked here as a separate item; not fixed. This result is not full B4 acceptance.
