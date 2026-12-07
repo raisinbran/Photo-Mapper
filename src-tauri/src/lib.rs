@@ -8,6 +8,7 @@ mod link;
 mod lock;
 mod metadata;
 mod profile;
+mod relink;
 mod restore;
 #[cfg(test)]
 mod test_support;
@@ -312,6 +313,8 @@ async fn export_photos(
             };
             let dest = picked.into_path().map_err(|e| e.to_string())?;
             let state = worker.state::<AppState>();
+            // One file job at a time: a relink must not change source paths under a running export.
+            let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
             let wanted: std::collections::HashSet<i64> = ids.into_iter().collect();
             let items: Vec<export::Item> = lock(&state)?
                 .photo_files()
@@ -490,6 +493,40 @@ async fn stage_restore(
     .map_err(|e| format!("The restore stopped unexpectedly: {e}"))?
 }
 
+/// The library's source folders with how many photos each holds and how many are missing.
+#[tauri::command]
+fn list_roots(state: tauri::State<'_, AppState>) -> CmdResult<Vec<catalog::RootInfo>> {
+    lock(&state)?.roots().map_err(|e| e.to_string())
+}
+
+/// Opens the native folder picker and points source folder `root_id` at the chosen folder if the
+/// photos there are the same files. Returns `None` when the picker is closed. Waits for any
+/// import or export to finish first.
+#[tauri::command]
+async fn relink_root(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    root_id: i64,
+) -> CmdResult<Option<relink::Relinked>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choose the folder these photos moved to")
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let dest = picked.into_path().map_err(|e| e.to_string())?;
+        let state = app.state::<AppState>();
+        let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
+        relink::relink(&state.store, root_id, &dest).map(Some)
+    })
+    .await
+    .map_err(|e| format!("The relink stopped unexpectedly: {e}"))?
+}
+
 /// Cancels a staged restore; the current library stays as it is.
 #[tauri::command]
 fn discard_restore(state: tauri::State<'_, AppState>) -> CmdResult<()> {
@@ -657,6 +694,8 @@ pub fn run() {
             restore_state,
             stage_restore,
             discard_restore,
+            list_roots,
+            relink_root,
             open_osm_copyright
         ])
         .run(tauri::generate_context!())
