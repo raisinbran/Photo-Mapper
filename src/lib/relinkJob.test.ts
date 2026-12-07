@@ -92,6 +92,17 @@ describe('relinking a source folder', () => {
     expect(v.roots).toEqual([newer]);
   });
 
+  it('drops a list requested before a relink when it arrives after the relink refreshed it', async () => {
+    const v = idleRelink();
+    let late: (r: (typeof root)[]) => void = () => {};
+    const stale = refreshRoots(v, { list: () => new Promise((r) => (late = r)) });
+    const fresh = { ...root, missing: 0 };
+    await relinkRoot(v, 1, calls({ list: async () => [fresh] }));
+    late([root]);
+    await stale;
+    expect(v.roots).toEqual([fresh]);
+  });
+
   it('words the lines', () => {
     expect(rootLine(root)).toBe('/old (3 photos, 2 missing)');
     expect(rootLine({ ...root, photos: 1, missing: 0 })).toBe('/old (1 photo)');

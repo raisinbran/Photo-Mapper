@@ -26,6 +26,9 @@
     onrelink: (rootId: number) => void;
     /** False while an import, export or relink is running. */
     canrelink: boolean;
+    /** False while a relink runs (a backup or restore picker must not overlap it). */
+    canbackup: boolean;
+    canchooserestore: boolean;
     onchooserestore: () => void;
     ondiscardrestore: () => void;
     /** One sentence describing what the library holds. */
@@ -35,7 +38,7 @@
     benchRunning: boolean;
     onrunbench: () => void;
   };
-  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench }: Props =
+  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench }: Props =
     $props();
 
   function probeWebGl() {
@@ -133,7 +136,7 @@
       or previews. It does contain every photo's location and your folder paths, so keep it as private
       as the photos. Some removable drives cannot hold it; if so you will be told.
     </p>
-    <button class="button" onclick={onbackup} disabled={backup.running}>
+    <button class="button" onclick={onbackup} disabled={backup.running || !canbackup}>
       {backup.running ? 'Backing up…' : 'Back up library…'}
     </button>
     {#if backup.note}
@@ -146,7 +149,7 @@
       deleted. Photo records come back; your original photos are not part of a backup, so photos whose
       folders are not on this computer show as missing until those folders are available.
     </p>
-    <button class="button" onclick={onchooserestore} disabled={restore.busy || restore.state.staged !== null}>
+    <button class="button" onclick={onchooserestore} disabled={restore.busy || restore.state.staged !== null || !canchooserestore}>
       Choose a backup…
     </button>
     {#if restore.state.staged}

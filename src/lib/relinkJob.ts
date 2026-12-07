@@ -19,15 +19,24 @@ type Calls = {
   changed: () => Promise<void>;
 };
 
-/** Loads the folder list; only the newest request may apply its answer. */
-export async function refreshRoots(view: RelinkView, c: Pick<Calls, 'list'>): Promise<void> {
+/**
+ * Every folder-list read goes through here; only the newest request may apply its answer.
+ * Returns the error text, or null on success (also when a newer request superseded this one).
+ */
+async function loadRoots(view: RelinkView, c: Pick<Calls, 'list'>): Promise<string | null> {
   const seq = ++view.seq;
   try {
     const roots = await c.list();
     if (seq === view.seq) view.roots = roots;
+    return null;
   } catch (e) {
-    if (seq === view.seq) view.note = { text: `The folder list could not be loaded: ${e}`, error: true };
+    return `${e}`;
   }
+}
+
+export async function refreshRoots(view: RelinkView, c: Pick<Calls, 'list'>): Promise<void> {
+  const failure = await loadRoots(view, c);
+  if (failure) view.note = { text: `The folder list could not be loaded: ${failure}`, error: true };
 }
 
 export async function relinkRoot(
@@ -48,11 +57,8 @@ export async function relinkRoot(
     // The relink is committed. Refreshing the list and the map are separate steps: a failure in
     // either is reported without hiding that the relink itself happened.
     const problems: string[] = [];
-    try {
-      view.roots = await c.list();
-    } catch (e) {
-      problems.push(`The folder list could not be refreshed: ${e}`);
-    }
+    const listFailure = await loadRoots(view, c);
+    if (listFailure) problems.push(`The folder list could not be refreshed: ${listFailure}`);
     try {
       await c.changed();
     } catch (e) {

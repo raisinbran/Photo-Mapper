@@ -20,6 +20,8 @@
   import {
     canOpenExport,
     canStartExport,
+    canBackup,
+    canChooseRestore,
     canRelink,
     canStartImport,
     snapshotForExport,
@@ -77,10 +79,8 @@
   const relinkCalls = {
     list: () => api.listRoots(),
     relink: (rootId: number) => api.relinkRoot(rootId),
-    changed: async () => {
-      await api.checkFiles();
-      await loadPoints();
-    },
+    // The relink already committed the verified state of this folder's photos; no second check.
+    changed: () => loadPoints(),
   };
   let exportStage = $state<'confirm' | 'running' | 'done' | null>(null);
   let exportProgress = $state<ImportProgress | null>(null);
@@ -181,7 +181,13 @@
     }
   }
 
-  const jobs = $derived({ importing, exportStage, relinking: relink.busy });
+  const jobs = $derived({
+    importing,
+    exportStage,
+    relinking: relink.busy,
+    backingUp: backup.running,
+    restoring: restore.busy,
+  });
 
   function openExport() {
     if (!canOpenExport(jobs)) return;
@@ -470,9 +476,11 @@
         {relink}
         canrelink={canRelink(jobs)}
         onrelink={(id) => relinkRoot(relink, id, relinkCalls, () => !canRelink(jobs))}
-        onchooserestore={() => chooseRestore(restore, restoreCalls)}
+        onchooserestore={() => canChooseRestore(jobs) && chooseRestore(restore, restoreCalls)}
         ondiscardrestore={() => discardRestore(restore, restoreCalls)}
-        onbackup={() => runBackup(backup, () => api.backupLibrary())}
+        canbackup={canBackup(jobs)}
+        canchooserestore={canChooseRestore(jobs)}
+        onbackup={() => canBackup(jobs) && runBackup(backup, () => api.backupLibrary())}
         contents={fixtures
           ? `${points.length} synthetic fixture points. Nothing imported yet.`
           : libraryLine(counts ?? { total: 0, located: 0, absent: 0, invalid: 0, missing: 0 })}
