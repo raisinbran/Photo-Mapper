@@ -1,3 +1,4 @@
+mod backup;
 mod catalog;
 mod db;
 mod decode;
@@ -29,6 +30,8 @@ struct AppState {
     isolated_profile: bool,
     /// Cancel flag of the running import; `None` when idle.
     import: Mutex<Option<Arc<AtomicBool>>>,
+    /// True while a backup runs, so two cannot overlap.
+    backup: AtomicBool,
     /// Cancel flag of the running export; `None` when idle.
     export: Mutex<Option<Arc<AtomicBool>>>,
     /// Preview cache inside the library folder.
@@ -412,6 +415,35 @@ async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     .map_err(|e| e.to_string())?
 }
 
+/// Opens the native folder picker, then writes a verified backup of the library catalog there.
+/// Returns `None` when the person closes the picker. Photos and previews are not part of it.
+#[tauri::command]
+async fn backup_library(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> CmdResult<Option<backup::BackupInfo>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        // Taken before the picker opens, so a second request is refused at once.
+        let Some(_running) = backup::Running::begin(&state.backup) else {
+            return Err("A backup is already running.".to_string());
+        };
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Back up the library to")
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let dest = picked.into_path().map_err(|e| e.to_string())?;
+        backup::create(&state.store, &dest).map(Some)
+    })
+    .await
+    .map_err(|e| format!("The backup stopped unexpectedly: {e}"))?
+}
+
 /// Opens the OpenStreetMap copyright page in the browser. Takes no input: the address is fixed.
 #[tauri::command]
 fn open_osm_copyright() -> CmdResult<()> {
@@ -499,6 +531,7 @@ pub fn run() {
                 isolated_profile: isolated,
                 import: Mutex::new(None),
                 export: Mutex::new(None),
+                backup: AtomicBool::new(false),
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
                 tiles: Mutex::new(None),
@@ -535,6 +568,7 @@ pub fn run() {
             set_online_maps,
             online_tile,
             clear_tile_cache,
+            backup_library,
             open_osm_copyright
         ])
         .run(tauri::generate_context!())

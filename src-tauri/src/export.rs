@@ -168,14 +168,14 @@ pub fn item_for(f: &crate::catalog::PhotoFile) -> Item {
 
 /// A temporary file this export created itself. It is removed on drop unless `keep` was called,
 /// and only ever this exact path: a pre-existing file at a colliding name is never touched.
-struct Temp {
-    path: PathBuf,
-    file: File,
-    armed: bool,
+pub(crate) struct Temp {
+    pub(crate) path: PathBuf,
+    file: Option<File>,
+    pub(crate) armed: bool,
 }
 
 impl Temp {
-    fn create(dest: &Path) -> std::io::Result<Temp> {
+    pub(crate) fn create(dest: &Path) -> std::io::Result<Temp> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -187,6 +187,11 @@ impl Temp {
         })
     }
 
+    /// Closes the open handle, keeping the (still owned) file, so another writer can fill it.
+    pub(crate) fn release(&mut self) {
+        self.file = None;
+    }
+
     /// Tries names from `name_for(attempt)` until one can be created exclusively.
     fn create_with(dest: &Path, name_for: impl Fn(u32) -> String) -> std::io::Result<Temp> {
         for attempt in 0..100 {
@@ -195,7 +200,7 @@ impl Temp {
                 Ok(file) => {
                     return Ok(Temp {
                         path,
-                        file,
+                        file: Some(file),
                         armed: true,
                     })
                 }
@@ -240,6 +245,9 @@ fn copy_verified(source: &Path, dest: &Path, size: u64, expected: &str) -> Copy 
     let Ok(mut temp) = Temp::create(dest) else {
         return Copy::Write;
     };
+    let Some(mut out) = temp.file.take() else {
+        return Copy::Write;
+    };
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut total = 0u64;
@@ -251,7 +259,7 @@ fn copy_verified(source: &Path, dest: &Path, size: u64, expected: &str) -> Copy 
         };
         total += n as u64;
         hasher.update(&buf[..n]);
-        if temp.file.write_all(&buf[..n]).is_err() {
+        if out.write_all(&buf[..n]).is_err() {
             return Copy::Write;
         }
     }
@@ -266,13 +274,13 @@ fn copy_verified(source: &Path, dest: &Path, size: u64, expected: &str) -> Copy 
     if total != size || hex != expected {
         return Copy::Source(Outcome::SourceChanged);
     }
-    if temp.file.sync_all().is_err() {
+    if out.sync_all().is_err() {
         return Copy::Write;
     }
     Copy::Done(temp)
 }
 
-fn hard_link(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn hard_link(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::hard_link(from, to)
 }
 
@@ -281,13 +289,23 @@ fn hard_link(from: &Path, to: &Path) -> std::io::Result<()> {
 /// make hard links is not exported to; there is no check-then-rename fallback, because another
 /// program could create the name in between and the rename would replace it. Returns whether the
 /// temporary name could also be removed.
-fn place(
+pub(crate) fn place(
     temp: &Path,
     final_path: &Path,
     link: impl Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<bool> {
+    place_with(temp, final_path, link, |p| std::fs::remove_file(p))
+}
+
+/// `place` with the removal of the temporary name injectable, so a failed cleanup can be tested.
+pub(crate) fn place_with(
+    temp: &Path,
+    final_path: &Path,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    remove: impl Fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<bool> {
     link(temp, final_path)?;
-    Ok(std::fs::remove_file(temp).is_ok())
+    Ok(remove(temp).is_ok())
 }
 
 /// Copies every item into `dest`, which must already be a folder. `progress` gets (0, total)
