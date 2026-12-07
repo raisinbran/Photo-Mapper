@@ -111,6 +111,18 @@ packages offered under a licence choice are used under the MIT option. Within th
 Windows sets have no package without a licence text at the time of writing; `selectors` carries the standard MPL-2.0 text. The
 file also reports texts in which email addresses were replaced. See `THIRD_PARTY_NOTICES.md`.
 
+After building, compare the candidate set with the crates the binary actually contains:
+
+```sh
+python3 tools/check_bundle_crates.py "$APP/Contents/MacOS/photo-mapper" --platform macos
+python3 tools/check_bundle_crates.py src-tauri/target/release/photo-mapper.exe --platform windows
+```
+
+It scans the executable for the embedded `registry/src/.../name-version/` source paths and exits 1 if a
+crate is in the binary but not in the candidate set. Only crates with an embedded path are visible
+(74 of the roughly 300 crates in the Linux build, which found none missing), so a clean result is
+evidence, not proof. The macOS and Windows runs have not been done yet.
+
 ## Launch (isolated profile)
 
 The app only accepts an isolated profile that **already exists** and lies strictly inside the operating
