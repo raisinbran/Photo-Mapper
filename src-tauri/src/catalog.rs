@@ -83,7 +83,7 @@ pub fn camera_label(make: Option<&str>, model: Option<&str>) -> Option<String> {
                     && md[word.len()..]
                         .chars()
                         .next()
-                        .map_or(true, char::is_whitespace)
+                        .is_none_or(char::is_whitespace)
             });
             Some(if repeats {
                 md.into()

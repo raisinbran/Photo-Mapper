@@ -92,9 +92,9 @@ impl Throttle {
     }
 
     pub fn admit(&mut self, done: usize, total: usize, now: std::time::Instant) -> bool {
-        let due = self.last.map_or(true, |last| {
-            now.saturating_duration_since(last) >= self.every
-        });
+        let due = self
+            .last
+            .is_none_or(|last| now.saturating_duration_since(last) >= self.every);
         if done == 0 || done == total || due {
             self.last = Some(now);
             true
@@ -282,6 +282,29 @@ fn copy_verified(source: &Path, dest: &Path, size: u64, expected: &str) -> Copy 
 
 pub(crate) fn hard_link(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::hard_link(from, to)
+}
+
+/// The message for a failed operation, plus a warning naming the temporary file (basename only)
+/// when its removal could not be confirmed. `NotFound` counts as confirmed gone.
+pub(crate) fn failure_message(
+    temp: &mut Temp,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+    message: String,
+) -> String {
+    temp.armed = false;
+    let left = match remove(&temp.path) {
+        Ok(()) => false,
+        Err(e) => e.kind() != ErrorKind::NotFound,
+    };
+    if left {
+        format!(
+            "{message} A temporary file named {} may remain in the folder; it can hold the \
+             same private data, so delete it.",
+            temp.path.file_name().unwrap_or_default().to_string_lossy()
+        )
+    } else {
+        message
+    }
 }
 
 /// Gives the temporary file its final name without ever replacing anything: a hard link fails if

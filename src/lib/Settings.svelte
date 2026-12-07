@@ -2,6 +2,7 @@
   import { getVersion as maplibreVersion } from 'maplibre-gl';
   import type { AppInfo } from './api';
   import type { BackupState } from './backupJob';
+  import { restoreLines, type RestoreView } from './restoreJob';
   import type { ThemeSetting } from './theme';
 
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
@@ -17,6 +18,10 @@
     /** The backup's state, owned by the app so it survives leaving this screen. */
     backup: BackupState;
     onbackup: () => void;
+    /** Restore state, owned by the app. */
+    restore: RestoreView;
+    onchooserestore: () => void;
+    ondiscardrestore: () => void;
     /** One sentence describing what the library holds. */
     contents: string;
     readyMs: number | null;
@@ -24,7 +29,7 @@
     benchRunning: boolean;
     onrunbench: () => void;
   };
-  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, backup, onbackup, contents, readyMs, bench, benchRunning, onrunbench }: Props =
+  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, backup, onbackup, restore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench }: Props =
     $props();
 
   function probeWebGl() {
@@ -127,6 +132,25 @@
     </button>
     {#if backup.note}
       <p class="note" role={backup.note.error ? 'alert' : 'status'}>{backup.note.text}</p>
+    {/if}
+    <h3 class="sub">Restore</h3>
+    <p class="note">
+      Choose a backup made by this app. It is checked first. It takes effect the next time the app
+      starts, and your current library is moved into a folder named previous-… next to it, not
+      deleted. Photo records come back; your original photos are not part of a backup, so photos whose
+      folders are not on this computer show as missing until those folders are available.
+    </p>
+    <button class="button" onclick={onchooserestore} disabled={restore.busy || restore.state.staged !== null}>
+      Choose a backup…
+    </button>
+    {#if restore.state.staged}
+      <button class="button" onclick={ondiscardrestore} disabled={restore.busy}>Cancel the restore</button>
+    {/if}
+    {#each restoreLines(restore) as line}
+      <p class="note" role="status">{line}</p>
+    {/each}
+    {#if restore.error}
+      <p class="note" role="alert">{restore.error}</p>
     {/if}
   </section>
 

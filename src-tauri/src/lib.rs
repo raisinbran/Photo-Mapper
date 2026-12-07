@@ -5,8 +5,10 @@ mod decode;
 mod export;
 mod import;
 mod link;
+mod lock;
 mod metadata;
 mod profile;
+mod restore;
 #[cfg(test)]
 mod test_support;
 mod thumbs;
@@ -30,6 +32,12 @@ struct AppState {
     isolated_profile: bool,
     /// Cancel flag of the running import; `None` when idle.
     import: Mutex<Option<Arc<AtomicBool>>>,
+    /// Held while the app runs: no other copy may use this library folder.
+    _lock: lock::LibraryLock,
+    /// The library folder, where a staged restore waits.
+    dir: std::path::PathBuf,
+    /// A restore applied at this start, shown once in Settings.
+    restored: Option<restore::Applied>,
     /// True while a backup runs, so two cannot overlap.
     backup: AtomicBool,
     /// Cancel flag of the running export; `None` when idle.
@@ -444,6 +452,50 @@ async fn backup_library(
     .map_err(|e| format!("The backup stopped unexpectedly: {e}"))?
 }
 
+/// What restoring currently looks like: a staged backup and/or one applied at this start.
+#[tauri::command]
+fn restore_state(state: tauri::State<'_, AppState>) -> restore::RestoreState {
+    restore::RestoreState {
+        staged: restore::staged(&state.dir),
+        applied: state.restored.as_ref().map(|a| restore::Applied {
+            photos: a.photos,
+            previous: a.previous.clone(),
+        }),
+    }
+}
+
+/// Opens the native file picker for a backup and stages it to replace the library at the next
+/// start. The running library is not changed. Returns `None` when the picker is closed.
+#[tauri::command]
+async fn stage_restore(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> CmdResult<Option<restore::Staged>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choose a library backup")
+            .add_filter("Library backup", &["sqlite3"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let file = picked.into_path().map_err(|e| e.to_string())?;
+        let state = app.state::<AppState>();
+        restore::stage(&state.dir, &file).map(Some)
+    })
+    .await
+    .map_err(|e| format!("The restore stopped unexpectedly: {e}"))?
+}
+
+/// Cancels a staged restore; the current library stays as it is.
+#[tauri::command]
+fn discard_restore(state: tauri::State<'_, AppState>) -> CmdResult<()> {
+    restore::discard(&state.dir)
+}
+
 /// Opens the OpenStreetMap copyright page in the browser. Takes no input: the address is fixed.
 #[tauri::command]
 fn open_osm_copyright() -> CmdResult<()> {
@@ -523,6 +575,11 @@ pub fn run() {
                 Some(dir) => (dir.clone(), true),
                 None => (app.path().app_data_dir()?, false),
             };
+            std::fs::create_dir_all(&dir)?;
+            // First, before anything restores, moves or opens the library.
+            let library_lock = lock::acquire(&dir)?;
+            // Before the library opens: a staged restore replaces it, keeping the old one aside.
+            let restored = restore::apply_pending(&dir, &restore::now_stamp())?;
             let store = open_library(&dir, isolated)?;
             app.manage(AppState {
                 store: Mutex::new(store),
@@ -531,6 +588,9 @@ pub fn run() {
                 isolated_profile: isolated,
                 import: Mutex::new(None),
                 export: Mutex::new(None),
+                _lock: library_lock,
+                dir: dir.clone(),
+                restored,
                 backup: AtomicBool::new(false),
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
@@ -569,6 +629,9 @@ pub fn run() {
             online_tile,
             clear_tile_cache,
             backup_library,
+            restore_state,
+            stage_restore,
+            discard_restore,
             open_osm_copyright
         ])
         .run(tauri::generate_context!())

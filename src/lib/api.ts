@@ -104,6 +104,11 @@ export type ExportReport = {
 
 export type BackupInfo = { fileName: string; photos: number; bytes: number; tempLeft: string | null };
 
+export type RestoreState = {
+  staged: { photos: number; tempLeft: string | null } | null;
+  applied: { photos: number; previous: string | null } | null;
+};
+
 export const api = {
   appInfo: () => invoke<AppInfo>('app_info'),
   listPoints: () =>
@@ -135,6 +140,10 @@ export const api = {
   clearTileCache: () => invoke<{ files: number; bytes: number }>('clear_tile_cache'),
   /** Opens the native folder picker, then writes a verified backup of the catalog; null if closed. */
   backupLibrary: () => invoke<BackupInfo | null>('backup_library'),
+  restoreState: () => invoke<RestoreState>('restore_state'),
+  /** Opens a file picker for a backup and stages it for the next start; null if closed. */
+  stageRestore: () => invoke<{ photos: number; tempLeft: string | null } | null>('stage_restore'),
+  discardRestore: () => invoke<void>('discard_restore'),
   /** Opens the OpenStreetMap copyright page in the browser; takes no input, the address is fixed natively. */
   openOsmCopyright: () => invoke<void>('open_osm_copyright'),
   /** JPEG bytes of a small preview, made from the original on first use and then cached. */
