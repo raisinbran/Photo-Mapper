@@ -85,6 +85,41 @@ export type ImportReport = {
 
 export type ImportProgress = { done: number; total: number };
 
+export type ExportOutcome =
+  | 'copied'
+  | 'skippedExists'
+  | 'sourceUnavailable'
+  | 'sourceChanged'
+  | 'writeFailed'
+  | 'notStarted';
+
+export type ExportReport = {
+  copied: number;
+  skipped: number;
+  failed: number;
+  notStarted: number;
+  cancelled: boolean;
+  results: { id: number; outcome: ExportOutcome; savedAs: string | null; tempLeft: boolean }[];
+};
+
+export type BackupInfo = { fileName: string; photos: number; bytes: number; tempLeft: string | null };
+
+export type RestoreState = {
+  staged: { photos: number; tempLeft: string | null } | null;
+  applied: { photos: number; previous: string | null } | null;
+};
+
+export type RootInfo = { id: number; label: string; path: string; photos: number; missing: number };
+
+export type Relinked = {
+  applied: boolean;
+  redirected: boolean;
+  matched: number;
+  absent: number;
+  different: number;
+  reason: string | null;
+};
+
 export const api = {
   appInfo: () => invoke<AppInfo>('app_info'),
   listPoints: () =>
@@ -99,6 +134,13 @@ export const api = {
     return invoke<ImportReport | null>('import_photos', { progress });
   },
   cancelImport: () => invoke<void>('cancel_import'),
+  /** Opens the native folder picker, then copies the originals there; null if the picker is closed. */
+  exportPhotos: (ids: number[], rename: boolean, onProgress: (p: ImportProgress) => void) => {
+    const progress = new Channel<ImportProgress>();
+    progress.onmessage = onProgress;
+    return invoke<ExportReport | null>('export_photos', { ids, rename, progress });
+  },
+  cancelExport: () => invoke<void>('cancel_export'),
   checkFiles: () => invoke<CatalogCounts>('check_files'),
   /** Whether this library may contact the online map service. Off until turned on. */
   onlineMaps: () => invoke<boolean>('online_maps'),
@@ -107,6 +149,14 @@ export const api = {
   onlineTile: (z: number, x: number, y: number) => invoke<ArrayBuffer>('online_tile', { z, x, y }),
   /** Deletes cached online map tiles; they are fetched again when needed. */
   clearTileCache: () => invoke<{ files: number; bytes: number }>('clear_tile_cache'),
+  /** Opens the native folder picker, then writes a verified backup of the catalog; null if closed. */
+  backupLibrary: () => invoke<BackupInfo | null>('backup_library'),
+  restoreState: () => invoke<RestoreState>('restore_state'),
+  /** Opens a file picker for a backup and stages it for the next start; null if closed. */
+  stageRestore: () => invoke<{ photos: number; tempLeft: string | null } | null>('stage_restore'),
+  discardRestore: () => invoke<void>('discard_restore'),
+  listRoots: () => invoke<RootInfo[]>('list_roots'),
+  relinkRoot: (rootId: number) => invoke<Relinked | null>('relink_root', { rootId }),
   /** Opens the OpenStreetMap copyright page in the browser; takes no input, the address is fixed natively. */
   openOsmCopyright: () => invoke<void>('open_osm_copyright'),
   /** JPEG bytes of a small preview, made from the original on first use and then cached. */

@@ -1,6 +1,9 @@
 <script lang="ts">
   import { getVersion as maplibreVersion } from 'maplibre-gl';
   import type { AppInfo } from './api';
+  import type { BackupState } from './backupJob';
+  import { restoreLines, type RestoreView } from './restoreJob';
+  import { emptyLine, rootLine, type RelinkView } from './relinkJob';
   import type { ThemeSetting } from './theme';
 
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
@@ -13,6 +16,21 @@
     onlineError: string | null;
     /** Deletes cached map tiles; resolves to what was removed. */
     onclearcache: () => Promise<{ files: number; bytes: number }>;
+    /** The backup's state, owned by the app so it survives leaving this screen. */
+    backup: BackupState;
+    onbackup: () => void;
+    /** Restore state, owned by the app. */
+    restore: RestoreView;
+    /** Source folder relink state, owned by the app. */
+    relink: RelinkView;
+    onrelink: (rootId: number) => void;
+    /** False while an import, export or relink is running. */
+    canrelink: boolean;
+    /** False while a relink runs (a backup or restore picker must not overlap it). */
+    canbackup: boolean;
+    canchooserestore: boolean;
+    onchooserestore: () => void;
+    ondiscardrestore: () => void;
     /** One sentence describing what the library holds. */
     contents: string;
     readyMs: number | null;
@@ -20,7 +38,7 @@
     benchRunning: boolean;
     onrunbench: () => void;
   };
-  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, contents, readyMs, bench, benchRunning, onrunbench }: Props =
+  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench }: Props =
     $props();
 
   function probeWebGl() {
@@ -111,6 +129,61 @@
       <dt>Schema</dt>
       <dd>Version {info?.schemaVersion ?? '-'} (SQLite {info?.sqliteVersion ?? '-'})</dd>
     </dl>
+    <h3 class="sub">Back up</h3>
+    <p class="note">
+      Saves a checked copy of the library catalog (photo records, locations, flags and settings) to a
+      folder you choose. It never replaces an existing file. It does not include your original photos
+      or previews. It does contain every photo's location and your folder paths, so keep it as private
+      as the photos. Some removable drives cannot hold it; if so you will be told.
+    </p>
+    <button class="button" onclick={onbackup} disabled={backup.running || !canbackup}>
+      {backup.running ? 'Backing up…' : 'Back up library…'}
+    </button>
+    {#if backup.note}
+      <p class="note" role={backup.note.error ? 'alert' : 'status'}>{backup.note.text}</p>
+    {/if}
+    <h3 class="sub">Restore</h3>
+    <p class="note">
+      Choose a backup made by this app. It is checked first. It takes effect the next time the app
+      starts, and your current library is moved into a folder named previous-… next to it, not
+      deleted. Photo records come back; your original photos are not part of a backup, so photos whose
+      folders are not on this computer show as missing until those folders are available.
+    </p>
+    <button class="button" onclick={onchooserestore} disabled={restore.busy || restore.state.staged !== null || !canchooserestore}>
+      Choose a backup…
+    </button>
+    {#if restore.state.staged}
+      <button class="button" onclick={ondiscardrestore} disabled={restore.busy}>Cancel the restore</button>
+    {/if}
+    {#each restoreLines(restore) as line}
+      <p class="note" role="status">{line}</p>
+    {/each}
+    {#if restore.error}
+      <p class="note" role="alert">{restore.error}</p>
+    {/if}
+    <h3 class="sub">Source folders</h3>
+    <p class="note">
+      If your original photos moved (a new drive letter, another computer), choose their new folder
+      here. Each photo there must be identical to the one that was imported; if any file has the
+      same name but different content, nothing is changed. Photos not found there stay missing.
+      Nothing is copied, moved or deleted.
+    </p>
+    {#each relink.roots as root (root.id)}
+      <p class="note">
+        {rootLine(root)}
+        <button class="button" onclick={() => onrelink(root.id)} disabled={!canrelink}>
+          Choose new folder…
+        </button>
+      </p>
+    {:else}
+      <p class="note">{emptyLine(relink)}</p>
+    {/each}
+    {#if relink.listError}
+      <p class="note" role="alert">{relink.listError}</p>
+    {/if}
+    {#if relink.note}
+      <p class="note" role={relink.note.error ? 'alert' : 'status'}>{relink.note.text}</p>
+    {/if}
   </section>
 
   <section class="card" aria-labelledby="diagnostics">
@@ -173,6 +246,10 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
+  }
+  .sub {
+    margin: var(--space-3) 0 var(--space-2);
+    font-size: 1rem;
   }
   .note {
     margin: 0;

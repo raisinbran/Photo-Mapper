@@ -1,10 +1,15 @@
+mod backup;
 mod catalog;
 mod db;
 mod decode;
+mod export;
 mod import;
 mod link;
+mod lock;
 mod metadata;
 mod profile;
+mod relink;
+mod restore;
 #[cfg(test)]
 mod test_support;
 mod thumbs;
@@ -28,6 +33,16 @@ struct AppState {
     isolated_profile: bool,
     /// Cancel flag of the running import; `None` when idle.
     import: Mutex<Option<Arc<AtomicBool>>>,
+    /// Held while the app runs: no other copy may use this library folder.
+    _lock: lock::LibraryLock,
+    /// The library folder, where a staged restore waits.
+    dir: std::path::PathBuf,
+    /// A restore applied at this start, shown once in Settings.
+    restored: Option<restore::Applied>,
+    /// True while a backup runs, so two cannot overlap.
+    backup: AtomicBool,
+    /// Cancel flag of the running export; `None` when idle.
+    export: Mutex<Option<Arc<AtomicBool>>>,
     /// Preview cache inside the library folder.
     thumbs_dir: std::path::PathBuf,
     /// Held for a whole import or file check, so a check's earlier view of the files can never
@@ -264,6 +279,79 @@ fn cancel_import(state: tauri::State<'_, AppState>) {
     }
 }
 
+/// Opens the native folder picker, then copies the originals of the given photos there, unchanged.
+/// Returns `None` when the person closes the picker. An existing file is never replaced: with
+/// `rename` set a copy is saved as "name (2).ext", otherwise that photo is skipped.
+#[tauri::command]
+async fn export_photos(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    ids: Vec<i64>,
+    rename: bool,
+    progress: Channel<export::Progress>,
+) -> CmdResult<Option<export::Report>> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let state = app.state::<AppState>();
+        let mut running = state.export.lock().map_err(|_| "export lock poisoned")?;
+        if running.is_some() {
+            return Err("An export is already running.".into());
+        }
+        *running = Some(cancel.clone());
+    }
+    let worker = app.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || -> CmdResult<Option<export::Report>> {
+            let Some(picked) = worker
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .set_title("Export originals to")
+                .blocking_pick_folder()
+            else {
+                return Ok(None);
+            };
+            let dest = picked.into_path().map_err(|e| e.to_string())?;
+            let state = worker.state::<AppState>();
+            // One file job at a time: a relink must not change source paths under a running export.
+            let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
+            let wanted: std::collections::HashSet<i64> = ids.into_iter().collect();
+            let items: Vec<export::Item> = lock(&state)?
+                .photo_files()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter(|f| wanted.contains(&f.id))
+                .map(|f| export::item_for(&f))
+                .collect();
+            let policy = if rename {
+                export::OnConflict::Rename
+            } else {
+                export::OnConflict::Skip
+            };
+            let mut throttle = export::Throttle::new(Duration::from_millis(100));
+            export::run(&items, &dest, policy, &cancel, |done, total| {
+                if throttle.admit(done, total, Instant::now()) {
+                    let _ = progress.send(export::Progress { done, total });
+                }
+            })
+            .map(Some)
+        })
+        .await;
+    if let Ok(mut running) = app.state::<AppState>().export.lock() {
+        *running = None;
+    }
+    result.map_err(|e| format!("The export stopped unexpectedly: {e}"))?
+}
+
+#[tauri::command]
+fn cancel_export(state: tauri::State<'_, AppState>) {
+    if let Ok(running) = state.export.lock() {
+        if let Some(flag) = running.as_ref() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 /// A small JPEG preview of an imported photo, sent as raw bytes.
 #[tauri::command]
 async fn thumbnail(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Response> {
@@ -336,6 +424,113 @@ async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Opens the native folder picker, then writes a verified backup of the library catalog there.
+/// Returns `None` when the person closes the picker. Photos and previews are not part of it.
+#[tauri::command]
+async fn backup_library(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> CmdResult<Option<backup::BackupInfo>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        // Taken before the picker opens, so a second request is refused at once.
+        let Some(_running) = backup::Running::begin(&state.backup) else {
+            return Err("A backup is already running.".to_string());
+        };
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Back up the library to")
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let dest = picked.into_path().map_err(|e| e.to_string())?;
+        backup::create(&state.store, &dest).map(Some)
+    })
+    .await
+    .map_err(|e| format!("The backup stopped unexpectedly: {e}"))?
+}
+
+/// What restoring currently looks like: a staged backup and/or one applied at this start.
+#[tauri::command]
+fn restore_state(state: tauri::State<'_, AppState>) -> restore::RestoreState {
+    restore::RestoreState {
+        staged: restore::staged(&state.dir),
+        applied: state.restored.as_ref().map(|a| restore::Applied {
+            photos: a.photos,
+            previous: a.previous.clone(),
+        }),
+    }
+}
+
+/// Opens the native file picker for a backup and stages it to replace the library at the next
+/// start. The running library is not changed. Returns `None` when the picker is closed.
+#[tauri::command]
+async fn stage_restore(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> CmdResult<Option<restore::Staged>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choose a library backup")
+            .add_filter("Library backup", &["sqlite3"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let file = picked.into_path().map_err(|e| e.to_string())?;
+        let state = app.state::<AppState>();
+        restore::stage(&state.dir, &file).map(Some)
+    })
+    .await
+    .map_err(|e| format!("The restore stopped unexpectedly: {e}"))?
+}
+
+/// The library's source folders with how many photos each holds and how many are missing.
+#[tauri::command]
+fn list_roots(state: tauri::State<'_, AppState>) -> CmdResult<Vec<catalog::RootInfo>> {
+    lock(&state)?.roots().map_err(|e| e.to_string())
+}
+
+/// Opens the native folder picker and points source folder `root_id` at the chosen folder if the
+/// photos there are the same files. Returns `None` when the picker is closed. Waits for any
+/// import or export to finish first.
+#[tauri::command]
+async fn relink_root(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    root_id: i64,
+) -> CmdResult<Option<relink::Relinked>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choose the folder these photos moved to")
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let dest = picked.into_path().map_err(|e| e.to_string())?;
+        let state = app.state::<AppState>();
+        let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
+        relink::relink(&state.store, root_id, &dest).map(Some)
+    })
+    .await
+    .map_err(|e| format!("The relink stopped unexpectedly: {e}"))?
+}
+
+/// Cancels a staged restore; the current library stays as it is.
+#[tauri::command]
+fn discard_restore(state: tauri::State<'_, AppState>) -> CmdResult<()> {
+    restore::discard(&state.dir)
 }
 
 /// Opens the OpenStreetMap copyright page in the browser. Takes no input: the address is fixed.
@@ -413,17 +608,52 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
-            let (dir, isolated) = match &isolated_dir {
-                Some(dir) => (dir.clone(), true),
-                None => (app.path().app_data_dir()?, false),
+            // Everything that can stop the library opening is in this one step, so each failure
+            // reaches the dialog below.
+            let started_up = (|| {
+                let (dir, isolated) = match &isolated_dir {
+                    Some(dir) => (dir.clone(), true),
+                    None => (
+                        app.path()
+                            .app_data_dir()
+                            .map_err(|e| format!("Could not find the library folder: {e}"))?,
+                        false,
+                    ),
+                };
+                std::fs::create_dir_all(&dir)
+                    .map_err(|e| format!("Could not create the library folder: {e}"))?;
+                // First, before anything restores, moves or opens the library.
+                let library_lock = lock::acquire(&dir)?;
+                // Before the library opens: a staged restore replaces it, keeping the old one aside.
+                let restored = restore::apply_pending(&dir, &restore::now_stamp())?;
+                let store = open_library(&dir, isolated).map_err(|e| e.to_string())?;
+                Ok::<_, String>((dir, isolated, library_lock, restored, store))
+            })();
+            let (dir, isolated, library_lock, restored, store) = match started_up {
+                Ok(parts) => parts,
+                Err(message) => {
+                    // Without a window the person would see nothing at all. Say why, then quit.
+                    eprintln!("{message}");
+                    let handle = app.handle().clone();
+                    app.dialog()
+                        .message(message)
+                        .title("Photo Mapper cannot open the library")
+                        .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                        .show(move |_| handle.exit(1));
+                    return Ok(());
+                }
             };
-            let store = open_library(&dir, isolated)?;
             app.manage(AppState {
                 store: Mutex::new(store),
                 started,
                 bench: isolated && std::env::var_os("PHOTO_MAPPER_BENCH").is_some(),
                 isolated_profile: isolated,
                 import: Mutex::new(None),
+                export: Mutex::new(None),
+                _lock: library_lock,
+                dir: dir.clone(),
+                restored,
+                backup: AtomicBool::new(false),
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
                 tiles: Mutex::new(None),
@@ -452,12 +682,20 @@ pub fn run() {
             report_metrics,
             import_photos,
             cancel_import,
+            export_photos,
+            cancel_export,
             check_files,
             thumbnail,
             online_maps,
             set_online_maps,
             online_tile,
             clear_tile_cache,
+            backup_library,
+            restore_state,
+            stage_restore,
+            discard_restore,
+            list_roots,
+            relink_root,
             open_osm_copyright
         ])
         .run(tauri::generate_context!())

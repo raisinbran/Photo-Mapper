@@ -26,7 +26,14 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
 - Keep photos, location data, private paths and credentials out of the repository, issues and CI.
 - Install the privacy hook (`python3 tools/install_privacy_hook.py`) and commit with the
   repository's public-safe identity. No attribution trailers in commits or PR text.
-- Independent review before merge; the owner merges.
+- Independent review before merge. Standing owner delegation, given in the project chat on
+  2026-12-07: "you and your threads are allowed to auto merge any PR that has received an APPROVED
+  independent review comment on the PR and that has passed CI's." Scope: only the Claude assistant
+  and the Claude threads working in this project. Under it they may merge a PR with an APPROVED
+  independent review comment at its current head and passing CI, without a separate go-ahead. It
+  does not override: a task-specific instruction not to merge, draft status, branch protection, or
+  the publication privacy checks. Update the branch first when it is behind, and merge only at the
+  approved head. The owner can confirm or withdraw this delegation on this PR or in the project chat.
 - Model choice: use Opus only for critical backend or infrastructure work (for example the initial
   backend and scaffolding). Other new tasks run in their own Sonnet 5.5 Medium-effort thread.
   Running several threads in parallel is fine; do not limit them without evidence of higher cost.

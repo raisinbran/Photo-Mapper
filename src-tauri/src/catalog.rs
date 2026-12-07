@@ -83,7 +83,7 @@ pub fn camera_label(make: Option<&str>, model: Option<&str>) -> Option<String> {
                     && md[word.len()..]
                         .chars()
                         .next()
-                        .map_or(true, char::is_whitespace)
+                        .is_none_or(char::is_whitespace)
             });
             Some(if repeats {
                 md.into()
@@ -130,6 +130,16 @@ pub struct PhotoFile {
     pub present: bool,
 }
 
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RootInfo {
+    pub id: i64,
+    pub label: String,
+    pub path: String,
+    pub photos: i64,
+    pub missing: i64,
+}
+
 #[derive(Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogCounts {
@@ -168,6 +178,61 @@ impl Store {
             params![label, path],
             |r| r.get(0),
         )?)
+    }
+
+    /// Every source folder with how many photos it holds and how many of those are missing.
+    pub fn roots(&self) -> Result<Vec<RootInfo>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT r.id, r.label, r.path, count(p.id),
+                    coalesce(sum(p.file_state = 'missing'), 0)
+             FROM source_root r LEFT JOIN photo p ON p.root_id = r.id
+             GROUP BY r.id ORDER BY r.id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(RootInfo {
+                id: r.get(0)?,
+                label: r.get(1)?,
+                path: r.get(2)?,
+                photos: r.get(3)?,
+                missing: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Points a source folder at a new location (when `new_path` is given) and records the
+    /// verified state of its photos, all in one transaction: either both happen or neither.
+    /// Fails if another folder already has that path, or a listed photo does not exist.
+    pub fn relink_root(
+        &mut self,
+        root_id: i64,
+        new_path: Option<&str>,
+        states: &[(i64, bool, Option<i64>)],
+    ) -> Result<()> {
+        let tx = self.conn_mut().transaction()?;
+        if let Some(path) = new_path {
+            let changed = tx.execute(
+                "UPDATE source_root SET path = ?2 WHERE id = ?1",
+                params![root_id, path],
+            )?;
+            if changed == 0 {
+                return Err(StoreError::UnknownId(root_id));
+            }
+        }
+        {
+            let mut set = tx.prepare(
+                "UPDATE photo SET file_state = ?2, file_stamp = coalesce(?3, file_stamp)
+                 WHERE id = ?1 AND root_id = ?4",
+            )?;
+            for (id, present, stamp) in states {
+                let state = if *present { "present" } else { "missing" };
+                if set.execute(params![id, state, stamp, root_id])? == 0 {
+                    return Err(StoreError::UnknownId(*id));
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn root_path(&self, root_id: i64) -> Result<Option<String>> {

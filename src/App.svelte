@@ -5,6 +5,7 @@
     api,
     type AppInfo,
     type CatalogCounts,
+    type ExportReport,
     type ImportProgress,
     type ImportReport,
     type Point,
@@ -16,6 +17,20 @@
   import { createFlagger } from './lib/flags';
   import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
+  import {
+    canOpenExport,
+    canStartExport,
+    canBackup,
+    canChooseRestore,
+    canRelink,
+    canStartImport,
+    snapshotForExport,
+    type ExportSnapshot,
+  } from './lib/exportJob';
+  import { idleBackup, runBackup } from './lib/backupJob';
+  import { chooseRestore, discardRestore, idleRestore, refreshRestore } from './lib/restoreJob';
+  import { idleRelink, refreshRoots, relinkRoot } from './lib/relinkJob';
+  import ExportPanel from './lib/ExportPanel.svelte';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
@@ -53,6 +68,25 @@
   let cancelling = $state(false);
   let importProgress = $state<ImportProgress | null>(null);
   let importReport = $state<ImportReport | null>(null);
+  const backup = $state(idleBackup());
+  const restore = $state(idleRestore());
+  const restoreCalls = {
+    load: () => api.restoreState(),
+    stage: () => api.stageRestore(),
+    discard: () => api.discardRestore(),
+  };
+  const relink = $state(idleRelink());
+  const relinkCalls = {
+    list: () => api.listRoots(),
+    relink: (rootId: number) => api.relinkRoot(rootId),
+    // The relink already committed the verified state of this folder's photos; no second check.
+    changed: () => loadPoints(),
+  };
+  let exportStage = $state<'confirm' | 'running' | 'done' | null>(null);
+  let exportProgress = $state<ImportProgress | null>(null);
+  let exportReport = $state<ExportReport | null>(null);
+  let exportSnapshot = $state<ExportSnapshot>({ items: [], missing: 0 });
+  let exportCancelling = $state(false);
 
   /** Photos without a usable location are listed but cannot be drawn. */
   /** Photos whose original is missing are shown unless the person hides them. */
@@ -86,6 +120,8 @@
       .onlineMaps()
       .then((on) => (online = on))
       .catch(() => (online = false));
+    void refreshRestore(restore, restoreCalls);
+    void refreshRoots(relink, relinkCalls);
     try {
       info = await api.appInfo();
       await loadPoints();
@@ -98,6 +134,7 @@
       // same while different photos go missing, so always reload.
       await api.checkFiles();
       await loadPoints();
+      void refreshRoots(relink, relinkCalls);
     } catch (e) {
       error = `Photo files could not be checked: ${e}`;
     }
@@ -125,7 +162,7 @@
   }
 
   async function importPhotos() {
-    if (importing) return;
+    if (!canStartImport(jobs)) return;
     importing = true;
     cancelling = false;
     importProgress = null;
@@ -135,11 +172,57 @@
       if (report) {
         importReport = report;
         await loadPoints();
+        void refreshRoots(relink, relinkCalls);
       }
     } catch (e) {
       error = `Photos could not be imported: ${e}`;
     } finally {
       importing = false;
+    }
+  }
+
+  const jobs = $derived({
+    importing,
+    exportStage,
+    relinking: relink.busy,
+    backingUp: backup.running,
+    restoring: restore.busy,
+  });
+
+  function openExport() {
+    if (!canOpenExport(jobs)) return;
+    exportSnapshot = snapshotForExport(visible);
+    exportReport = null;
+    exportStage = 'confirm';
+  }
+
+  async function startExport(rename: boolean) {
+    if (!canStartExport(jobs, exportSnapshot)) return;
+    exportStage = 'running';
+    exportCancelling = false;
+    exportProgress = null;
+    exportReport = null;
+    try {
+      const report = await api.exportPhotos(
+        exportSnapshot.items.map((i) => i.id),
+        rename,
+        (p) => (exportProgress = p),
+      );
+      exportReport = report;
+      exportStage = report ? 'done' : null;
+    } catch (e) {
+      error = `Photos could not be exported: ${e}`;
+      exportStage = null;
+    }
+  }
+
+  async function cancelExport() {
+    exportCancelling = true;
+    try {
+      await api.cancelExport();
+    } catch (e) {
+      exportCancelling = false;
+      error = `The export could not be cancelled: ${e}`;
     }
   }
 
@@ -227,7 +310,7 @@
     </button>
     <button
       class="nav"
-      disabled={importing}
+      disabled={!canStartImport(jobs)}
       use:tooltip={'Add JPEG or PNG photos. Originals stay where they are and are never changed.'}
       onclick={importPhotos}
     >
@@ -237,7 +320,10 @@
     <button
       class="nav"
       aria-current={screen === 'settings' ? 'page' : undefined}
-      onclick={() => (screen = 'settings')}
+      onclick={() => {
+        screen = 'settings';
+        void refreshRoots(relink, relinkCalls);
+      }}
     >
       <Icon name="settings" /> Settings
     </button>
@@ -280,6 +366,18 @@
           oncancel={cancelImport}
           ondismiss={() => (importReport = null)}
         />
+        {#if exportStage}
+          <ExportPanel
+            snapshot={exportSnapshot}
+            stage={exportStage}
+            progress={exportProgress}
+            cancelling={exportCancelling}
+            report={exportReport}
+            onstart={startExport}
+            oncancel={cancelExport}
+            ondismiss={() => (exportStage = null)}
+          />
+        {/if}
         {#if error}
           <div class="error" role="alert">{error}</div>
         {/if}
@@ -331,6 +429,16 @@
             {/if}
           </div>
           <p class="hint count">{visible.length} of {points.length} shown</p>
+          {#if !fixtures && visible.length > 0}
+            <button
+              class="export-btn"
+              disabled={!canOpenExport(jobs)}
+              use:tooltip={'Copy the original files of the photos listed here to a folder. Nothing is replaced.'}
+              onclick={openExport}
+            >
+              Export originals ({visible.length})…
+            </button>
+          {/if}
         </header>
         {#if visible.length > 0}
           <PointList
@@ -363,6 +471,16 @@
         onsetonline={setOnline}
         {onlineError}
         onclearcache={() => api.clearTileCache()}
+        {backup}
+        {restore}
+        {relink}
+        canrelink={canRelink(jobs)}
+        onrelink={(id) => relinkRoot(relink, id, relinkCalls, () => !canRelink(jobs))}
+        onchooserestore={() => canChooseRestore(jobs) && chooseRestore(restore, restoreCalls)}
+        ondiscardrestore={() => discardRestore(restore, restoreCalls)}
+        canbackup={canBackup(jobs)}
+        canchooserestore={canChooseRestore(jobs)}
+        onbackup={() => canBackup(jobs) && runBackup(backup, () => api.backupLibrary())}
         contents={fixtures
           ? `${points.length} synthetic fixture points. Nothing imported yet.`
           : libraryLine(counts ?? { total: 0, located: 0, absent: 0, invalid: 0, missing: 0 })}
@@ -486,6 +604,20 @@
     margin: 0;
     font-size: var(--text-sm);
     color: var(--color-text-muted);
+  }
+  .export-btn {
+    align-self: flex-start;
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+    cursor: pointer;
+  }
+  .export-btn:disabled {
+    cursor: default;
+    opacity: 0.6;
   }
   .toggle {
     display: flex;

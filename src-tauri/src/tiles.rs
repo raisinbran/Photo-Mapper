@@ -276,7 +276,7 @@ impl TileClient {
         self.write_meta(key, meta)?;
         let mut writes = self.writes.lock().unwrap_or_else(|e| e.into_inner());
         *writes += 1;
-        if *writes % 64 == 0 {
+        if writes.is_multiple_of(64) {
             prune(&self.cache, CACHE_BUDGET);
         }
         Ok(())
