@@ -22,10 +22,11 @@ pub const PENDING: &str = "restore-pending.sqlite3";
 pub const JOURNAL: &str = "restore-journal";
 const LIBRARY: &str = "library.sqlite3";
 /// The database and the side files SQLite keeps for it while it is open.
-const FILES: [&str; 3] = [
+const FILES: [&str; 4] = [
     "library.sqlite3",
     "library.sqlite3-wal",
     "library.sqlite3-shm",
+    "library.sqlite3-journal",
 ];
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -561,7 +562,7 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
             "The staged restore is gone but the restored library is not in place.".into(),
         ));
     }
-    for side in ["library.sqlite3-wal", "library.sqlite3-shm"] {
+    for side in FILES.iter().skip(1) {
         if present(&dir.join(side)).map_err(finish)? {
             return Err(finish(format!(
                 "{side} appeared next to the restored library, which nothing has opened yet."
@@ -681,7 +682,9 @@ mod tests {
         let mut live = Store::open(&live_dir.path().join(LIBRARY)).unwrap();
         fill(&mut live, n);
         for name in FILES {
-            std::fs::copy(live_dir.path().join(name), dir.join(name)).unwrap();
+            if live_dir.path().join(name).exists() {
+                std::fs::copy(live_dir.path().join(name), dir.join(name)).unwrap();
+            }
         }
         drop(live);
         // The database file alone does not hold the rows; they are in the WAL.
@@ -915,6 +918,7 @@ mod tests {
 
             let originals: Vec<(&str, Vec<u8>)> = FILES
                 .iter()
+                .filter(|n| lib.path().join(n).exists())
                 .map(|n| (*n, std::fs::read(lib.path().join(n)).unwrap()))
                 .collect();
             let first = apply_with(lib.path(), "t", &mut Fault::after(stop));
@@ -1229,6 +1233,25 @@ mod tests {
         assert_eq!(count(&lib.path().join(LIBRARY)), 3);
     }
 
+    #[test]
+    fn an_old_rollback_journal_moves_aside_with_its_database() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(3, bk.path());
+        crash_image(lib.path(), 2);
+        let journal_bytes = b"pretend hot rollback journal".to_vec();
+        std::fs::write(lib.path().join("library.sqlite3-journal"), &journal_bytes).unwrap();
+        stage(lib.path(), &file).unwrap();
+        let applied = apply_pending(lib.path(), "t").unwrap().unwrap();
+        let held = lib.path().join(applied.previous.unwrap());
+        assert_eq!(
+            std::fs::read(held.join("library.sqlite3-journal")).unwrap(),
+            journal_bytes
+        );
+        assert!(!lib.path().join("library.sqlite3-journal").exists());
+        assert_eq!(count(&lib.path().join(LIBRARY)), 3);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_linked_pending_file_is_refused_and_nothing_outside_or_live_is_touched() {
@@ -1287,5 +1310,84 @@ mod tests {
         let moved = std::fs::read_dir(outside.path()).unwrap().count();
         assert!(apply_pending(lib.path(), "later").is_err());
         assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), moved);
+    }
+
+    /// A database file plus a genuinely hot rollback journal: a transaction that spilled pages to
+    /// the file and was cut off before it committed. The files are copied while it is still open.
+    fn hot_journal_image(dir: &Path) {
+        let live = Scratch::new("rs-hot");
+        let db = live.path().join(LIBRARY);
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode=DELETE; PRAGMA cache_size=1;
+             CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<50)
+             INSERT INTO t(v) SELECT 'old' FROM n;",
+        )
+        .unwrap();
+        conn.execute_batch(
+            "BEGIN; UPDATE t SET v = v || hex(randomblob(2000));
+             INSERT INTO t(v) SELECT hex(randomblob(2000)) FROM t;",
+        )
+        .unwrap();
+        let journal = live.path().join("library.sqlite3-journal");
+        assert!(journal.exists(), "the open transaction must have a journal");
+        for name in [LIBRARY, "library.sqlite3-journal"] {
+            std::fs::copy(live.path().join(name), dir.join(name)).unwrap();
+        }
+        drop(conn);
+    }
+
+    #[test]
+    fn a_genuinely_hot_rollback_journal_is_kept_with_its_database_and_recovers_there() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(3, bk.path());
+        hot_journal_image(lib.path());
+        let journal_bytes = std::fs::read(lib.path().join("library.sqlite3-journal")).unwrap();
+        assert!(!journal_bytes.is_empty());
+        stage(lib.path(), &file).unwrap();
+        let applied = apply_pending(lib.path(), "t").unwrap().unwrap();
+        assert_eq!(count(&lib.path().join(LIBRARY)), 3);
+        assert!(!lib.path().join("library.sqlite3-journal").exists());
+        let held = lib.path().join(applied.previous.unwrap());
+        assert_eq!(
+            std::fs::read(held.join("library.sqlite3-journal")).unwrap(),
+            journal_bytes
+        );
+        // Opening the preserved database recovers it: the cut-off transaction is rolled back.
+        let old = Connection::open(held.join(LIBRARY)).unwrap();
+        let (rows, grown): (i64, i64) = old
+            .query_row("SELECT count(*), sum(length(v) > 3) FROM t", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((rows, grown), (50, 0));
+    }
+
+    #[test]
+    fn interrupting_the_swap_with_a_hot_journal_keeps_everything_recoverable() {
+        for stop in 0..14 {
+            let lib = Scratch::new("rs-lib");
+            let bk = Scratch::new("rs-bk");
+            let file = backup_of(3, bk.path());
+            hot_journal_image(lib.path());
+            stage(lib.path(), &file).unwrap();
+            let _ = apply_with(lib.path(), "t", &mut Fault::after(stop));
+            apply_pending(lib.path(), "later").unwrap();
+            assert_eq!(count(&lib.path().join(LIBRARY)), 3, "stop {stop}");
+            let full: Vec<PathBuf> = holders(lib.path())
+                .into_iter()
+                .filter(|h| std::fs::read_dir(h).unwrap().next().is_some())
+                .collect();
+            assert_eq!(full.len(), 1, "stop {stop}");
+            let old = Connection::open(full[0].join(LIBRARY)).unwrap();
+            let rows: i64 = old
+                .query_row("SELECT count(*) FROM t WHERE length(v) <= 3", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(rows, 50, "stop {stop}: old rows recover");
+        }
     }
 }

@@ -571,16 +571,41 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
-            let (dir, isolated) = match &isolated_dir {
-                Some(dir) => (dir.clone(), true),
-                None => (app.path().app_data_dir()?, false),
+            // Everything that can stop the library opening is in this one step, so each failure
+            // reaches the dialog below.
+            let started_up = (|| {
+                let (dir, isolated) = match &isolated_dir {
+                    Some(dir) => (dir.clone(), true),
+                    None => (
+                        app.path()
+                            .app_data_dir()
+                            .map_err(|e| format!("Could not find the library folder: {e}"))?,
+                        false,
+                    ),
+                };
+                std::fs::create_dir_all(&dir)
+                    .map_err(|e| format!("Could not create the library folder: {e}"))?;
+                // First, before anything restores, moves or opens the library.
+                let library_lock = lock::acquire(&dir)?;
+                // Before the library opens: a staged restore replaces it, keeping the old one aside.
+                let restored = restore::apply_pending(&dir, &restore::now_stamp())?;
+                let store = open_library(&dir, isolated).map_err(|e| e.to_string())?;
+                Ok::<_, String>((dir, isolated, library_lock, restored, store))
+            })();
+            let (dir, isolated, library_lock, restored, store) = match started_up {
+                Ok(parts) => parts,
+                Err(message) => {
+                    // Without a window the person would see nothing at all. Say why, then quit.
+                    eprintln!("{message}");
+                    let handle = app.handle().clone();
+                    app.dialog()
+                        .message(message)
+                        .title("Photo Mapper cannot open the library")
+                        .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                        .show(move |_| handle.exit(1));
+                    return Ok(());
+                }
             };
-            std::fs::create_dir_all(&dir)?;
-            // First, before anything restores, moves or opens the library.
-            let library_lock = lock::acquire(&dir)?;
-            // Before the library opens: a staged restore replaces it, keeping the old one aside.
-            let restored = restore::apply_pending(&dir, &restore::now_stamp())?;
-            let store = open_library(&dir, isolated)?;
             app.manage(AppState {
                 store: Mutex::new(store),
                 started,

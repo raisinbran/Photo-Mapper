@@ -9,8 +9,8 @@ listed at the end, so the file is explicitly a partial collection.
 
 The result is a partial, redacted REVIEW copy, not a distribution notice. Any email-like string in
 the text is replaced with "[email omitted]" because the repository's privacy gate rejects emails,
-and the affected packages are listed in the file. Preserving the exact upstream notices without
-publishing addresses is a packaging-time step, done locally and not committed.
+and the affected packages are listed in the file. Packages whose source ships no licence file get the upstream
+repository's licence text from tools/notices (recorded in sources.json with repository and commit).
 
     python3 tools/gen_licenses.py          # rewrite the file
     python3 tools/gen_licenses.py --check  # exit 1 if the file is out of date
@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+NOTICES = ROOT / "tools" / "notices"
 OUT = ROOT / "THIRD_PARTY_LICENSES.txt"
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 WANTED = re.compile(r"^(licen[cs]e|copying|notice|unlicense|copyright)([-_.].*)?$", re.I)
@@ -95,12 +96,42 @@ def collect(sources):
     return texts, {k: sorted(v) for k, v in report.items()}
 
 
+def apply_supplements(texts, report, config, directory, ecosystems):
+    """Fills in packages whose published source has no licence file from the committed texts in
+    tools/notices (sources.json records where each came from). A package is matched on ecosystem,
+    name AND exact locked version, so an upgrade stays unresolved until the text is re-checked;
+    empty texts are ignored. A matched package leaves `no_file` and is listed under `supplemental`
+    (the upstream repository's notice) or `generic` (a standard licence text that is not the
+    package's own notice)."""
+    entries = config["entries"]
+    known = {(p["ecosystem"], p["name"], p["version"]): p["entry"] for p in config["packages"]}
+    report["supplemental"], report["generic"] = [], []
+    for label in list(report["no_file"]):
+        name, version = label.rsplit(" ", 1)
+        key = known.get((ecosystems.get(label), name, version))
+        if key is None:
+            continue
+        text = (Path(directory) / entries[key]["file"]).read_text(encoding="utf-8").strip()
+        if not text:
+            continue
+        texts.setdefault(text, set()).add(label)
+        report["no_file"].remove(label)
+        report["generic" if entries[key].get("kind") == "generic" else "supplemental"].append(label)
+        if "[email omitted]" in text:
+            report["redacted"].append(label)
+    for k in ("supplemental", "generic", "redacted"):
+        report[k] = sorted(set(report[k]))
+    return texts, report
+
+
 SECTIONS = (
     ("unavailable", "Source not available on the machine that generated this file"),
     ("no_file", "Source present but contains no licence or notice file (SPDX licence is in the inventory)"),
     ("empty", "Only empty licence or notice files"),
     ("unreadable", "A licence or notice file could not be read"),
     ("lossy", "Text contained invalid UTF-8 and characters were replaced"),
+    ("supplemental", "Licence text copied from the upstream repository (tools/notices/sources.json), not from the package"),
+    ("generic", "Standard licence text, not the package's own notice (tools/notices/sources.json)"),
     ("redacted", "Email addresses in the text were replaced with [email omitted]"),
 )
 
@@ -121,7 +152,7 @@ def render(texts, report):
     for text, pkgs in sorted(texts.items(), key=lambda kv: (-len(kv[1]), min(kv[1]))):
         out += ["=" * 78, text, "", "Packages: " + ", ".join(sorted(pkgs)), ""]
     for key, title in SECTIONS:
-        out += ["=" * 78, f"{title} ({len(report[key])}):", ", ".join(report[key]) or "none", ""]
+        out += ["=" * 78, f"{title} ({len(report.get(key, []))}):", ", ".join(report.get(key, [])) or "none", ""]
     return "\n".join(out)
 
 
@@ -133,18 +164,23 @@ def build():
         ).stdout
     )
     lock = json.loads((ROOT / "package-lock.json").read_text())
-    texts, report = collect(rust_sources(meta) + npm_sources(lock, ROOT))
+    rust, npm = rust_sources(meta), npm_sources(lock, ROOT)
+    texts, report = collect(rust + npm)
+    ecosystems = {s[0]: "npm" for s in npm}
+    ecosystems.update({s[0]: "cargo" for s in rust})
+    config = json.loads((NOTICES / "sources.json").read_text())
+    texts, report = apply_supplements(texts, report, config, NOTICES, ecosystems)
     return render(texts, report)
 
 
 def main():
     text = build()
     if "--check" in sys.argv:
-        if not OUT.exists() or OUT.read_text() != text:
+        if not OUT.exists() or OUT.read_bytes() != text.encode("utf-8"):
             print(f"{OUT.name} is out of date; run python3 tools/gen_licenses.py")
             return 1
         return 0
-    OUT.write_text(text)
+    OUT.write_bytes(text.encode("utf-8"))  # bytes: some upstream texts contain CR, which text mode would alter
     print(f"wrote {OUT.name}")
     return 0
 
