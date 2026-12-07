@@ -122,7 +122,8 @@ It scans the executable for the embedded `registry/src/.../name-version/` source
 crate is in the binary but not in the candidate set. Only crates with an embedded path are visible
 (74 of the roughly 300 crates in the Linux build, which found none missing), so a clean result is
 evidence, not proof. Windows x64 (the bare `photo-mapper.exe`, not an installer): 65 crates seen, none
-missing. The macOS run has not been done yet.
+missing. macOS arm64 (bare executable, not the `.app`): 73 crates seen, none missing. Intel Macs and
+installers were not checked.
 
 ## Launch (isolated profile)
 
