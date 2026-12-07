@@ -200,16 +200,38 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Points a source folder at a new location. Photos keep their root and relative path. Fails
-    /// if another folder already has that path (merging folders is not done here).
-    pub fn set_root_path(&self, root_id: i64, path: &str) -> Result<()> {
-        let changed = self.conn().execute(
-            "UPDATE source_root SET path = ?2 WHERE id = ?1",
-            params![root_id, path],
-        )?;
-        if changed == 0 {
-            return Err(StoreError::UnknownId(root_id));
+    /// Points a source folder at a new location (when `new_path` is given) and records the
+    /// verified state of its photos, all in one transaction: either both happen or neither.
+    /// Fails if another folder already has that path, or a listed photo does not exist.
+    pub fn relink_root(
+        &mut self,
+        root_id: i64,
+        new_path: Option<&str>,
+        states: &[(i64, bool, Option<i64>)],
+    ) -> Result<()> {
+        let tx = self.conn_mut().transaction()?;
+        if let Some(path) = new_path {
+            let changed = tx.execute(
+                "UPDATE source_root SET path = ?2 WHERE id = ?1",
+                params![root_id, path],
+            )?;
+            if changed == 0 {
+                return Err(StoreError::UnknownId(root_id));
+            }
         }
+        {
+            let mut set = tx.prepare(
+                "UPDATE photo SET file_state = ?2, file_stamp = coalesce(?3, file_stamp)
+                 WHERE id = ?1 AND root_id = ?4",
+            )?;
+            for (id, present, stamp) in states {
+                let state = if *present { "present" } else { "missing" };
+                if set.execute(params![id, state, stamp, root_id])? == 0 {
+                    return Err(StoreError::UnknownId(*id));
+                }
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 

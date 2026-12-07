@@ -4,11 +4,13 @@
 //! Nothing is guessed: every photo of the folder is looked up by its recorded relative path in the
 //! chosen folder and accepted only if its size and SHA-256 match what was imported. A file with
 //! the same name but different content refuses the whole relink. Files that are not there stay
-//! missing; the folder is still relinked if at least one file matched. No original is touched.
+//! missing; the folder is still relinked if at least one file matched. The new path and the verified
+//! state of every photo of the folder are committed together. Choosing the folder's current location
+//! rechecks it the same way without redirecting anything. No original is touched.
 
 use crate::catalog::PhotoFile;
 use crate::db::Store;
-use crate::import::{check_files, resolve_original, same_content};
+use crate::import::{file_stamp, resolve_original, same_content};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::Mutex;
@@ -16,8 +18,11 @@ use std::sync::Mutex;
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Relinked {
-    /// Whether the folder now points at the chosen location.
+    /// Whether the result was committed (the folder's photos were rechecked and, if the location
+    /// differed, the folder now points at the chosen one).
     pub applied: bool,
+    /// Whether the folder's location changed (false for a recheck of the current location).
+    pub redirected: bool,
     /// Photos found at the new location with identical content.
     pub matched: usize,
     /// Photos not found there (they stay missing).
@@ -54,6 +59,7 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
     };
     let refuse = |reason: &str, counts: (usize, usize, usize)| Relinked {
         applied: false,
+        redirected: false,
         matched: counts.0,
         absent: counts.1,
         different: counts.2,
@@ -68,10 +74,8 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
         .to_str()
         .ok_or_else(|| "That folder's name cannot be stored.".to_string())?
         .to_string();
-    if new_path == old_path {
-        return Ok(refuse("That is already this folder's location.", (0, 0, 0)));
-    }
-    if others.contains(&new_path) {
+    let redirect = new_path != old_path;
+    if redirect && others.contains(&new_path) {
         return Ok(refuse(
             "Another source folder already uses that location.",
             (0, 0, 0),
@@ -79,10 +83,21 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
     }
 
     let (mut matched, mut absent, mut different) = (0, 0, 0);
+    let mut states: Vec<(i64, bool, Option<i64>)> = Vec::with_capacity(files.len());
     for f in &files {
         match resolve_original(&new_path, &f.rel_path) {
-            None => absent += 1,
-            Some(found) if same_content(&found, f.size_bytes, &f.content_hash) => matched += 1,
+            None => {
+                absent += 1;
+                states.push((f.id, false, None));
+            }
+            Some(found) if same_content(&found, f.size_bytes, &f.content_hash) => {
+                matched += 1;
+                let stamp = std::fs::File::open(&found)
+                    .ok()
+                    .as_ref()
+                    .and_then(file_stamp);
+                states.push((f.id, true, stamp));
+            }
             Some(_) => different += 1,
         }
     }
@@ -99,15 +114,15 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
             counts,
         ));
     }
+    // One transaction: the new path and every verified state, or nothing.
     store
         .lock()
         .map_err(|_| "The library is busy.".to_string())?
-        .set_root_path(root_id, &new_path)
+        .relink_root(root_id, redirect.then_some(new_path.as_str()), &states)
         .map_err(|e| e.to_string())?;
-    // Refresh present/missing for every photo against the new location.
-    check_files(store).map_err(|e| e.to_string())?;
     Ok(Relinked {
         applied: true,
+        redirected: redirect,
         matched,
         absent,
         different,
@@ -181,7 +196,7 @@ mod tests {
         let (_dir, store) = library(old.path(), &["a.jpg", "b.jpg"]);
         copy_all(old.path(), new.path(), &[]);
         fs::remove_dir_all(old.path()).unwrap();
-        check_files(&store).unwrap();
+        crate::import::check_files(&store).unwrap();
         assert_eq!(counts(&store), (2, 2));
         let done = relink(&store, 1, new.path()).unwrap();
         assert_eq!(
@@ -222,14 +237,12 @@ mod tests {
     }
 
     #[test]
-    fn an_unrelated_folder_and_the_same_folder_change_nothing() {
+    fn an_unrelated_or_unknown_folder_changes_nothing() {
         let old = Scratch::new("rl-old");
         let empty = Scratch::new("rl-empty");
         let (_dir, store) = library(old.path(), &["a.jpg"]);
         let none = relink(&store, 1, empty.path()).unwrap();
         assert!(!none.applied && none.matched == 0);
-        let same = relink(&store, 1, old.path()).unwrap();
-        assert!(!same.applied);
         assert!(relink(&store, 99, empty.path()).is_err());
         assert!(relink(&store, 1, &empty.path().join("nope")).is_err());
     }
@@ -249,5 +262,42 @@ mod tests {
         let done = relink(&store, 1, other.path()).unwrap();
         assert!(!done.applied);
         assert!(done.reason.unwrap().contains("Another source folder"));
+    }
+
+    #[test]
+    fn choosing_the_current_folder_rechecks_it_without_redirecting() {
+        let old = Scratch::new("rl-old");
+        let (_dir, store) = library(old.path(), &["a.jpg", "b.jpg"]);
+        let kept = fs::read(old.path().join("b.jpg")).unwrap();
+        fs::remove_file(old.path().join("b.jpg")).unwrap();
+        let before_path = store.lock().unwrap().roots().unwrap()[0].path.clone();
+        let first = relink(&store, 1, old.path()).unwrap();
+        assert!(first.applied && !first.redirected);
+        assert_eq!((first.matched, first.absent), (1, 1));
+        assert_eq!(counts(&store), (2, 1));
+        // The missing original is copied back, then the same folder is rechecked.
+        fs::write(old.path().join("b.jpg"), kept).unwrap();
+        let again = relink(&store, 1, old.path()).unwrap();
+        assert!(again.applied && !again.redirected);
+        assert_eq!(counts(&store), (2, 0));
+        assert_eq!(store.lock().unwrap().roots().unwrap()[0].path, before_path);
+    }
+
+    #[test]
+    fn a_failed_commit_leaves_the_path_and_every_state_as_they_were() {
+        let old = Scratch::new("rl-old");
+        let (_dir, store) = library(old.path(), &["a.jpg", "b.jpg"]);
+        let before = store.lock().unwrap().photo_files().unwrap();
+        let roots_before = store.lock().unwrap().roots().unwrap();
+        // The second state names a photo that does not exist: the whole commit must roll back,
+        // including the new path and the first (valid) state.
+        let bad = vec![(before[0].id, false, None), (9999, true, None)];
+        let err = store
+            .lock()
+            .unwrap()
+            .relink_root(1, Some("/somewhere/else"), &bad);
+        assert!(err.is_err());
+        assert_eq!(store.lock().unwrap().roots().unwrap(), roots_before);
+        assert_eq!(store.lock().unwrap().photo_files().unwrap(), before);
     }
 }
