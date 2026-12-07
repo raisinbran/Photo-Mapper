@@ -26,6 +26,7 @@
   } from './lib/exportJob';
   import { idleBackup, runBackup } from './lib/backupJob';
   import { chooseRestore, discardRestore, idleRestore, refreshRestore } from './lib/restoreJob';
+  import { idleRelink, refreshRoots, relinkRoot } from './lib/relinkJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
@@ -71,6 +72,15 @@
     stage: () => api.stageRestore(),
     discard: () => api.discardRestore(),
   };
+  const relink = $state(idleRelink());
+  const relinkCalls = {
+    list: () => api.listRoots(),
+    relink: (rootId: number) => api.relinkRoot(rootId),
+    changed: async () => {
+      await api.checkFiles();
+      await loadPoints();
+    },
+  };
   let exportStage = $state<'confirm' | 'running' | 'done' | null>(null);
   let exportProgress = $state<ImportProgress | null>(null);
   let exportReport = $state<ExportReport | null>(null);
@@ -110,6 +120,7 @@
       .then((on) => (online = on))
       .catch(() => (online = false));
     void refreshRestore(restore, restoreCalls);
+    void refreshRoots(relink, relinkCalls);
     try {
       info = await api.appInfo();
       await loadPoints();
@@ -450,6 +461,8 @@
         onclearcache={() => api.clearTileCache()}
         {backup}
         {restore}
+        {relink}
+        onrelink={(id) => relinkRoot(relink, id, relinkCalls)}
         onchooserestore={() => chooseRestore(restore, restoreCalls)}
         ondiscardrestore={() => discardRestore(restore, restoreCalls)}
         onbackup={() => runBackup(backup, () => api.backupLibrary())}
