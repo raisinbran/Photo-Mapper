@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -102,6 +103,77 @@ class Licences(unittest.TestCase):
         for n in ("LICENSE", "LICENSE-APACHE", "license.md", "COPYING", "NOTICE", "UNLICENSE"):
             self.assertTrue(g.WANTED.match(n), n)
         self.assertFalse(g.WANTED.match("README.md"))
+
+
+class Supplements(unittest.TestCase):
+    ECO = {"p 1.0": "cargo", "p 2.0": "cargo", "n 1.0": "npm", "g 1.0": "cargo"}
+
+    def config(self, **entry):
+        return {
+            "entries": {"k": {"file": "k.txt", **entry}, "gen": {"file": "k.txt", "kind": "generic"}},
+            "packages": [
+                {"ecosystem": "cargo", "name": "p", "version": "1.0", "entry": "k"},
+                {"ecosystem": "cargo", "name": "g", "version": "1.0", "entry": "gen"},
+            ],
+        }
+
+    def apply(self, text, no_file, **entry):
+        report = {k: [] for k in ("unavailable", "empty", "unreadable", "redacted", "lossy")}
+        report["no_file"] = list(no_file)
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "k.txt").write_text(text)
+            return g.apply_supplements({}, report, self.config(**entry), t, self.ECO)
+
+    def test_matching_version_gets_upstream_text_and_is_disclosed(self):
+        texts, report = self.apply("Upstream MIT", ["p 1.0", "q 2.0"])
+        self.assertEqual(texts, {"Upstream MIT": {"p 1.0"}})
+        self.assertEqual(report["no_file"], ["q 2.0"])
+        self.assertEqual(report["supplemental"], ["p 1.0"])
+        self.assertEqual(report["generic"], [])
+
+    def test_different_version_stays_unresolved(self):
+        texts, report = self.apply("Upstream MIT", ["p 2.0"])
+        self.assertEqual(texts, {})
+        self.assertEqual(report["no_file"], ["p 2.0"])
+
+    def test_different_ecosystem_stays_unresolved(self):
+        texts, report = self.apply("Upstream MIT", ["n 1.0"])
+        self.assertEqual(report["no_file"], ["n 1.0"])
+        eco = dict(self.ECO, **{"p 1.0": "npm"})
+        report = {k: [] for k in ("unavailable", "empty", "unreadable", "redacted", "lossy")}
+        report["no_file"] = ["p 1.0"]
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "k.txt").write_text("x")
+            _, report = g.apply_supplements({}, report, self.config(), t, eco)
+        self.assertEqual(report["no_file"], ["p 1.0"])
+
+    def test_empty_text_stays_unresolved(self):
+        texts, report = self.apply("  \n", ["p 1.0"])
+        self.assertEqual(texts, {})
+        self.assertEqual(report["no_file"], ["p 1.0"])
+        self.assertEqual(report["supplemental"], [])
+
+    def test_generic_text_is_reported_separately(self):
+        _, report = self.apply("Standard MPL", ["g 1.0"])
+        self.assertEqual(report["generic"], ["g 1.0"])
+        self.assertEqual(report["supplemental"], [])
+
+    def test_redacted_supplement_is_disclosed(self):
+        _, report = self.apply("Copyright X [email omitted]", ["p 1.0"])
+        self.assertEqual(report["redacted"], ["p 1.0"])
+
+    def test_committed_notice_map_is_consistent(self):
+        config = json.loads((g.NOTICES / "sources.json").read_text())
+        for key, entry in config["entries"].items():
+            self.assertTrue((g.NOTICES / entry["file"]).read_text().strip(), key)
+            for field in ("upstream", "commit", "path"):
+                self.assertTrue(entry[field], key)
+        for p in config["packages"]:
+            self.assertIn(p["entry"], config["entries"])
+            self.assertIn(p["ecosystem"], ("cargo", "npm"))
+            self.assertTrue(p["version"])
+        for f in g.NOTICES.glob("*.txt"):
+            self.assertNotRegex(f.read_text(), g.EMAIL, f.name)
 
 
 if __name__ == "__main__":
