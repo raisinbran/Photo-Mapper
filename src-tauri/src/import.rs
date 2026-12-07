@@ -353,7 +353,7 @@ pub fn resolve_original(root: &str, rel: &str) -> Option<PathBuf> {
 }
 
 /// Whether `path` holds exactly the imported bytes. Reads at most the recorded size plus one byte.
-fn same_content(path: &Path, size: i64, hash: &str) -> bool {
+pub(crate) fn same_content(path: &Path, size: i64, hash: &str) -> bool {
     let Ok(f) = File::open(path) else {
         return false;
     };

@@ -22,6 +22,8 @@ const COMMANDS: &[&str] = &[
     "restore_state",
     "stage_restore",
     "discard_restore",
+    "list_roots",
+    "relink_root",
     "open_osm_copyright",
 ];
 
