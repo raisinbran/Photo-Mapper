@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getVersion as maplibreVersion } from 'maplibre-gl';
-  import type { AppInfo } from './api';
+  import type { AppInfo, BackupInfo } from './api';
+  import { backupLine } from './backupText';
   import type { ThemeSetting } from './theme';
 
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
@@ -13,6 +14,8 @@
     onlineError: string | null;
     /** Deletes cached map tiles; resolves to what was removed. */
     onclearcache: () => Promise<{ files: number; bytes: number }>;
+    /** Opens a folder picker and backs up the catalog there; null if the picker was closed. */
+    onbackup: () => Promise<BackupInfo | null>;
     /** One sentence describing what the library holds. */
     contents: string;
     readyMs: number | null;
@@ -20,7 +23,7 @@
     benchRunning: boolean;
     onrunbench: () => void;
   };
-  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, contents, readyMs, bench, benchRunning, onrunbench }: Props =
+  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, onbackup, contents, readyMs, bench, benchRunning, onrunbench }: Props =
     $props();
 
   function probeWebGl() {
@@ -47,6 +50,21 @@
       cleared = `The cache could not be cleared: ${e}`;
     } finally {
       clearing = false;
+    }
+  }
+
+  let backingUp = $state(false);
+  let backupNote = $state<{ text: string; error: boolean } | null>(null);
+  async function backUp() {
+    backingUp = true;
+    backupNote = null;
+    try {
+      const r = await onbackup();
+      if (r) backupNote = { text: backupLine(r), error: false };
+    } catch (e) {
+      backupNote = { text: `${e}`, error: true };
+    } finally {
+      backingUp = false;
     }
   }
 
@@ -111,6 +129,19 @@
       <dt>Schema</dt>
       <dd>Version {info?.schemaVersion ?? '-'} (SQLite {info?.sqliteVersion ?? '-'})</dd>
     </dl>
+    <h3 class="sub">Back up</h3>
+    <p class="note">
+      Saves a checked copy of the library catalog (photo records, locations, flags and settings) to a
+      folder you choose. It never replaces an existing file. It does not include your original photos
+      or previews. It does contain every photo's location and your folder paths, so keep it as private
+      as the photos. Some removable drives cannot hold it; if so you will be told.
+    </p>
+    <button class="button" onclick={backUp} disabled={backingUp}>
+      {backingUp ? 'Backing up…' : 'Back up library…'}
+    </button>
+    {#if backupNote}
+      <p class="note" role={backupNote.error ? 'alert' : 'status'}>{backupNote.text}</p>
+    {/if}
   </section>
 
   <section class="card" aria-labelledby="diagnostics">
@@ -173,6 +204,10 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
+  }
+  .sub {
+    margin: var(--space-3) 0 var(--space-2);
+    font-size: 1rem;
   }
   .note {
     margin: 0;

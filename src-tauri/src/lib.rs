@@ -1,3 +1,4 @@
+mod backup;
 mod catalog;
 mod db;
 mod decode;
@@ -412,6 +413,31 @@ async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     .map_err(|e| e.to_string())?
 }
 
+/// Opens the native folder picker, then writes a verified backup of the library catalog there.
+/// Returns `None` when the person closes the picker. Photos and previews are not part of it.
+#[tauri::command]
+async fn backup_library(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> CmdResult<Option<backup::BackupInfo>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Back up the library to")
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let dest = picked.into_path().map_err(|e| e.to_string())?;
+        let state = app.state::<AppState>();
+        backup::create(&state.store, &dest).map(Some)
+    })
+    .await
+    .map_err(|e| format!("The backup stopped unexpectedly: {e}"))?
+}
+
 /// Opens the OpenStreetMap copyright page in the browser. Takes no input: the address is fixed.
 #[tauri::command]
 fn open_osm_copyright() -> CmdResult<()> {
@@ -535,6 +561,7 @@ pub fn run() {
             set_online_maps,
             online_tile,
             clear_tile_cache,
+            backup_library,
             open_osm_copyright
         ])
         .run(tauri::generate_context!())

@@ -102,6 +102,8 @@ export type ExportReport = {
   results: { id: number; outcome: ExportOutcome; savedAs: string | null; tempLeft: boolean }[];
 };
 
+export type BackupInfo = { fileName: string; photos: number; bytes: number };
+
 export const api = {
   appInfo: () => invoke<AppInfo>('app_info'),
   listPoints: () =>
@@ -131,6 +133,8 @@ export const api = {
   onlineTile: (z: number, x: number, y: number) => invoke<ArrayBuffer>('online_tile', { z, x, y }),
   /** Deletes cached online map tiles; they are fetched again when needed. */
   clearTileCache: () => invoke<{ files: number; bytes: number }>('clear_tile_cache'),
+  /** Opens the native folder picker, then writes a verified backup of the catalog; null if closed. */
+  backupLibrary: () => invoke<BackupInfo | null>('backup_library'),
   /** Opens the OpenStreetMap copyright page in the browser; takes no input, the address is fixed natively. */
   openOsmCopyright: () => invoke<void>('open_osm_copyright'),
   /** JPEG bytes of a small preview, made from the original on first use and then cached. */

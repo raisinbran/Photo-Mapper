@@ -438,6 +438,7 @@
         onsetonline={setOnline}
         {onlineError}
         onclearcache={() => api.clearTileCache()}
+        onbackup={() => api.backupLibrary()}
         contents={fixtures
           ? `${points.length} synthetic fixture points. Nothing imported yet.`
           : libraryLine(counts ?? { total: 0, located: 0, absent: 0, invalid: 0, missing: 0 })}
