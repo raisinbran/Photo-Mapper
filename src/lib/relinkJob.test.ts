@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { idleRelink, refreshRoots, relinkLine, relinkRoot, rootLine } from './relinkJob';
+import { emptyLine, idleRelink, refreshRoots, relinkLine, relinkRoot, rootLine } from './relinkJob';
 
 const root = { id: 1, label: 'src', path: '/old', photos: 3, missing: 2 };
 const done = { applied: true, redirected: true, matched: 2, absent: 1, different: 0, reason: null };
@@ -132,5 +132,17 @@ describe('relinking a source folder', () => {
     expect(relinkLine({ ...done, redirected: false, absent: 0, matched: 2 })).toBe(
       'Rechecked. 2 photos found with identical content.',
     );
+  });
+
+  it('says the library is empty only after a successful read', async () => {
+    const v = idleRelink();
+    expect(emptyLine(v)).toBe('Loading source folders…');
+    await refreshRoots(v, { list: () => Promise.reject('db busy') });
+    expect(emptyLine(v)).toBe('The source folders are not available right now.');
+    await refreshRoots(v, { list: async () => [] });
+    expect(emptyLine(v)).toBe('No photos have been imported yet.');
+    await refreshRoots(v, { list: () => Promise.reject('db busy') });
+    expect(v.roots).toEqual([]);
+    expect(emptyLine(v)).toBe('No photos have been imported yet.');
   });
 });
