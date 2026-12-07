@@ -121,7 +121,8 @@ python3 tools/check_bundle_crates.py src-tauri/target/release/photo-mapper.exe -
 It scans the executable for the embedded `registry/src/.../name-version/` source paths and exits 1 if a
 crate is in the binary but not in the candidate set. Only crates with an embedded path are visible
 (74 of the roughly 300 crates in the Linux build, which found none missing), so a clean result is
-evidence, not proof. The macOS and Windows runs have not been done yet.
+evidence, not proof. Windows x64 (the bare `photo-mapper.exe`, not an installer): 65 crates seen, none
+missing. The macOS run has not been done yet.
 
 ## Launch (isolated profile)
 
