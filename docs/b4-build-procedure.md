@@ -106,10 +106,27 @@ python3 tools/gen_licenses.py --platform macos --out /tmp/third-party-macos.txt
 
 It lists the crates in that target's normal dependency tree and the npm packages that are not dev-only or
 that a frontend build with source maps bundled (it runs `vite build` for this, so `npm ci` must have run). It is
-a candidate, not a verified distribution notice: it was not compared with the built binary, and
+a candidate, not a verified distribution notice: the binary comparison below is partial evidence only, and
 packages offered under a licence choice are used under the MIT option. Within that subset the macOS and
 Windows sets have no package without a licence text at the time of writing; `selectors` carries the standard MPL-2.0 text. The
 file also reports texts in which email addresses were replaced. See `THIRD_PARTY_NOTICES.md`.
+
+After building, compare the candidate set with the crates the binary actually contains:
+
+```sh
+python3 tools/check_bundle_crates.py "$APP/Contents/MacOS/photo-mapper" --candidate /tmp/third-party-macos.txt
+python3 tools/check_bundle_crates.py src-tauri/target/release/photo-mapper.exe --candidate third-party-windows.txt
+```
+
+Use `--candidate` with the notice file you saved above, so the binary is compared with the file that will
+ship; `--platform macos|windows` regenerates a candidate instead and can differ from the saved one. Exit
+status: 0 nothing missing, 1 crates in the binary are missing from the candidate, 2 usage or read error, or
+a binary with no embedded crate paths (stripped or path-trimmed), which is inconclusive. It scans the executable for the embedded `registry/src/.../name-version/` source paths and exits 1 if a
+crate is in the binary but not in the candidate set. Only crates with an embedded path are visible
+(74 of the roughly 300 crates in the Linux build, which found none missing), so a clean result is
+evidence, not proof. Windows x64 (the bare `photo-mapper.exe`, not an installer): 65 crates seen, none
+missing. macOS arm64 (bare executable, not the `.app`): 73 crates seen, none missing. Intel Macs and
+installers were not checked.
 
 ## Launch (isolated profile)
 
@@ -144,7 +161,8 @@ download will do until that is checked.
 - No Developer ID, notarization or Authenticode signing (project rule: no paid services).
 - Build-tool provenance inventory and checksum verification are not yet recorded; see Prerequisites.
 - No installer or auto-update was built or tested.
-- The per-platform notice set is generated but not verified against the built bundle;
+- The per-platform notice set is generated and partly compared with the built executables (see above),
+  but not verified against the full bundle or an installer;
   `THIRD_PARTY_LICENSES.txt` is a partial, redacted review copy (see `THIRD_PARTY_NOTICES.md`).
 - An unattributed WebView2 network connection was seen once on Windows and did not reproduce; Windows
   offline-privacy acceptance remains open (`b4-windows-results.md`).

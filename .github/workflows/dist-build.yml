@@ -1,0 +1,56 @@
+name: Distribution test build
+
+# Builds the macOS arm64 app (ad-hoc signed, per tauri.conf.json) and the Windows x64 exe so that a
+# person can download them in a browser and observe the real Gatekeeper / SmartScreen behaviour (B4).
+# Manual only (workflow_dispatch): it never runs on pull requests, and nothing is published as a release. The artifacts are
+# unsigned/ad-hoc signed test builds and expire after 3 days.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npx tauri build --bundles app -- --locked
+      - name: Verify signature and archive
+        run: |
+          APP="src-tauri/target/release/bundle/macos/Photo Mapper.app"
+          codesign -dv --verbose=2 "$APP" 2>&1 | grep -E "Signature|Identifier"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          mkdir -p out
+          ditto -c -k --keepParent "$APP" out/photo-mapper-macos-arm64.zip
+          shasum -a 256 out/photo-mapper-macos-arm64.zip "$APP/Contents/MacOS/photo-mapper"
+          echo "commit $GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photo-mapper-macos-arm64
+          path: out/photo-mapper-macos-arm64.zip
+          retention-days: 3
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npx tauri build --no-bundle -- --locked
+      - name: Hash
+        shell: pwsh
+        run: |
+          (Get-AuthenticodeSignature src-tauri/target/release/photo-mapper.exe).Status
+          Get-FileHash -Algorithm SHA256 src-tauri/target/release/photo-mapper.exe
+          "commit $env:GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photo-mapper-windows-x64
+          path: src-tauri/target/release/photo-mapper.exe
+          retention-days: 3

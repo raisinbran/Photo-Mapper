@@ -76,7 +76,7 @@ checks idle behaviour with online maps off only, not map tile requests with the 
 - The bundle is not validly signed, so a quarantined copy is reported as damaged. Fix candidates: ad-hoc
   re-sign the bundle after build (`signingIdentity: "-"` in the Tauri macOS config, to be tested), or a
   Developer ID signature plus notarization.
-- A launch of a re-signed, quarantined copy still needs a real-download test.
+- A real-download test was done on 2026-12-07 (see `b4-real-download-results.md`): blocked on first open, runs after the manual override.
 - Ad-hoc signing, even when verified, does not promise that a downloaded copy will open: `spctl` still
   rejected the re-signed copy. Developer ID signing and notarization are not available here and no
   signing or security setting was changed.
