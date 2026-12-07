@@ -14,3 +14,5 @@ What the backend does (`relink.rs`, commands `list_roots` and `relink_root`):
 The check reads every matching file once, so a large folder takes as long as the startup file check does when files have changed. It takes the same file-job lock as import and export, so it waits for a running one and a running export waits for it (the lock is in the command layer and has no automated overlap test). It cannot be cancelled.
 
 Not built yet: the Settings screen that lists source folders and offers the button (the commands exist and are tested), and verifying from a native Windows/macOS picker.
+
+Verification opens each file once and takes its stamp from that handle before and after hashing; if the stamp changes while it is read (or the file is replaced through its path), the photo is not verified and nothing is cached for it, so a replacement can never inherit a stamp for bytes that were not hashed. The same check now backs the startup file check.
