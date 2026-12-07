@@ -96,10 +96,40 @@ fn validate(path: &Path) -> Result<i64, String> {
         .map_err(|_| "That backup could not be opened as a library.".to_string())?;
     let bad = |_| "That backup is not a usable Photo Mapper library.".to_string();
     let counts = store.catalog_counts().map_err(bad)?;
-    store.all_photos().map_err(bad)?;
-    store.photo_files().map_err(bad)?;
+    let photos = store.all_photos().map_err(bad)?;
+    let files = store.photo_files().map_err(bad)?;
     store.online_maps().map_err(bad)?;
-    Ok(counts.total)
+    // Every table the app needs, and no photo pointing at a source folder that is not there.
+    let bad_sql =
+        |_: rusqlite::Error| "That backup is not a usable Photo Mapper library.".to_string();
+    let conn = store.conn();
+    for table in ["meta", "anchor", "source_root", "photo", "setting"] {
+        let found: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [table],
+                |r| r.get(0),
+            )
+            .map_err(bad_sql)?;
+        if found != 1 {
+            return Err("That backup is missing parts of a Photo Mapper library.".into());
+        }
+    }
+    let broken: i64 = conn
+        .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .map_err(bad_sql)?;
+    if broken != 0 {
+        return Err(
+            "That backup has photos that point at missing source folders and was not used.".into(),
+        );
+    }
+    let total = counts.total;
+    if photos.len() as i64 != total || files.len() as i64 != total {
+        return Err("That backup's photo records are inconsistent and it was not used.".into());
+    }
+    Ok(total)
 }
 
 /// Removes the WAL and shared-memory files SQLite may have left beside one of our own files.
@@ -257,13 +287,85 @@ fn exists(path: &Path) -> Result<bool, String> {
     })
 }
 
-fn sync_dir(dir: &Path) {
+/// Flushes a directory's entries to disk where the platform supports it (Unix). Failures are
+/// reported, not ignored. On other platforms this does nothing; see the docs for what is verified.
+fn sync_dir(dir: &Path) -> Result<(), String> {
     #[cfg(unix)]
-    if let Ok(f) = std::fs::File::open(dir) {
-        let _ = f.sync_all();
+    {
+        std::fs::File::open(dir)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| format!("Could not flush the library folder to disk: {e}"))
     }
     #[cfg(not(unix))]
-    let _ = dir;
+    {
+        let _ = dir;
+        Ok(())
+    }
+}
+
+fn sha256_of(path: &Path) -> Result<String, String> {
+    let read_err = |e: std::io::Error| format!("Could not read a file for checking: {e}");
+    let file = std::fs::File::open(path).map_err(read_err)?;
+    crate::metadata::content_hash(file)
+        .map(|(hex, _)| hex)
+        .map_err(read_err)
+}
+
+/// What the journal records before anything moves: where the old library goes, which of its files
+/// exist, and the identity of the staged copy that will replace it.
+#[derive(Debug, PartialEq)]
+struct Journal {
+    holder: String,
+    originals: Vec<String>,
+    staged_sha256: String,
+}
+
+const JOURNAL_HEADER: &str = "photo-mapper-restore-journal 1";
+
+impl Journal {
+    fn to_text(&self) -> String {
+        let mut t = format!("{JOURNAL_HEADER}\nholder={}\n", self.holder);
+        for name in &self.originals {
+            t.push_str(&format!("original={name}\n"));
+        }
+        t.push_str(&format!("staged-sha256={}\n", self.staged_sha256));
+        t
+    }
+
+    #[allow(clippy::question_mark)] // the early returns here are the strict-format checks
+    fn parse(text: &str) -> Option<Journal> {
+        let mut lines = text.lines();
+        if lines.next()? != JOURNAL_HEADER {
+            return None;
+        }
+        let holder = lines.next()?.strip_prefix("holder=")?.to_string();
+        let plain = holder.starts_with("previous-")
+            && !holder.contains(['/', '\\'])
+            && !holder.contains("..");
+        let mut originals: Vec<String> = Vec::new();
+        let mut sha = None;
+        for line in lines {
+            if let Some(name) = line.strip_prefix("original=") {
+                if !FILES.contains(&name) || originals.iter().any(|o| o == name) {
+                    return None;
+                }
+                originals.push(name.to_string());
+            } else if let Some(hex) = line.strip_prefix("staged-sha256=") {
+                let hex_ok = hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+                if sha.is_some() || !hex_ok {
+                    return None;
+                }
+                sha = Some(hex.to_string());
+            } else {
+                return None;
+            }
+        }
+        plain.then_some(Journal {
+            holder,
+            originals,
+            staged_sha256: sha?,
+        })
+    }
 }
 
 /// Run at start, with the library lock held and before the library is opened. With a staged
@@ -275,71 +377,115 @@ pub fn apply_pending(dir: &Path, stamp: &str) -> Result<Option<Applied>, String>
 }
 
 fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Applied>, String> {
-    let journal = dir.join(JOURNAL);
+    let journal_path = dir.join(JOURNAL);
     let pending = dir.join(PENDING);
-    let holder_name = if exists(&journal)? {
-        let text = std::fs::read_to_string(&journal)
+    let journal = if exists(&journal_path)? {
+        let text = std::fs::read_to_string(&journal_path)
             .map_err(|e| format!("Could not read the restore journal: {e}"))?;
-        let name = text.trim().to_string();
-        let ok =
-            name.starts_with("previous-") && !name.contains(['/', '\\']) && !name.contains("..");
-        if !ok {
-            return Err("The restore journal is not understood; nothing was changed.".into());
-        }
-        name
+        Journal::parse(&text)
+            .ok_or("The restore journal is not understood; nothing was changed.")?
     } else {
         if !exists(&pending)? {
             return Ok(None);
         }
         validate(&pending)?;
         settle(&pending)?;
-        let name = new_holder(dir, stamp, fault)?;
-        write_journal(dir, &journal, &name)?;
+        let mut originals = Vec::new();
+        for name in FILES {
+            if exists(&dir.join(name))? {
+                originals.push(name.to_string());
+            }
+        }
+        let journal = Journal {
+            holder: new_holder(dir, stamp, fault)?,
+            originals,
+            staged_sha256: sha256_of(&pending)?,
+        };
+        write_journal(dir, &journal_path, &journal)?;
         fault.step()?;
-        name
+        journal
     };
+    let holder_name = journal.holder.clone();
     let holder = dir.join(&holder_name);
-    std::fs::create_dir_all(&holder)
-        .map_err(|e| format!("Could not prepare the previous-library folder: {e}"))?;
     let finish = |e: String| {
         format!(
             "{e} The restore will resume at the next start; your previous library is safe in the \
              library folder or in {holder_name}."
         )
     };
-
+    // The folder was created before the journal existed; it is never recreated here.
+    if !holder.is_dir() {
+        return Err(finish(format!(
+            "The previous-library folder {holder_name} is missing."
+        )));
+    }
     let library = dir.join(LIBRARY);
+
     if exists(&pending).map_err(finish)? {
-        // Database, WAL and shared memory move together, in this order, resuming where one stopped.
+        // Not installed yet: the staged file must be the one that was journalled.
+        if sha256_of(&pending).map_err(finish)? != journal.staged_sha256 {
+            return Err(finish(
+                "The staged restore is not the one that was journalled.".into(),
+            ));
+        }
+        // Each original file is in exactly one place; database, WAL and shared memory move
+        // together, in this order, resuming where an earlier start stopped.
         for name in FILES {
             let (from, to) = (dir.join(name), holder.join(name));
-            if exists(&from).map_err(finish)? {
-                if exists(&to).map_err(finish)? {
+            let in_dir = exists(&from).map_err(finish)?;
+            let in_holder = exists(&to).map_err(finish)?;
+            let expected = journal.originals.iter().any(|o| o == name);
+            match (expected, in_dir, in_holder) {
+                (true, true, false) => {
+                    std::fs::rename(&from, &to)
+                        .map_err(|e| finish(format!("Could not move {name} aside: {e}")))?;
+                    sync_dir(dir)
+                        .and_then(|_| sync_dir(&holder))
+                        .map_err(finish)?;
+                    fault.step().map_err(finish)?;
+                }
+                (true, false, true) | (false, false, false) => {}
+                (true, true, true) => {
                     return Err(finish(format!(
                         "{name} exists both in the library folder and in {holder_name}."
-                    )));
+                    )))
                 }
-                std::fs::rename(&from, &to)
-                    .map_err(|e| finish(format!("Could not move {name} aside: {e}")))?;
-                sync_dir(dir);
-                fault.step().map_err(finish)?;
+                (true, false, false) => {
+                    return Err(finish(format!(
+                        "{name} is missing from both the library folder and {holder_name}."
+                    )))
+                }
+                (false, _, _) => {
+                    return Err(finish(format!(
+                        "{name} appeared that the journal did not expect."
+                    )))
+                }
             }
         }
-        // Put the staged copy in place.
         std::fs::rename(&pending, &library)
             .map_err(|e| finish(format!("Could not put the restored library in place: {e}")))?;
-        sync_dir(dir);
+        sync_dir(dir)
+            .and_then(|_| sync_dir(&holder))
+            .map_err(finish)?;
         fault.step().map_err(finish)?;
-    } else if !exists(&library).map_err(finish)? {
-        // The staged copy is gone and no library is in place: nothing safe to continue with.
-        return Err(finish(
-            "Neither a staged restore nor a library was found.".into(),
-        ));
+    } else {
+        // Installed by an earlier start: check that, and that the old files are where they belong.
+        let in_place = exists(&library).map_err(finish)?
+            && sha256_of(&library).map_err(finish)? == journal.staged_sha256;
+        if !in_place {
+            return Err(finish(
+                "The staged restore is gone but the restored library is not in place.".into(),
+            ));
+        }
+        for name in &journal.originals {
+            if !exists(&holder.join(name)).map_err(finish)? {
+                return Err(finish(format!("{name} is missing from {holder_name}.")));
+            }
+        }
     }
-    // Otherwise an earlier start already put the staged copy in place; only the journal is left.
-    std::fs::remove_file(&journal)
+    std::fs::remove_file(&journal_path)
         .map_err(|e| finish(format!("Could not finish the restore journal: {e}")))?;
-    sync_dir(dir);
+    sync_dir(dir).map_err(finish)?;
     fault.step().map_err(finish)?;
 
     let photos = {
@@ -378,9 +524,8 @@ fn new_holder(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<String, Stri
     Err("Could not prepare the restore: too many previous libraries.".into())
 }
 
-/// Writes the journal (the chosen folder name) to a synced temporary file and publishes it
-/// without replacing anything.
-fn write_journal(dir: &Path, journal: &Path, holder: &str) -> Result<(), String> {
+/// Writes the journal to a synced temporary file and publishes it without replacing anything.
+fn write_journal(dir: &Path, journal_path: &Path, journal: &Journal) -> Result<(), String> {
     let mut temp =
         Temp::create(dir).map_err(|e| format!("Could not write the restore journal: {e}"))?;
     temp.release();
@@ -388,15 +533,16 @@ fn write_journal(dir: &Path, journal: &Path, holder: &str) -> Result<(), String>
         .write(true)
         .open(&temp.path)
         .map_err(|e| e.to_string())?;
-    file.write_all(holder.as_bytes())
+    file.write_all(journal.to_text().as_bytes())
         .map_err(|e| e.to_string())?;
     file.sync_all().map_err(|e| e.to_string())?;
     drop(file);
-    let removed = place_with(&temp.path, journal, hard_link, |p| std::fs::remove_file(p))
-        .map_err(|e| format!("Could not write the restore journal: {e}"))?;
+    let removed = place_with(&temp.path, journal_path, hard_link, |p| {
+        std::fs::remove_file(p)
+    })
+    .map_err(|e| format!("Could not write the restore journal: {e}"))?;
     temp.armed = !removed; // a leftover temporary name is removed on drop; nothing else is touched
-    sync_dir(dir);
-    Ok(())
+    sync_dir(dir)
 }
 
 #[cfg(test)]
@@ -718,30 +864,160 @@ mod tests {
         assert!(interrupted_at_least_once);
     }
 
-    #[test]
-    fn uncertain_file_state_fails_closed_and_changes_nothing() {
+    /// Stages a 3-photo backup over a 2-photo crash-image library and interrupts the swap after
+    /// `stop` steps (1: journal written, nothing moved; 2: the database moved, WAL and SHM not).
+    fn interrupted(stop: usize) -> (Scratch, Scratch) {
         let lib = Scratch::new("rs-lib");
         let bk = Scratch::new("rs-bk");
         let file = backup_of(3, bk.path());
         crash_image(lib.path(), 2);
         stage(lib.path(), &file).unwrap();
-        // A journal naming a folder that already holds a database while another sits in the library folder.
-        let holder = lib.path().join("previous-x");
-        std::fs::create_dir(&holder).unwrap();
-        std::fs::write(holder.join(LIBRARY), b"another database").unwrap();
-        std::fs::write(lib.path().join(JOURNAL), b"previous-x").unwrap();
-        let err = apply_pending(lib.path(), "t").unwrap_err();
-        assert!(err.contains("exists both"), "{err}");
+        assert!(apply_with(lib.path(), "t", &mut Fault::after(stop)).is_err());
+        assert!(lib.path().join(JOURNAL).exists());
+        (lib, bk)
+    }
+
+    fn assert_unchanged_and_failing(lib: &Scratch, expect: &str) {
+        let err = apply_pending(lib.path(), "later").unwrap_err();
+        assert!(err.contains(expect), "{err}");
+        assert!(
+            lib.path().join(JOURNAL).exists(),
+            "the journal stays for the next start"
+        );
         assert_eq!(
-            std::fs::read(holder.join(LIBRARY)).unwrap(),
+            holders(lib.path()).len(),
+            1,
+            "no second previous-library folder is made"
+        );
+    }
+
+    #[test]
+    fn a_missing_previous_folder_fails_closed_and_is_not_recreated() {
+        let (lib, _bk) = interrupted(2);
+        let holder = holders(lib.path()).remove(0);
+        let moved_away = lib.path().join("elsewhere-for-the-test");
+        std::fs::rename(&holder, &moved_away).unwrap();
+        let err = apply_pending(lib.path(), "later").unwrap_err();
+        assert!(err.contains("is missing"), "{err}");
+        assert!(!holder.exists(), "the folder was not recreated");
+        // The WAL was never moved into a new folder, and the staged copy was not installed.
+        assert!(lib.path().join("library.sqlite3-wal").exists());
+        assert!(lib.path().join(PENDING).exists() && lib.path().join(JOURNAL).exists());
+    }
+
+    #[test]
+    fn a_file_missing_from_both_places_fails_closed() {
+        let (lib, _bk) = interrupted(2);
+        std::fs::remove_file(lib.path().join("library.sqlite3-wal")).unwrap();
+        assert_unchanged_and_failing(&lib, "missing from both");
+        assert!(lib.path().join(PENDING).exists());
+        assert!(
+            !lib.path().join(LIBRARY).exists(),
+            "the staged copy was not installed"
+        );
+    }
+
+    #[test]
+    fn a_file_in_both_places_or_one_the_journal_did_not_expect_fails_closed() {
+        let (lib, _bk) = interrupted(2);
+        std::fs::write(lib.path().join(LIBRARY), b"another database").unwrap();
+        assert_unchanged_and_failing(&lib, "exists both");
+        assert_eq!(
+            std::fs::read(lib.path().join(LIBRARY)).unwrap(),
             b"another database"
         );
-        assert!(lib.path().join(LIBRARY).exists() && lib.path().join(PENDING).exists());
-        // A journal that does not name a previous-… folder is not followed anywhere.
+
+        let lib2 = Scratch::new("rs-lib");
+        let bk2 = Scratch::new("rs-bk");
+        let file = backup_of(3, bk2.path());
+        crash_image(lib2.path(), 2);
+        std::fs::remove_file(lib2.path().join("library.sqlite3-shm")).unwrap();
+        stage(lib2.path(), &file).unwrap();
+        assert!(apply_with(lib2.path(), "t", &mut Fault::after(1)).is_err());
+        std::fs::write(lib2.path().join("library.sqlite3-shm"), b"x").unwrap();
+        assert_unchanged_and_failing(&lib2, "did not expect");
+    }
+
+    #[test]
+    fn a_vanished_staged_copy_with_the_old_library_still_in_place_is_not_treated_as_done() {
+        let (lib, _bk) = interrupted(1);
+        std::fs::remove_file(lib.path().join(PENDING)).unwrap();
+        assert_unchanged_and_failing(&lib, "not in place");
+        // The old library is untouched.
+        assert!(
+            lib.path().join(LIBRARY).exists() && lib.path().join("library.sqlite3-wal").exists()
+        );
+    }
+
+    #[test]
+    fn a_staged_copy_that_is_not_the_journalled_one_is_refused() {
+        let (lib, bk) = interrupted(1);
+        let other = backup_of(5, bk.path());
+        std::fs::remove_file(lib.path().join(PENDING)).unwrap();
+        stage(lib.path(), &other).unwrap();
+        assert_unchanged_and_failing(&lib, "not the one that was journalled");
+        assert!(lib.path().join(LIBRARY).exists());
+    }
+
+    #[test]
+    fn a_journal_that_is_not_understood_is_not_followed() {
+        let (lib, _bk) = interrupted(1);
         std::fs::write(lib.path().join(JOURNAL), b"../elsewhere").unwrap();
         assert!(apply_pending(lib.path(), "t")
             .unwrap_err()
             .contains("not understood"));
+        std::fs::write(
+            lib.path().join(JOURNAL),
+            b"photo-mapper-restore-journal 1\nholder=../x\nstaged-sha256=0000000000000000000000000000000000000000000000000000000000000000\n",
+        )
+        .unwrap();
+        assert!(apply_pending(lib.path(), "t")
+            .unwrap_err()
+            .contains("not understood"));
+    }
+
+    fn drop_source_roots(path: &Path) {
+        let c = Connection::open(path).unwrap();
+        c.pragma_update(None, "foreign_keys", false).unwrap();
+        c.execute("DELETE FROM source_root", []).unwrap();
+    }
+
+    #[test]
+    fn a_backup_whose_photos_point_at_a_missing_source_folder_is_rejected() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(2, bk.path());
+        drop_source_roots(&file);
+        let mut live = Store::open(&lib.path().join(LIBRARY)).unwrap();
+        fill(&mut live, 1);
+        let err = stage(lib.path(), &file).unwrap_err();
+        assert!(err.contains("missing source folders"), "{err}");
+        assert!(staged(lib.path()).is_none());
+        assert_eq!(live.catalog_counts().unwrap().total, 1);
+    }
+
+    #[test]
+    fn a_staged_copy_that_becomes_invalid_is_caught_at_start_and_the_library_is_untouched() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(3, bk.path());
+        crash_image(lib.path(), 2);
+        stage(lib.path(), &file).unwrap();
+        drop_source_roots(&lib.path().join(PENDING));
+        let err = apply_pending(lib.path(), "t").unwrap_err();
+        assert!(err.contains("missing source folders"), "{err}");
+        assert!(!lib.path().join(JOURNAL).exists() && holders(lib.path()).is_empty());
+        assert!(
+            lib.path().join(LIBRARY).exists() && lib.path().join("library.sqlite3-wal").exists()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_cannot_be_flushed_is_an_error_not_ignored() {
+        let lib = Scratch::new("rs-lib");
+        assert!(sync_dir(lib.path()).is_ok());
+        assert!(sync_dir(&lib.path().join("missing")).is_err());
     }
 
     #[test]
