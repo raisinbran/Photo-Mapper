@@ -104,10 +104,11 @@ being packaged (macos or windows) and keep it beside the build; it is not commit
 python3 tools/gen_licenses.py --platform macos --out /tmp/third-party-macos.txt
 ```
 
-It lists the crates in that target's normal dependency tree and the npm packages not marked dev-only. It is
+It lists the crates in that target's normal dependency tree and the npm packages that are not dev-only or
+that a frontend build with source maps bundled (it runs `vite build` for this, so `npm ci` must have run). It is
 a candidate, not a verified distribution notice: it was not compared with the built binary, and
-packages offered under a licence choice are used under the MIT option. At the time of writing the macOS and
-Windows sets have no package without a licence text; `selectors` carries the standard MPL-2.0 text. The
+packages offered under a licence choice are used under the MIT option. Within that subset the macOS and
+Windows sets have no package without a licence text at the time of writing; `selectors` carries the standard MPL-2.0 text. The
 file also reports texts in which email addresses were replaced. See `THIRD_PARTY_NOTICES.md`.
 
 ## Launch (isolated profile)

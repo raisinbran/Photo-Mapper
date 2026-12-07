@@ -192,10 +192,36 @@ class Platform(unittest.TestCase):
         }}
         self.assertEqual(g.npm_runtime_labels(lock), {"a 1.0", "@s/c 3.0"})
 
+    def test_bundled_names_come_from_source_maps(self):
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "assets").mkdir()
+            (Path(t) / "assets" / "a.js.map").write_text(json.dumps({"sources": [
+                "../../node_modules/svelte/src/internal/client/dom.js",
+                "../../node_modules/@tauri-apps/api/core.js",
+                "../../node_modules/a/node_modules/nested/index.js",
+                "../../src/main.ts",
+            ]}))
+            (Path(t) / "assets" / "ignored.js").write_text("not a map")
+            self.assertEqual(g.bundled_npm_names(t), {"svelte", "@tauri-apps/api", "nested"})
+
+    def test_dev_marked_package_that_is_bundled_is_kept_in_the_platform_set(self):
+        lock = {"packages": {
+            "": {},
+            "node_modules/svelte": {"version": "5.0", "dev": True},
+            "node_modules/vite": {"version": "8.0", "dev": True},
+            "node_modules/maplibre-gl": {"version": "6.0"},
+        }}
+        sources = [(f"{n} {v['version']}", Path(n), []) for n, v in
+                   ((k.rsplit("node_modules/", 1)[-1], v) for k, v in lock["packages"].items() if k)]
+        kept = [x[0] for x in g.platform_npm(sources, lock, {"svelte"})]
+        self.assertEqual(kept, ["svelte 5.0", "maplibre-gl 6.0"])
+
     def test_render_marks_platform_set_as_unverified(self):
         out = g.render({}, {}, "windows")
         self.assertIn("CANDIDATE SET FOR WINDOWS", out)
-        self.assertIn("NOT been checked against the", out)
+        self.assertIn("NOT been checked against the built", out)
+        self.assertIn("NOT a complete, unmodified notice set", out)
+        self.assertIn("still an outstanding packaging requirement", g.render({}, {}))
 
 
 if __name__ == "__main__":
