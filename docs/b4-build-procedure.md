@@ -151,6 +151,13 @@ Start-Process -FilePath (Resolve-Path $exe)
 # when done: close the app, Remove-Item Env:PHOTO_MAPPER_PROFILE, Remove-Item -Recurse $profileDir
 ```
 
+Web storage isolation: an isolated profile also separates the web view's own storage. On Windows and Linux
+that lives inside the profile folder. On macOS 14 and later it is a per-profile WebKit data store
+(`~/Library/WebKit/<bundle id>/WebsiteDataStore/<uuid>`, outside the profile folder), which is NOT removed
+when you delete the profile; delete that one `<uuid>` folder yourself if you want no trace. On macOS older
+than 14 the app falls back to the shared default store, so an isolated test run there can read or change the
+installed app's UI preferences. Do not claim full isolation on those versions.
+
 A locally built, non-quarantined copy launches directly on both systems. A copy that carries a download
 flag is blocked by Gatekeeper (macOS) or shows an Unknown Publisher prompt (Windows); only simulated flags
 were tested. Do not disable system security to get past either, and do not tell testers what a real
