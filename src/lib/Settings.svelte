@@ -178,6 +178,9 @@
     {:else}
       <p class="note">No photos have been imported yet.</p>
     {/each}
+    {#if relink.listError}
+      <p class="note" role="alert">{relink.listError}</p>
+    {/if}
     {#if relink.note}
       <p class="note" role={relink.note.error ? 'alert' : 'status'}>{relink.note.text}</p>
     {/if}

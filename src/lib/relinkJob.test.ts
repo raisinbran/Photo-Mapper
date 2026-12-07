@@ -53,9 +53,8 @@ describe('relinking a source folder', () => {
       calls({ list: () => Promise.reject('db busy'), changed: async () => void reloaded++ }),
     );
     expect(reloaded).toBe(1);
-    expect(v.note?.error).toBe(true);
-    expect(v.note?.text).toContain('Relinked.');
-    expect(v.note?.text).toContain('The folder list could not be refreshed: db busy');
+    expect(v.note).toEqual({ text: expect.stringContaining('Relinked.'), error: false });
+    expect(v.listError).toBe('The folder list could not be loaded: db busy');
   });
 
   it('says so when only the map reload fails', async () => {
@@ -79,6 +78,29 @@ describe('relinking a source folder', () => {
     expect(started).toBe(1);
     release();
     await first;
+  });
+
+  it('ignores an older list read that fails after a relink committed, and keeps the outcome', async () => {
+    const v = idleRelink();
+    let fail: (e: string) => void = () => {};
+    const stale = refreshRoots(v, { list: () => new Promise((_, rej) => (fail = rej)) });
+    await relinkRoot(v, 1, calls());
+    const outcome = v.note;
+    fail('mount went away');
+    await stale;
+    expect(v.note).toEqual(outcome);
+    expect(v.listError).toBeNull();
+    expect(v.roots).toEqual([root]);
+  });
+
+  it('shows a current refresh failure on its own line without replacing the outcome', async () => {
+    const v = idleRelink();
+    await relinkRoot(v, 1, calls({ list: () => Promise.reject('db busy') }));
+    expect(v.note?.text).toContain('Relinked.');
+    expect(v.note?.error).toBe(false);
+    expect(v.listError).toContain('db busy');
+    await refreshRoots(v, { list: async () => [root] });
+    expect(v.listError).toBeNull();
   });
 
   it('drops an older folder list that arrives after a newer one', async () => {

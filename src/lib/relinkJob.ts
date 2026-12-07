@@ -6,11 +6,13 @@ export type RelinkView = {
   roots: RootInfo[];
   /** The last outcome, shown under the list. */
   note: { text: string; error: boolean } | null;
+  /** Why the newest folder-list read failed, kept apart from `note` so it never hides an outcome. */
+  listError: string | null;
   /** Newest list request; an older answer is dropped. */
   seq: number;
 };
 
-export const idleRelink = (): RelinkView => ({ busy: false, roots: [], note: null, seq: 0 });
+export const idleRelink = (): RelinkView => ({ busy: false, roots: [], note: null, listError: null, seq: 0 });
 
 type Calls = {
   list: () => Promise<RootInfo[]>;
@@ -20,23 +22,29 @@ type Calls = {
 };
 
 /**
- * Every folder-list read goes through here; only the newest request may apply its answer.
- * Returns the error text, or null on success (also when a newer request superseded this one).
+ * Every folder-list read goes through here; only the newest request may apply its answer, and
+ * an older request's failure is ignored just like its result. Returns the error text of the
+ * newest request, or null (also when a newer request superseded this one).
  */
 async function loadRoots(view: RelinkView, c: Pick<Calls, 'list'>): Promise<string | null> {
   const seq = ++view.seq;
   try {
     const roots = await c.list();
-    if (seq === view.seq) view.roots = roots;
+    if (seq === view.seq) {
+      view.roots = roots;
+      view.listError = null;
+    }
     return null;
   } catch (e) {
+    if (seq !== view.seq) return null;
+    view.listError = `The folder list could not be loaded: ${e}`;
     return `${e}`;
   }
 }
 
+/** Never touches `note`: a list failure is shown on its own line. */
 export async function refreshRoots(view: RelinkView, c: Pick<Calls, 'list'>): Promise<void> {
-  const failure = await loadRoots(view, c);
-  if (failure) view.note = { text: `The folder list could not be loaded: ${failure}`, error: true };
+  await loadRoots(view, c);
 }
 
 export async function relinkRoot(
@@ -52,20 +60,17 @@ export async function relinkRoot(
   try {
     const result = await c.relink(rootId);
     if (!result) return;
-    view.note = { text: relinkLine(result), error: !result.applied };
+    const outcome = relinkLine(result);
+    view.note = { text: outcome, error: !result.applied };
     if (!result.applied) return;
-    // The relink is committed. Refreshing the list and the map are separate steps: a failure in
-    // either is reported without hiding that the relink itself happened.
-    const problems: string[] = [];
-    const listFailure = await loadRoots(view, c);
-    if (listFailure) problems.push(`The folder list could not be refreshed: ${listFailure}`);
+    // The relink is committed. Refreshing the list and the map are separate steps, and a failure
+    // in either is reported without hiding that the relink itself happened. The outcome text is
+    // kept in a local so no refresh can replace it.
+    await loadRoots(view, c);
     try {
       await c.changed();
     } catch (e) {
-      problems.push(`The map could not be reloaded: ${e}`);
-    }
-    if (problems.length > 0) {
-      view.note = { text: `${view.note.text} ${problems.join(' ')}`, error: true };
+      view.note = { text: `${outcome} The map could not be reloaded: ${e}`, error: true };
     }
   } catch (e) {
     view.note = { text: `${e}`, error: true };
