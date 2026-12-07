@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -174,6 +175,79 @@ class Supplements(unittest.TestCase):
             self.assertTrue(p["version"])
         for f in g.NOTICES.glob("*.txt"):
             self.assertNotRegex(f.read_text(), g.EMAIL, f.name)
+
+
+class Platform(unittest.TestCase):
+    def test_tree_line_parses_name_and_version(self):
+        m = g.TREE_LINE.match("objc2-app-kit v0.3.2 (*)")
+        self.assertEqual((m[1], m[2]), ("objc2-app-kit", "0.3.2"))
+        self.assertEqual(g.TREE_LINE.match("webview2-com-macros v0.8.1 (proc-macro)")[2], "0.8.1")
+        self.assertIsNone(g.TREE_LINE.match(""))
+
+    def test_npm_runtime_labels_skip_dev_and_root(self):
+        lock = {"packages": {
+            "": {"version": "1"},
+            "node_modules/a": {"version": "1.0"},
+            "node_modules/b": {"version": "2.0", "dev": True},
+            "node_modules/a/node_modules/@s/c": {"version": "3.0"},
+        }}
+        self.assertEqual(g.npm_runtime_labels(lock), {"a 1.0", "@s/c 3.0"})
+
+    def test_bundled_names_come_from_source_maps(self):
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "assets").mkdir()
+            (Path(t) / "assets" / "a.js.map").write_text(json.dumps({"sources": [
+                "../../node_modules/svelte/src/internal/client/dom.js",
+                "../../node_modules/@tauri-apps/api/core.js",
+                "../../node_modules/a/node_modules/nested/index.js",
+                "../../src/main.ts",
+            ]}))
+            (Path(t) / "assets" / "ignored.js").write_text("not a map")
+            self.assertEqual(g.bundled_npm_names(t), {"svelte", "@tauri-apps/api", "nested"})
+
+    def test_dev_marked_package_that_is_bundled_is_kept_in_the_platform_set(self):
+        lock = {"packages": {
+            "": {},
+            "node_modules/svelte": {"version": "5.0", "dev": True},
+            "node_modules/vite": {"version": "8.0", "dev": True},
+            "node_modules/maplibre-gl": {"version": "6.0"},
+        }}
+        sources = [(f"{n} {v['version']}", Path(n), []) for n, v in
+                   ((k.rsplit("node_modules/", 1)[-1], v) for k, v in lock["packages"].items() if k)]
+        kept = [x[0] for x in g.platform_npm(sources, lock, {"svelte"})]
+        self.assertEqual(kept, ["svelte 5.0", "maplibre-gl 6.0"])
+
+    @unittest.skipUnless((g.ROOT / "node_modules" / "vite" / "bin" / "vite.js").is_file(), "needs npm ci")
+    def test_real_frontend_build_shows_svelte_bundled(self):
+        names = g.frontend_build_names()
+        self.assertIn("svelte", names)
+        self.assertIn("maplibre-gl", names)
+        lock = json.loads((g.ROOT / "package-lock.json").read_text())
+        sources = g.npm_sources(lock, g.ROOT)
+        kept = {x[0].rsplit(" ", 1)[0] for x in g.platform_npm(sources, lock, names)}
+        self.assertIn("svelte", kept)  # dev-marked in the lockfile, bundled by the build
+        self.assertNotIn("vitest", kept)
+
+    def test_every_decoding_call_names_utf8(self):
+        """Windows decodes with the ANSI code page by default; cargo and the lockfile are UTF-8."""
+        import re
+        src = Path(g.__file__).read_text(encoding="utf-8")
+        for m in re.finditer(r"text=True[^)\n]*|\.read_text\([^)]*\)", src):
+            self.assertIn("utf-8", m[0], m[0])
+
+    def test_no_mapping_evidence_is_an_error(self):
+        with tempfile.TemporaryDirectory() as t:
+            self.assertEqual(g.bundled_npm_names(t), set())
+        with unittest.mock.patch.object(g.shutil, "which", return_value=None):
+            with self.assertRaises(RuntimeError):
+                g.frontend_build_names()
+
+    def test_render_marks_platform_set_as_unverified(self):
+        out = g.render({}, {}, "windows")
+        self.assertIn("CANDIDATE SET FOR WINDOWS", out)
+        self.assertIn("NOT been checked against the built", out)
+        self.assertIn("NOT a complete, unmodified notice set", out)
+        self.assertIn("still an outstanding packaging requirement", g.render({}, {}))
 
 
 if __name__ == "__main__":
