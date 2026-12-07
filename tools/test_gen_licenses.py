@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -102,6 +103,41 @@ class Licences(unittest.TestCase):
         for n in ("LICENSE", "LICENSE-APACHE", "license.md", "COPYING", "NOTICE", "UNLICENSE"):
             self.assertTrue(g.WANTED.match(n), n)
         self.assertFalse(g.WANTED.match("README.md"))
+
+
+class Supplements(unittest.TestCase):
+    CONFIG = {"entries": {"k": {"file": "k.txt"}}, "packages": {"p": "k"}}
+
+    def apply(self, text, report):
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "k.txt").write_text(text)
+            return g.apply_supplements({}, report, self.CONFIG, t)
+
+    def blank(self, **kw):
+        r = {k: [] for k in ("unavailable", "no_file", "empty", "unreadable", "redacted", "lossy")}
+        r.update(kw)
+        return r
+
+    def test_package_without_file_gets_upstream_text_and_is_disclosed(self):
+        texts, report = self.apply("Upstream MIT", self.blank(no_file=["p 1.0", "q 2.0"]))
+        self.assertEqual(texts, {"Upstream MIT": {"p 1.0"}})
+        self.assertEqual(report["no_file"], ["q 2.0"])
+        self.assertEqual(report["supplemental"], ["p 1.0"])
+        self.assertEqual(report["redacted"], [])
+
+    def test_redacted_supplement_is_disclosed(self):
+        _, report = self.apply("Copyright X [email omitted]", self.blank(no_file=["p 1.0"]))
+        self.assertEqual(report["redacted"], ["p 1.0"])
+
+    def test_committed_notice_map_is_consistent(self):
+        config = json.loads((g.NOTICES / "sources.json").read_text())
+        for key, entry in config["entries"].items():
+            self.assertTrue((g.NOTICES / entry["file"]).is_file(), key)
+            for field in ("upstream", "commit", "path"):
+                self.assertTrue(entry[field], key)
+        self.assertTrue(set(config["packages"].values()) <= set(config["entries"]))
+        for f in g.NOTICES.glob("*.txt"):
+            self.assertNotRegex(f.read_text(), g.EMAIL, f.name)
 
 
 if __name__ == "__main__":
