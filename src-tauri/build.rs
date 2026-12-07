@@ -19,6 +19,9 @@ const COMMANDS: &[&str] = &[
     "online_tile",
     "clear_tile_cache",
     "backup_library",
+    "restore_state",
+    "stage_restore",
+    "discard_restore",
     "open_osm_copyright",
 ];
 

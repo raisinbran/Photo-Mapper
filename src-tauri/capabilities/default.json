@@ -5,5 +5,5 @@
   "windows": ["main"],
   "permissions": ["allow-app-info", "allow-list-points", "allow-set-flag", "allow-report-metrics",
     "allow-import-photos", "allow-cancel-import", "allow-export-photos", "allow-cancel-export", "allow-check-files",
-    "allow-thumbnail", "allow-online-maps", "allow-set-online-maps", "allow-online-tile", "allow-clear-tile-cache", "allow-backup-library", "allow-open-osm-copyright"]
+    "allow-thumbnail", "allow-online-maps", "allow-set-online-maps", "allow-online-tile", "allow-clear-tile-cache", "allow-backup-library", "allow-restore-state", "allow-stage-restore", "allow-discard-restore", "allow-open-osm-copyright"]
 }

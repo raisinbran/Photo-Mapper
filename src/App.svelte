@@ -25,6 +25,7 @@
     type ExportSnapshot,
   } from './lib/exportJob';
   import { idleBackup, runBackup } from './lib/backupJob';
+  import { chooseRestore, discardRestore, idleRestore, refreshRestore } from './lib/restoreJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
@@ -64,6 +65,12 @@
   let importProgress = $state<ImportProgress | null>(null);
   let importReport = $state<ImportReport | null>(null);
   const backup = $state(idleBackup());
+  const restore = $state(idleRestore());
+  const restoreCalls = {
+    load: () => api.restoreState(),
+    stage: () => api.stageRestore(),
+    discard: () => api.discardRestore(),
+  };
   let exportStage = $state<'confirm' | 'running' | 'done' | null>(null);
   let exportProgress = $state<ImportProgress | null>(null);
   let exportReport = $state<ExportReport | null>(null);
@@ -102,6 +109,7 @@
       .onlineMaps()
       .then((on) => (online = on))
       .catch(() => (online = false));
+    void refreshRestore(restore, restoreCalls);
     try {
       info = await api.appInfo();
       await loadPoints();
@@ -441,6 +449,9 @@
         {onlineError}
         onclearcache={() => api.clearTileCache()}
         {backup}
+        {restore}
+        onchooserestore={() => chooseRestore(restore, restoreCalls)}
+        ondiscardrestore={() => discardRestore(restore, restoreCalls)}
         onbackup={() => runBackup(backup, () => api.backupLibrary())}
         contents={fixtures
           ? `${points.length} synthetic fixture points. Nothing imported yet.`
