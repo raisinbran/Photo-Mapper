@@ -70,7 +70,7 @@ Seven samples over 30 s, covering the app process and its `msedgewebview2.exe` c
 ## Findings and follow-ups
 
 1. Local release exe builds cleanly on current Windows with MSVC, is small, and on the tested machine its direct DLL imports needed no VC++ redistributable (indirect dependencies and other machines were not checked).
-2. It runs without any policy dialog when built locally, but a copy with a simulated Mark-of-the-Web (a Zone.Identifier stream written locally, not a real download) triggered an "Unknown Publisher" prompt. A real download may behave differently, and behaviour after Run and any SmartScreen reputation check were not observed. Do not tell testers what a real download will do until that is checked.
+2. It runs without any policy dialog when built locally, but a copy with a simulated Mark-of-the-Web (a Zone.Identifier stream written locally, not a real download) triggered an "Unknown Publisher" prompt. A real download may behave differently, and behaviour after Run and any SmartScreen reputation check were not observed. A real download was tested on 2026-12-07 (see `b4-real-download-results.md`): SmartScreen blocks it with More info > Run anyway.
 3. WebView2 runtime must be present. It was already installed here (158.0.4370.61). Behaviour on a machine without it was not tested.
 4. The WebView2 background connection should be confirmed with a packet capture or firewall log if the "no network by default" claim is to be made for the whole process tree, not only the app process.
 

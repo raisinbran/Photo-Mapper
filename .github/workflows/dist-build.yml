@@ -2,12 +2,10 @@ name: Distribution test build
 
 # Builds the macOS arm64 app (ad-hoc signed, per tauri.conf.json) and the Windows x64 exe so that a
 # person can download them in a browser and observe the real Gatekeeper / SmartScreen behaviour (B4).
-# Manual only: it never runs on pull requests, and nothing is published as a release. The artifacts are
+# Manual only (workflow_dispatch): it never runs on pull requests, and nothing is published as a release. The artifacts are
 # unsigned/ad-hoc signed test builds and expire after 3 days.
 on:
   workflow_dispatch:
-  push:
-    branches: ['claude/b4-dist-build']
 
 permissions:
   contents: read
