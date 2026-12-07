@@ -45,11 +45,21 @@ export function runningView(progress: { done: number; total: number } | null): {
   return progress ? { stage: 'copying', canCancel: true } : { stage: 'choosing', canCancel: false };
 }
 
-export type JobState = { importing: boolean; exportStage: 'confirm' | 'running' | 'done' | null };
+export type JobState = {
+  importing: boolean;
+  exportStage: 'confirm' | 'running' | 'done' | null;
+  /** A source-folder relink is running (it changes where originals are read from). */
+  relinking?: boolean;
+};
 
 /** Import and export never overlap: either one blocks the other from starting. */
-export const canStartImport = (s: JobState): boolean => !s.importing && s.exportStage === null;
-export const canOpenExport = (s: JobState): boolean => !s.importing && s.exportStage === null;
+export const canStartImport = (s: JobState): boolean =>
+  !s.importing && s.exportStage === null && !s.relinking;
+export const canOpenExport = (s: JobState): boolean =>
+  !s.importing && s.exportStage === null && !s.relinking;
+/** A relink never overlaps an import or an export, or another relink. */
+export const canRelink = (s: JobState): boolean =>
+  !s.importing && s.exportStage === null && !s.relinking;
 /** Starting needs a confirmed selection that still has something to copy. */
 export const canStartExport = (s: JobState, snapshot: ExportSnapshot): boolean =>
-  !s.importing && s.exportStage === 'confirm' && snapshot.items.length > 0;
+  !s.importing && !s.relinking && s.exportStage === 'confirm' && snapshot.items.length > 0;

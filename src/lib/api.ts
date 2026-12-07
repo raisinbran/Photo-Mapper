@@ -113,6 +113,7 @@ export type RootInfo = { id: number; label: string; path: string; photos: number
 
 export type Relinked = {
   applied: boolean;
+  redirected: boolean;
   matched: number;
   absent: number;
   different: number;

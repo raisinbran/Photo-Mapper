@@ -6,45 +6,67 @@ export type RelinkView = {
   roots: RootInfo[];
   /** The last outcome, shown under the list. */
   note: { text: string; error: boolean } | null;
+  /** Newest list request; an older answer is dropped. */
+  seq: number;
 };
 
-export const idleRelink = (): RelinkView => ({ busy: false, roots: [], note: null });
+export const idleRelink = (): RelinkView => ({ busy: false, roots: [], note: null, seq: 0 });
 
 type Calls = {
   list: () => Promise<RootInfo[]>;
   relink: (rootId: number) => Promise<Relinked | null>;
-  /** Called after a relink that changed the folder, so the map and counts reload. */
+  /** Called after a relink that was committed, so the map and counts reload. */
   changed: () => Promise<void>;
 };
 
-async function guarded(view: RelinkView, work: () => Promise<void>): Promise<void> {
-  if (view.busy) return;
-  view.busy = true;
+/** Loads the folder list; only the newest request may apply its answer. */
+export async function refreshRoots(view: RelinkView, c: Pick<Calls, 'list'>): Promise<void> {
+  const seq = ++view.seq;
   try {
-    await work();
+    const roots = await c.list();
+    if (seq === view.seq) view.roots = roots;
+  } catch (e) {
+    if (seq === view.seq) view.note = { text: `The folder list could not be loaded: ${e}`, error: true };
+  }
+}
+
+export async function relinkRoot(
+  view: RelinkView,
+  rootId: number,
+  c: Calls,
+  /** Whether an import, an export or another job forbids starting now. */
+  blocked: () => boolean = () => false,
+): Promise<void> {
+  if (view.busy || blocked()) return;
+  view.busy = true;
+  view.note = null;
+  try {
+    const result = await c.relink(rootId);
+    if (!result) return;
+    view.note = { text: relinkLine(result), error: !result.applied };
+    if (!result.applied) return;
+    // The relink is committed. Refreshing the list and the map are separate steps: a failure in
+    // either is reported without hiding that the relink itself happened.
+    const problems: string[] = [];
+    try {
+      view.roots = await c.list();
+    } catch (e) {
+      problems.push(`The folder list could not be refreshed: ${e}`);
+    }
+    try {
+      await c.changed();
+    } catch (e) {
+      problems.push(`The map could not be reloaded: ${e}`);
+    }
+    if (problems.length > 0) {
+      view.note = { text: `${view.note.text} ${problems.join(' ')}`, error: true };
+    }
   } catch (e) {
     view.note = { text: `${e}`, error: true };
   } finally {
     view.busy = false;
   }
 }
-
-export const refreshRoots = (view: RelinkView, c: Calls) =>
-  guarded(view, async () => {
-    view.roots = await c.list();
-  });
-
-export const relinkRoot = (view: RelinkView, rootId: number, c: Calls) =>
-  guarded(view, async () => {
-    view.note = null;
-    const result = await c.relink(rootId);
-    if (!result) return;
-    view.note = { text: relinkLine(result), error: !result.applied };
-    if (result.applied) {
-      view.roots = await c.list();
-      await c.changed();
-    }
-  });
 
 const photos = (n: number) => `${n} ${n === 1 ? 'photo' : 'photos'}`;
 
@@ -55,9 +77,10 @@ export function relinkLine(r: Relinked): string {
   }
   const rest =
     r.absent > 0
-      ? ` Not found there, so still missing: ${photos(r.absent)}. Copy them there and relink again.`
+      ? ` Not found there, so still missing: ${photos(r.absent)}. Copy them there, then choose this same folder again to recheck.`
       : '';
-  return `Relinked. ${photos(r.matched)} found with identical content.${rest}`;
+  const head = r.redirected ? 'Relinked.' : 'Rechecked.';
+  return `${head} ${photos(r.matched)} found with identical content.${rest}`;
 }
 
 /** One folder's line in the list. */

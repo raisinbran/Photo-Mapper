@@ -24,6 +24,8 @@
     /** Source folder relink state, owned by the app. */
     relink: RelinkView;
     onrelink: (rootId: number) => void;
+    /** False while an import, export or relink is running. */
+    canrelink: boolean;
     onchooserestore: () => void;
     ondiscardrestore: () => void;
     /** One sentence describing what the library holds. */
@@ -33,7 +35,7 @@
     benchRunning: boolean;
     onrunbench: () => void;
   };
-  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, backup, onbackup, restore, relink, onrelink, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench }: Props =
+  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench }: Props =
     $props();
 
   function probeWebGl() {
@@ -166,7 +168,7 @@
     {#each relink.roots as root (root.id)}
       <p class="note">
         {rootLine(root)}
-        <button class="button" onclick={() => onrelink(root.id)} disabled={relink.busy}>
+        <button class="button" onclick={() => onrelink(root.id)} disabled={!canrelink}>
           Choose new folder…
         </button>
       </p>

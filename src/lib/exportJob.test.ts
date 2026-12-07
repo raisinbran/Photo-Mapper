@@ -3,6 +3,7 @@ import type { ExportReport, Point } from './api';
 import {
   canOpenExport,
   canStartExport,
+  canRelink,
   canStartImport,
   resultRows,
   runningView,
@@ -71,6 +72,16 @@ describe('running state', () => {
 });
 
 describe('job gating', () => {
+  it('keeps relink, import and export from overlapping', () => {
+    const idle = { importing: false, exportStage: null, relinking: false } as const;
+    expect(canRelink(idle)).toBe(true);
+    expect(canRelink({ ...idle, importing: true })).toBe(false);
+    expect(canRelink({ ...idle, exportStage: 'confirm' })).toBe(false);
+    expect(canRelink({ ...idle, exportStage: 'running' })).toBe(false);
+    expect(canRelink({ ...idle, relinking: true })).toBe(false);
+    expect(canStartImport({ ...idle, relinking: true })).toBe(false);
+    expect(canOpenExport({ ...idle, relinking: true })).toBe(false);
+  });
   const snap = snapshotForExport([pt(1, 'a.jpg')]);
   it('never overlaps import and export', () => {
     for (const exportStage of ['confirm', 'running', 'done'] as const) {

@@ -20,6 +20,7 @@
   import {
     canOpenExport,
     canStartExport,
+    canRelink,
     canStartImport,
     snapshotForExport,
     type ExportSnapshot,
@@ -133,6 +134,7 @@
       // same while different photos go missing, so always reload.
       await api.checkFiles();
       await loadPoints();
+      void refreshRoots(relink, relinkCalls);
     } catch (e) {
       error = `Photo files could not be checked: ${e}`;
     }
@@ -170,6 +172,7 @@
       if (report) {
         importReport = report;
         await loadPoints();
+        void refreshRoots(relink, relinkCalls);
       }
     } catch (e) {
       error = `Photos could not be imported: ${e}`;
@@ -178,7 +181,7 @@
     }
   }
 
-  const jobs = $derived({ importing, exportStage });
+  const jobs = $derived({ importing, exportStage, relinking: relink.busy });
 
   function openExport() {
     if (!canOpenExport(jobs)) return;
@@ -311,7 +314,10 @@
     <button
       class="nav"
       aria-current={screen === 'settings' ? 'page' : undefined}
-      onclick={() => (screen = 'settings')}
+      onclick={() => {
+        screen = 'settings';
+        void refreshRoots(relink, relinkCalls);
+      }}
     >
       <Icon name="settings" /> Settings
     </button>
@@ -462,7 +468,8 @@
         {backup}
         {restore}
         {relink}
-        onrelink={(id) => relinkRoot(relink, id, relinkCalls)}
+        canrelink={canRelink(jobs)}
+        onrelink={(id) => relinkRoot(relink, id, relinkCalls, () => !canRelink(jobs))}
         onchooserestore={() => chooseRestore(restore, restoreCalls)}
         ondiscardrestore={() => discardRestore(restore, restoreCalls)}
         onbackup={() => runBackup(backup, () => api.backupLibrary())}
