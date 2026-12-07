@@ -48,4 +48,4 @@ here changes the project rule of no paid signing.
 ## Follow-ups
 
 - macOS: the temporary profile does not isolate `~/Library/WebKit/app.photomapper.desktop` (UI preferences
-  only). A fix (per-profile WebKit data store via `profile_identifier`, macOS 14+, derived from the profile path) is in the follow-up PR for isolated profiles; older macOS keeps the default store. This result is not full B4 acceptance.
+  only). A fix (per-profile WebKit data store via `profile_identifier`, macOS 14+, derived from the profile path) is in the follow-up PR for isolated profiles; older macOS keeps the default store. Verified on macOS 27.0.1 with a raw binary and a bundled app: only a new `WebsiteDataStore/<uuid>` (the id derived from the profile path) was added; no existing WebKit or library file changed. macOS older than 14 was not tested. This result is not full B4 acceptance.
