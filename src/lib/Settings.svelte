@@ -3,7 +3,7 @@
   import type { AppInfo } from './api';
   import type { BackupState } from './backupJob';
   import { restoreLines, type RestoreView } from './restoreJob';
-  import { rootLine, type RelinkView } from './relinkJob';
+  import { emptyLine, rootLine, type RelinkView } from './relinkJob';
   import type { ThemeSetting } from './theme';
 
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
@@ -176,7 +176,7 @@
         </button>
       </p>
     {:else}
-      <p class="note">No photos have been imported yet.</p>
+      <p class="note">{emptyLine(relink)}</p>
     {/each}
     {#if relink.listError}
       <p class="note" role="alert">{relink.listError}</p>
