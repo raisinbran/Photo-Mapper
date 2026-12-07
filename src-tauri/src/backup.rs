@@ -8,7 +8,7 @@
 //! position and the folder paths of the source roots, so it is as sensitive as the library.
 
 use crate::db::Store;
-use crate::export::{hard_link, place_with, Temp};
+use crate::export::{failure_message, hard_link, place_with, Temp};
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::io::ErrorKind;
@@ -73,24 +73,7 @@ pub fn create_with(
     let mut temp = Temp::create(dest).map_err(|e| format!("Could not write to the folder: {e}"))?;
     match write_and_publish(store, dest, &mut temp, steps) {
         Ok(info) => Ok(info),
-        Err(message) => {
-            // Remove only our own temporary file, and say so if that did not work.
-            temp.armed = false;
-            // Warn unless the removal worked or the file is confirmed gone.
-            let left = match (steps.remove)(&temp.path) {
-                Ok(()) => false,
-                Err(e) => e.kind() != ErrorKind::NotFound,
-            };
-            Err(if left {
-                format!(
-                    "{message} A temporary file named {} may remain in the folder; it can hold the \
-                     same private data, so delete it.",
-                    base_name(&temp.path)
-                )
-            } else {
-                message
-            })
-        }
+        Err(message) => Err(failure_message(&mut temp, steps.remove, message)),
     }
 }
 

@@ -105,7 +105,7 @@ export type ExportReport = {
 export type BackupInfo = { fileName: string; photos: number; bytes: number; tempLeft: string | null };
 
 export type RestoreState = {
-  staged: { photos: number } | null;
+  staged: { photos: number; tempLeft: string | null } | null;
   applied: { photos: number; previous: string | null } | null;
 };
 
@@ -142,7 +142,7 @@ export const api = {
   backupLibrary: () => invoke<BackupInfo | null>('backup_library'),
   restoreState: () => invoke<RestoreState>('restore_state'),
   /** Opens a file picker for a backup and stages it for the next start; null if closed. */
-  stageRestore: () => invoke<{ photos: number } | null>('stage_restore'),
+  stageRestore: () => invoke<{ photos: number; tempLeft: string | null } | null>('stage_restore'),
   discardRestore: () => invoke<void>('discard_restore'),
   /** Opens the OpenStreetMap copyright page in the browser; takes no input, the address is fixed natively. */
   openOsmCopyright: () => invoke<void>('open_osm_copyright'),

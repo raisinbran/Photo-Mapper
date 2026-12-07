@@ -11,7 +11,7 @@ export const idleRestore = (): RestoreView => ({
 
 type Calls = {
   load: () => Promise<RestoreState>;
-  stage: () => Promise<{ photos: number } | null>;
+  stage: () => Promise<{ photos: number; tempLeft: string | null } | null>;
   discard: () => Promise<void>;
 };
 
@@ -57,7 +57,10 @@ export function restoreLines(v: RestoreView): string[] {
   }
   if (staged) {
     lines.push(
-      `A backup with ${staged.photos} ${staged.photos === 1 ? 'photo' : 'photos'} is ready. Quit and reopen the app to restore it. Your current library will be kept aside, not deleted.`,
+      `A backup with ${staged.photos} ${staged.photos === 1 ? 'photo' : 'photos'} is ready. Quit and reopen the app to restore it. Your current library will be kept aside, not deleted.` +
+        (staged.tempLeft
+          ? ` A temporary copy named ${staged.tempLeft} could not be removed from the library folder; it holds the same private data, so delete it.`
+          : ''),
     );
   }
   return lines;

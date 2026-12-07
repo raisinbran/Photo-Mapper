@@ -5,6 +5,7 @@ mod decode;
 mod export;
 mod import;
 mod link;
+mod lock;
 mod metadata;
 mod profile;
 mod restore;
@@ -31,6 +32,8 @@ struct AppState {
     isolated_profile: bool,
     /// Cancel flag of the running import; `None` when idle.
     import: Mutex<Option<Arc<AtomicBool>>>,
+    /// Held while the app runs: no other copy may use this library folder.
+    _lock: lock::LibraryLock,
     /// The library folder, where a staged restore waits.
     dir: std::path::PathBuf,
     /// A restore applied at this start, shown once in Settings.
@@ -573,6 +576,8 @@ pub fn run() {
                 None => (app.path().app_data_dir()?, false),
             };
             std::fs::create_dir_all(&dir)?;
+            // First, before anything restores, moves or opens the library.
+            let library_lock = lock::acquire(&dir)?;
             // Before the library opens: a staged restore replaces it, keeping the old one aside.
             let restored = restore::apply_pending(&dir, &restore::now_stamp())?;
             let store = open_library(&dir, isolated)?;
@@ -583,6 +588,7 @@ pub fn run() {
                 isolated_profile: isolated,
                 import: Mutex::new(None),
                 export: Mutex::new(None),
+                _lock: library_lock,
                 dir: dir.clone(),
                 restored,
                 backup: AtomicBool::new(false),
