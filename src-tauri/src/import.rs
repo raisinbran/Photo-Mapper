@@ -352,14 +352,36 @@ pub fn resolve_original(root: &str, rel: &str) -> Option<PathBuf> {
     (real.starts_with(&real_root) && real.is_file()).then_some(real)
 }
 
-/// Whether `path` holds exactly the imported bytes. Reads at most the recorded size plus one byte.
-fn same_content(path: &Path, size: i64, hash: &str) -> bool {
-    let Ok(f) = File::open(path) else {
-        return false;
-    };
+/// Whether `path` holds exactly the imported bytes, and the stamp of those very bytes.
+///
+/// The file is opened once. Its stamp is taken from that handle before and after hashing, and a
+/// change in between means the bytes may not be the ones hashed, so nothing is verified. A file
+/// replaced by another through its path after the open is not followed: the handle still reads
+/// the original, whose stamp is the one returned. `None` means not verified; `Some(stamp)` means
+/// verified, with `stamp` itself `None` where the platform gives none. Reads at most the recorded
+/// size plus one byte.
+pub(crate) fn verified_stamp(path: &Path, size: i64, hash: &str) -> Option<Option<i64>> {
+    verified_stamp_with(path, size, hash, || {}, || {})
+}
+
+fn verified_stamp_with(
+    path: &Path,
+    size: i64,
+    hash: &str,
+    after_open: impl FnOnce(),
+    after_hash: impl FnOnce(),
+) -> Option<Option<i64>> {
+    let f = File::open(path).ok()?;
+    let before = file_stamp(&f);
+    after_open();
     let limit = u64::try_from(size).unwrap_or(0) + 1;
-    metadata::content_hash(f.take(limit))
-        .is_ok_and(|(h, n)| i64::try_from(n) == Ok(size) && h == hash)
+    let (h, n) = metadata::content_hash((&f).take(limit)).ok()?;
+    after_hash();
+    if i64::try_from(n) != Ok(size) || h != hash {
+        return None;
+    }
+    let after = file_stamp(&f);
+    (before == after).then_some(after)
 }
 
 /// Re-checks every original. One still present with an unchanged size and `file_stamp` is
@@ -383,12 +405,15 @@ pub fn check_files(store: &Mutex<Store>) -> crate::db::Result<CatalogCounts> {
             if i64::try_from(meta.len()) != Ok(f.size_bytes) {
                 return (f.id, false, None);
             }
-            let stamp = File::open(&path).ok().as_ref().and_then(file_stamp);
-            if f.present && stamp.is_some() && stamp == f.stamp {
+            // A still-present file whose cheap stamp is unchanged is trusted without re-reading.
+            let current = File::open(&path).ok().as_ref().and_then(file_stamp);
+            if f.present && current.is_some() && current == f.stamp {
                 return (f.id, true, None);
             }
-            let ok = same_content(&path, f.size_bytes, &f.content_hash);
-            (f.id, ok, if ok { stamp } else { None })
+            match verified_stamp(&path, f.size_bytes, &f.content_hash) {
+                Some(stamp) => (f.id, true, stamp),
+                None => (f.id, false, None),
+            }
         })
         .collect();
     let mut store = store.lock().map_err(|_| crate::db::StoreError::Poisoned)?;
@@ -758,5 +783,63 @@ mod tests {
     fn original_path_uses_native_separators() {
         let p = original_path("root", "a/b.jpg");
         assert_eq!(p, Path::new("root").join("a").join("b.jpg"));
+    }
+
+    #[test]
+    fn a_file_replaced_after_it_was_opened_keeps_the_stamp_of_the_bytes_that_were_hashed() {
+        let dir = Scratch::new("vs");
+        let path = dir.path().join("a.jpg");
+        let original = b"original bytes!!".to_vec();
+        std::fs::write(&path, &original).unwrap();
+        let (hash, size) = metadata::content_hash(&original[..]).unwrap();
+        let size = i64::try_from(size).unwrap();
+        let own = verified_stamp(&path, size, &hash).unwrap();
+        assert!(own.is_some());
+        // Same size, different bytes, put at the path after the open (a restore replacing it).
+        let replaced = verified_stamp_with(
+            &path,
+            size,
+            &hash,
+            || {
+                let other = dir.path().join("other");
+                std::fs::write(&other, b"replacement!!!!!").unwrap();
+                std::fs::rename(&other, dir.path().join("a.jpg")).unwrap();
+            },
+            || {},
+        );
+        // Whatever the platform does with the open handle, the replacement's stamp is never
+        // recorded for the original's bytes. On Unix the rename changes the old file's change
+        // time between the two stamps, so the result is "not verified".
+        let now = File::open(&path).ok().as_ref().and_then(file_stamp);
+        assert_ne!(now, own, "the file at the path is now the replacement");
+        assert_ne!(replaced, Some(now));
+        #[cfg(unix)]
+        assert_eq!(replaced, None);
+        assert_eq!(
+            verified_stamp(&path, size, &hash),
+            None,
+            "and it does not verify"
+        );
+    }
+
+    #[test]
+    fn a_file_rewritten_in_place_while_it_was_hashed_is_not_verified() {
+        let dir = Scratch::new("vs");
+        let path = dir.path().join("a.jpg");
+        let original = b"original bytes!!".to_vec();
+        std::fs::write(&path, &original).unwrap();
+        let (hash, size) = metadata::content_hash(&original[..]).unwrap();
+        let size = i64::try_from(size).unwrap();
+        let result = verified_stamp_with(
+            &path,
+            size,
+            &hash,
+            || {},
+            || {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                std::fs::write(&path, b"replacement!!!!!").unwrap();
+            },
+        );
+        assert_eq!(result, None);
     }
 }
