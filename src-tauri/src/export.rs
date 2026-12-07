@@ -294,8 +294,18 @@ pub(crate) fn place(
     final_path: &Path,
     link: impl Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<bool> {
+    place_with(temp, final_path, link, |p| std::fs::remove_file(p))
+}
+
+/// `place` with the removal of the temporary name injectable, so a failed cleanup can be tested.
+pub(crate) fn place_with(
+    temp: &Path,
+    final_path: &Path,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    remove: impl Fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<bool> {
     link(temp, final_path)?;
-    Ok(std::fs::remove_file(temp).is_ok())
+    Ok(remove(temp).is_ok())
 }
 
 /// Copies every item into `dest`, which must already be a folder. `progress` gets (0, total)

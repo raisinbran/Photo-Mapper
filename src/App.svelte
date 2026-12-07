@@ -24,6 +24,7 @@
     snapshotForExport,
     type ExportSnapshot,
   } from './lib/exportJob';
+  import { idleBackup, runBackup } from './lib/backupJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
@@ -62,6 +63,7 @@
   let cancelling = $state(false);
   let importProgress = $state<ImportProgress | null>(null);
   let importReport = $state<ImportReport | null>(null);
+  const backup = $state(idleBackup());
   let exportStage = $state<'confirm' | 'running' | 'done' | null>(null);
   let exportProgress = $state<ImportProgress | null>(null);
   let exportReport = $state<ExportReport | null>(null);
@@ -438,7 +440,8 @@
         onsetonline={setOnline}
         {onlineError}
         onclearcache={() => api.clearTileCache()}
-        onbackup={() => api.backupLibrary()}
+        {backup}
+        onbackup={() => runBackup(backup, () => api.backupLibrary())}
         contents={fixtures
           ? `${points.length} synthetic fixture points. Nothing imported yet.`
           : libraryLine(counts ?? { total: 0, located: 0, absent: 0, invalid: 0, missing: 0 })}

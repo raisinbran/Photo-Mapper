@@ -102,7 +102,7 @@ export type ExportReport = {
   results: { id: number; outcome: ExportOutcome; savedAs: string | null; tempLeft: boolean }[];
 };
 
-export type BackupInfo = { fileName: string; photos: number; bytes: number };
+export type BackupInfo = { fileName: string; photos: number; bytes: number; tempLeft: boolean };
 
 export const api = {
   appInfo: () => invoke<AppInfo>('app_info'),

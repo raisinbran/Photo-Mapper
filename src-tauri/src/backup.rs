@@ -8,11 +8,12 @@
 //! position and the folder paths of the source roots, so it is as sensitive as the library.
 
 use crate::db::Store;
-use crate::export::{hard_link, place, Temp};
+use crate::export::{hard_link, place_with, Temp};
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -21,14 +22,78 @@ pub struct BackupInfo {
     pub file_name: String,
     pub photos: i64,
     pub bytes: u64,
+    /// The backup is in place but its temporary name could not be removed from the folder.
+    pub temp_left: bool,
+}
+
+/// Allows one backup at a time. Dropping the guard frees the slot, whatever the outcome.
+pub struct Running<'a>(&'a AtomicBool);
+
+impl<'a> Running<'a> {
+    pub fn begin(flag: &'a AtomicBool) -> Option<Running<'a>> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Running(flag))
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// The steps that touch the file system after the copy is made, replaceable in tests.
+pub struct Steps<'a> {
+    pub verify: &'a dyn Fn(&Path, i64) -> Result<(), String>,
+    pub remove: &'a dyn Fn(&Path) -> std::io::Result<()>,
 }
 
 /// Writes a backup of `store` into `dest`, which must already be a folder.
 pub fn create(store: &Mutex<Store>, dest: &Path) -> Result<BackupInfo, String> {
+    create_with(
+        store,
+        dest,
+        &Steps {
+            verify: &verify,
+            remove: &|p| std::fs::remove_file(p),
+        },
+    )
+}
+
+pub fn create_with(
+    store: &Mutex<Store>,
+    dest: &Path,
+    steps: &Steps<'_>,
+) -> Result<BackupInfo, String> {
     if !dest.is_dir() {
         return Err("The backup folder does not exist.".into());
     }
     let mut temp = Temp::create(dest).map_err(|e| format!("Could not write to the folder: {e}"))?;
+    match write_and_publish(store, dest, &mut temp, steps) {
+        Ok(info) => Ok(info),
+        Err(message) => {
+            // Remove only our own temporary file, and say so if that did not work.
+            temp.armed = false;
+            let left = (steps.remove)(&temp.path).is_err() && temp.path.exists();
+            Err(if left {
+                format!(
+                    "{message} A temporary file named {} may remain in the folder and can be deleted.",
+                    temp.path.file_name().unwrap_or_default().to_string_lossy()
+                )
+            } else {
+                message
+            })
+        }
+    }
+}
+
+fn write_and_publish(
+    store: &Mutex<Store>,
+    dest: &Path,
+    temp: &mut Temp,
+    steps: &Steps<'_>,
+) -> Result<BackupInfo, String> {
     temp.release();
     let (stamp, photos) = {
         let guard = store
@@ -45,12 +110,12 @@ pub fn create(store: &Mutex<Store>, dest: &Path) -> Result<BackupInfo, String> {
             .path
             .to_str()
             .ok_or("The backup folder name cannot be used.")?;
-        // INTO accepts the empty file this export owns; it fails rather than overwrite real data.
+        // INTO accepts the empty file this backup owns; it fails rather than overwrite real data.
         conn.execute("VACUUM INTO ?1", [target])
             .map_err(|e| format!("The backup could not be written: {e}"))?;
         (stamp, photos)
     };
-    verify(&temp.path, photos)?;
+    (steps.verify)(&temp.path, photos)?;
     let bytes = std::fs::metadata(&temp.path)
         .map_err(|e| e.to_string())?
         .len();
@@ -61,13 +126,14 @@ pub fn create(store: &Mutex<Store>, dest: &Path) -> Result<BackupInfo, String> {
         } else {
             format!("{base} ({n}).sqlite3")
         };
-        match place(&temp.path, &dest.join(&name), hard_link) {
-            Ok(_) => {
+        match place_with(&temp.path, &dest.join(&name), hard_link, steps.remove) {
+            Ok(removed) => {
                 temp.armed = false;
                 return Ok(BackupInfo {
                     file_name: name,
                     photos,
                     bytes,
+                    temp_left: !removed,
                 });
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
@@ -190,14 +256,64 @@ mod tests {
     }
 
     #[test]
-    fn failures_leave_no_temporary_files_and_a_missing_folder_is_an_error() {
+    fn a_missing_folder_is_an_error() {
         let lib = Scratch::new("bk-lib");
         let dst = Scratch::new("bk-dst");
         let store = filled(&lib, 1);
         assert!(create(&store, &dst.path().join("nope")).is_err());
-        // Verification rejects a copy with the wrong photo count and nothing is published.
-        let info = create(&store, dst.path()).unwrap();
-        assert!(verify(&dst.path().join(&info.file_name), 99).is_err());
-        assert_eq!(names(dst.path()), [info.file_name]);
+    }
+
+    #[test]
+    fn a_failed_verification_publishes_nothing_and_removes_the_temporary_file() {
+        let lib = Scratch::new("bk-lib");
+        let dst = Scratch::new("bk-dst");
+        let store = filled(&lib, 2);
+        let reject =
+            |_: &Path, _: i64| Err("The backup holds a different number of photos.".to_string());
+        let steps = Steps {
+            verify: &reject,
+            remove: &|p| std::fs::remove_file(p),
+        };
+        let err = create_with(&store, dst.path(), &steps).unwrap_err();
+        assert!(err.contains("different number"));
+        assert!(!err.contains("may remain"));
+        assert!(names(dst.path()).is_empty());
+    }
+
+    #[test]
+    fn a_failed_cleanup_is_reported_both_on_success_and_on_failure() {
+        let lib = Scratch::new("bk-lib");
+        let dst = Scratch::new("bk-dst");
+        let store = filled(&lib, 1);
+        let stuck = |_: &Path| Err(std::io::Error::from(ErrorKind::PermissionDenied));
+        // Success: the backup is published, but the temporary name stays and the result says so.
+        let ok = Steps {
+            verify: &verify,
+            remove: &stuck,
+        };
+        let info = create_with(&store, dst.path(), &ok).unwrap();
+        assert!(info.temp_left);
+        assert_eq!(
+            names(dst.path()).len(),
+            2,
+            "backup plus the leftover temporary name"
+        );
+        // Failure: the error names the file that may remain.
+        let reject = |_: &Path, _: i64| Err("no".to_string());
+        let bad = Steps {
+            verify: &reject,
+            remove: &stuck,
+        };
+        let err = create_with(&store, dst.path(), &bad).unwrap_err();
+        assert!(err.contains("may remain") && err.contains(".pm-export-"));
+    }
+
+    #[test]
+    fn only_one_backup_runs_at_a_time() {
+        let flag = AtomicBool::new(false);
+        let first = Running::begin(&flag).unwrap();
+        assert!(Running::begin(&flag).is_none());
+        drop(first);
+        assert!(Running::begin(&flag).is_some());
     }
 }

@@ -30,6 +30,8 @@ struct AppState {
     isolated_profile: bool,
     /// Cancel flag of the running import; `None` when idle.
     import: Mutex<Option<Arc<AtomicBool>>>,
+    /// True while a backup runs, so two cannot overlap.
+    backup: AtomicBool,
     /// Cancel flag of the running export; `None` when idle.
     export: Mutex<Option<Arc<AtomicBool>>>,
     /// Preview cache inside the library folder.
@@ -421,6 +423,11 @@ async fn backup_library(
     window: tauri::WebviewWindow,
 ) -> CmdResult<Option<backup::BackupInfo>> {
     tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        // Taken before the picker opens, so a second request is refused at once.
+        let Some(_running) = backup::Running::begin(&state.backup) else {
+            return Err("A backup is already running.".to_string());
+        };
         let Some(picked) = app
             .dialog()
             .file()
@@ -431,7 +438,6 @@ async fn backup_library(
             return Ok(None);
         };
         let dest = picked.into_path().map_err(|e| e.to_string())?;
-        let state = app.state::<AppState>();
         backup::create(&state.store, &dest).map(Some)
     })
     .await
@@ -525,6 +531,7 @@ pub fn run() {
                 isolated_profile: isolated,
                 import: Mutex::new(None),
                 export: Mutex::new(None),
+                backup: AtomicBool::new(false),
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
                 tiles: Mutex::new(None),
