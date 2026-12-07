@@ -577,10 +577,26 @@ pub fn run() {
             };
             std::fs::create_dir_all(&dir)?;
             // First, before anything restores, moves or opens the library.
-            let library_lock = lock::acquire(&dir)?;
-            // Before the library opens: a staged restore replaces it, keeping the old one aside.
-            let restored = restore::apply_pending(&dir, &restore::now_stamp())?;
-            let store = open_library(&dir, isolated)?;
+            let started_up = lock::acquire(&dir).and_then(|library_lock| {
+                // Before the library opens: a staged restore replaces it, keeping the old one aside.
+                let restored = restore::apply_pending(&dir, &restore::now_stamp())?;
+                let store = open_library(&dir, isolated).map_err(|e| e.to_string())?;
+                Ok((library_lock, restored, store))
+            });
+            let (library_lock, restored, store) = match started_up {
+                Ok(parts) => parts,
+                Err(message) => {
+                    // Without a window the person would see nothing at all. Say why, then quit.
+                    eprintln!("{message}");
+                    let handle = app.handle().clone();
+                    app.dialog()
+                        .message(message)
+                        .title("Photo Mapper cannot open the library")
+                        .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                        .show(move |_| handle.exit(1));
+                    return Ok(());
+                }
+            };
             app.manage(AppState {
                 store: Mutex::new(store),
                 started,
