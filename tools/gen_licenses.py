@@ -18,6 +18,7 @@ repository's licence text from tools/notices (recorded in sources.json with repo
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -77,14 +78,25 @@ def bundled_npm_names(outdir):
 
 
 def frontend_build_names():
-    """Runs the frontend build with source maps (needs `npm ci`) and returns the packages it bundled.
-    This is evidence for dev-marked packages such as Svelte that end up in the bundle."""
+    """Runs the project's pinned Vite (node_modules/vite, via the Node executable, so no `npx` shim,
+    shell or download is involved) with source maps and returns the packages the build bundled. This
+    is evidence for dev-marked packages such as Svelte that end up in the bundle. Needs `npm ci`.
+    Raises RuntimeError if the build fails or yields no usable mapping evidence."""
+    node = shutil.which("node")
+    vite = ROOT / "node_modules" / "vite" / "bin" / "vite.js"
+    if not node or not vite.is_file():
+        raise RuntimeError("frontend build evidence needs Node on PATH and `npm ci` (node_modules/vite) first")
     with tempfile.TemporaryDirectory() as out:
-        subprocess.run(
-            ["npx", "vite", "build", "--sourcemap", "--outDir", out, "--emptyOutDir"],
-            cwd=ROOT, capture_output=True, check=True,
+        run = subprocess.run(
+            [node, str(vite), "build", "--sourcemap", "--outDir", out, "--emptyOutDir"],
+            cwd=ROOT, capture_output=True, text=True,
         )
-        return bundled_npm_names(out)
+        if run.returncode != 0:
+            raise RuntimeError("frontend build failed:\n" + run.stderr[-2000:])
+        names = bundled_npm_names(out)
+    if not names:
+        raise RuntimeError("frontend build produced no source maps naming node_modules packages")
+    return names
 
 
 def platform_npm(npm, lock, bundled):

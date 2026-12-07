@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -215,6 +216,24 @@ class Platform(unittest.TestCase):
                    ((k.rsplit("node_modules/", 1)[-1], v) for k, v in lock["packages"].items() if k)]
         kept = [x[0] for x in g.platform_npm(sources, lock, {"svelte"})]
         self.assertEqual(kept, ["svelte 5.0", "maplibre-gl 6.0"])
+
+    @unittest.skipUnless((g.ROOT / "node_modules" / "vite" / "bin" / "vite.js").is_file(), "needs npm ci")
+    def test_real_frontend_build_shows_svelte_bundled(self):
+        names = g.frontend_build_names()
+        self.assertIn("svelte", names)
+        self.assertIn("maplibre-gl", names)
+        lock = json.loads((g.ROOT / "package-lock.json").read_text())
+        sources = g.npm_sources(lock, g.ROOT)
+        kept = {x[0].rsplit(" ", 1)[0] for x in g.platform_npm(sources, lock, names)}
+        self.assertIn("svelte", kept)  # dev-marked in the lockfile, bundled by the build
+        self.assertNotIn("vitest", kept)
+
+    def test_no_mapping_evidence_is_an_error(self):
+        with tempfile.TemporaryDirectory() as t:
+            self.assertEqual(g.bundled_npm_names(t), set())
+        with unittest.mock.patch.object(g.shutil, "which", return_value=None):
+            with self.assertRaises(RuntimeError):
+                g.frontend_build_names()
 
     def test_render_marks_platform_set_as_unverified(self):
         out = g.render({}, {}, "windows")
