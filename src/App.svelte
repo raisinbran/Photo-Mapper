@@ -20,12 +20,16 @@
   import {
     canOpenExport,
     canStartExport,
+    canBackup,
+    canChooseRestore,
+    canRelink,
     canStartImport,
     snapshotForExport,
     type ExportSnapshot,
   } from './lib/exportJob';
   import { idleBackup, runBackup } from './lib/backupJob';
   import { chooseRestore, discardRestore, idleRestore, refreshRestore } from './lib/restoreJob';
+  import { idleRelink, refreshRoots, relinkRoot } from './lib/relinkJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
@@ -71,6 +75,13 @@
     stage: () => api.stageRestore(),
     discard: () => api.discardRestore(),
   };
+  const relink = $state(idleRelink());
+  const relinkCalls = {
+    list: () => api.listRoots(),
+    relink: (rootId: number) => api.relinkRoot(rootId),
+    // The relink already committed the verified state of this folder's photos; no second check.
+    changed: () => loadPoints(),
+  };
   let exportStage = $state<'confirm' | 'running' | 'done' | null>(null);
   let exportProgress = $state<ImportProgress | null>(null);
   let exportReport = $state<ExportReport | null>(null);
@@ -110,6 +121,7 @@
       .then((on) => (online = on))
       .catch(() => (online = false));
     void refreshRestore(restore, restoreCalls);
+    void refreshRoots(relink, relinkCalls);
     try {
       info = await api.appInfo();
       await loadPoints();
@@ -122,6 +134,7 @@
       // same while different photos go missing, so always reload.
       await api.checkFiles();
       await loadPoints();
+      void refreshRoots(relink, relinkCalls);
     } catch (e) {
       error = `Photo files could not be checked: ${e}`;
     }
@@ -159,6 +172,7 @@
       if (report) {
         importReport = report;
         await loadPoints();
+        void refreshRoots(relink, relinkCalls);
       }
     } catch (e) {
       error = `Photos could not be imported: ${e}`;
@@ -167,7 +181,13 @@
     }
   }
 
-  const jobs = $derived({ importing, exportStage });
+  const jobs = $derived({
+    importing,
+    exportStage,
+    relinking: relink.busy,
+    backingUp: backup.running,
+    restoring: restore.busy,
+  });
 
   function openExport() {
     if (!canOpenExport(jobs)) return;
@@ -300,7 +320,10 @@
     <button
       class="nav"
       aria-current={screen === 'settings' ? 'page' : undefined}
-      onclick={() => (screen = 'settings')}
+      onclick={() => {
+        screen = 'settings';
+        void refreshRoots(relink, relinkCalls);
+      }}
     >
       <Icon name="settings" /> Settings
     </button>
@@ -450,9 +473,14 @@
         onclearcache={() => api.clearTileCache()}
         {backup}
         {restore}
-        onchooserestore={() => chooseRestore(restore, restoreCalls)}
+        {relink}
+        canrelink={canRelink(jobs)}
+        onrelink={(id) => relinkRoot(relink, id, relinkCalls, () => !canRelink(jobs))}
+        onchooserestore={() => canChooseRestore(jobs) && chooseRestore(restore, restoreCalls)}
         ondiscardrestore={() => discardRestore(restore, restoreCalls)}
-        onbackup={() => runBackup(backup, () => api.backupLibrary())}
+        canbackup={canBackup(jobs)}
+        canchooserestore={canChooseRestore(jobs)}
+        onbackup={() => canBackup(jobs) && runBackup(backup, () => api.backupLibrary())}
         contents={fixtures
           ? `${points.length} synthetic fixture points. Nothing imported yet.`
           : libraryLine(counts ?? { total: 0, located: 0, absent: 0, invalid: 0, missing: 0 })}

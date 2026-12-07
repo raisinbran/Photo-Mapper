@@ -3,6 +3,9 @@ import type { ExportReport, Point } from './api';
 import {
   canOpenExport,
   canStartExport,
+  canBackup,
+  canChooseRestore,
+  canRelink,
   canStartImport,
   resultRows,
   runningView,
@@ -71,6 +74,25 @@ describe('running state', () => {
 });
 
 describe('job gating', () => {
+  it('keeps relink and the backup and restore pickers from overlapping, both ways', () => {
+    const idle = { importing: false, exportStage: null } as const;
+    expect(canRelink({ ...idle, backingUp: true })).toBe(false);
+    expect(canRelink({ ...idle, restoring: true })).toBe(false);
+    expect(canBackup({ ...idle, relinking: true })).toBe(false);
+    expect(canChooseRestore({ ...idle, relinking: true })).toBe(false);
+    expect(canBackup({ ...idle, restoring: true })).toBe(true);
+    expect(canBackup(idle) && canChooseRestore(idle) && canRelink(idle)).toBe(true);
+  });
+  it('keeps relink, import and export from overlapping', () => {
+    const idle = { importing: false, exportStage: null, relinking: false } as const;
+    expect(canRelink(idle)).toBe(true);
+    expect(canRelink({ ...idle, importing: true })).toBe(false);
+    expect(canRelink({ ...idle, exportStage: 'confirm' })).toBe(false);
+    expect(canRelink({ ...idle, exportStage: 'running' })).toBe(false);
+    expect(canRelink({ ...idle, relinking: true })).toBe(false);
+    expect(canStartImport({ ...idle, relinking: true })).toBe(false);
+    expect(canOpenExport({ ...idle, relinking: true })).toBe(false);
+  });
   const snap = snapshotForExport([pt(1, 'a.jpg')]);
   it('never overlaps import and export', () => {
     for (const exportStage of ['confirm', 'running', 'done'] as const) {

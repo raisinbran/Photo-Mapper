@@ -45,11 +45,28 @@ export function runningView(progress: { done: number; total: number } | null): {
   return progress ? { stage: 'copying', canCancel: true } : { stage: 'choosing', canCancel: false };
 }
 
-export type JobState = { importing: boolean; exportStage: 'confirm' | 'running' | 'done' | null };
+export type JobState = {
+  importing: boolean;
+  exportStage: 'confirm' | 'running' | 'done' | null;
+  /** A source-folder relink is running (it changes where originals are read from). */
+  relinking?: boolean;
+  /** A library backup's folder picker or copy is running. */
+  backingUp?: boolean;
+  /** A restore backup picker or staging is running. */
+  restoring?: boolean;
+};
 
 /** Import and export never overlap: either one blocks the other from starting. */
-export const canStartImport = (s: JobState): boolean => !s.importing && s.exportStage === null;
-export const canOpenExport = (s: JobState): boolean => !s.importing && s.exportStage === null;
+export const canStartImport = (s: JobState): boolean =>
+  !s.importing && s.exportStage === null && !s.relinking;
+export const canOpenExport = (s: JobState): boolean =>
+  !s.importing && s.exportStage === null && !s.relinking;
+/** A relink never overlaps an import or an export, or another relink. */
+export const canRelink = (s: JobState): boolean =>
+  !s.importing && s.exportStage === null && !s.relinking && !s.backingUp && !s.restoring;
+/** Native pickers for backup and restore never overlap a relink picker, in either direction. */
+export const canBackup = (s: JobState): boolean => !s.backingUp && !s.relinking;
+export const canChooseRestore = (s: JobState): boolean => !s.restoring && !s.relinking;
 /** Starting needs a confirmed selection that still has something to copy. */
 export const canStartExport = (s: JobState, snapshot: ExportSnapshot): boolean =>
-  !s.importing && s.exportStage === 'confirm' && snapshot.items.length > 0;
+  !s.importing && !s.relinking && s.exportStage === 'confirm' && snapshot.items.length > 0;

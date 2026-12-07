@@ -109,6 +109,17 @@ export type RestoreState = {
   applied: { photos: number; previous: string | null } | null;
 };
 
+export type RootInfo = { id: number; label: string; path: string; photos: number; missing: number };
+
+export type Relinked = {
+  applied: boolean;
+  redirected: boolean;
+  matched: number;
+  absent: number;
+  different: number;
+  reason: string | null;
+};
+
 export const api = {
   appInfo: () => invoke<AppInfo>('app_info'),
   listPoints: () =>
@@ -144,6 +155,8 @@ export const api = {
   /** Opens a file picker for a backup and stages it for the next start; null if closed. */
   stageRestore: () => invoke<{ photos: number; tempLeft: string | null } | null>('stage_restore'),
   discardRestore: () => invoke<void>('discard_restore'),
+  listRoots: () => invoke<RootInfo[]>('list_roots'),
+  relinkRoot: (rootId: number) => invoke<Relinked | null>('relink_root', { rootId }),
   /** Opens the OpenStreetMap copyright page in the browser; takes no input, the address is fixed natively. */
   openOsmCopyright: () => invoke<void>('open_osm_copyright'),
   /** JPEG bytes of a small preview, made from the original on first use and then cached. */
