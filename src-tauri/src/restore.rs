@@ -88,6 +88,32 @@ fn look(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The tables and indexes of a library with whitespace normalised, for exact comparison.
+fn schema_of(conn: &Connection) -> rusqlite::Result<Vec<(String, String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT type, name, coalesce(sql, '') FROM sqlite_master
+         WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        let sql: String = r.get(2)?;
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            sql.split_whitespace().collect::<Vec<_>>().join(" "),
+        ))
+    })?;
+    rows.collect()
+}
+
+/// What a library at the current version looks like, built from the app's own migrations.
+fn current_schema() -> rusqlite::Result<Vec<(String, String, String)>> {
+    let conn = Connection::open_in_memory()?;
+    for step in crate::db::MIGRATIONS {
+        conn.execute_batch(step)?;
+    }
+    schema_of(&conn)
+}
+
 /// Opens `path` with the app's own library code, which brings an older schema up to date, and
 /// reads everything the app reads at start. Only for files this app owns (the staged copy): it
 /// may write the migration. Returns the photo count.
@@ -123,6 +149,19 @@ fn validate(path: &Path) -> Result<i64, String> {
     if broken != 0 {
         return Err(
             "That backup has photos that point at missing source folders and was not used.".into(),
+        );
+    }
+    // The migrated copy is checked again, including CHECK and NOT NULL constraints, and its
+    // schema must be exactly the current one (so unique keys and constraints the app relies on exist).
+    let integrity: String = conn
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .map_err(bad_sql)?;
+    if integrity != "ok" {
+        return Err("That backup failed its integrity check and was not used.".into());
+    }
+    if schema_of(conn).map_err(bad_sql)? != current_schema().map_err(bad_sql)? {
+        return Err(
+            "That backup's database layout does not match this app's and was not used.".into(),
         );
     }
     let total = counts.total;
@@ -368,6 +407,35 @@ impl Journal {
     }
 }
 
+/// `path` is a regular file, not a link or a folder. A failed check is an error, not "no".
+fn is_regular_file(path: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => Ok(m.file_type().is_file()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("Could not check a file: {e}")),
+    }
+}
+
+/// The previous-library folder holds only files the journal recorded, each a regular file if
+/// present. Anything else means the state is not the one that was journalled.
+fn check_holder(holder: &Path, holder_name: &str, originals: &[String]) -> Result<(), String> {
+    let entries =
+        std::fs::read_dir(holder).map_err(|e| format!("Could not read {holder_name}: {e}"))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Could not read {holder_name}: {e}"))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !originals.contains(&name) {
+            return Err(format!(
+                "{holder_name} holds {name}, which the journal did not record."
+            ));
+        }
+        if !is_regular_file(&entry.path())? {
+            return Err(format!("{name} in {holder_name} is not a regular file."));
+        }
+    }
+    Ok(())
+}
+
 /// Run at start, with the library lock held and before the library is opened. With a staged
 /// restore (or a journalled swap that an earlier start did not finish) moves the current library
 /// aside and puts the staged one in its place; with neither, does nothing. Errors stop the start;
@@ -409,8 +477,8 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
     let holder = dir.join(&holder_name);
     let finish = |e: String| {
         format!(
-            "{e} The restore will resume at the next start; your previous library is safe in the \
-             library folder or in {holder_name}."
+            "{e} Nothing was deleted. The restore will resume at the next start; the previous \
+             library's files are in the library folder or in {holder_name}."
         )
     };
     // The folder was created before the journal existed; it is never recreated here.
@@ -420,6 +488,7 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
         )));
     }
     let library = dir.join(LIBRARY);
+    check_holder(&holder, &holder_name, &journal.originals).map_err(finish)?;
 
     if exists(&pending).map_err(finish)? {
         // Not installed yet: the staged file must be the one that was journalled.
@@ -469,19 +538,29 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
             .map_err(finish)?;
         fault.step().map_err(finish)?;
     } else {
-        // Installed by an earlier start: check that, and that the old files are where they belong.
-        let in_place = exists(&library).map_err(finish)?
+        // Installed by an earlier start: check the complete file set in both folders.
+        let in_place = is_regular_file(&library).map_err(finish)?
             && sha256_of(&library).map_err(finish)? == journal.staged_sha256;
         if !in_place {
             return Err(finish(
                 "The staged restore is gone but the restored library is not in place.".into(),
             ));
         }
+        for side in ["library.sqlite3-wal", "library.sqlite3-shm"] {
+            if exists(&dir.join(side)).map_err(finish)? {
+                return Err(finish(format!(
+                    "{side} appeared next to the restored library, which nothing has opened yet."
+                )));
+            }
+        }
         for name in &journal.originals {
-            if !exists(&holder.join(name)).map_err(finish)? {
+            if !is_regular_file(&holder.join(name)).map_err(finish)? {
                 return Err(finish(format!("{name} is missing from {holder_name}.")));
             }
         }
+        sync_dir(dir)
+            .and_then(|_| sync_dir(&holder))
+            .map_err(finish)?;
     }
     std::fs::remove_file(&journal_path)
         .map_err(|e| finish(format!("Could not finish the restore journal: {e}")))?;
@@ -974,6 +1053,104 @@ mod tests {
         assert!(apply_pending(lib.path(), "t")
             .unwrap_err()
             .contains("not understood"));
+    }
+
+    #[test]
+    fn unexpected_files_after_installation_keep_the_journal_and_the_old_files() {
+        // Interrupted right after the staged copy was installed (steps: folder, journal, three moves, install).
+        let (lib, _bk) = interrupted(5);
+        // Looked at read-only: opening it as the app does would change it (and its checksum).
+        let rows: i64 =
+            Connection::open_with_flags(lib.path().join(LIBRARY), OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap()
+                .query_row("SELECT count(*) FROM photo", [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(rows, 3, "the restored library is in place");
+        let holder = holders(lib.path()).remove(0);
+        let old_db = std::fs::read(holder.join(LIBRARY)).unwrap();
+
+        std::fs::write(lib.path().join("library.sqlite3-wal"), b"stray wal").unwrap();
+        assert_unchanged_and_failing(&lib, "appeared next to the restored library");
+        std::fs::remove_file(lib.path().join("library.sqlite3-wal")).unwrap();
+
+        std::fs::write(holder.join("notes.txt"), b"not ours").unwrap();
+        assert_unchanged_and_failing(&lib, "did not record");
+        std::fs::remove_file(holder.join("notes.txt")).unwrap();
+
+        std::fs::remove_file(holder.join("library.sqlite3-wal")).unwrap();
+        let err = apply_pending(lib.path(), "later").unwrap_err();
+        assert!(
+            err.contains("missing from") && !err.contains("is safe"),
+            "{err}"
+        );
+        assert!(lib.path().join(JOURNAL).exists());
+        assert_eq!(std::fs::read(holder.join(LIBRARY)).unwrap(), old_db);
+    }
+
+    #[test]
+    fn a_complete_installed_state_finishes_cleanly() {
+        let (lib, _bk) = interrupted(5);
+        let applied = apply_pending(lib.path(), "later").unwrap().unwrap();
+        assert_eq!(applied.photos, 3);
+        assert!(!lib.path().join(JOURNAL).exists());
+    }
+
+    /// A backup whose rows break a constraint (written with checks switched off).
+    #[test]
+    fn a_staged_row_that_breaks_a_check_constraint_is_rejected() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(2, bk.path());
+        let c = Connection::open(&file).unwrap();
+        c.pragma_update(None, "ignore_check_constraints", true)
+            .unwrap();
+        c.execute("UPDATE photo SET size_bytes = -5 WHERE id = 1", [])
+            .unwrap();
+        drop(c);
+        let mut live = Store::open(&lib.path().join(LIBRARY)).unwrap();
+        fill(&mut live, 1);
+        let err = stage(lib.path(), &file).unwrap_err();
+        assert!(err.contains("integrity"), "{err}");
+        assert!(staged(lib.path()).is_none());
+        assert_eq!(live.catalog_counts().unwrap().total, 1);
+    }
+
+    #[test]
+    fn a_readable_database_missing_a_required_unique_key_is_rejected() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = bk.path().join("nokey.sqlite3");
+        let c = Connection::open(&file).unwrap();
+        for step in crate::db::MIGRATIONS {
+            c.execute_batch(&step.replace("path TEXT NOT NULL UNIQUE", "path TEXT NOT NULL"))
+                .unwrap();
+        }
+        c.pragma_update(None, "user_version", crate::db::SCHEMA_VERSION)
+            .unwrap();
+        drop(c);
+        let err = stage(lib.path(), &file).unwrap_err();
+        assert!(err.contains("layout does not match"), "{err}");
+        assert!(std::fs::read_dir(lib.path()).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn a_staged_copy_with_a_broken_row_is_caught_again_at_start() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(3, bk.path());
+        crash_image(lib.path(), 2);
+        stage(lib.path(), &file).unwrap();
+        let c = Connection::open(lib.path().join(PENDING)).unwrap();
+        c.pragma_update(None, "ignore_check_constraints", true)
+            .unwrap();
+        c.execute("UPDATE photo SET size_bytes = -5 WHERE id = 1", [])
+            .unwrap();
+        drop(c);
+        assert!(apply_pending(lib.path(), "t")
+            .unwrap_err()
+            .contains("integrity"));
+        assert!(!lib.path().join(JOURNAL).exists() && holders(lib.path()).is_empty());
+        assert!(lib.path().join("library.sqlite3-wal").exists());
     }
 
     fn drop_source_roots(path: &Path) {
