@@ -205,6 +205,27 @@ def platform_labels(platform):
     return {f"{m[1]} {m[2]}" for m in map(TREE_LINE.match, out.splitlines()) if m}
 
 
+def optional_npm_labels(lock):
+    """Labels of lockfile packages marked optional (platform-specific binaries that npm installs only
+    where they apply, so their source is legitimately absent on other platforms)."""
+    return {
+        f"{path.rsplit('node_modules/', 1)[-1]} {info.get('version', '?')}"
+        for path, info in lock["packages"].items()
+        if path and info.get("optional")
+    }
+
+
+def require_sources(report, lock):
+    """Fails closed when a required package's source is missing: every Rust crate, and every npm
+    package that is not an optional platform binary. Run `cargo fetch --locked` and `npm ci` first."""
+    missing = sorted(set(report.get("unavailable", ())) - optional_npm_labels(lock))
+    if missing:
+        raise RuntimeError(
+            f"{len(missing)} required package source(s) missing; run `cargo fetch --locked` and `npm ci`: "
+            + ", ".join(missing[:10]) + (" ..." if len(missing) > 10 else "")
+        )
+
+
 def render(texts, report, platform=None):
     if platform:
         head = [
@@ -252,6 +273,7 @@ def build(platform=None):
         rust = [r for r in rust if r[0] in wanted]
         npm = platform_npm(npm, lock, frontend_build_names())
     texts, report = collect(rust + npm)
+    require_sources(report, lock)
     ecosystems = {s[0]: "npm" for s in npm}
     ecosystems.update({s[0]: "cargo" for s in rust})
     config = json.loads((NOTICES / "sources.json").read_text(encoding="utf-8"))
