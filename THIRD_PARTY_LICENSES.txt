@@ -20698,13 +20698,16 @@ ADDITIONAL NOTICES (not in the dependency lists above)
 1. Rust standard library (statically linked into the application)
 The Rust Standard Library is dual-licensed under Apache-2.0 or MIT, at your option; copyrights are
 retained by its contributors (The Rust Project Developers, https://thanks.rust-lang.org). Its own
-COPYRIGHT-library notice (Rust 1.97.0) lists these in-tree exceptions:
-  - library/core/src/unicode/unicode_data.rs: Unicode-3.0, Copyright 1991-2024 Unicode, Inc.
+COPYRIGHT-library notice (checked for Rust 1.97.0 and 1.100.1; the list can change with the toolchain
+that builds a release) lists these in-tree exceptions:
+  - library/core/src/unicode (unicode_data.rs in 1.97.0): Unicode-3.0, Copyright 1991-2024 Unicode, Inc.
+  - (1.100.1; the notice names no file) Apache-2.0 WITH LLVM-exception AND (Apache-2.0 OR MIT),
+    Copyright 2003-2019 University of Illinois at Urbana-Champaign
   - library/std/src/sync/mpmc: Apache-2.0 OR MIT, Copyright 2019 The Crossbeam Project Developers
   - library/std/src/sys/sync/mutex/fuchsia.rs: BSD-2-Clause AND (Apache-2.0 OR MIT), Copyright 2016 The Fuchsia Authors
   - library/backtrace: Apache-2.0 OR MIT, Copyright 2014 Alex Crichton
 The Apache-2.0 and MIT licence wording appears above with the other packages. The Unicode-3.0 and BSD-2-Clause
-texts follow, as published with the Rust toolchain. The full notice file for the toolchain that built
+texts and the LLVM exception follow, as published with the Rust toolchain. The full notice file for the toolchain that built
 a release is share/doc/rust/COPYRIGHT-library.html in that toolchain.
 
 --- Unicode-3.0 (Rust toolchain licenses/Unicode-3.0.txt)
@@ -20747,6 +20750,23 @@ Except as contained in this notice, the name of a copyright holder shall
 not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
+
+--- LLVM exception to Apache-2.0 (Rust toolchain licenses/LLVM-exception.txt)
+---- LLVM Exceptions to the Apache 2.0 License ----
+
+   As an exception, if, as a result of your compiling your source code, portions
+   of this Software are embedded into an Object form of such source code, you
+   may redistribute such embedded portions in such Object form without complying
+   with the conditions of Sections 4(a), 4(b) and 4(d) of the License.
+
+   In addition, if you combine or link compiled forms of this Software with
+   software that is licensed under the GPLv2 ("Combined Software") and if a
+   court of competent jurisdiction determines that the patent provision (Section
+   3), the indemnity provision (Section 9) or other Section of the License
+   conflicts with the conditions of the GPLv2, you may retroactively and
+   prospectively choose to deem waived or otherwise exclude such Section(s) of
+   the License, but only in their entirety and only with respect to the Combined
+   Software.
 
 --- BSD-2-Clause (Rust toolchain licenses/BSD-2-Clause.txt)
 Copyright (c) <year> <owner> 
