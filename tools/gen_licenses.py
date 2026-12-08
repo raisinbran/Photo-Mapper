@@ -291,6 +291,11 @@ def main():
         dest.write_bytes(build(platform).encode("utf-8"))
         print(f"wrote {dest}")
         return 0
+    if sys.platform != "linux":
+        # npm installs different optional platform packages elsewhere, so the full file differs per OS;
+        # the committed file is the Linux one and CI checks it there.
+        print("the full notice file is generated and checked on Linux only (npm installs other optional packages elsewhere)")
+        return 2
     text = build()
     if "--check" in sys.argv:
         if not OUT.exists() or OUT.read_bytes() != text.encode("utf-8"):
