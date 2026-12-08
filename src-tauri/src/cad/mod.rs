@@ -3,6 +3,7 @@
 //! a coordinate system; registration and display come in later steps.
 
 pub mod codec;
+pub mod crs;
 pub mod dxf;
 pub mod register;
 

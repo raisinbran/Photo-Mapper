@@ -15,7 +15,7 @@ are inspected, so every package here should be treated as a possible notice obli
 - npm: the lockfile's `dev` flag. A dev dependency can still be bundled into the frontend (Svelte's
   runtime is), so "dev dependency" is not "does not ship".
 
-- Rust: 467 registry packages, 449 normal or build and 18 test-only.
+- Rust: 470 registry packages, 452 normal or build and 18 test-only.
 - npm: 128 packages, 26 runtime and 102 dev.
 
 ## Rust packages
@@ -66,6 +66,7 @@ are inspected, so every package here should be treated as a possible notice obli
 | chrono | 0.4.45 | MIT OR Apache-2.0 | normal or build dependency |
 | combine | 4.6.9 | MIT | normal or build dependency |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT | normal or build dependency |
+| console_log | 1.1.0 | MIT/Apache-2.0 | normal or build dependency |
 | const-oid | 0.10.3 | Apache-2.0 OR MIT | normal or build dependency |
 | cookie | 0.18.3 | MIT OR Apache-2.0 | normal or build dependency |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 | normal or build dependency |
@@ -281,6 +282,8 @@ are inspected, so every package here should be treated as a possible notice obli
 | precomputed-hash | 0.1.1 | MIT | normal or build dependency |
 | proc-macro-crate | 3.5.0 | MIT OR Apache-2.0 | normal or build dependency |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | normal or build dependency |
+| proj4rs | 0.3.1 | MIT OR Apache-2.0 | normal or build dependency |
+| proj4rs-geodesic | 0.2.0 | MIT OR Apache-2.0 | normal or build dependency |
 | pxfm | 0.1.30 | BSD-3-Clause OR Apache-2.0 | normal or build dependency |
 | quick-xml | 0.42.0 | MIT | normal or build dependency |
 | quote | 1.0.47 | MIT OR Apache-2.0 | normal or build dependency |
