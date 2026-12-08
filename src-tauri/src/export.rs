@@ -608,7 +608,8 @@ pub fn run_with(
             break;
         }
         // A later photo with the same name as an earlier one never replaces it.
-        let first = claimed.insert(safe_name(&item.name).to_lowercase());
+        // Same rule as the preview: only photos that can be written claim a name.
+        let first = item.source.is_none() || claimed.insert(safe_name(&item.name).to_lowercase());
         let (policy, stamp) = match policy {
             OnConflict::Replace if !first => (OnConflict::Rename, None),
             OnConflict::Replace => (OnConflict::Replace, approved.get(&item.id).cloned()),
@@ -1276,5 +1277,25 @@ mod tests {
             f.set_modified(mtime).unwrap();
         });
         assert!(stamp.is_none());
+    }
+
+    #[test]
+    fn an_unreadable_photo_does_not_claim_the_name_the_preview_gave_to_the_next() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let mut gone = item(1, src.path(), "a.jpg", b"x");
+        gone.source = None;
+        let b = item(2, src.path(), "a.jpg", b"new bytes");
+        std::fs::write(dst.path().join("a.jpg"), b"old").unwrap();
+        let items = [gone, b];
+        let pv = preview(&items, dst.path()).unwrap();
+        assert_eq!(pv.conflicts.len(), 1);
+        let r = replace_run(&items, dst.path(), &pv);
+        assert_eq!(r.results[0].outcome, Outcome::SourceUnavailable);
+        assert_eq!(r.results[1].outcome, Outcome::Replaced);
+        assert_eq!(
+            std::fs::read(dst.path().join("a.jpg")).unwrap(),
+            b"new bytes"
+        );
     }
 }
