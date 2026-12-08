@@ -166,7 +166,7 @@ pub fn file_stamp(file: &File) -> Option<i64> {
 /// The file's NTFS change time (updated on any write or attribute change), via
 /// GetFileInformationByHandleEx, which stable std does not expose.
 #[cfg(windows)]
-fn windows_change_time(file: &File) -> Option<i64> {
+pub(crate) fn windows_change_time(file: &File) -> Option<i64> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO,

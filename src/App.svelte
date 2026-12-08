@@ -7,7 +7,9 @@
     type CatalogCounts,
     type Control,
     type DrawingInfo,
+    type ExportPreview,
     type ExportReport,
+    type ConflictPolicy,
     type ImportProgress,
     type ImportReport,
     type Point,
@@ -22,6 +24,7 @@
   import {
     canOpenExport,
     canStartExport,
+    canRunExport,
     canBackup,
     canChooseRestore,
     canRelink,
@@ -93,7 +96,8 @@
   let drawingBusy = $state(false);
   let drawingNote = $state<{ text: string; error: boolean } | null>(null);
   let geometryCache: GeometryCache = new Map();
-  let exportStage = $state<'confirm' | 'running' | 'done' | null>(null);
+  let exportStage = $state<'confirm' | 'running' | 'review' | 'done' | null>(null);
+  let exportPreview = $state<ExportPreview | null>(null);
   let exportProgress = $state<ImportProgress | null>(null);
   let exportReport = $state<ExportReport | null>(null);
   let exportSnapshot = $state<ExportSnapshot>({ items: [], missing: 0 });
@@ -273,20 +277,37 @@
     exportStage = 'confirm';
   }
 
-  async function startExport(rename: boolean) {
+  /** Step 1: pick the folder and preview which names already exist there. Nothing is written. */
+  async function chooseExportFolder() {
     if (!canStartExport(jobs, exportSnapshot)) return;
     exportStage = 'running';
     exportCancelling = false;
     exportProgress = null;
     exportReport = null;
+    exportPreview = null;
     try {
-      const report = await api.exportPhotos(
+      const preview = await api.exportPreview(exportSnapshot.items.map((i) => i.id));
+      exportPreview = preview;
+      exportStage = preview ? 'review' : 'confirm';
+    } catch (e) {
+      error = `The export folder could not be checked: ${e}`;
+      exportStage = null;
+    }
+  }
+
+  /** Step 2: copy into the previewed folder with the chosen conflict policy. */
+  async function startExport(policy: ConflictPolicy) {
+    if (!canRunExport(jobs, exportSnapshot)) return;
+    exportStage = 'running';
+    exportCancelling = false;
+    exportProgress = null;
+    try {
+      exportReport = await api.exportPhotos(
         exportSnapshot.items.map((i) => i.id),
-        rename,
+        policy,
         (p) => (exportProgress = p),
       );
-      exportReport = report;
-      exportStage = report ? 'done' : null;
+      exportStage = 'done';
     } catch (e) {
       error = `Photos could not be exported: ${e}`;
       exportStage = null;
@@ -454,6 +475,8 @@
             progress={exportProgress}
             cancelling={exportCancelling}
             report={exportReport}
+            preview={exportPreview}
+            onchoose={chooseExportFolder}
             onstart={startExport}
             oncancel={cancelExport}
             ondismiss={() => (exportStage = null)}

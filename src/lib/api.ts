@@ -87,14 +87,30 @@ export type ImportProgress = { done: number; total: number };
 
 export type ExportOutcome =
   | 'copied'
+  | 'replaced'
+  | 'skippedChanged'
   | 'skippedExists'
   | 'sourceUnavailable'
   | 'sourceChanged'
   | 'writeFailed'
   | 'notStarted';
 
+export type ConflictPolicy = 'skip' | 'rename' | 'replace';
+
+export type ExportConflict = {
+  id: number;
+  name: string;
+  kind: 'identical' | 'different' | 'notAFile' | 'unverifiable';
+  existingBytes: number;
+  newBytes: number;
+};
+
+/** What the chosen folder already holds under the names this export would write. */
+export type ExportPreview = { total: number; conflicts: ExportConflict[]; sharedNames: number };
+
 export type ExportReport = {
   copied: number;
+  replaced: number;
   skipped: number;
   failed: number;
   notStarted: number;
@@ -188,11 +204,13 @@ export const api = {
     return invoke<ImportReport | null>('import_photos', { progress });
   },
   cancelImport: () => invoke<void>('cancel_import'),
-  /** Opens the native folder picker, then copies the originals there; null if the picker is closed. */
-  exportPhotos: (ids: number[], rename: boolean, onProgress: (p: ImportProgress) => void) => {
+  /** Opens the native folder picker and previews name conflicts there; null if it is closed. */
+  exportPreview: (ids: number[]) => invoke<ExportPreview | null>('export_preview', { ids }),
+  /** Copies the originals into the folder `exportPreview` chose, using the given conflict policy. */
+  exportPhotos: (ids: number[], onConflict: ConflictPolicy, onProgress: (p: ImportProgress) => void) => {
     const progress = new Channel<ImportProgress>();
     progress.onmessage = onProgress;
-    return invoke<ExportReport | null>('export_photos', { ids, rename, progress });
+    return invoke<ExportReport>('export_photos', { ids, onConflict, progress });
   },
   cancelExport: () => invoke<void>('cancel_export'),
   checkFiles: () => invoke<CatalogCounts>('check_files'),

@@ -4,6 +4,7 @@ import { exportLines } from './exportText';
 
 const r = (over: Partial<ExportReport>, outcomes: ExportReport['results'][number]['outcome'][]): ExportReport => ({
   copied: 0,
+  replaced: 0,
   skipped: 0,
   failed: 0,
   notStarted: 0,
@@ -29,10 +30,17 @@ describe('export summary', () => {
     );
     expect(lines).toEqual([
       'Export finished: 1 of 5 originals copied.',
-      '1 photo skipped because a file with that name was already there.',
+      '1 photo skipped and the file in the folder left as it was.',
       '1 original could not be read (moved, deleted or no permission).',
       '1 original changed since import and was not copied.',
       '1 file could not be written to the folder.',
+    ]);
+  });
+
+  it('counts replaced files as copied and says they were replaced', () => {
+    expect(exportLines(r({ copied: 1, replaced: 2 }, ['copied', 'replaced', 'replaced']))).toEqual([
+      'Export finished: 3 of 3 originals copied.',
+      'Replaced 2 files that already existed in the folder, as you chose.',
     ]);
   });
 
