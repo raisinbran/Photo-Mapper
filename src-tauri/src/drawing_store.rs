@@ -17,6 +17,15 @@ pub struct NewDrawing<'a> {
     pub drawing: &'a Drawing,
 }
 
+/// A stored drawing's file identity, for checking it again at a new location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawingFile {
+    pub id: i64,
+    pub rel_path: String,
+    pub size_bytes: i64,
+    pub content_hash: String,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Added {
     pub id: i64,
@@ -129,6 +138,35 @@ impl Store {
             id,
             created: prior.is_none(),
         })
+    }
+
+    /// The drawing stored for this file, if any. `root_path` is the folder's stored path.
+    pub fn drawing_id_at(&self, root_path: &str, rel_path: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT d.id FROM drawing d JOIN source_root r ON r.id = d.root_id
+                 WHERE r.path = ?1 AND d.rel_path = ?2",
+                params![root_path, rel_path],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// What a relocation check needs to verify each drawing of one source folder.
+    pub fn drawing_files(&self, root_id: i64) -> Result<Vec<DrawingFile>> {
+        let mut q = self.conn().prepare(
+            "SELECT id, rel_path, size_bytes, content_hash FROM drawing WHERE root_id = ?1 ORDER BY id",
+        )?;
+        let rows = q.query_map([root_id], |r| {
+            Ok(DrawingFile {
+                id: r.get(0)?,
+                rel_path: r.get(1)?,
+                size_bytes: r.get(2)?,
+                content_hash: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     pub fn drawings(&self) -> Result<Vec<DrawingInfo>> {
