@@ -93,3 +93,25 @@ python tools/check_bundle_crates.py <exe> --candidate <file>
   its text.
 - The NSIS payload has not been verified by extraction.
 - Installing, uninstalling, SmartScreen and Smart App Control behaviour were not tested.
+
+## Rebuilt with notice resource (main fa50fff)
+
+Same machine and commands, from a fresh clone of `fa50fffdd52bf2ecbccf4d6bf6ba22011873fe86`.
+`npm ci` and the build succeeded and `git status` stayed clean. The installers were **not run or
+installed**.
+
+| File | Bytes | SHA-256 | Authenticode |
+| --- | --- | --- | --- |
+| `Photo Mapper_0.1.0_x64-setup.exe` (NSIS) | 3,022,401 | `CC0B4A0F23C6C4A257C2D6DE0A583672BF38E27066CBD6335F8217488A431D07` | NotSigned |
+| `Photo Mapper_0.1.0_x64_en-US.msi` | 3,952,640 | `354B283B3C8A9054DAC99478847CEE07AB432E35A9A3D1F1C10E62EA98A6A6DC` | NotSigned |
+
+- MSI: `msiexec /a` exited 0 and extracted `THIRD_PARTY_LICENSES.txt` beside `photo-mapper.exe` in
+  `PFiles\Photo Mapper`. It is 1,073,891 bytes with SHA-256
+  `335A5EDEA1F77FFEA47D370C54E80EDB08E21739C18A6F66CC3627395DD6F9CF`, equal to the repository file.
+  The extracted executable is also NotSigned.
+- NSIS: the generated `x64\installer.nsi` installs the repository file as
+  `THIRD_PARTY_LICENSES.txt` under "Copy resources" and deletes it on uninstall. The setup file was
+  not extracted.
+- This shows the file is packaged, not that it is sufficient. Its own header calls it a "PARTIAL,
+  REDACTED REVIEW COPY" and "NOT a distribution notice". It is not the Windows candidate set above,
+  and `gen_licenses.py --check` was not run.
