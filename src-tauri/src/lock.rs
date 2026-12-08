@@ -37,6 +37,21 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
 
+    /// Takes the lock again after a release. A lock belongs to the open file, not to this handle,
+    /// so a child process another test forks at that instant briefly holds a copy of the handle
+    /// until it execs; the lock is free once that copy closes, so wait for it briefly.
+    fn reacquire(dir: &Path) -> Result<LibraryLock, String> {
+        let mut last = acquire(dir);
+        for _ in 0..200 {
+            if last.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            last = acquire(dir);
+        }
+        last
+    }
+
     /// Runs in a child copy of this test binary: takes the lock, says so, and holds it until its
     /// input closes. Does nothing in the normal test run.
     #[test]
@@ -80,7 +95,7 @@ mod tests {
         // The child ends (closing its input); the lock goes with the process.
         drop(child.stdin.take());
         child.wait().unwrap();
-        assert!(acquire(dir.path()).is_ok());
+        assert!(reacquire(dir.path()).is_ok());
     }
 
     #[test]
@@ -89,6 +104,6 @@ mod tests {
         let first = acquire(dir.path()).unwrap();
         assert!(acquire(dir.path()).is_err());
         drop(first);
-        assert!(acquire(dir.path()).is_ok());
+        assert!(reacquire(dir.path()).is_ok());
     }
 }
