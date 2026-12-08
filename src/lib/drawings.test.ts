@@ -22,7 +22,17 @@ describe('toLines', () => {
       new Set(['HIDE']),
     );
     expect(out.features.map((f) => f.properties.layer)).toEqual(['A', 'B']);
+    // Hidden layers are a choice, not a loss; the three unusable features are reported.
+    expect(out.dropped).toBe(3);
     expect(out.features[1].geometry.coordinates).toEqual([[0, 0], [1, 0], [1, 1], [0, 0]]);
+  });
+
+  it('draws a line across the antimeridian the short way, in both directions', () => {
+    const east = toLines([feat('A', [[179.9, 0], [-179.9, 0], [-179.8, 1]])], new Set());
+    expect(east.features[0].geometry.coordinates).toEqual([[179.9, 0], [180.1, 0], [180.2, 1]]);
+    const west = toLines([feat('A', [[-179.9, 0], [179.9, 0]])], new Set());
+    expect(west.features[0].geometry.coordinates).toEqual([[-179.9, 0], [-180.1, 0]]);
+    expect(east.dropped).toBe(0);
   });
 
   it('does not alter its input', () => {
