@@ -272,7 +272,13 @@ export function controlsSnapshot(rows: ControlText[]): string {
 }
 
 /** A fit computed from one exact snapshot of the control text. */
-export type LocalFit = { snapshot: string; fit: Registration; saved: boolean };
+export type LocalFit = {
+  snapshot: string;
+  /** The drawing revision the fit was computed against. */
+  revision: string;
+  fit: Registration;
+  saved: boolean;
+};
 
 export type ShownPlacement = {
   fit: Registration | null;
@@ -280,25 +286,38 @@ export type ShownPlacement = {
   label: 'Preview' | 'Saved placement' | null;
   /** The text was edited after the last check, so that check says nothing about it. */
   edited: boolean;
+  /** The drawing was reloaded with different content after the last check. */
+  reloaded: boolean;
 };
 
 /**
  * Which fit to show next to the control boxes. A check or save counts only while the text still
- * matches what it was computed from; after an edit the old preview is hidden and the person is
- * told to check again. The stored placement, if any, stays visible and is labelled as saved.
+ * matches what it was computed from AND the drawing is still the revision it was computed
+ * against; a save also needs the stored placement to exist, since that is what decides whether
+ * a drawing is placed. Otherwise the old result is hidden, the stored placement (if any) stays
+ * visible labelled as saved, and the person is told what happened.
  */
 export function shownPlacement(
   local: LocalFit | null,
   rows: ControlText[],
   stored: Registration | null,
+  revision: string,
 ): ShownPlacement {
-  if (local && local.snapshot === controlsSnapshot(rows)) {
-    return { fit: local.fit, label: local.saved ? 'Saved placement' : 'Preview', edited: false };
+  const sameRevision = local !== null && local.revision === revision;
+  const sameText = local !== null && local.snapshot === controlsSnapshot(rows);
+  if (local && sameRevision && sameText && (!local.saved || stored !== null)) {
+    return {
+      fit: local.fit,
+      label: local.saved ? 'Saved placement' : 'Preview',
+      edited: false,
+      reloaded: false,
+    };
   }
   return {
     fit: stored,
     label: stored ? 'Saved placement' : null,
-    edited: local !== null,
+    edited: local !== null && sameRevision && !sameText,
+    reloaded: local !== null && !sameRevision,
   };
 }
 

@@ -22,7 +22,7 @@
     onopacity: (value: number) => void;
     onlayer: (name: string, on: boolean) => void;
     onpreview: (controls: Control[]) => Promise<Registration>;
-    onregister: (controls: Control[]) => Promise<Registration>;
+    onregister: (controls: Control[], revision: string) => Promise<Registration>;
     onclear: () => void;
     onremove: () => void;
   };
@@ -54,7 +54,7 @@
   let placementOpen = $state(untrack(() => drawing.registration === null));
 
   const placed = $derived(drawing.registration !== null);
-  const view = $derived(shownPlacement(local, rows, drawing.registration));
+  const view = $derived(shownPlacement(local, rows, drawing.registration, drawing.revision));
   const shownFit = $derived(view.fit);
   const reconfirm = $derived(needsConfirmation(drawing));
   const summary = $derived(shownFit ? fitSummary(shownFit) : null);
@@ -80,12 +80,19 @@
     const controls = readRows();
     if (!controls) return;
     const snapshot = controlsSnapshot(rows);
+    const revision = drawing.revision;
     const seq = ++runSeq;
     working = true;
     try {
-      const result = await (save ? onregister(controls) : onpreview(controls));
+      const result = await (save ? onregister(controls, revision) : onpreview(controls));
       if (seq !== runSeq) return;
-      local = { snapshot, fit: result, saved: save };
+      if (drawing.revision !== revision) {
+        // The file was reloaded while this ran: the answer belongs to a drawing that is gone.
+        local = null;
+        problem = 'The drawing file changed while the fit ran. Check the control points again.';
+        return;
+      }
+      local = { snapshot, revision, fit: result, saved: save };
     } catch (e) {
       if (seq !== runSeq) return;
       local = null;
@@ -219,6 +226,11 @@
     </div>
     {#if problem}
       <p class="problem" role="alert">{problem}</p>
+    {/if}
+    {#if view.reloaded}
+      <p class="muted" role="status">
+        The drawing file was reloaded with different content. Check the fit again before saving.
+      </p>
     {/if}
     {#if view.edited}
       <p class="muted" role="status">

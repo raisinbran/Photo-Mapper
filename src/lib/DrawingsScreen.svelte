@@ -15,7 +15,7 @@
     onopacity: (id: number, value: number) => void;
     onlayer: (id: number, name: string, on: boolean) => void;
     onpreview: (controls: Control[]) => Promise<Registration>;
-    onregister: (id: number, controls: Control[]) => Promise<Registration>;
+    onregister: (id: number, controls: Control[], revision: string) => Promise<Registration>;
     onclear: (id: number) => void;
     onremove: (id: number) => void;
   };
@@ -52,7 +52,7 @@
       onopacity={(v) => onopacity(d.id, v)}
       onlayer={(name, on) => onlayer(d.id, name, on)}
       {onpreview}
-      onregister={(controls) => onregister(d.id, controls)}
+      onregister={(controls, revision) => onregister(d.id, controls, revision)}
       onclear={() => onclear(d.id)}
       onremove={() => onremove(d.id)}
     />

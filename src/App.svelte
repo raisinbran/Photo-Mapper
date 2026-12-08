@@ -219,15 +219,23 @@
       }
     } catch (e) {
       drawingNote = { text: `${e}`, error: true };
+      // A failed reload can still have marked the stored drawing out of date; show that too.
+      await refreshDrawings();
     } finally {
       drawingBusy = false;
     }
   }
 
-  async function registerDrawing(id: number, controls: Control[]) {
-    const fit = await api.registerDrawing(id, controls);
-    await refreshDrawings();
-    return fit;
+  async function registerDrawing(id: number, controls: Control[], revision: string) {
+    try {
+      const fit = await api.registerDrawing(id, controls, revision);
+      await refreshDrawings();
+      return fit;
+    } catch (e) {
+      // A refused save usually means the file was reloaded: show what is stored now.
+      await refreshDrawings();
+      throw e;
+    }
   }
 
   async function importPhotos() {

@@ -254,7 +254,14 @@ describe('warning and scale text', () => {
 describe('placement view', () => {
   const row = (x: string, y: string, lon: string, lat: string) => ({ x, y, lon, lat });
   const rowsA = [row('0', '0', '-73.9', '40.7'), row('1000', '0', '-73.888', '40.7'), row('', '', '', '')];
+  const edited = [row('0', '0', '-73.9', '40.7'), row('1000', '0', '-73.5', '40.7')];
   const fit = (scale: number) => ({ scale }) as unknown as Registration;
+  const local = (saved: boolean, revision = 'r1') => ({
+    snapshot: controlsSnapshot(rowsA),
+    revision,
+    fit: fit(1),
+    saved,
+  });
 
   it('ignores blank rows and spaces when comparing control text', () => {
     const spaced = [row(' 0', '0 ', '-73.9', '40.7'), row('1000', '0', '-73.888', '40.7')];
@@ -263,34 +270,56 @@ describe('placement view', () => {
   });
 
   it('labels a check as a preview and a save as the saved placement', () => {
-    const snapshot = controlsSnapshot(rowsA);
-    expect(shownPlacement({ snapshot, fit: fit(1), saved: false }, rowsA, null)).toEqual({
+    expect(shownPlacement(local(false), rowsA, null, 'r1')).toEqual({
       fit: fit(1),
       label: 'Preview',
       edited: false,
+      reloaded: false,
     });
-    expect(shownPlacement({ snapshot, fit: fit(1), saved: true }, rowsA, fit(1)).label).toBe(
-      'Saved placement',
-    );
+    expect(shownPlacement(local(true), rowsA, fit(1), 'r1').label).toBe('Saved placement');
   });
 
   it('hides a preview once the text is edited and asks for a new check', () => {
-    const local = { snapshot: controlsSnapshot(rowsA), fit: fit(1), saved: false };
-    const edited = [row('0', '0', '-73.9', '40.7'), row('1000', '0', '-73.5', '40.7')];
-    expect(shownPlacement(local, edited, null)).toEqual({ fit: null, label: null, edited: true });
+    expect(shownPlacement(local(false), edited, null, 'r1')).toEqual({
+      fit: null,
+      label: null,
+      edited: true,
+      reloaded: false,
+    });
   });
 
   it('keeps showing the stored placement, labelled as saved, after an edit', () => {
-    const local = { snapshot: controlsSnapshot(rowsA), fit: fit(1), saved: true };
-    const edited = [row('0', '0', '-73.9', '40.7'), row('1000', '0', '-73.5', '40.7')];
-    const v = shownPlacement(local, edited, fit(1));
+    const v = shownPlacement(local(true), edited, fit(1), 'r1');
     expect(v.fit).toEqual(fit(1));
     expect(v.label).toBe('Saved placement');
     expect(v.edited).toBe(true);
   });
 
+  it('drops a saved fit when the stored placement is gone after a changed-file reload', () => {
+    // Same id, new revision, registration cleared by the store: no "Saved placement".
+    const v = shownPlacement(local(true, 'r1'), rowsA, null, 'r2');
+    expect(v).toEqual({ fit: null, label: null, edited: false, reloaded: true });
+  });
+
+  it('drops a preview from an older revision', () => {
+    const v = shownPlacement(local(false, 'r1'), rowsA, null, 'r2');
+    expect(v.fit).toBeNull();
+    expect(v.reloaded).toBe(true);
+  });
+
+  it('does not call a fit saved unless a stored placement exists', () => {
+    const v = shownPlacement(local(true), rowsA, null, 'r1');
+    expect(v.fit).toBeNull();
+    expect(v.label).toBeNull();
+  });
+
   it('shows nothing before any check on an unplaced drawing', () => {
-    expect(shownPlacement(null, rowsA, null)).toEqual({ fit: null, label: null, edited: false });
+    expect(shownPlacement(null, rowsA, null, 'r1')).toEqual({
+      fit: null,
+      label: null,
+      edited: false,
+      reloaded: false,
+    });
   });
 
   it('asks for confirmation when controls survive a file change that dropped the placement', () => {
