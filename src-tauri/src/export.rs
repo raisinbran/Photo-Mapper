@@ -26,8 +26,8 @@ pub enum OnConflict {
 }
 
 /// What a file was when it was previewed: size, modified time, the file's identity on its volume
-/// (device and inode on Unix, volume serial and file index on Windows), and the SHA-256 of its
-/// contents, all taken through one open handle and confirmed to still be what the path names.
+/// (device and inode on Unix, volume serial and file index on Windows), its change time, and the
+/// SHA-256 of its contents, all taken through one open handle and confirmed to still be what the path names.
 /// A file that no longer matches every part is not replaced, so an equal-length file with a
 /// preserved time still fails on its content, and a file swapped in at the name while the hash was
 /// being read fails on its identity. Where any part is unavailable there is no stamp, so the file
@@ -37,6 +37,9 @@ pub struct Stamp {
     size: u64,
     modified: std::time::SystemTime,
     identity: (u64, u64),
+    /// The file's change time (Unix ctime in nanoseconds, Windows ChangeTime). Unlike the
+    /// modified time, a writer cannot set it back, so it moves on any in-place write.
+    changed: i128,
     hash: String,
 }
 
@@ -66,6 +69,25 @@ fn identity_of(file: &File) -> Option<(u64, u64)> {
     })
 }
 
+/// The change time of an open file, or `None` where it is not available (the file is then never
+/// replaced).
+#[cfg(unix)]
+fn change_time_of(file: &File) -> Option<i128> {
+    use std::os::unix::fs::MetadataExt;
+    let m = file.metadata().ok()?;
+    Some(i128::from(m.ctime()) * 1_000_000_000 + i128::from(m.ctime_nsec()))
+}
+
+#[cfg(windows)]
+fn change_time_of(file: &File) -> Option<i128> {
+    crate::import::windows_change_time(file).map(i128::from)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn change_time_of(_: &File) -> Option<i128> {
+    None
+}
+
 #[cfg(not(any(unix, windows)))]
 fn identity_of(_: &File) -> Option<(u64, u64)> {
     None
@@ -91,6 +113,7 @@ fn stamp_of_with(path: &Path, after_read: impl FnOnce()) -> Option<Stamp> {
         return None;
     }
     let identity = identity_of(&file)?;
+    let changed = change_time_of(&file)?;
     let mut input = file.take(before.len() + 1);
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -112,6 +135,7 @@ fn stamp_of_with(path: &Path, after_read: impl FnOnce()) -> Option<Stamp> {
         || after.len() != before.len()
         || after.modified().ok()? != modified
         || identity_of(&file)? != identity
+        || change_time_of(&file)? != changed
     {
         return None;
     }
@@ -124,6 +148,7 @@ fn stamp_of_with(path: &Path, after_read: impl FnOnce()) -> Option<Stamp> {
         size: total,
         modified,
         identity,
+        changed,
         hash: sha_hex(hasher.finalize()),
     })
 }
@@ -1231,5 +1256,25 @@ mod tests {
         let r = replace_run(std::slice::from_ref(&a), dst.path(), &pv);
         assert_eq!(r.results[0].outcome, Outcome::SkippedChanged);
         assert_eq!(std::fs::read(&target).unwrap(), b"old bytes");
+    }
+
+    #[test]
+    fn an_in_place_write_with_a_restored_time_during_the_read_gets_no_stamp() {
+        let dst = Scratch::new("exp-dst");
+        let target = dst.path().join("a.jpg");
+        std::fs::write(&target, b"approved bytes").unwrap();
+        let mtime = std::fs::metadata(&target).unwrap().modified().unwrap();
+        // Another program rewrites the same-length bytes in place and sets the time back, after
+        // they were hashed. Length, identity and modified time all still match.
+        let stamp = stamp_of_with(&target, || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let f = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&target)
+                .unwrap();
+            (&f).write_all(b"changed  bytes").unwrap();
+            f.set_modified(mtime).unwrap();
+        });
+        assert!(stamp.is_none());
     }
 }
