@@ -1,6 +1,6 @@
 // Pure helpers for showing CAD drawings on the map and entering control points. No DOM and no
 // MapLibre import, so they are tested directly.
-import type { Control, DrawingFeature, DrawingInfo } from './api';
+import type { Control, DrawingFeature, DrawingInfo, Registration } from './api';
 
 export type LineFeature = {
   type: 'Feature';
@@ -135,4 +135,193 @@ export function fitSummary(fit: { maxM: number; redundant: number }): {
     level: 'check',
     text: `Largest control miss ${m(fit.maxM)}. Check the controls and the drawing units.`,
   };
+}
+
+export type MapDrawing = {
+  id: number;
+  opacity: number;
+  lines: LineCollection;
+};
+/** Fetched `[lon, lat]` geometry by placement, so toggling a layer never refetches. */
+export type GeometryCache = ReadonlyMap<string, DrawingFeature[]>;
+
+/**
+ * Changes whenever a drawing's geometry or placement could have changed. `revision` is the
+ * stored content hash and reader version, so a refresh that keeps the same size and feature
+ * count still gets a new key.
+ */
+export function placementKey(d: DrawingInfo): string {
+  return `${d.id}:${d.revision}:${JSON.stringify(d.registration)}`;
+}
+
+export type MapResult = {
+  drawings: MapDrawing[];
+  /** Drawings whose geometry could not be loaded. */
+  failed: number[];
+  /** Features left off the map because their points were unusable, over all drawings. */
+  dropped: number;
+  /** The cache to use next time. The caller keeps it only if this result is still the newest. */
+  cache: GeometryCache;
+};
+
+/**
+ * Map data for every plottable drawing. One drawing that fails to load is reported in `failed`
+ * and left off the map; the others still draw. This does not change `cache`: it returns the
+ * cache for the next call, containing only entries for drawings still on the map, so an answer
+ * that arrives too late to be used cannot leave anything behind.
+ */
+export async function mapDrawings(
+  list: DrawingInfo[],
+  fetchGeometry: (id: number) => Promise<DrawingFeature[]>,
+  cache: GeometryCache,
+): Promise<MapResult> {
+  const next = new Map<string, DrawingFeature[]>();
+  const drawings: MapDrawing[] = [];
+  const failed: number[] = [];
+  let dropped = 0;
+  for (const d of plottable(list)) {
+    const key = placementKey(d);
+    let features = cache.get(key);
+    if (!features) {
+      try {
+        features = await fetchGeometry(d.id);
+      } catch {
+        failed.push(d.id);
+        continue;
+      }
+    }
+    next.set(key, features);
+    const lines = toLines(features, hiddenLayers(d));
+    dropped += lines.dropped;
+    drawings.push({ id: d.id, opacity: d.opacity, lines });
+  }
+  return { drawings, failed, dropped, cache: next };
+}
+
+const UNIT_NAMES: Record<string, string> = {
+  unitless: 'no unit declared',
+  inches: 'inches',
+  feet: 'feet',
+  us_survey_feet: 'US survey feet',
+  miles: 'miles',
+  millimeters: 'millimetres',
+  centimeters: 'centimetres',
+  meters: 'metres',
+  kilometers: 'kilometres',
+  yards: 'yards',
+  other: 'an unsupported unit',
+};
+const METRES_PER_UNIT: Record<string, number> = {
+  inches: 0.0254,
+  feet: 0.3048,
+  us_survey_feet: 1200 / 3937,
+  miles: 1609.344,
+  millimeters: 0.001,
+  centimeters: 0.01,
+  meters: 1,
+  kilometers: 1000,
+  yards: 0.9144,
+};
+
+export function unitName(units: string): string {
+  return UNIT_NAMES[units] ?? 'an unknown unit';
+}
+
+/** A plain sentence for something the reader left out, so no gap in a drawing is silent. */
+export function warningText(w: { code: string; subject: string; count: number }): string {
+  const n = w.count;
+  const things = (one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  switch (w.code) {
+    case 'unsupported':
+      return `${things('item', 'items')} of type ${w.subject} not drawn.`;
+    case 'paper_space':
+      return `${things('item', 'items')} on a layout sheet skipped.`;
+    case 'tilted_plane':
+      return `${things('item', 'items')} drawn on a tilted plane skipped.`;
+    case 'bad_block_reference':
+      return `${things('block reference', 'block references')} could not be followed.`;
+    case 'malformed':
+      return `${things('damaged item', 'damaged items')} skipped.`;
+    case 'truncated':
+      return 'The drawing is too large and was cut short.';
+    default:
+      return `${things('item', 'items')} skipped.`;
+  }
+}
+
+/**
+ * A note when the fitted scale disagrees with the unit the drawing declares by more than 2%,
+ * the usual sign of feet read as metres or a wrong control. Empty when it agrees or no unit is
+ * declared.
+ */
+export function scaleNote(units: string, scale: number): string | null {
+  const expected = METRES_PER_UNIT[units];
+  if (!expected || !Number.isFinite(scale) || scale <= 0) return null;
+  const ratio = scale / expected;
+  if (Math.abs(ratio - 1) <= 0.02) return null;
+  return `The drawing says it is in ${unitName(units)}, but the controls imply ${scale.toPrecision(4)} m per unit (${ratio.toPrecision(3)} times that). Check the units and the controls.`;
+}
+
+/** The control text as it stands, ignoring blank rows and stray spaces, for telling edits apart. */
+export function controlsSnapshot(rows: ControlText[]): string {
+  return JSON.stringify(
+    rows
+      .map((r) => [r.x.trim(), r.y.trim(), r.lon.trim(), r.lat.trim()])
+      .filter((r) => r.some((v) => v !== '')),
+  );
+}
+
+/** A fit computed from one exact snapshot of the control text. */
+export type LocalFit = {
+  snapshot: string;
+  /** The drawing revision the fit was computed against. */
+  revision: string;
+  fit: Registration;
+  saved: boolean;
+};
+
+export type ShownPlacement = {
+  fit: Registration | null;
+  /** What the person is looking at, so a preview is never mistaken for a saved placement. */
+  label: 'Preview' | 'Saved placement' | null;
+  /** The text was edited after the last check, so that check says nothing about it. */
+  edited: boolean;
+  /** The drawing was reloaded with different content after the last check. */
+  reloaded: boolean;
+};
+
+/**
+ * Which fit to show next to the control boxes. A check or save counts only while the text still
+ * matches what it was computed from AND the drawing is still the revision it was computed
+ * against; a save also needs the stored placement to exist, since that is what decides whether
+ * a drawing is placed. Otherwise the old result is hidden, the stored placement (if any) stays
+ * visible labelled as saved, and the person is told what happened.
+ */
+export function shownPlacement(
+  local: LocalFit | null,
+  rows: ControlText[],
+  stored: Registration | null,
+  revision: string,
+): ShownPlacement {
+  const sameRevision = local !== null && local.revision === revision;
+  const sameText = local !== null && local.snapshot === controlsSnapshot(rows);
+  if (local && sameRevision && sameText && (!local.saved || stored !== null)) {
+    return {
+      fit: local.fit,
+      label: local.saved ? 'Saved placement' : 'Preview',
+      edited: false,
+      reloaded: false,
+    };
+  }
+  return {
+    fit: stored,
+    label: stored ? 'Saved placement' : null,
+    edited: local !== null && sameRevision && !sameText,
+    reloaded: local !== null && !sameRevision,
+  };
+}
+
+/** The file was reloaded with different content: the controls remain, but must be confirmed. */
+export function needsConfirmation(d: Pick<DrawingInfo, 'controls' | 'registration'>): boolean {
+  return d.controls.length > 0 && d.registration === null;
 }
