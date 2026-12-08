@@ -1,6 +1,10 @@
 //! Known coordinate systems for drawings, projected to longitude and latitude with the pure-Rust
-//! `proj4rs`. The catalog is a short, hand-checked list, each entry carrying the area it is valid
-//! for, so a drawing is never silently placed with a coordinate system that cannot contain it.
+//! `proj4rs`. The catalog is a short list, each entry carrying the area of use the EPSG registry
+//! gives for its code (bounding box only, not the real outline). A point outside that box is
+//! counted, which catches a wrong system or wrong units. A point inside it is NOT proof the system
+//! is right: a UTM easting and northing is valid in every zone, so the same numbers land in a
+//! different place per zone and all of them can sit inside their own box. The person must confirm
+//! the placement against a place they know (a region or control point) before relying on it.
 //! Datum-grid shifts are not available: where that matters the entry says so.
 
 use proj4rs::proj::Proj;
@@ -20,7 +24,7 @@ pub struct CrsDef {
     proj: String,
     /// The unit its coordinates are written in.
     pub unit: Units,
-    /// `[west, south, east, north]` in degrees: where the system is meant to be used.
+    /// `[west, south, east, north]` in degrees: the bounding box of the EPSG area of use.
     pub area: [f64; 4],
     pub datum_note: Option<&'static str>,
 }
@@ -44,6 +48,34 @@ impl CrsError {
     }
 }
 
+/// EPSG area-of-use boxes for NAD83 / UTM zones 1N to 23N (EPSG:26901 to 26923), from the EPSG
+/// registry (as shipped with PROJ 9.8.1): `[west, south, east, north]`.
+const NAD83_UTM_AREAS: [[f64; 4]; 23] = [
+    [-180.0, 47.88, -173.99, 63.21],
+    [-174.0, 48.66, -167.99, 73.05],
+    [-168.0, 49.52, -161.99, 74.29],
+    [-162.0, 15.57, -155.99, 74.71],
+    [-156.0, 15.56, -149.99, 74.71],
+    [-150.0, 54.05, -143.99, 74.13],
+    [-144.0, 52.05, -137.99, 73.59],
+    [-138.0, 48.06, -132.0, 79.42],
+    [-132.0, 35.38, -126.0, 80.93],
+    [-126.0, 30.54, -119.99, 81.8],
+    [-120.0, 30.88, -114.0, 83.5],
+    [-114.0, 31.33, -108.0, 84.0],
+    [-108.0, 28.98, -102.0, 84.0],
+    [-102.0, 25.83, -96.0, 84.0],
+    [-96.0, 25.61, -90.0, 84.0],
+    [-90.0, 23.97, -84.0, 84.0],
+    [-84.0, 23.81, -78.0, 84.0],
+    [-78.0, 28.28, -72.0, 84.0],
+    [-72.0, 14.92, -66.0, 84.0],
+    [-66.0, 15.63, -60.0, 84.0],
+    [-60.0, 38.56, -54.0, 84.0],
+    [-54.0, 39.5, -47.99, 57.65],
+    [-48.0, 39.85, -42.0, 54.47],
+];
+
 fn utm(code: u32, zone: u32, north: bool, nad83: bool) -> CrsDef {
     let west = -180.0 + 6.0 * (zone as f64 - 1.0);
     let hemisphere = if north { "N" } else { "S" };
@@ -57,12 +89,16 @@ fn utm(code: u32, zone: u32, north: bool, nad83: bool) -> CrsDef {
             if nad83 { "NAD83" } else { "WGS84" }
         ),
         unit: Units::Meters,
-        area: [
-            west,
-            if north { 0.0 } else { -80.0 },
-            west + 6.0,
-            if north { 84.0 } else { 0.0 },
-        ],
+        area: if nad83 {
+            NAD83_UTM_AREAS[zone as usize - 1]
+        } else {
+            [
+                west,
+                if north { 0.0 } else { -80.0 },
+                west + 6.0,
+                if north { 84.0 } else { 0.0 },
+            ]
+        },
         datum_note: nad83.then_some(NAD83_NOTE),
     }
 }
@@ -84,7 +120,7 @@ pub fn all() -> Vec<CrsDef> {
         name: "NAD83 / California zone 3 (US survey feet)".into(),
         proj: "+proj=lcc +lat_0=36.5 +lon_0=-120.5 +lat_1=38.4333333333333 +lat_2=37.0666666666667 +x_0=2000000.0001016 +y_0=500000.0001016 +datum=NAD83 +units=us-ft +no_defs".into(),
         unit: Units::UsSurveyFeet,
-        area: [-123.1, 36.7, -117.8, 38.9],
+        area: [-123.02, 36.73, -117.83, 38.71],
         datum_note: Some(NAD83_NOTE),
     });
     v
@@ -240,6 +276,43 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.outside_area, 1);
+    }
+
+    #[test]
+    fn a_point_valid_in_wgs84_utm_can_fall_outside_the_nad83_extent() {
+        // Zone 18N at 10 degrees of latitude is inside the WGS 84 box (equator to 84 N) but south
+        // of the NAD83 zone 18 area of use (28.28 N), so only the NAD83 entry flags it.
+        let p = [[500_000.0, 1_105_000.0]];
+        let w = to_lonlat(&lookup("EPSG:32618").unwrap(), Units::Meters, &p).unwrap();
+        let n = to_lonlat(&lookup("EPSG:26918").unwrap(), Units::Meters, &p).unwrap();
+        assert_eq!(w.outside_area, 0);
+        assert_eq!(n.outside_area, 1);
+        // Same place to well under a metre (GRS80 and WGS 84 differ by a hair).
+        assert!((w.points[0][0] - n.points[0][0]).abs() < 1e-6);
+        assert!((w.points[0][1] - n.points[0][1]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_same_numbers_land_in_every_zone_and_none_is_flagged() {
+        // Passing the area check does not show the zone is right: it only shows the point is
+        // somewhere the chosen zone could describe.
+        let p = [[500_000.0, 4_500_000.0]];
+        let mut lons = Vec::new();
+        for code in ["EPSG:32617", "EPSG:32618", "EPSG:32619"] {
+            let r = to_lonlat(&lookup(code).unwrap(), Units::Meters, &p).unwrap();
+            assert_eq!(r.outside_area, 0, "{code}");
+            lons.push(r.points[0][0]);
+        }
+        assert!(lons[1] - lons[0] > 5.9 && lons[2] - lons[1] > 5.9);
+    }
+
+    #[test]
+    fn state_plane_area_is_the_epsg_box() {
+        assert_eq!(
+            lookup("EPSG:2227").unwrap().area,
+            [-123.02, 36.73, -117.83, 38.71]
+        );
+        assert_eq!(lookup("EPSG:26918").unwrap().area[1], 28.28);
     }
 
     #[test]
