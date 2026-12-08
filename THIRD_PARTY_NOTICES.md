@@ -37,4 +37,4 @@ Shipping (BC decision, 2026-12-08): the redacted `THIRD_PARTY_LICENSES.txt` is b
 
 `gen_licenses.py` now fails (and so does `--check` in CI, after `cargo fetch --locked` and `npm ci`) if the source of any Rust crate or any npm package that is not an optional platform binary is missing, so a file generated without the dependencies installed cannot be committed.
 
-The full `THIRD_PARTY_LICENSES.txt` is generated and checked on Linux only: npm installs different optional platform packages on macOS and Windows, so `gen_licenses.py` (without `--platform`) exits 2 there. Use `--platform` for those systems.
+The full `THIRD_PARTY_LICENSES.txt` is generated and checked on Linux x64 only (the CI runner): npm installs different optional platform packages on macOS and Windows, so `gen_licenses.py` (without `--platform`) exits 2 there. Use `--platform` for those systems.
