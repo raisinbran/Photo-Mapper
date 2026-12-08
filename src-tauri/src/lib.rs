@@ -1,4 +1,5 @@
 mod backup;
+pub mod cad;
 mod catalog;
 mod db;
 mod decode;
