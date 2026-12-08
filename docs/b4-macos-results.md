@@ -142,3 +142,59 @@ the right coordinates. Selecting a photo loaded its preview image in the side pa
 The preview image shown was the synthetic photo's solid color. This covers one import and one preview load; it
 is not a wider test. The first run could not import (screen-control access was not granted then); the picker
 also needed full-screen control for the folder-path shortcut.
+
+## DMG contents and Intel cross-build
+
+Commit `a204223`, macOS 27.0.1 arm64, same tool versions as above, 2026-12-07. Neither build was run.
+
+```sh
+CI=true npx tauri build --bundles app,dmg -- --locked
+rustup target add x86_64-apple-darwin
+CI=true npx tauri build --target x86_64-apple-darwin --bundles app,dmg -- --locked
+python3 tools/gen_licenses.py --platform macos --out third-party-macos.txt
+python3 tools/check_bundle_crates.py "<app>/Contents/MacOS/photo-mapper" --candidate third-party-macos.txt
+```
+
+`CI=true` makes the DMG script skip the Finder window layout, so no window opens; a DMG built without it
+may differ in layout.
+
+| | arm64 | x86_64 |
+| --- | --- | --- |
+| `.app` / `.dmg` size | 6.10 MiB / 3.23 MiB | 6.73 MiB / 3.52 MiB |
+| `lipo -info` | thin arm64 | thin x86_64 |
+| Minimum OS in the executable | 11.0 | 10.13 |
+| `codesign` on the `.app` | ad-hoc, runtime; `--verify --deep --strict` passes | same |
+| `codesign` on the `.dmg` | not signed | not signed |
+| `spctl --assess` on the `.app` | rejected (expected) | rejected (expected) |
+| Crates seen / missing from candidate | 73 / 0 | 73 / 0 |
+
+The minimum OS values are build settings, not tested support; `Info.plist` says 10.13 on both. The normal
+dependency trees of the two targets are identical, so the arm64 candidate file (its header names only
+`aarch64-apple-darwin`) covers the same packages for x86_64: 239 crates and 27 npm packages.
+
+Each DMG holds `.VolumeIcon.icns`, an `Applications` link and `Photo Mapper.app`, which is identical to
+the built bundle: `Contents/Info.plist`, `Contents/MacOS/photo-mapper`, `Contents/Resources/icon.icns`,
+`Contents/_CodeSignature/CodeResources`. It has no licence agreement.
+
+### Notice gaps
+
+Historical: these findings are for main a204223. PR #78 (merged since) bundles `THIRD_PARTY_LICENSES.txt`
+as a resource and appends the std, `ring` fiat, `regex-syntax` Unicode and MPL source notices. A rebuilt
+macOS `.app` and `.dmg` have not yet been inspected to confirm that the file lands in
+`Contents/Resources`.
+
+- No notice file is in the `.app` or the `.dmg`. `THIRD_PARTY_LICENSES.txt`, `THIRD_PARTY_NOTICES.md` and
+  the generated candidate are not bundled, and `tauri.conf.json` declares no resources. Before
+  distribution a notice file has to be added to the bundle (for example through `bundle.resources`, which
+  lands in `Contents/Resources`) or shipped beside the app in the DMG.
+- The candidate file does not yet contain:
+  - the Rust standard library's notices (the toolchain ships them in
+    `share/doc/rust/COPYRIGHT-library.html` under `rustc --print sysroot`);
+  - `third_party/fiat/LICENSE` of `ring` 0.17.14 (fiat-crypto; `ring`'s C code includes it);
+  - `src/unicode_tables/LICENSE-UNICODE` of `regex-syntax` 0.8.12;
+  - where to get the source of the MPL-2.0 crates.
+  `gen_licenses.py` reads only the top folder of each package, which is why the two nested files are
+  missed. `check_bundle_crates.py` compares crate names and cannot detect any of these.
+- The candidate's existing limits still apply: redacted emails, supplemented texts and one generic
+  MPL-2.0 text.
+
