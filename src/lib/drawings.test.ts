@@ -230,6 +230,7 @@ describe('mapDrawings', () => {
     );
     expect(r.drawings.map((d) => d.id)).toEqual([4]);
     expect(r.failed).toEqual([3]);
+    expect(r.reasons[3]).toBe('Error: boom');
   });
 });
 
