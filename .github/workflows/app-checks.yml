@@ -34,6 +34,11 @@ jobs:
           npm ci --no-audit --no-fund
           npm run check
           npm run build
+      - name: Notice file matches generator and has required sources
+        if: steps.present.outputs.app == 'yes'
+        run: |
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+          python3 tools/gen_licenses.py --check
       - name: Measurement harness test
         if: steps.present.outputs.app == 'yes'
         run: python3 -m unittest tools/test_measure_b1.py tools/test_gen_inventory.py tools/test_gen_licenses.py tools/test_check_bundle_crates.py -v

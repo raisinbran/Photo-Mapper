@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -249,6 +250,26 @@ class Platform(unittest.TestCase):
         self.assertIn("NOT a complete, unmodified notice set", out)
         self.assertIn("still an outstanding packaging requirement", g.render({}, {}))
 
+
+    def test_additional_notices_versions_match_the_lockfile(self):
+        lock = (g.ROOT / "src-tauri" / "Cargo.lock").read_text(encoding="utf-8")
+        text = (g.NOTICES / "additional-notices.txt").read_text(encoding="utf-8")
+        for name in ("ring", "regex-syntax"):
+            version = re.search(rf'name = "{name}"\nversion = "([^"]+)"', lock)[1]
+            self.assertIn(f"{name} {version}:", text, f"{name} changed; re-check its extra notice")
+
+
+    def test_missing_required_source_fails_closed_but_optional_platform_binaries_do_not(self):
+        lock = {"packages": {
+            "": {},
+            "node_modules/maplibre-gl": {"version": "6.21.0"},
+            "node_modules/@rolldown/binding-android-arm64": {"version": "1.3.4", "optional": True},
+        }}
+        g.require_sources({"unavailable": {"@rolldown/binding-android-arm64 1.3.4"}}, lock)
+        with self.assertRaises(RuntimeError) as err:
+            g.require_sources({"unavailable": {"maplibre-gl 6.21.0", "serde 1.0.0"}}, lock)
+        self.assertIn("maplibre-gl 6.21.0", str(err.exception))
+        self.assertIn("serde 1.0.0", str(err.exception))
 
 if __name__ == "__main__":
     unittest.main()
