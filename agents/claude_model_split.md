@@ -6,7 +6,7 @@ Applies when Claude is assigned the work. It does not reassign work between agen
 
 | Work | Starting configuration |
 | --- | --- |
-| Critical backend or infrastructure (initial scaffolding, SQLite schema and migrations, IPC and capability changes, CSP, import and export data paths) | Opus, medium effort |
+| Complex or critical backend or infrastructure (initial scaffolding, SQLite schema and migrations, IPC and capability changes, CSP, import and export data paths) | Opus, medium effort |
 | Risky planning | Opus, medium effort, plan mode, naming files, failure modes, tests and acceptance |
 | Routine UI, docs, mechanical edits, bounded tests, test and task selection | Sonnet 5.5, medium effort, in its own thread |
 | Narrow exploration and log inspection | Sonnet or Haiku subagents with explicit model and effort |
@@ -21,7 +21,3 @@ New tasks that are neither critical backend work nor in need of Opus get their o
 ## Switching cost
 
 Each model has its own prompt cache, so the first request after `/model` rereads the conversation uncached. Avoid repeated switches. Keep effort stable for a cohesive task. Weigh context reconstruction, rereading and owner time before transferring work. A good handoff names its base commit, verified evidence, uncertainty, next test and stop conditions, and avoids long log dumps. Detailed guidance belongs here, not in more imports from `AGENTS.md`.
-
-## Measure before changing defaults
-
-Record model and effort per phase (plan, execution, review), retries and outcome in the task's usage row (policy: `agent_task_allocation.md`). Compare similar tasks by accepted outcome, retries and quota change, and do not invent an exact quota multiplier or run duplicate implementations just to collect data.
