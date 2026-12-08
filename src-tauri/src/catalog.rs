@@ -208,6 +208,7 @@ impl Store {
         root_id: i64,
         new_path: Option<&str>,
         states: &[(i64, bool, Option<i64>)],
+        drawing_states: &[(i64, bool)],
     ) -> Result<()> {
         let tx = self.conn_mut().transaction()?;
         if let Some(path) = new_path {
@@ -227,6 +228,16 @@ impl Store {
             for (id, present, stamp) in states {
                 let state = if *present { "present" } else { "missing" };
                 if set.execute(params![id, state, stamp, root_id])? == 0 {
+                    return Err(StoreError::UnknownId(*id));
+                }
+            }
+        }
+        {
+            let mut set =
+                tx.prepare("UPDATE drawing SET file_state = ?2 WHERE id = ?1 AND root_id = ?3")?;
+            for (id, present) in drawing_states {
+                let state = if *present { "present" } else { "missing" };
+                if set.execute(params![id, state, root_id])? == 0 {
                     return Err(StoreError::UnknownId(*id));
                 }
             }
