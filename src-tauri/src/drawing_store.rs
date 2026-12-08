@@ -32,6 +32,7 @@ pub struct LayerState {
 
 /// Everything about a drawing except its geometry, which is fetched on its own.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DrawingInfo {
     pub id: i64,
     pub root_id: i64,
