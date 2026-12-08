@@ -19,6 +19,7 @@
   import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
   import { HoverTracker, worldShift } from './hover';
+  import type { MapDrawing } from './drawings';
   import { ATTRIBUTION, parseTileUrl, TILE_SCHEME, TILE_URL } from './online';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
@@ -44,10 +45,12 @@
     onready: (ms: number, rendered: number) => void;
     /** Show the OpenStreetMap layer under the photos. Off unless the person turned it on. */
     online: boolean;
+    /** Registered CAD drawings, drawn as lines under the photos. */
+    drawings: MapDrawing[];
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, frame, selectedId, onselect, onbounds, onready, online, label }: Props = $props();
+  let { points, frame, selectedId, onselect, onbounds, onready, online, drawings, label }: Props = $props();
 
   let container: HTMLDivElement;
   let map: MapLibreMap | undefined;
@@ -139,6 +142,41 @@
       map.setPaintProperty(id, 'circle-stroke-color', ring);
     }
     map.setPaintProperty('selected', 'circle-stroke-color', cssVar('--color-text'));
+    for (const l of map.getStyle().layers) {
+      if (l.id.startsWith('drawing-')) map.setPaintProperty(l.id, 'line-color', cssVar('--color-text'));
+    }
+  }
+
+  /** Adds, updates and removes one line layer per drawing, below the photo clusters and points. */
+  function syncDrawings(list: MapDrawing[]) {
+    if (!map) return;
+    const wanted = new Set(list.map((d) => `drawing-${d.id}`));
+    for (const l of map.getStyle().layers) {
+      if (l.id.startsWith('drawing-') && !wanted.has(l.id)) {
+        map.removeLayer(l.id);
+        map.removeSource(l.id);
+      }
+    }
+    for (const d of list) {
+      const id = `drawing-${d.id}`;
+      const source = map.getSource(id) as GeoJSONSource | undefined;
+      if (source) {
+        source.setData(d.lines as GeoJSON.FeatureCollection);
+        map.setPaintProperty(id, 'line-opacity', d.opacity);
+      } else {
+        map.addSource(id, { type: 'geojson', data: d.lines as GeoJSON.FeatureCollection });
+        map.addLayer(
+          {
+            id,
+            type: 'line',
+            source: id,
+            layout: { 'line-join': 'round', 'line-cap': 'round' },
+            paint: { 'line-width': 1.5, 'line-color': cssVar('--color-text'), 'line-opacity': d.opacity },
+          },
+          'clusters',
+        );
+      }
+    }
   }
 
   function applyOnline(on: boolean) {
@@ -281,6 +319,7 @@
     m.on('load', () => {
       applyPalette();
       applyOnline(online);
+      syncDrawings(drawings);
       loaded = true;
       emitBounds();
       m.once('idle', () =>
@@ -373,6 +412,11 @@
   $effect(() => {
     const on = online;
     if (loaded) applyOnline(on);
+  });
+
+  $effect(() => {
+    const list = drawings;
+    if (loaded) syncDrawings(list);
   });
 
   // A selection made elsewhere (the list) leaves the popover describing stale content.

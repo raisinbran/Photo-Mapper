@@ -105,3 +105,108 @@ export function fitSummary(fit: { maxM: number; redundant: number }): {
     text: `Largest control miss ${m(fit.maxM)}. Check the controls and the drawing units.`,
   };
 }
+
+export type MapDrawing = { id: number; opacity: number; lines: LineCollection };
+/** Fetched `[lon, lat]` geometry by placement, so toggling a layer never refetches. */
+export type GeometryCache = Map<string, DrawingFeature[]>;
+
+/** Changes whenever a drawing's geometry or placement could have changed. */
+export function placementKey(d: DrawingInfo): string {
+  return `${d.id}:${d.sizeBytes}:${d.featureCount}:${JSON.stringify(d.registration)}`;
+}
+
+/**
+ * Map data for every plottable drawing. One drawing that fails to load is reported in `failed`
+ * and left off the map; the others still draw. Cache entries for drawings that are gone or
+ * moved are dropped.
+ */
+export async function mapDrawings(
+  list: DrawingInfo[],
+  fetchGeometry: (id: number) => Promise<DrawingFeature[]>,
+  cache: GeometryCache,
+): Promise<{ drawings: MapDrawing[]; failed: number[] }> {
+  const wanted = plottable(list);
+  const keep = new Set(wanted.map(placementKey));
+  for (const key of [...cache.keys()]) if (!keep.has(key)) cache.delete(key);
+  const drawings: MapDrawing[] = [];
+  const failed: number[] = [];
+  for (const d of wanted) {
+    const key = placementKey(d);
+    let features = cache.get(key);
+    if (!features) {
+      try {
+        features = await fetchGeometry(d.id);
+      } catch {
+        failed.push(d.id);
+        continue;
+      }
+      cache.set(key, features);
+    }
+    drawings.push({ id: d.id, opacity: d.opacity, lines: toLines(features, hiddenLayers(d)) });
+  }
+  return { drawings, failed };
+}
+
+const UNIT_NAMES: Record<string, string> = {
+  unitless: 'no unit declared',
+  inches: 'inches',
+  feet: 'feet',
+  us_survey_feet: 'US survey feet',
+  miles: 'miles',
+  millimeters: 'millimetres',
+  centimeters: 'centimetres',
+  meters: 'metres',
+  kilometers: 'kilometres',
+  yards: 'yards',
+  other: 'an unsupported unit',
+};
+const METRES_PER_UNIT: Record<string, number> = {
+  inches: 0.0254,
+  feet: 0.3048,
+  us_survey_feet: 1200 / 3937,
+  miles: 1609.344,
+  millimeters: 0.001,
+  centimeters: 0.01,
+  meters: 1,
+  kilometers: 1000,
+  yards: 0.9144,
+};
+
+export function unitName(units: string): string {
+  return UNIT_NAMES[units] ?? 'an unknown unit';
+}
+
+/** A plain sentence for something the reader left out, so no gap in a drawing is silent. */
+export function warningText(w: { code: string; subject: string; count: number }): string {
+  const n = w.count;
+  const things = (one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  switch (w.code) {
+    case 'unsupported':
+      return `${things('item', 'items')} of type ${w.subject} not drawn.`;
+    case 'paper_space':
+      return `${things('item', 'items')} on a layout sheet skipped.`;
+    case 'tilted_plane':
+      return `${things('item', 'items')} drawn on a tilted plane skipped.`;
+    case 'bad_block_reference':
+      return `${things('block reference', 'block references')} could not be followed.`;
+    case 'malformed':
+      return `${things('damaged item', 'damaged items')} skipped.`;
+    case 'truncated':
+      return 'The drawing is too large and was cut short.';
+    default:
+      return `${things('item', 'items')} skipped.`;
+  }
+}
+
+/**
+ * A note when the fitted scale disagrees with the unit the drawing declares by more than 2%,
+ * the usual sign of feet read as metres or a wrong control. Empty when it agrees or no unit is
+ * declared.
+ */
+export function scaleNote(units: string, scale: number): string | null {
+  const expected = METRES_PER_UNIT[units];
+  if (!expected || !Number.isFinite(scale) || scale <= 0) return null;
+  const ratio = scale / expected;
+  if (Math.abs(ratio - 1) <= 0.02) return null;
+  return `The drawing says it is in ${unitName(units)}, but the controls imply ${scale.toPrecision(4)} m per unit (${ratio.toPrecision(3)} times that). Check the units and the controls.`;
+}

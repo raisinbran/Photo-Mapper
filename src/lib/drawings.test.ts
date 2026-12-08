@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { DrawingFeature, DrawingInfo } from './api';
-import { fitSummary, hiddenLayers, parseControl, plottable, toLines } from './drawings';
+import {
+  fitSummary,
+  hiddenLayers,
+  mapDrawings,
+  parseControl,
+  placementKey,
+  plottable,
+  scaleNote,
+  toLines,
+  warningText,
+  type GeometryCache,
+} from './drawings';
 
 const feat = (layer: string, pts: [number, number][], closed = false): DrawingFeature => ({
   layer,
@@ -97,5 +108,81 @@ describe('fitSummary', () => {
     expect(bad.level).toBe('check');
     expect(bad.text).toContain('11.0 m');
     expect(bad.text).not.toMatch(/accura|survey/i);
+  });
+});
+
+describe('mapDrawings', () => {
+  const info = (id: number, over: Partial<DrawingInfo> = {}) =>
+    ({
+      id,
+      sizeBytes: 10,
+      featureCount: 1,
+      visible: true,
+      opacity: 0.5,
+      layers: [{ name: 'OLD', visible: false }, { name: 'ROAD', visible: true }],
+      registration: { scale: 1 },
+      ...over,
+    }) as unknown as DrawingInfo;
+  const geom = [feat('ROAD', [[1, 2], [3, 4]]), feat('OLD', [[1, 2], [3, 4]])];
+
+  it('fetches once per placement, applies layer toggles without refetching, and drops stale cache', async () => {
+    const cache: GeometryCache = new Map();
+    let calls = 0;
+    const fetchGeometry = async () => {
+      calls++;
+      return geom;
+    };
+    const a = await mapDrawings([info(1)], fetchGeometry, cache);
+    expect(calls).toBe(1);
+    expect(a.drawings).toHaveLength(1);
+    expect(a.drawings[0].opacity).toBe(0.5);
+    expect(a.drawings[0].lines.features.map((f) => f.properties.layer)).toEqual(['ROAD']);
+
+    const toggled = info(1, { layers: [{ name: 'OLD', visible: true }, { name: 'ROAD', visible: false }] });
+    const b = await mapDrawings([toggled], fetchGeometry, cache);
+    expect(calls).toBe(1);
+    expect(b.drawings[0].lines.features.map((f) => f.properties.layer)).toEqual(['OLD']);
+
+    const moved = info(1, { registration: { scale: 2 } } as Partial<DrawingInfo>);
+    expect(placementKey(moved)).not.toBe(placementKey(info(1)));
+    await mapDrawings([moved], fetchGeometry, cache);
+    expect(calls).toBe(2);
+    expect(cache.size).toBe(1);
+
+    await mapDrawings([], fetchGeometry, cache);
+    expect(cache.size).toBe(0);
+  });
+
+  it('skips unregistered and switched-off drawings and reports one that fails', async () => {
+    const cache: GeometryCache = new Map();
+    const fetchGeometry = async (id: number) => {
+      if (id === 3) throw new Error('boom');
+      return geom;
+    };
+    const r = await mapDrawings(
+      [info(1, { registration: null }), info(2, { visible: false }), info(3), info(4)],
+      fetchGeometry,
+      cache,
+    );
+    expect(r.drawings.map((d) => d.id)).toEqual([4]);
+    expect(r.failed).toEqual([3]);
+  });
+});
+
+describe('warning and scale text', () => {
+  it('words every warning code and pluralises', () => {
+    expect(warningText({ code: 'unsupported', subject: 'SPLINE', count: 1 })).toBe('1 item of type SPLINE not drawn.');
+    expect(warningText({ code: 'unsupported', subject: 'HATCH', count: 3 })).toBe('3 items of type HATCH not drawn.');
+    for (const code of ['paper_space', 'tilted_plane', 'bad_block_reference', 'malformed', 'truncated', 'new_code']) {
+      expect(warningText({ code, subject: 'X', count: 2 }).length).toBeGreaterThan(10);
+    }
+  });
+
+  it('flags a scale that disagrees with the declared unit', () => {
+    expect(scaleNote('feet', 0.3048)).toBeNull();
+    expect(scaleNote('feet', 0.3048 * 1.019)).toBeNull();
+    expect(scaleNote('feet', 1)).toContain('3.28');
+    expect(scaleNote('unitless', 5)).toBeNull();
+    expect(scaleNote('meters', NaN)).toBeNull();
   });
 });
