@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -144,6 +144,10 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
          visible INTEGER NOT NULL CHECK (visible IN (0, 1)),
          PRIMARY KEY (drawing_id, name)
      );",
+    // v6: 4A. Where a drawing sits on the map: the control points the person gave and the fit
+    // solved from them. NULL means unregistered, and an unregistered drawing is never drawn.
+    "ALTER TABLE drawing ADD COLUMN controls TEXT;
+     ALTER TABLE drawing ADD COLUMN registration TEXT;",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.

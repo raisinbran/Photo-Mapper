@@ -7,7 +7,7 @@
 //! WGS84 ellipsoid. Over a few kilometres its error is far below a millimetre; it is not meant for
 //! drawings that span regions. A known coordinate system (State Plane, UTM) is a separate path.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::Pt;
 
@@ -16,7 +16,7 @@ const E2: f64 = 0.006_694_379_990_141_316;
 /// Controls closer together than this, in drawing units, cannot fix rotation and scale.
 const MIN_SPREAD: f64 = 1e-9;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Control {
     /// Point in the drawing's own coordinates.
     pub drawing: Pt,
@@ -36,7 +36,7 @@ pub enum RegError {
     TooMany,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Registration {
     /// Longitude and latitude of the tangent point (the controls' centre).
@@ -54,6 +54,22 @@ pub struct Registration {
     pub max_m: f64,
     /// Controls beyond the two a fit needs. Zero means nothing independent checks the result.
     pub redundant: usize,
+}
+
+impl RegError {
+    /// A sentence for the person, with no technical terms.
+    pub fn message(self) -> &'static str {
+        match self {
+            RegError::TooFew => "Add at least two control points.",
+            RegError::BadCoordinate => {
+                "A control point has a coordinate that is not a valid number or location."
+            }
+            RegError::Degenerate => {
+                "The control points are too close together to set direction and scale."
+            }
+            RegError::TooMany => "There are too many control points.",
+        }
+    }
 }
 
 fn check(c: &Control) -> Result<(), RegError> {
@@ -254,11 +270,21 @@ pub fn solve(controls: &[Control]) -> Result<Registration, RegError> {
 impl Registration {
     /// Longitude and latitude of a drawing point.
     pub fn to_lonlat(&self, p: Pt) -> Pt {
-        let en = [
-            self.a[0] * p[0] - self.a[1] * p[1] + self.b[0],
-            self.a[0] * p[1] + self.a[1] * p[0] + self.b[1],
-        ];
-        Frame::at(self.origin[0], self.origin[1]).inverse(en)
+        self.to_lonlat_all(&[p])[0]
+    }
+
+    /// Longitude and latitude of each drawing point; the tangent frame is built once.
+    pub fn to_lonlat_all(&self, pts: &[Pt]) -> Vec<Pt> {
+        let frame = Frame::at(self.origin[0], self.origin[1]);
+        pts.iter()
+            .map(|p| {
+                let en = [
+                    self.a[0] * p[0] - self.a[1] * p[1] + self.b[0],
+                    self.a[0] * p[1] + self.a[1] * p[0] + self.b[1],
+                ];
+                frame.inverse(en)
+            })
+            .collect()
     }
 }
 

@@ -5,6 +5,7 @@
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 
+use crate::cad::register::{self, Control, Registration};
 use crate::cad::{codec, Drawing, Feature, Units, Warning};
 use crate::catalog::check_rel_path;
 use crate::db::{Result, Store, StoreError};
@@ -48,6 +49,10 @@ pub struct DrawingInfo {
     pub visible: bool,
     pub opacity: f64,
     pub layers: Vec<LayerState>,
+    /// Control points the person gave; empty until registered.
+    pub controls: Vec<Control>,
+    /// `None` means unregistered: the drawing is listed but never placed on the map.
+    pub registration: Option<Registration>,
 }
 
 fn to_json<T: Serialize>(v: &T) -> Result<String> {
@@ -153,7 +158,7 @@ impl Store {
         }
         let mut q = self.conn().prepare(
             "SELECT id, root_id, rel_path, size_bytes, file_state, stale, units, feature_count,
-                    bounds, warnings, visible, opacity
+                    bounds, warnings, visible, opacity, controls, registration
              FROM drawing ORDER BY id",
         )?;
         let rows = q.query_map([], |r| {
@@ -170,6 +175,8 @@ impl Store {
                 r.get::<_, String>(9)?,
                 r.get::<_, bool>(10)?,
                 r.get::<_, f64>(11)?,
+                r.get::<_, Option<String>>(12)?,
+                r.get::<_, Option<String>>(13)?,
             ))
         })?;
         let mut out = Vec::new();
@@ -187,6 +194,8 @@ impl Store {
                 warnings,
                 visible,
                 opacity,
+                controls,
+                registration,
             ) = row?;
             let bad = |_| StoreError::InvalidValue("stored drawing data is unreadable");
             out.push(DrawingInfo {
@@ -206,6 +215,15 @@ impl Store {
                 visible,
                 opacity,
                 layers: layers.remove(&id).unwrap_or_default(),
+                controls: controls
+                    .map(|c| serde_json::from_str(&c))
+                    .transpose()
+                    .map_err(bad)?
+                    .unwrap_or_default(),
+                registration: registration
+                    .map(|r| serde_json::from_str(&r))
+                    .transpose()
+                    .map_err(bad)?,
             });
         }
         Ok(out)
@@ -228,6 +246,59 @@ impl Store {
                     "stored drawing geometry is unreadable",
                 )),
         }
+    }
+
+    /// Fits the drawing to the map from `controls` and stores both. Returns the fit so the caller
+    /// can show its residuals. Nothing is stored when the controls cannot be fitted.
+    pub fn set_drawing_registration(&self, id: i64, controls: &[Control]) -> Result<Registration> {
+        let fit = register::solve(controls).map_err(|e| StoreError::InvalidValue(e.message()))?;
+        let rows = self.conn().execute(
+            "UPDATE drawing SET controls = ?2, registration = ?3 WHERE id = ?1",
+            params![id, to_json(&controls)?, to_json(&fit)?],
+        )?;
+        self.changed(rows, id)?;
+        Ok(fit)
+    }
+
+    /// Takes the drawing off the map again; its controls are forgotten.
+    pub fn clear_drawing_registration(&self, id: i64) -> Result<()> {
+        self.changed(
+            self.conn().execute(
+                "UPDATE drawing SET controls = NULL, registration = NULL WHERE id = ?1",
+                [id],
+            )?,
+            id,
+        )
+    }
+
+    /// The geometry as `[longitude, latitude]` points, or `None` for an unknown id. A drawing
+    /// that has not been registered is an error: it must never be drawn from guessed coordinates.
+    pub fn drawing_map_geometry(&self, id: i64) -> Result<Option<Vec<Feature>>> {
+        let reg: Option<Option<String>> = self
+            .conn()
+            .query_row(
+                "SELECT registration FROM drawing WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(reg) = reg else { return Ok(None) };
+        let reg: Registration = serde_json::from_str(&reg.ok_or(StoreError::InvalidValue(
+            "the drawing is not placed on the map yet",
+        ))?)
+        .map_err(|_| StoreError::InvalidValue("stored drawing data is unreadable"))?;
+        let Some(features) = self.drawing_geometry(id)? else {
+            return Ok(None);
+        };
+        Ok(Some(
+            features
+                .into_iter()
+                .map(|f| Feature {
+                    points: reg.to_lonlat_all(&f.points),
+                    ..f
+                })
+                .collect(),
+        ))
     }
 
     pub fn set_drawing_visible(&self, id: i64, visible: bool) -> Result<()> {
@@ -498,6 +569,101 @@ mod tests {
         assert!(matches!(
             s.drawing_geometry(id),
             Err(StoreError::InvalidValue(_))
+        ));
+    }
+
+    #[test]
+    fn registration_is_stored_survives_restart_and_refresh_and_gates_map_geometry() {
+        let dir = Scratch::new("drw-reg");
+        let id;
+        {
+            let mut s = open(&dir);
+            let root = s.add_root("Site", "/data/site").unwrap();
+            id = add(&mut s, root, "a.dxf", &drawing(&[("ROAD", true)], 0.0)).id;
+            assert!(s.drawings().unwrap()[0].registration.is_none());
+            // Unregistered: never drawn from guessed coordinates.
+            assert!(matches!(
+                s.drawing_map_geometry(id),
+                Err(StoreError::InvalidValue(_))
+            ));
+            assert!(s.drawing_map_geometry(99).unwrap().is_none());
+
+            let controls = [
+                Control {
+                    drawing: [0.0, 0.0],
+                    lon: -73.9,
+                    lat: 40.7,
+                },
+                Control {
+                    drawing: [1000.0, 0.0],
+                    lon: -73.9 + 0.0118,
+                    lat: 40.7,
+                },
+            ];
+            let fit = s.set_drawing_registration(id, &controls).unwrap();
+            assert!(fit.max_m < 1e-4 && fit.redundant == 0);
+            assert!(
+                (fit.scale - 1.0).abs() < 0.01,
+                "about 1 m per unit east-west: {}",
+                fit.scale
+            );
+            // A refresh from the file keeps the placement.
+            let again = add(&mut s, root, "a.dxf", &drawing(&[("ROAD", true)], 0.0));
+            assert_eq!(again.id, id);
+        }
+        let s = open(&dir);
+        let info = &s.drawings().unwrap()[0];
+        assert_eq!(info.controls.len(), 2);
+        assert!(info.registration.is_some());
+        let g = s.drawing_map_geometry(id).unwrap().unwrap();
+        // The feature starts at the first control and runs 10 units east and 5 north.
+        assert!((g[0].points[0][0] + 73.9).abs() < 1e-6 && (g[0].points[0][1] - 40.7).abs() < 1e-6);
+        assert!(g[0].points[1][0] > g[0].points[0][0] && g[0].points[1][1] > g[0].points[0][1]);
+
+        s.clear_drawing_registration(id).unwrap();
+        let info = &s.drawings().unwrap()[0];
+        assert!(info.controls.is_empty() && info.registration.is_none());
+        assert!(matches!(
+            s.drawing_map_geometry(id),
+            Err(StoreError::InvalidValue(_))
+        ));
+    }
+
+    #[test]
+    fn bad_controls_store_nothing_and_say_why() {
+        let dir = Scratch::new("drw-reg-bad");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let id = add(&mut s, root, "a.dxf", &drawing(&[("ROAD", true)], 0.0)).id;
+        let one = [Control {
+            drawing: [0.0, 0.0],
+            lon: 0.0,
+            lat: 0.0,
+        }];
+        match s.set_drawing_registration(id, &one) {
+            Err(StoreError::InvalidValue(m)) => assert!(m.contains("two")),
+            other => panic!("{other:?}"),
+        }
+        assert!(s.drawings().unwrap()[0].registration.is_none());
+        let two = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: 0.0,
+                lat: 0.0,
+            },
+            Control {
+                drawing: [1.0, 0.0],
+                lon: 0.001,
+                lat: 0.0,
+            },
+        ];
+        assert!(matches!(
+            s.set_drawing_registration(77, &two),
+            Err(StoreError::UnknownId(77))
+        ));
+        assert!(matches!(
+            s.clear_drawing_registration(77),
+            Err(StoreError::UnknownId(77))
         ));
     }
 
