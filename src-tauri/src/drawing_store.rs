@@ -71,6 +71,19 @@ fn to_json<T: Serialize>(v: &T) -> Result<String> {
     serde_json::to_string(v).map_err(|_| StoreError::InvalidValue("unserializable drawing data"))
 }
 
+/// Most features and points `drawing_map_geometry` returns.
+pub const MAP_MAX_FEATURES: usize = 250_000;
+pub const MAP_MAX_POINTS: usize = 1_500_000;
+
+/// Largest stored geometry read for the map: room for the feature and point caps plus layer names.
+const MAP_MAX_BLOB_BYTES: i64 = 32 * 1024 * 1024;
+
+fn too_detailed() -> StoreError {
+    StoreError::InvalidValue(
+        "this drawing has too much detail to show on the map (limit 250,000 lines and 1,500,000 points); remove unneeded layers from the file and import it again",
+    )
+}
+
 impl Store {
     /// Adds a drawing, or refreshes the one already stored for this file. A refresh keeps the
     /// person's drawing and layer settings, clears the stale flag and marks the file present.
@@ -101,11 +114,13 @@ impl Store {
                  reader_version = excluded.reader_version,
                  feature_count = excluded.feature_count, bounds = excluded.bounds,
                  warnings = excluded.warnings, geometry = excluded.geometry,
-                 -- A placement was confirmed against one file. If the content changed (new origin,
-                 -- units, anything) the controls stay as a proposal and the placement must be
-                 -- confirmed again before the drawing is plotted.
+                 -- A placement was confirmed against one geometry. If the file changed, or a newer
+                 -- reader produced different geometry or units from the same file, the controls
+                 -- stay as a proposal and the placement must be confirmed again. A reader change
+                 -- that leaves the geometry identical keeps it.
                  registration = CASE WHEN drawing.content_hash = excluded.content_hash
-                                        AND drawing.reader_version = excluded.reader_version
+                                        AND drawing.geometry = excluded.geometry
+                                        AND drawing.units = excluded.units
                                      THEN drawing.registration ELSE NULL END",
             params![
                 new.root_id,
@@ -349,22 +364,45 @@ impl Store {
     /// The geometry as `[longitude, latitude]` points, or `None` for an unknown id. A drawing
     /// that has not been registered is an error: it must never be drawn from guessed coordinates.
     pub fn drawing_map_geometry(&self, id: i64) -> Result<Option<Vec<Feature>>> {
-        let reg: Option<Option<String>> = self
+        let row: Option<(Option<String>, i64, i64)> = self
             .conn()
             .query_row(
-                "SELECT registration FROM drawing WHERE id = ?1",
+                "SELECT registration, feature_count, length(geometry) FROM drawing WHERE id = ?1",
                 [id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let Some(reg) = reg else { return Ok(None) };
+        let Some((reg, feature_count, blob_len)) = row else {
+            return Ok(None);
+        };
+        // Refuse from the stored counts before the blob is read, so an oversized drawing is never
+        // loaded just to be turned away.
+        if feature_count > MAP_MAX_FEATURES as i64 || blob_len > MAP_MAX_BLOB_BYTES {
+            return Err(too_detailed());
+        }
         let reg: Registration = serde_json::from_str(&reg.ok_or(StoreError::InvalidValue(
             "the drawing is not placed on the map yet",
         ))?)
         .map_err(|_| StoreError::InvalidValue("stored drawing data is unreadable"))?;
-        let Some(features) = self.drawing_geometry(id)? else {
-            return Ok(None);
-        };
+        let blob: Vec<u8> =
+            self.conn()
+                .query_row("SELECT geometry FROM drawing WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })?;
+        // Counted from the bytes, without allocating, before anything is decoded or copied. A
+        // part-drawn plan would mislead, so a bigger one is refused rather than clipped.
+        let (n, points) = codec::count(&blob).ok_or(StoreError::InvalidValue(
+            "stored drawing geometry is unreadable",
+        ))?;
+        if n > MAP_MAX_FEATURES || points > MAP_MAX_POINTS {
+            return Err(too_detailed());
+        }
+        let features = codec::decode(&blob)
+            .ok_or(StoreError::InvalidValue(
+                "stored drawing geometry is unreadable",
+            ))?
+            .features;
+        drop(blob);
         let placed = features
             .into_iter()
             .map(|f| {
@@ -753,6 +791,102 @@ mod tests {
         ));
     }
 
+    /// A registered drawing whose features are `shape` clones of one feature.
+    fn placed(s: &mut Store, root: i64, rel: &str, features: Vec<Feature>) -> i64 {
+        let mut d = drawing(&[("ROAD", true)], 0.0);
+        d.features = features;
+        let id = add(s, root, rel, &d).id;
+        let controls = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: -73.9,
+                lat: 40.7,
+            },
+            Control {
+                drawing: [1000.0, 0.0],
+                lon: -73.9 + 0.0118,
+                lat: 40.7,
+            },
+        ];
+        s.set_drawing_registration(id, &controls, &rev(s, id))
+            .unwrap();
+        id
+    }
+
+    fn line(points: usize) -> Feature {
+        Feature {
+            layer: "ROAD".into(),
+            points: (0..points).map(|i| [i as f64 * 1e-6, 0.0]).collect(),
+            closed: false,
+        }
+    }
+
+    fn refused(r: Result<Option<Vec<Feature>>>) {
+        match r {
+            Err(StoreError::InvalidValue(m)) => assert!(m.contains("too much detail"), "{m}"),
+            other => panic!(
+                "expected a refusal, got {:?}",
+                other.map(|o| o.map(|v| v.len()))
+            ),
+        }
+    }
+
+    #[test]
+    fn map_geometry_feature_cap_is_exact() {
+        let dir = Scratch::new("drw-map-cap-f");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let at = placed(&mut s, root, "at.dxf", vec![line(2); MAP_MAX_FEATURES]);
+        assert_eq!(
+            s.drawing_map_geometry(at).unwrap().unwrap().len(),
+            MAP_MAX_FEATURES
+        );
+        let over = placed(
+            &mut s,
+            root,
+            "over.dxf",
+            vec![line(2); MAP_MAX_FEATURES + 1],
+        );
+        refused(s.drawing_map_geometry(over));
+    }
+
+    #[test]
+    fn map_geometry_point_cap_is_exact() {
+        let dir = Scratch::new("drw-map-cap-p");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let at = placed(&mut s, root, "at.dxf", vec![line(MAP_MAX_POINTS)]);
+        let g = s.drawing_map_geometry(at).unwrap().unwrap();
+        assert_eq!(g[0].points.len(), MAP_MAX_POINTS);
+        let over = placed(&mut s, root, "over.dxf", vec![line(MAP_MAX_POINTS + 1)]);
+        refused(s.drawing_map_geometry(over));
+    }
+
+    #[test]
+    fn an_oversized_stored_drawing_is_refused_from_its_counts_without_decoding() {
+        let dir = Scratch::new("drw-map-cap-b");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let id = placed(&mut s, root, "a.dxf", vec![line(2)]);
+        // Counts that disagree with a tiny blob: only the stored counts can have refused this,
+        // because the blob itself would decode fine.
+        s.conn()
+            .execute(
+                "UPDATE drawing SET feature_count = ?2 WHERE id = ?1",
+                params![id, MAP_MAX_FEATURES as i64 + 1],
+            )
+            .unwrap();
+        refused(s.drawing_map_geometry(id));
+        // A blob over the byte ceiling is refused the same way.
+        s.conn()
+            .execute(
+                "UPDATE drawing SET feature_count = 1, geometry = zeroblob(?2) WHERE id = ?1",
+                params![id, MAP_MAX_BLOB_BYTES + 1],
+            )
+            .unwrap();
+        refused(s.drawing_map_geometry(id));
+    }
+
     #[test]
     fn changed_content_clears_the_placement_but_keeps_the_controls() {
         let dir = Scratch::new("drw-reg-change");
@@ -785,6 +919,64 @@ mod tests {
         assert!(info.registration.is_none());
         assert_ne!(info.revision, first, "same size and count, new content");
         assert_eq!(info.controls.len(), 2);
+        assert!(matches!(
+            s.drawing_map_geometry(id),
+            Err(StoreError::InvalidValue(_))
+        ));
+    }
+
+    #[test]
+    fn a_legacy_read_keeps_the_placement_only_when_the_geometry_is_identical() {
+        let dir = Scratch::new("drw-legacy");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let d = drawing(&[("ROAD", true)], 0.0);
+        let id = add_h(&mut s, root, "a.dxf", &d, "h1").id;
+        let controls = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: -73.9,
+                lat: 40.7,
+            },
+            Control {
+                drawing: [1000.0, 0.0],
+                lon: -73.8882,
+                lat: 40.7,
+            },
+        ];
+        s.set_drawing_registration(id, &controls, &rev(&s, id))
+            .unwrap();
+        let as_legacy = |s: &Store| {
+            s.conn()
+                .execute("UPDATE drawing SET reader_version = 1 WHERE id = ?1", [id])
+                .unwrap();
+        };
+        // A stored v1 drawing stays usable as it is until its file is read again.
+        as_legacy(&s);
+        assert!(s.drawing_map_geometry(id).unwrap().is_some());
+        let legacy = rev(&s, id);
+        assert!(legacy.ends_with(":1"));
+        // Same file, same geometry from the newer reader: the placement survives, the revision
+        // moves on (so the renderer's cache is refreshed).
+        add_h(&mut s, root, "a.dxf", &d, "h1");
+        let info = &s.drawings().unwrap()[0];
+        assert!(info.registration.is_some());
+        assert_ne!(info.revision, legacy);
+        // Same file, different geometry from the newer reader: the placement is cleared, the
+        // controls stay as a proposal, and the revision changes.
+        as_legacy(&s);
+        let legacy = rev(&s, id);
+        add_h(
+            &mut s,
+            root,
+            "a.dxf",
+            &drawing(&[("ROAD", true)], 5.0),
+            "h1",
+        );
+        let info = &s.drawings().unwrap()[0];
+        assert!(info.registration.is_none());
+        assert_eq!(info.controls.len(), 2);
+        assert_ne!(info.revision, legacy);
         assert!(matches!(
             s.drawing_map_geometry(id),
             Err(StoreError::InvalidValue(_))

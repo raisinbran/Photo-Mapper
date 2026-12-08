@@ -18,6 +18,8 @@
     drawing: DrawingInfo;
     /** The drawing could not be loaded for the map. */
     broken: boolean;
+    /** Why it could not be loaded, when known. */
+    reason: string;
     onvisible: (on: boolean) => void;
     onopacity: (value: number) => void;
     onlayer: (name: string, on: boolean) => void;
@@ -26,7 +28,7 @@
     onclear: () => void;
     onremove: () => void;
   };
-  let { drawing, broken, onvisible, onopacity, onlayer, onpreview, onregister, onclear, onremove }: Props =
+  let { drawing, broken, reason, onvisible, onopacity, onlayer, onpreview, onregister, onclear, onremove }: Props =
     $props();
 
   const blank = (): ControlText => ({ x: '', y: '', lon: '', lat: '' });
@@ -133,7 +135,7 @@
         save the placement again.
       {/if}
       {#if broken}
-        It could not be loaded onto the map.
+        It could not be loaded onto the map.{reason ? ` ${reason}` : ''}
       {/if}
     </p>
   </header>

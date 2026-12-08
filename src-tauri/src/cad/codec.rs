@@ -111,6 +111,40 @@ pub fn decode(bytes: &[u8]) -> Option<Geometry> {
     r.0.is_empty().then_some(Geometry { layers, features })
 }
 
+/// Feature and point counts of a stored geometry, found by walking the structure without
+/// allocating anything. `None` under the same conditions as `decode`, except that point values
+/// are not checked for being finite.
+pub fn count(bytes: &[u8]) -> Option<(usize, usize)> {
+    let mut r = Reader(bytes);
+    if r.take(4)? != MAGIC {
+        return None;
+    }
+    let n_layers = r.u32()? as usize;
+    if n_layers > r.0.len() / 4 {
+        return None;
+    }
+    for _ in 0..n_layers {
+        let len = r.u32()? as usize;
+        r.take(len)?;
+    }
+    let n_features = r.u32()? as usize;
+    if n_features > r.0.len() / 9 {
+        return None;
+    }
+    let mut points = 0usize;
+    for _ in 0..n_features {
+        r.u32()?;
+        r.take(1)?;
+        let n = r.u32()? as usize;
+        if n > r.0.len() / 16 {
+            return None;
+        }
+        r.take(n * 16)?;
+        points += n;
+    }
+    r.0.is_empty().then_some((n_features, points))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +167,16 @@ mod tests {
                 closed: false,
             },
         ]
+    }
+
+    #[test]
+    fn count_matches_decode_and_rejects_the_same_damage() {
+        let bytes = encode(&sample());
+        let g = decode(&bytes).unwrap();
+        let points: usize = g.features.iter().map(|f| f.points.len()).sum();
+        assert_eq!(count(&bytes), Some((g.features.len(), points)));
+        assert_eq!(count(&bytes[..bytes.len() - 1]), None);
+        assert_eq!(count(b"nope"), None);
     }
 
     #[test]

@@ -158,6 +158,8 @@ export type MapResult = {
   drawings: MapDrawing[];
   /** Drawings whose geometry could not be loaded. */
   failed: number[];
+  /** Why each failed drawing could not load, by drawing id. */
+  reasons: Record<number, string>;
   /** Features left off the map because their points were unusable, over all drawings. */
   dropped: number;
   /** The cache to use next time. The caller keeps it only if this result is still the newest. */
@@ -178,6 +180,7 @@ export async function mapDrawings(
   const next = new Map<string, DrawingFeature[]>();
   const drawings: MapDrawing[] = [];
   const failed: number[] = [];
+  const reasons: Record<number, string> = {};
   let dropped = 0;
   for (const d of plottable(list)) {
     const key = placementKey(d);
@@ -185,8 +188,9 @@ export async function mapDrawings(
     if (!features) {
       try {
         features = await fetchGeometry(d.id);
-      } catch {
+      } catch (e) {
         failed.push(d.id);
+        reasons[d.id] = `${e}`;
         continue;
       }
     }
@@ -195,7 +199,7 @@ export async function mapDrawings(
     dropped += lines.dropped;
     drawings.push({ id: d.id, opacity: d.opacity, lines });
   }
-  return { drawings, failed, dropped, cache: next };
+  return { drawings, failed, reasons, dropped, cache: next };
 }
 
 const UNIT_NAMES: Record<string, string> = {
@@ -243,7 +247,7 @@ export function warningText(w: { code: string; subject: string; count: number })
     case 'malformed':
       return `${things('damaged item', 'damaged items')} skipped.`;
     case 'truncated':
-      return 'The drawing is too large and was cut short.';
+      return 'The drawing is over the size limit, so only part of it was read and it is incomplete. Remove unneeded layers from the file and import it again.';
     default:
       return `${things('item', 'items')} skipped.`;
   }

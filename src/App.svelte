@@ -92,6 +92,7 @@
   let drawings = $state.raw<DrawingInfo[]>([]);
   let mapLayers = $state.raw<MapDrawing[]>([]);
   let brokenDrawings = $state.raw<number[]>([]);
+  let brokenReasons = $state.raw<Record<number, string>>({});
   let droppedFeatures = $state(0);
   let drawingBusy = $state(false);
   let drawingNote = $state<{ text: string; error: boolean } | null>(null);
@@ -190,6 +191,7 @@
       droppedFeatures = result.dropped;
       mapLayers = result.drawings;
       brokenDrawings = result.failed;
+      brokenReasons = result.reasons;
     } catch (e) {
       if (seq === drawingSeq) drawingNote = { text: `Drawings could not be loaded: ${e}`, error: true };
     }
@@ -571,6 +573,7 @@
       <DrawingsScreen
         {drawings}
         broken={brokenDrawings}
+        reasons={brokenReasons}
         dropped={droppedFeatures}
         busy={drawingBusy || !canStartImport(jobs)}
         note={drawingNote}
