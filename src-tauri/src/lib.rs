@@ -598,6 +598,47 @@ fn set_drawing_layer_visible(
         .map_err(|e| e.to_string())
 }
 
+/// Fits control points without saving anything, so the screen can show the residuals first.
+#[tauri::command]
+fn preview_registration(
+    controls: Vec<cad::register::Control>,
+) -> CmdResult<cad::register::Registration> {
+    cad::register::solve(&controls).map_err(|e| e.message().to_string())
+}
+
+/// Places a drawing on the map from control points. Returns the fit.
+#[tauri::command]
+fn register_drawing(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    controls: Vec<cad::register::Control>,
+) -> CmdResult<cad::register::Registration> {
+    lock(&state)?
+        .set_drawing_registration(id, &controls)
+        .map_err(|e| e.to_string())
+}
+
+/// Takes a drawing off the map. Its controls are forgotten; the drawing stays in the library.
+#[tauri::command]
+fn clear_drawing_registration(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
+    lock(&state)?
+        .clear_drawing_registration(id)
+        .map_err(|e| e.to_string())
+}
+
+/// A registered drawing's geometry as `[longitude, latitude]` points. Fails for an unregistered
+/// drawing, which is never drawn.
+#[tauri::command]
+fn drawing_map_geometry(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+) -> CmdResult<Vec<cad::Feature>> {
+    lock(&state)?
+        .drawing_map_geometry(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| StoreError::UnknownId(id).to_string())
+}
+
 /// Removes a drawing from the library. The file on disk is not touched.
 #[tauri::command]
 fn remove_drawing(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
@@ -786,7 +827,11 @@ pub fn run() {
             set_drawing_visible,
             set_drawing_opacity,
             set_drawing_layer_visible,
-            remove_drawing
+            remove_drawing,
+            preview_registration,
+            register_drawing,
+            clear_drawing_registration,
+            drawing_map_geometry
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");

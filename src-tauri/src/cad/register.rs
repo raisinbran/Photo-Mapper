@@ -7,7 +7,7 @@
 //! WGS84 ellipsoid. Over a few kilometres its error is far below a millimetre; it is not meant for
 //! drawings that span regions. A known coordinate system (State Plane, UTM) is a separate path.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::Pt;
 
@@ -19,7 +19,7 @@ const MIN_SPREAD: f64 = 1e-9;
 /// the cube of distance and is about half a metre here.
 const MAX_RADIUS_M: f64 = 50_000.0;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Control {
     /// Point in the drawing's own coordinates.
     pub drawing: Pt,
@@ -46,7 +46,7 @@ pub enum RegError {
     OutOfRange,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Registration {
     /// Longitude and latitude of the tangent point (the controls' centre).
@@ -65,6 +65,31 @@ pub struct Registration {
     /// Distinct controls beyond the two a fit needs. Zero means nothing independent checks the
     /// result. A control repeated at the same drawing point and place counts once.
     pub redundant: usize,
+}
+
+impl RegError {
+    /// A sentence for the person, with no technical terms.
+    pub fn message(self) -> &'static str {
+        match self {
+            RegError::TooFew => "Add at least two control points.",
+            RegError::BadCoordinate => {
+                "A control point has a coordinate that is not a valid number or location."
+            }
+            RegError::Degenerate => {
+                "The control points are too close together to set direction and scale."
+            }
+            RegError::TooMany => "There are too many control points.",
+            RegError::TooLarge => {
+                "The control points are more than about 50 km apart, which is too far to place accurately."
+            }
+            RegError::Unusable => {
+                "These control points do not give a usable placement. Check that each pair matches and that the drawing is not mirrored."
+            }
+            RegError::OutOfRange => {
+                "Part of the drawing is too far from the control points to place accurately."
+            }
+        }
+    }
 }
 
 fn check(c: &Control) -> Result<(), RegError> {
@@ -319,13 +344,22 @@ impl Registration {
     /// Longitude and latitude of a drawing point, or an error when it is outside what the fit can
     /// place (too far from the controls, not finite, or not converged).
     pub fn to_lonlat(&self, p: Pt) -> Result<Pt, RegError> {
-        let en = [
-            self.a[0] * p[0] - self.a[1] * p[1] + self.b[0],
-            self.a[0] * p[1] + self.a[1] * p[0] + self.b[1],
-        ];
-        Frame::at(self.origin[0], self.origin[1])
-            .inverse(en)
-            .ok_or(RegError::OutOfRange)
+        Ok(self.to_lonlat_all(&[p])?[0])
+    }
+
+    /// Longitude and latitude of each drawing point; the tangent frame is built once. One point
+    /// that cannot be placed fails the whole drawing, so it is never shown partly in the wrong place.
+    pub fn to_lonlat_all(&self, pts: &[Pt]) -> Result<Vec<Pt>, RegError> {
+        let frame = Frame::at(self.origin[0], self.origin[1]);
+        pts.iter()
+            .map(|p| {
+                let en = [
+                    self.a[0] * p[0] - self.a[1] * p[1] + self.b[0],
+                    self.a[0] * p[1] + self.a[1] * p[0] + self.b[1],
+                ];
+                frame.inverse(en).ok_or(RegError::OutOfRange)
+            })
+            .collect()
     }
 }
 

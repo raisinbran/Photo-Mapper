@@ -142,6 +142,24 @@ export type DrawingInfo = {
   visible: boolean;
   opacity: number;
   layers: DrawingLayer[];
+  controls: Control[];
+  /** null means unregistered: listed, but never placed on the map. */
+  registration: Registration | null;
+};
+/** A drawing point paired with where it really is. */
+export type Control = { drawing: [number, number]; lon: number; lat: number };
+export type Registration = {
+  origin: [number, number];
+  a: [number, number];
+  b: [number, number];
+  /** Metres on the ground per drawing unit. */
+  scale: number;
+  rotationDeg: number;
+  residualsM: number[];
+  rmsM: number;
+  maxM: number;
+  /** Controls beyond the two a fit needs; 0 means nothing independently checks it. */
+  redundant: number;
 };
 export type DrawingFeature = { layer: string; points: [number, number][]; closed: boolean };
 
@@ -200,6 +218,13 @@ export const api = {
     invoke<void>('set_drawing_opacity', { id, opacity }),
   setDrawingLayerVisible: (id: number, layer: string, visible: boolean) =>
     invoke<void>('set_drawing_layer_visible', { id, layer, visible }),
+  previewRegistration: (controls: Control[]) =>
+    invoke<Registration>('preview_registration', { controls }),
+  registerDrawing: (id: number, controls: Control[]) =>
+    invoke<Registration>('register_drawing', { id, controls }),
+  clearDrawingRegistration: (id: number) => invoke<void>('clear_drawing_registration', { id }),
+  /** [longitude, latitude] points; rejects for an unregistered drawing. */
+  drawingMapGeometry: (id: number) => invoke<DrawingFeature[]>('drawing_map_geometry', { id }),
   /** Removes the drawing from the library only; the file on disk is not touched. */
   removeDrawing: (id: number) => invoke<void>('remove_drawing', { id }),
   relinkRoot: (rootId: number) => invoke<Relinked | null>('relink_root', { rootId }),
