@@ -147,20 +147,28 @@ fn num(v: &str) -> Result<f64, Bad> {
 /// True when a BLOCKS section starts after an ENTITIES section has. Looks only at section headers
 /// (a 0 SECTION line followed by a 2 name line), and allocates nothing.
 fn blocks_after_entities(text: &str) -> bool {
-    let mut lines = text.lines();
+    // The same line handling as `RawIter`: blank lines before the first pair are skipped, group
+    // codes are integers, and 999 comment pairs do not count.
+    let mut lines = text.lines().skip_while(|l| l.trim().is_empty());
     let mut seen_entities = false;
     let mut after_section = false;
     while let (Some(code), Some(value)) = (lines.next(), lines.next()) {
-        let (code, value) = (code.trim(), value.trim());
-        if code == "0" {
-            after_section = value == "SECTION";
-        } else if code == "2" && after_section {
-            match value {
-                "ENTITIES" => seen_entities = true,
-                "BLOCKS" if seen_entities => return true,
-                _ => {}
+        let Ok(code) = code.trim().parse::<i32>() else {
+            return false;
+        };
+        let value = value.trim();
+        match code {
+            999 => {}
+            0 => after_section = value == "SECTION",
+            2 if after_section => {
+                match value {
+                    "ENTITIES" => seen_entities = true,
+                    "BLOCKS" if seen_entities => return true,
+                    _ => {}
+                }
+                after_section = false;
             }
-            after_section = false;
+            _ => {}
         }
     }
     false
@@ -1421,6 +1429,20 @@ mod tests {
             (0, "ENDSEC"),
             (0, "EOF"),
         ]);
+        // Leading blank lines, a comment pair and padded group codes are all accepted by the
+        // reader, so the order check must see through them too.
+        for text in [
+            text.clone(),
+            format!("\n\n{text}"),
+            format!(
+                "\n  0\nSECTION\n999\nnote\n{}",
+                text.trim_start().trim_start_matches("0\nSECTION\n")
+            ),
+        ] {
+            let d = parse(&text, 0.01).unwrap();
+            assert_eq!(d.features.len(), 1, "{text:?}");
+            assert!(d.warnings.is_empty());
+        }
         let d = parse(&text, 0.01).unwrap();
         assert_eq!(d.features.len(), 1);
         assert!(d.warnings.is_empty());
