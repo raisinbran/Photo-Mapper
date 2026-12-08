@@ -25,34 +25,63 @@ pub enum OnConflict {
     Replace,
 }
 
-/// What a file was when it was previewed: size, modified time, (on Unix) device and inode, and
-/// the SHA-256 of its bytes, all taken through one open handle. A file that no longer matches
-/// every part is not replaced, so an equal-length file with a preserved time still fails on its
-/// content. When any part cannot be had, no stamp exists and the file can never be replaced.
+/// What a file was when it was previewed: size, modified time, the file's identity on its volume
+/// (device and inode on Unix, volume serial and file index on Windows), and the SHA-256 of its
+/// contents, all taken through one open handle and confirmed to still be what the path names.
+/// A file that no longer matches every part is not replaced, so an equal-length file with a
+/// preserved time still fails on its content, and a file swapped in at the name while the hash was
+/// being read fails on its identity. Where any part is unavailable there is no stamp, so the file
+/// can never be replaced.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stamp {
     size: u64,
     modified: std::time::SystemTime,
-    identity: Option<(u64, u64)>,
+    identity: (u64, u64),
     hash: String,
 }
 
 #[cfg(unix)]
-fn identity_of(m: &std::fs::Metadata) -> Option<(u64, u64)> {
+fn identity_of(file: &File) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
+    let m = file.metadata().ok()?;
     Some((m.dev(), m.ino()))
 }
 
-#[cfg(not(unix))]
-fn identity_of(_: &std::fs::Metadata) -> Option<(u64, u64)> {
+/// Volume serial number and 64-bit file index of an open file; stable std does not expose them.
+#[cfg(windows)]
+fn identity_of(file: &File) -> Option<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is a live file handle borrowed from `file` for the call, and `info` is
+    // a BY_HANDLE_FILE_INFORMATION the call fills in.
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    (ok != 0).then(|| {
+        (
+            u64::from(info.dwVolumeSerialNumber),
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        )
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+fn identity_of(_: &File) -> Option<(u64, u64)> {
     None
 }
 
-/// Reads the regular file at `path` once through a single handle, hashing at most its recorded
-/// size plus one byte, and returns its stamp. `None` for a missing path, a link, a folder, an
-/// unreadable file, a missing modified time, or a file whose handle metadata changed while it
-/// was read.
+/// Reads the regular file at `path` once through a single handle, hashing at most its size plus
+/// one byte, and returns its stamp. `None` for a missing path, a link, a folder, an unreadable
+/// file, a missing modified time or identity, a file whose handle metadata changed while it was
+/// read, or a path that no longer names the file that was read.
 fn stamp_of(path: &Path) -> Option<Stamp> {
+    stamp_of_with(path, || {})
+}
+
+/// `stamp_of`, running `after_read` once the contents are hashed and before the path is checked
+/// again, so a test can change what the path names at exactly that point.
+fn stamp_of_with(path: &Path, after_read: impl FnOnce()) -> Option<Stamp> {
     if !path.symlink_metadata().ok()?.is_file() {
         return None;
     }
@@ -61,6 +90,7 @@ fn stamp_of(path: &Path) -> Option<Stamp> {
     if !before.is_file() {
         return None;
     }
+    let identity = identity_of(&file)?;
     let mut input = file.take(before.len() + 1);
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -74,19 +104,26 @@ fn stamp_of(path: &Path) -> Option<Stamp> {
             }
         }
     }
-    let after = input.into_inner().metadata().ok()?;
+    let file = input.into_inner();
+    after_read();
+    let after = file.metadata().ok()?;
     let modified = before.modified().ok()?;
     if total != before.len()
         || after.len() != before.len()
         || after.modified().ok()? != modified
-        || identity_of(&after) != identity_of(&before)
+        || identity_of(&file)? != identity
+    {
+        return None;
+    }
+    // The name must still be a regular file (not a link) that is the very file that was read.
+    if !path.symlink_metadata().ok()?.is_file() || identity_of(&File::open(path).ok()?)? != identity
     {
         return None;
     }
     Some(Stamp {
         size: total,
         modified,
-        identity: identity_of(&before),
+        identity,
         hash: sha_hex(hasher.finalize()),
     })
 }
@@ -1164,5 +1201,35 @@ mod tests {
         let r = replace_run(std::slice::from_ref(&a), dst.path(), &pv);
         assert_eq!(r.results[0].outcome, Outcome::SkippedExists);
         assert_eq!(std::fs::read(dst.path().join("a.jpg")).unwrap(), b"old");
+    }
+
+    #[test]
+    fn a_file_swapped_in_at_the_name_while_it_is_read_gets_no_stamp() {
+        let dst = Scratch::new("exp-dst");
+        let target = dst.path().join("a.jpg");
+        std::fs::write(&target, b"approved bytes").unwrap();
+        assert!(stamp_of(&target).is_some());
+        // Another program moves the file away and creates a new one at the name mid-read.
+        let stamp = stamp_of_with(&target, || {
+            std::fs::rename(&target, dst.path().join("moved.jpg")).unwrap();
+            std::fs::write(&target, b"approved bytes").unwrap();
+        });
+        assert!(stamp.is_none());
+    }
+
+    #[test]
+    fn replace_leaves_a_file_swapped_in_after_the_preview_alone() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let a = item(1, src.path(), "a.jpg", b"new bytes");
+        let target = dst.path().join("a.jpg");
+        std::fs::write(&target, b"old bytes").unwrap();
+        let pv = preview(std::slice::from_ref(&a), dst.path()).unwrap();
+        // A different file with identical contents and size takes the name after the preview.
+        std::fs::rename(&target, dst.path().join("moved.jpg")).unwrap();
+        std::fs::write(&target, b"old bytes").unwrap();
+        let r = replace_run(std::slice::from_ref(&a), dst.path(), &pv);
+        assert_eq!(r.results[0].outcome, Outcome::SkippedChanged);
+        assert_eq!(std::fs::read(&target).unwrap(), b"old bytes");
     }
 }
