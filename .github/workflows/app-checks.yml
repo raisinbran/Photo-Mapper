@@ -34,7 +34,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run check
           npm run build
-      - name: Notice file is current and complete
+      - name: Notice file matches generator and has required sources
         if: steps.present.outputs.app == 'yes'
         run: |
           cargo fetch --locked --manifest-path src-tauri/Cargo.toml
