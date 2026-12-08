@@ -1,9 +1,10 @@
 //! Pointing a source folder at a new location (the library moved, a drive letter or mount point
-//! changed) after checking that the files there are the same photos.
+//! changed) after checking that the files there are the same photos and drawings.
 //!
 //! Nothing is guessed: every photo of the folder is looked up by its recorded relative path in the
 //! chosen folder and accepted only if its size and SHA-256 match what was imported. A file with
-//! the same name but different content refuses the whole relink. Files that are not there stay
+//! the same name but different content refuses the whole relink. CAD drawings stored under the
+//! folder are checked the same way, so no stored file acquires a new location unverified. Files that are not there stay
 //! missing; the folder is still relinked if at least one file matched. The new path and the verified
 //! state of every photo of the folder are committed together. Choosing the folder's current location
 //! rechecks it the same way without redirecting anything. No original is touched.
@@ -23,11 +24,11 @@ pub struct Relinked {
     pub applied: bool,
     /// Whether the folder's location changed (false for a recheck of the current location).
     pub redirected: bool,
-    /// Photos found at the new location with identical content.
+    /// Photos and drawings found at the new location with identical content.
     pub matched: usize,
-    /// Photos not found there (they stay missing).
+    /// Photos and drawings not found there (they stay missing).
     pub absent: usize,
-    /// Photos whose file there has the same name but different content.
+    /// Photos and drawings whose file there has the same name but different content.
     pub different: usize,
     /// Why nothing changed, when `applied` is false.
     pub reason: Option<String>,
@@ -35,7 +36,7 @@ pub struct Relinked {
 
 /// Checks `picked` against folder `root_id` and, only if safe, points the folder at it.
 pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relinked, String> {
-    let (old_path, files, others) = {
+    let (old_path, files, drawings, others) = {
         let s = store
             .lock()
             .map_err(|_| "The library is busy.".to_string())?;
@@ -50,12 +51,13 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
             .into_iter()
             .filter(|f| f.root == old)
             .collect();
+        let drawings = s.drawing_files(root_id).map_err(|e| e.to_string())?;
         let others: Vec<String> = roots
             .into_iter()
             .filter(|r| r.id != root_id)
             .map(|r| r.path)
             .collect();
-        (old, files, others)
+        (old, files, drawings, others)
     };
     let refuse = |reason: &str, counts: (usize, usize, usize)| Relinked {
         applied: false,
@@ -99,6 +101,22 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
             },
         }
     }
+    let mut drawing_states: Vec<(i64, bool)> = Vec::with_capacity(drawings.len());
+    for d in &drawings {
+        match resolve_original(&new_path, &d.rel_path) {
+            None => {
+                absent += 1;
+                drawing_states.push((d.id, false));
+            }
+            Some(found) => match verified_stamp(&found, d.size_bytes, &d.content_hash) {
+                Some(_) => {
+                    matched += 1;
+                    drawing_states.push((d.id, true));
+                }
+                None => different += 1,
+            },
+        }
+    }
     let counts = (matched, absent, different);
     if different > 0 {
         return Ok(refuse(
@@ -108,7 +126,7 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
     }
     if matched == 0 {
         return Ok(refuse(
-            "None of this folder's photos were found there, so nothing was changed.",
+            "None of this folder's files were found there, so nothing was changed.",
             counts,
         ));
     }
@@ -116,7 +134,12 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
     store
         .lock()
         .map_err(|_| "The library is busy.".to_string())?
-        .relink_root(root_id, redirect.then_some(new_path.as_str()), &states)
+        .relink_root(
+            root_id,
+            redirect.then_some(new_path.as_str()),
+            &states,
+            &drawing_states,
+        )
         .map_err(|e| e.to_string())?;
     Ok(Relinked {
         applied: true,
@@ -293,9 +316,84 @@ mod tests {
         let err = store
             .lock()
             .unwrap()
-            .relink_root(1, Some("/somewhere/else"), &bad);
+            .relink_root(1, Some("/somewhere/else"), &bad, &[]);
         assert!(err.is_err());
         assert_eq!(store.lock().unwrap().roots().unwrap(), roots_before);
         assert_eq!(store.lock().unwrap().photo_files().unwrap(), before);
+    }
+
+    /// Adds a drawing record for `name`, whose DXF text is `text`, to folder 1 of `store`.
+    fn add_drawing(store: &Mutex<Store>, src: &Path, name: &str, text: &str) -> i64 {
+        fs::write(src.join(name), text).unwrap();
+        let (hash, size) = metadata::content_hash(text.as_bytes()).unwrap();
+        let drawing = crate::cad::dxf::parse(text, 0.01).unwrap();
+        store
+            .lock()
+            .unwrap()
+            .add_drawing(&crate::drawing_store::NewDrawing {
+                root_id: 1,
+                rel_path: name,
+                size_bytes: size,
+                content_hash: &hash,
+                drawing: &drawing,
+            })
+            .unwrap()
+            .id
+    }
+
+    const DXF: &str =
+        "0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n1\n21\n1\n0\nENDSEC\n0\nEOF\n";
+
+    #[test]
+    fn a_different_drawing_refuses_a_relink_even_when_every_photo_matches() {
+        let old = Scratch::new("rl-old");
+        let (_dir, store) = library(old.path(), &["a.jpg", "b.jpg"]);
+        add_drawing(&store, old.path(), "plan.dxf", DXF);
+        let new = Scratch::new("rl-new");
+        for n in ["a.jpg", "b.jpg"] {
+            fs::copy(old.path().join(n), new.path().join(n)).unwrap();
+        }
+        fs::write(new.path().join("plan.dxf"), DXF.replace("11\n1", "11\n9")).unwrap();
+        let before = store.lock().unwrap().roots().unwrap()[0].path.clone();
+
+        let r = relink(&store, 1, new.path()).unwrap();
+        assert!(!r.applied);
+        assert_eq!((r.matched, r.different), (2, 1));
+        assert_eq!(store.lock().unwrap().roots().unwrap()[0].path, before);
+        assert!(store.lock().unwrap().drawings().unwrap()[0].file_present);
+    }
+
+    #[test]
+    fn matching_and_absent_drawings_are_verified_and_recorded_with_the_relink() {
+        let old = Scratch::new("rl-old");
+        let (_dir, store) = library(old.path(), &["a.jpg"]);
+        let kept = add_drawing(&store, old.path(), "keep.dxf", DXF);
+        let gone = add_drawing(
+            &store,
+            old.path(),
+            "gone.dxf",
+            &DXF.replace("21\n1", "21\n2"),
+        );
+        let new = Scratch::new("rl-new");
+        fs::copy(old.path().join("a.jpg"), new.path().join("a.jpg")).unwrap();
+        fs::copy(old.path().join("keep.dxf"), new.path().join("keep.dxf")).unwrap();
+
+        let r = relink(&store, 1, new.path()).unwrap();
+        assert!(r.applied && r.redirected);
+        assert_eq!((r.matched, r.absent, r.different), (2, 1, 0));
+        let list = store.lock().unwrap().drawings().unwrap();
+        let present = |id| list.iter().find(|d| d.id == id).unwrap().file_present;
+        assert!(present(kept) && !present(gone));
+    }
+
+    #[test]
+    fn a_folder_with_only_drawings_can_be_relinked_when_they_match() {
+        let old = Scratch::new("rl-old");
+        let (_dir, store) = library(old.path(), &[]);
+        add_drawing(&store, old.path(), "keep.dxf", DXF);
+        let new = Scratch::new("rl-new");
+        fs::copy(old.path().join("keep.dxf"), new.path().join("keep.dxf")).unwrap();
+        let r = relink(&store, 1, new.path()).unwrap();
+        assert!(r.applied && r.matched == 1);
     }
 }

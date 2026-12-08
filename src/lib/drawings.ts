@@ -7,7 +7,12 @@ export type LineFeature = {
   properties: { layer: string };
   geometry: { type: 'LineString'; coordinates: [number, number][] };
 };
-export type LineCollection = { type: 'FeatureCollection'; features: LineFeature[] };
+export type LineCollection = {
+  type: 'FeatureCollection';
+  features: LineFeature[];
+  /** Features left off the map because their points were not usable (not hidden layers). */
+  dropped: number;
+};
 
 /** Names of the layers the person switched off in one drawing. */
 export function hiddenLayers(drawing: Pick<DrawingInfo, 'layers'>): Set<string> {
@@ -15,23 +20,49 @@ export function hiddenLayers(drawing: Pick<DrawingInfo, 'layers'>): Set<string> 
 }
 
 /**
+ * Longitudes made continuous along a line, so a drawing that crosses the antimeridian is drawn
+ * the short way (for example 179.9 then -179.9 becomes 179.9 then 180.1) instead of as a line
+ * across the whole map. MapLibre accepts longitudes beyond 180.
+ */
+export function unwrap(points: [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  let shift = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [lon, lat] = points[i];
+    if (i > 0) {
+      const prev = points[i - 1][0];
+      if (lon - prev > 180) shift -= 360;
+      else if (lon - prev < -180) shift += 360;
+    }
+    out.push([lon + shift, lat]);
+  }
+  return out;
+}
+
+/**
  * Map lines for a registered drawing's `[lon, lat]` features, minus hidden layers. A closed ring
- * is drawn by repeating its first point. Anything with fewer than two points, or a point that is
- * not a finite place on Earth, is dropped, so one bad feature cannot break the whole layer.
+ * is drawn by repeating its first point. A feature with fewer than two points, or a point that
+ * is not a finite place on Earth, is left off and counted in `dropped`, so one bad feature cannot
+ * break the layer and the person is told something is missing.
  */
 export function toLines(features: DrawingFeature[], hidden: ReadonlySet<string>): LineCollection {
   const out: LineFeature[] = [];
+  let dropped = 0;
   for (const f of features) {
-    if (hidden.has(f.layer) || f.points.length < 2) continue;
-    if (!f.points.every(isPlace)) continue;
-    const coordinates = f.closed ? [...f.points, f.points[0]] : f.points;
+    if (hidden.has(f.layer)) continue;
+    if (f.points.length < 2 || !f.points.every(isPlace)) {
+      dropped += 1;
+      continue;
+    }
+    const pts = unwrap(f.points);
+    const coordinates = f.closed ? [...pts, pts[0]] : pts;
     out.push({
       type: 'Feature',
       properties: { layer: f.layer },
       geometry: { type: 'LineString', coordinates },
     });
   }
-  return { type: 'FeatureCollection', features: out };
+  return { type: 'FeatureCollection', features: out, dropped };
 }
 
 function isPlace(p: [number, number]): boolean {
