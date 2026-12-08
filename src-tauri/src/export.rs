@@ -349,6 +349,8 @@ const RESERVED: &[&str] = &[
     "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
+const MAX_NAME: usize = 200;
+
 /// A file name that is safe to create on Windows, macOS and Linux. Folders, control characters
 /// and characters Windows forbids become "_"; the name is otherwise kept.
 pub fn safe_name(raw: &str) -> String {
@@ -370,12 +372,19 @@ pub fn safe_name(raw: &str) -> String {
     if name.is_empty() || RESERVED.contains(&stem.as_str()) {
         name.insert(0, '_');
     }
-    if name.len() > 200 {
-        let keep = (0..=200)
+    if name.len() > MAX_NAME {
+        // Shorten the stem, never the extension, so the file keeps its type.
+        let ext_at = match name.rfind('.') {
+            Some(dot) if dot > 0 && name.len() - dot <= 16 => dot,
+            _ => name.len(),
+        };
+        let ext = name[ext_at..].to_string();
+        let keep = (0..=MAX_NAME - ext.len())
             .rev()
             .find(|i| name.is_char_boundary(*i))
             .unwrap_or(0);
         name.truncate(keep);
+        name.push_str(&ext);
     }
     name
 }
@@ -402,6 +411,49 @@ pub fn item_for(f: &crate::catalog::PhotoFile) -> Item {
             .to_string(),
         hash: f.content_hash.clone(),
         size: u64::try_from(f.size_bytes).unwrap_or(0),
+    }
+}
+
+/// How old a leftover temporary file must be before a later export removes it.
+const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// True for `.pm-export-<pid>-<nanos>-<n>.part`, the exact shape `Temp::create` generates.
+fn is_temp_name(name: &str) -> bool {
+    let Some(rest) = name
+        .strip_prefix(".pm-export-")
+        .and_then(|r| r.strip_suffix(".part"))
+    else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('-').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Removes temporary files that an earlier, interrupted export left in `dest`: only regular
+/// files (never links) with the generated name shape that have not been touched for an hour.
+fn remove_stale_temps(dest: &Path, now: std::time::SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dest) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(is_temp_name) {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        let old = meta
+            .modified()
+            .ok()
+            .and_then(|m| now.duration_since(m).ok())
+            .is_some_and(|age| age >= STALE_AFTER);
+        if meta.is_file() && old {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -588,6 +640,7 @@ pub fn run_with(
     if !dest.is_dir() {
         return Err("The export folder does not exist.".into());
     }
+    remove_stale_temps(dest, std::time::SystemTime::now());
     let mut report = Report::default();
     // Before the first file is touched, so a window can show the running state and Cancel while a
     // large first file is still copying.
@@ -1025,6 +1078,35 @@ mod tests {
     }
 
     #[test]
+    fn a_later_export_removes_only_old_leftover_temporary_files() {
+        let dst = Scratch::new("exp-dst");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        let mk = |name: &str, aged: bool| {
+            let p = dst.path().join(name);
+            let f = std::fs::File::create(&p).unwrap();
+            if aged {
+                f.set_modified(old).unwrap();
+            }
+        };
+        mk(".pm-export-1-2-3.part", true);
+        mk(".pm-export-4-5-6.part", false); // recent: maybe another export in progress
+        mk(".pm-export-sentinel.part", true); // not our naming
+        mk("keep.part", true);
+        let r = go(&[], dst.path(), OnConflict::Skip);
+        assert_eq!(r.failed, 0);
+        let mut left = files_in(dst.path());
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                ".pm-export-4-5-6.part",
+                ".pm-export-sentinel.part",
+                "keep.part"
+            ]
+        );
+    }
+
+    #[test]
     fn names_are_made_safe_without_losing_the_original_name() {
         assert_eq!(safe_name("IMG_0001.JPG"), "IMG_0001.JPG");
         assert_eq!(safe_name("../../evil.jpg"), "evil.jpg");
@@ -1036,6 +1118,12 @@ mod tests {
         assert_eq!(safe_name(""), "_");
         assert_eq!(safe_name("日本語.jpg"), "日本語.jpg");
         assert!(safe_name(&"x".repeat(500)).len() <= 200);
+        let long = safe_name(&format!("{}.JPG", "é".repeat(300)));
+        assert!(long.len() <= 200 && long.ends_with(".JPG"));
+        let long = safe_name(&format!("{}.jpeg", "a".repeat(300)));
+        assert_eq!(long.len(), 200);
+        assert!(long.ends_with(".jpeg"));
+        assert!(safe_name(&format!("a.{}", "b".repeat(300))).len() <= 200);
         assert_eq!(numbered("a.tar.gz", 2), "a.tar (2).gz");
         assert_eq!(numbered("noext", 2), "noext (2)");
     }
