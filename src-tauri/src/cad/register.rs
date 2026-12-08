@@ -15,6 +15,9 @@ const A: f64 = 6_378_137.0;
 const E2: f64 = 0.006_694_379_990_141_316;
 /// Controls closer together than this, in drawing units, cannot fix rotation and scale.
 const MIN_SPREAD: f64 = 1e-9;
+/// Farthest from the tangent point, in metres, that the plane is trusted: its error grows with
+/// the cube of distance and is about half a metre here.
+const MAX_RADIUS_M: f64 = 50_000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Control {
@@ -34,6 +37,13 @@ pub enum RegError {
     Degenerate,
     /// More controls than a person could place by hand.
     TooMany,
+    /// The controls spread over more than the tangent plane can represent (about 50 km).
+    TooLarge,
+    /// The controls produce no usable placement: the fit collapsed (for example a mirrored
+    /// drawing) or the numbers overflowed.
+    Unusable,
+    /// A drawing point falls too far from the controls to place with the stated accuracy.
+    OutOfRange,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,7 +62,8 @@ pub struct Registration {
     pub residuals_m: Vec<f64>,
     pub rms_m: f64,
     pub max_m: f64,
-    /// Controls beyond the two a fit needs. Zero means nothing independent checks the result.
+    /// Distinct controls beyond the two a fit needs. Zero means nothing independent checks the
+    /// result. A control repeated at the same drawing point and place counts once.
     pub redundant: usize,
 }
 
@@ -68,6 +79,15 @@ impl RegError {
                 "The control points are too close together to set direction and scale."
             }
             RegError::TooMany => "There are too many control points.",
+            RegError::TooLarge => {
+                "The control points are more than about 50 km apart, which is too far to place accurately."
+            }
+            RegError::Unusable => {
+                "These control points do not give a usable placement. Check that each pair matches and that the drawing is not mirrored."
+            }
+            RegError::OutOfRange => {
+                "Part of the drawing is too far from the control points to place accurately."
+            }
         }
     }
 }
@@ -156,7 +176,11 @@ impl Frame {
 
     /// The surface point whose east and north are `en`. Solved by iteration because the plane
     /// leaves the ellipsoid; the up component is found, not assumed.
-    fn inverse(&self, en: Pt) -> Pt {
+    /// `None` when the answer is not finite or does not map back to `en` (not converged).
+    fn inverse(&self, en: Pt) -> Option<Pt> {
+        if !(en[0].is_finite() && en[1].is_finite()) || en[0].hypot(en[1]) > MAX_RADIUS_M {
+            return None;
+        }
         let (mut e, mut n, mut u) = (en[0], en[1], 0.0);
         let mut lonlat = [self.lon, self.lat];
         for _ in 0..6 {
@@ -178,7 +202,10 @@ impl Frame {
             ];
             u = Self::dot(d, self.u);
         }
-        lonlat
+        let back = self.forward(lonlat[0], lonlat[1]);
+        let ok =
+            lonlat.iter().all(|v| v.is_finite()) && (back[0] - en[0]).hypot(back[1] - en[1]) < 1e-3;
+        ok.then_some(lonlat)
     }
 }
 
@@ -196,6 +223,23 @@ fn frame_for(controls: &[Control]) -> Frame {
     Frame::at(lon, lat)
 }
 
+/// Controls that differ from every earlier one in drawing point or in place. The same drawing
+/// point at a different place is kept: that contradiction is real and shows up as a residual.
+fn distinct_controls(controls: &[Control], w: &[Pt]) -> usize {
+    let mut kept: Vec<usize> = Vec::new();
+    for i in 0..controls.len() {
+        let same = |j: usize| {
+            (controls[i].drawing[0] - controls[j].drawing[0]).abs() < 1e-9
+                && (controls[i].drawing[1] - controls[j].drawing[1]).abs() < 1e-9
+                && (w[i][0] - w[j][0]).hypot(w[i][1] - w[j][1]) < 1e-3
+        };
+        if !kept.iter().any(|&j| same(j)) {
+            kept.push(i);
+        }
+    }
+    kept.len()
+}
+
 /// Fits drawing coordinates to the map from `controls`.
 pub fn solve(controls: &[Control]) -> Result<Registration, RegError> {
     if controls.len() < 2 {
@@ -210,6 +254,13 @@ pub fn solve(controls: &[Control]) -> Result<Registration, RegError> {
         .iter()
         .map(|c| frame.forward(c.lon, c.lat))
         .collect();
+    if w.iter().any(|p| p[0].hypot(p[1]) > MAX_RADIUS_M) {
+        return Err(RegError::TooLarge);
+    }
+    let distinct = distinct_controls(controls, &w);
+    if distinct < 2 {
+        return Err(RegError::Degenerate);
+    }
     let z: Vec<Pt> = controls.iter().map(|c| c.drawing).collect();
     let n = controls.len() as f64;
     let mean = |v: &[Pt]| {
@@ -234,6 +285,14 @@ pub fn solve(controls: &[Control]) -> Result<Registration, RegError> {
         return Err(RegError::Degenerate);
     }
     let a = [re / den, im / den];
+    // Finite inputs can still overflow the sums; a fit that explains almost none of the map
+    // spread (a mirrored drawing cancels to zero) is not a placement either.
+    let scale = a[0].hypot(a[1]);
+    let sums_ok = [re, im, den, wspread].iter().all(|v| v.is_finite());
+    // Written so that a NaN anywhere fails the comparison and is refused.
+    if !(sums_ok && scale.is_finite() && scale * den.sqrt() > 1e-9 * wspread.sqrt()) {
+        return Err(RegError::Unusable);
+    }
     let b = [
         mw[0] - (a[0] * mz[0] - a[1] * mz[1]),
         mw[1] - (a[0] * mz[1] + a[1] * mz[0]),
@@ -254,6 +313,9 @@ pub fn solve(controls: &[Control]) -> Result<Registration, RegError> {
         .collect();
     let rms = (residuals.iter().map(|r| r * r).sum::<f64>() / n).sqrt();
     let max = residuals.iter().cloned().fold(0.0, f64::max);
+    if !(b.iter().all(|v| v.is_finite()) && rms.is_finite() && max.is_finite()) {
+        return Err(RegError::Unusable);
+    }
     Ok(Registration {
         origin: [frame.lon, frame.lat],
         a,
@@ -263,18 +325,20 @@ pub fn solve(controls: &[Control]) -> Result<Registration, RegError> {
         residuals_m: residuals,
         rms_m: rms,
         max_m: max,
-        redundant: controls.len() - 2,
+        redundant: distinct - 2,
     })
 }
 
 impl Registration {
-    /// Longitude and latitude of a drawing point.
-    pub fn to_lonlat(&self, p: Pt) -> Pt {
-        self.to_lonlat_all(&[p])[0]
+    /// Longitude and latitude of a drawing point, or an error when it is outside what the fit can
+    /// place (too far from the controls, not finite, or not converged).
+    pub fn to_lonlat(&self, p: Pt) -> Result<Pt, RegError> {
+        Ok(self.to_lonlat_all(&[p])?[0])
     }
 
-    /// Longitude and latitude of each drawing point; the tangent frame is built once.
-    pub fn to_lonlat_all(&self, pts: &[Pt]) -> Vec<Pt> {
+    /// Longitude and latitude of each drawing point; the tangent frame is built once. One point
+    /// that cannot be placed fails the whole drawing, so it is never shown partly in the wrong place.
+    pub fn to_lonlat_all(&self, pts: &[Pt]) -> Result<Vec<Pt>, RegError> {
         let frame = Frame::at(self.origin[0], self.origin[1]);
         pts.iter()
             .map(|p| {
@@ -282,7 +346,7 @@ impl Registration {
                     self.a[0] * p[0] - self.a[1] * p[1] + self.b[0],
                     self.a[0] * p[1] + self.a[1] * p[0] + self.b[1],
                 ];
-                frame.inverse(en)
+                frame.inverse(en).ok_or(RegError::OutOfRange)
             })
             .collect()
     }
@@ -303,7 +367,7 @@ mod tests {
                     s * (c.cos() * p[0] - c.sin() * p[1]),
                     s * (c.sin() * p[0] + c.cos() * p[1]),
                 ];
-                let ll = f.inverse(en);
+                let ll = f.inverse(en).unwrap();
                 Control {
                     drawing: *p,
                     lon: ll[0],
@@ -320,8 +384,8 @@ mod tests {
         // At 45 degrees north, one metre of latitude is 1 / 6_367_381.9 rad (meridian radius) and
         // one metre of longitude is 1 / (6_388_838.3 * cos 45) rad (prime-vertical radius).
         let f = Frame::at(10.0, 45.0);
-        let north = f.inverse([0.0, 1000.0]);
-        let east = f.inverse([1000.0, 0.0]);
+        let north = f.inverse([0.0, 1000.0]).unwrap();
+        let east = f.inverse([1000.0, 0.0]).unwrap();
         let dlat = (north[1] - 45.0).to_radians();
         let dlon = (east[0] - 10.0).to_radians();
         assert!(
@@ -337,7 +401,7 @@ mod tests {
         for (lon, lat) in [(-73.9, 40.7), (151.2, -33.9), (10.0, 78.0), (-0.1, 0.0)] {
             let f = Frame::at(lon, lat);
             for en in [[0.0, 0.0], [5000.0, -4000.0], [-8000.0, 8000.0]] {
-                let ll = f.inverse(en);
+                let ll = f.inverse(en).unwrap();
                 let back = f.forward(ll[0], ll[1]);
                 assert!(
                     (back[0] - en[0]).hypot(back[1] - en[1]) < 1e-6,
@@ -359,7 +423,7 @@ mod tests {
         assert_eq!(r.redundant, 2);
         // A point that was not a control lands where the true placement puts it.
         let probe = truth(-73.9, 40.7, &[[1234.0, 777.0]])[0];
-        let got = r.to_lonlat(probe.drawing);
+        let got = r.to_lonlat(probe.drawing).unwrap();
         let f = Frame::at(r.origin[0], r.origin[1]);
         let (g, w) = (f.forward(got[0], got[1]), f.forward(probe.lon, probe.lat));
         assert!((g[0] - w[0]).hypot(g[1] - w[1]) < 1e-4);
@@ -403,6 +467,114 @@ mod tests {
         let r = solve(&controls).unwrap();
         assert!(r.max_m < 1e-5, "{}", r.max_m);
         assert!((r.scale - 0.3048).abs() < 1e-9);
+    }
+
+    /// Controls at the given east/north offsets in metres from (lon0, lat0), paired with drawing points.
+    fn at_offsets(lon0: f64, lat0: f64, pairs: &[(Pt, Pt)]) -> Vec<Control> {
+        let f = Frame::at(lon0, lat0);
+        pairs
+            .iter()
+            .map(|(z, en)| {
+                let ll = f.inverse(*en).unwrap();
+                Control {
+                    drawing: *z,
+                    lon: ll[0],
+                    lat: ll[1],
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn four_symmetric_corners_mapped_to_their_mirror_are_unusable_not_zero_scale() {
+        // Drawing corners (+-1, +-1); each is paired with the mirror image about the x axis, 100 m
+        // per unit. The least-squares multiplier cancels to exactly zero.
+        let corners = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]];
+        let pairs: Vec<(Pt, Pt)> = corners
+            .iter()
+            .map(|z| (*z, [100.0 * z[0], -100.0 * z[1]]))
+            .collect();
+        let controls = at_offsets(-73.9, 40.7, &pairs);
+        assert_eq!(solve(&controls), Err(RegError::Unusable));
+    }
+
+    #[test]
+    fn extreme_finite_inputs_that_overflow_are_unusable_not_nan() {
+        let controls = at_offsets(
+            10.0,
+            45.0,
+            &[
+                ([0.0, 0.0], [0.0, 0.0]),
+                ([1e200, 0.0], [100.0, 0.0]),
+                ([0.0, 1e200], [0.0, 100.0]),
+            ],
+        );
+        assert_eq!(solve(&controls), Err(RegError::Unusable));
+        let tiny = at_offsets(
+            10.0,
+            45.0,
+            &[([0.0, 0.0], [0.0, 0.0]), ([1e-200, 0.0], [100.0, 0.0])],
+        );
+        // Spread below the drawing-coordinate floor counts as coincident points.
+        assert_eq!(solve(&tiny), Err(RegError::Degenerate));
+    }
+
+    #[test]
+    fn a_repeated_control_is_not_an_independent_check() {
+        let base = truth(2.35, 48.85, &GRID[..2]);
+        let mut three = base.clone();
+        three.push(base[0]);
+        let r = solve(&three).unwrap();
+        assert_eq!(r.redundant, 0, "the copy adds no evidence");
+        assert_eq!(r.residuals_m.len(), 3);
+        // Only copies of one control: nothing to fit.
+        assert_eq!(
+            solve(&[base[0], base[0], base[0]]),
+            Err(RegError::Degenerate)
+        );
+        // The same drawing point at a different place is a contradiction, not a duplicate.
+        let mut clash = base.clone();
+        clash.push(Control {
+            lat: base[0].lat + 0.0001,
+            ..base[0]
+        });
+        let r = solve(&clash).unwrap();
+        assert_eq!(r.redundant, 1);
+        assert!(r.max_m > 1.0);
+        // A genuinely third control still counts.
+        assert_eq!(solve(&truth(2.35, 48.85, &GRID[..3])).unwrap().redundant, 1);
+    }
+
+    #[test]
+    fn controls_and_placements_beyond_site_scale_are_refused() {
+        // Controls 200 km apart (about 1.8 degrees of latitude).
+        let wide = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: 10.0,
+                lat: 45.0,
+            },
+            Control {
+                drawing: [1000.0, 0.0],
+                lon: 10.0,
+                lat: 46.8,
+            },
+        ];
+        assert_eq!(solve(&wide), Err(RegError::TooLarge));
+        // Controls about 1 km apart; a point 10 km out is placed, one 100 km out is not.
+        let r = solve(&truth(10.0, 45.0, &GRID[..3])).unwrap();
+        assert!(r.to_lonlat([10_000.0 / 0.3048, 0.0]).is_ok());
+        assert_eq!(
+            r.to_lonlat([100_000.0 / 0.3048, 0.0]),
+            Err(RegError::OutOfRange)
+        );
+        assert_eq!(r.to_lonlat([f64::NAN, 0.0]), Err(RegError::OutOfRange));
+        assert_eq!(r.to_lonlat([f64::INFINITY, 0.0]), Err(RegError::OutOfRange));
+        // Right at the edge of the domain the answer still maps back to the request.
+        let f = Frame::at(10.0, 45.0);
+        assert!(f.inverse([49_999.0, 0.0]).is_some());
+        assert!(f.inverse([50_001.0, 0.0]).is_none());
+        assert!(f.inverse([f64::NAN, 0.0]).is_none());
     }
 
     #[test]

@@ -18,6 +18,15 @@ pub struct NewDrawing<'a> {
     pub drawing: &'a Drawing,
 }
 
+/// A stored drawing's file identity, for checking it again at a new location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawingFile {
+    pub id: i64,
+    pub rel_path: String,
+    pub size_bytes: i64,
+    pub content_hash: String,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Added {
     pub id: i64,
@@ -88,7 +97,12 @@ impl Store {
                  file_state = 'present', stale = 0, units = excluded.units,
                  reader_version = excluded.reader_version,
                  feature_count = excluded.feature_count, bounds = excluded.bounds,
-                 warnings = excluded.warnings, geometry = excluded.geometry",
+                 warnings = excluded.warnings, geometry = excluded.geometry,
+                 -- A placement was confirmed against one file. If the content changed (new origin,
+                 -- units, anything) the controls stay as a proposal and the placement must be
+                 -- confirmed again before the drawing is plotted.
+                 registration = CASE WHEN drawing.content_hash = excluded.content_hash
+                                     THEN drawing.registration ELSE NULL END",
             params![
                 new.root_id,
                 new.rel_path,
@@ -134,6 +148,35 @@ impl Store {
             id,
             created: prior.is_none(),
         })
+    }
+
+    /// The drawing stored for this file, if any. `root_path` is the folder's stored path.
+    pub fn drawing_id_at(&self, root_path: &str, rel_path: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT d.id FROM drawing d JOIN source_root r ON r.id = d.root_id
+                 WHERE r.path = ?1 AND d.rel_path = ?2",
+                params![root_path, rel_path],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// What a relocation check needs to verify each drawing of one source folder.
+    pub fn drawing_files(&self, root_id: i64) -> Result<Vec<DrawingFile>> {
+        let mut q = self.conn().prepare(
+            "SELECT id, rel_path, size_bytes, content_hash FROM drawing WHERE root_id = ?1 ORDER BY id",
+        )?;
+        let rows = q.query_map([root_id], |r| {
+            Ok(DrawingFile {
+                id: r.get(0)?,
+                rel_path: r.get(1)?,
+                size_bytes: r.get(2)?,
+                content_hash: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     pub fn drawings(&self) -> Result<Vec<DrawingInfo>> {
@@ -290,15 +333,15 @@ impl Store {
         let Some(features) = self.drawing_geometry(id)? else {
             return Ok(None);
         };
-        Ok(Some(
-            features
-                .into_iter()
-                .map(|f| Feature {
-                    points: reg.to_lonlat_all(&f.points),
-                    ..f
-                })
-                .collect(),
-        ))
+        let placed = features
+            .into_iter()
+            .map(|f| {
+                reg.to_lonlat_all(&f.points)
+                    .map(|points| Feature { points, ..f })
+                    .map_err(|e| StoreError::InvalidValue(e.message()))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Some(placed))
     }
 
     pub fn set_drawing_visible(&self, id: i64, visible: bool) -> Result<()> {
@@ -395,12 +438,16 @@ mod tests {
     }
 
     fn add(store: &mut Store, root: i64, rel: &str, d: &Drawing) -> Added {
+        add_h(store, root, rel, d, "abc")
+    }
+
+    fn add_h(store: &mut Store, root: i64, rel: &str, d: &Drawing, hash: &str) -> Added {
         store
             .add_drawing(&NewDrawing {
                 root_id: root,
                 rel_path: rel,
                 size_bytes: 123,
-                content_hash: "abc",
+                content_hash: hash,
                 drawing: d,
             })
             .unwrap()
@@ -623,6 +670,40 @@ mod tests {
         s.clear_drawing_registration(id).unwrap();
         let info = &s.drawings().unwrap()[0];
         assert!(info.controls.is_empty() && info.registration.is_none());
+        assert!(matches!(
+            s.drawing_map_geometry(id),
+            Err(StoreError::InvalidValue(_))
+        ));
+    }
+
+    #[test]
+    fn changed_content_clears_the_placement_but_keeps_the_controls() {
+        let dir = Scratch::new("drw-reg-change");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let d = drawing(&[("ROAD", true)], 0.0);
+        let id = add_h(&mut s, root, "a.dxf", &d, "h1").id;
+        let controls = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: -73.9,
+                lat: 40.7,
+            },
+            Control {
+                drawing: [1000.0, 0.0],
+                lon: -73.8882,
+                lat: 40.7,
+            },
+        ];
+        s.set_drawing_registration(id, &controls).unwrap();
+        // Identical content keeps the placement.
+        add_h(&mut s, root, "a.dxf", &d, "h1");
+        assert!(s.drawings().unwrap()[0].registration.is_some());
+        // Different content (for example new units or origin) must not reuse it.
+        add_h(&mut s, root, "a.dxf", &d, "h2");
+        let info = &s.drawings().unwrap()[0];
+        assert!(info.registration.is_none());
+        assert_eq!(info.controls.len(), 2);
         assert!(matches!(
             s.drawing_map_geometry(id),
             Err(StoreError::InvalidValue(_))
