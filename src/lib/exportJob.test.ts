@@ -65,7 +65,7 @@ describe('per-file results', () => {
     expect(resultRows(report, snap).map((r) => `${r.label}: ${r.text}`)).toEqual([
       'a.jpg: Copied',
       'b.jpg: Copied as b (2).jpg (a temporary file could not be removed from the folder)',
-      'c.jpg: Skipped: a file with this name was already there',
+      'c.jpg: Skipped: a file with this name, or one this folder treats as the same name, was already there',
       'd.jpg: Not copied: the original changed since import',
     ]);
   });
