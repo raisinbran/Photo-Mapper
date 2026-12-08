@@ -2,6 +2,7 @@
   import type { ConflictPolicy, ExportPreview, ExportReport, ImportProgress } from './api';
   import {
     effectivePolicy,
+    policyNotes,
     formatBytes,
     resultRows,
     runningView,
@@ -36,6 +37,8 @@
 
   let choice = $state<ConflictPolicy>('skip');
   const summary = $derived(preview ? summarizePreview(preview) : null);
+  const policy = $derived(summary ? effectivePolicy(choice, summary) : choice);
+  const notes = $derived(summary ? policyNotes(summary, policy) : []);
   const differing = $derived(preview?.conflicts.filter((c) => c.kind === 'different') ?? []);
   const view = $derived(runningView(progress));
 </script>
@@ -64,15 +67,6 @@
         Nothing in the folder has a matching name.
       {/if}
     </p>
-    {#if summary.identical > 0}
-      <p class="muted">{summary.identical} already in the folder with identical contents; these are never rewritten.</p>
-    {/if}
-    {#if summary.blocked > 0}
-      <p class="muted">{summary.blocked} match a folder or a link; these are never replaced.</p>
-    {/if}
-    {#if summary.sharedNames > 0}
-      <p class="muted">{summary.sharedNames} share a name with another photo in this export and are saved as “name (2)”.</p>
-    {/if}
     {#if summary.different > 0}
       <p>{summary.different} {summary.different === 1 ? 'file in the folder has' : 'files in the folder have'} the same name but different contents:</p>
       <ul class="conflicts">
@@ -80,19 +74,26 @@
           <li><span class="name">{c.name}</span> <span class="muted">{formatBytes(c.existingBytes)} there, {formatBytes(c.newBytes)} new</span></li>
         {/each}
       </ul>
-      <label class="opt"><input type="radio" bind:group={choice} value="skip" /> Keep the files in the folder and skip these photos.</label>
+    {/if}
+    {#if summary.hasConflicts}
+      <label class="opt"><input type="radio" bind:group={choice} value="skip" /> Keep what is in the folder and skip those photos.</label>
       <label class="opt"><input type="radio" bind:group={choice} value="rename" /> Keep both (save the new ones as “name (2)”).</label>
-      <label class="opt"><input type="radio" bind:group={choice} value="replace" /> Replace the {summary.different === 1 ? 'file' : 'files'} in the folder. This cannot be undone from here.</label>
-      {#if choice === 'replace'}
+      {#if summary.canReplace}
+        <label class="opt"><input type="radio" bind:group={choice} value="replace" /> Replace the {summary.different === 1 ? 'file' : 'files'} with different contents. This cannot be undone from here.</label>
+      {/if}
+      {#each notes as note}
+        <p class="muted">{note}</p>
+      {/each}
+      {#if policy === 'replace'}
         <p class="muted">
-          Only the files listed above are replaced, and only if each is still exactly as shown now. Each new copy is
-          checked against the original before it takes the old file’s place.
+          Only the files listed above are replaced, and only if each still has exactly the contents it has now. Each new
+          copy is checked against the original before it takes the old file’s place.
         </p>
       {/if}
     {/if}
     <div class="row">
-      <button class="btn primary" onclick={() => summary && onstart(effectivePolicy(choice, summary))}>
-        {choice === 'replace' && summary.canReplace ? `Replace ${summary.different} and export` : 'Export'}
+      <button class="btn primary" onclick={() => summary && onstart(policy)}>
+        {policy === 'replace' ? `Replace ${summary.different} and export` : 'Export'}
       </button>
       <button class="btn" onclick={ondismiss}>Cancel</button>
     </div>

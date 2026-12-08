@@ -100,7 +100,7 @@ export type ConflictPolicy = 'skip' | 'rename' | 'replace';
 export type ExportConflict = {
   id: number;
   name: string;
-  kind: 'identical' | 'different' | 'notAFile';
+  kind: 'identical' | 'different' | 'notAFile' | 'unverifiable';
   existingBytes: number;
   newBytes: number;
 };

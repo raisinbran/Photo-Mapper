@@ -25,19 +25,69 @@ pub enum OnConflict {
     Replace,
 }
 
-/// What a file looked like when it was previewed. A file that no longer matches is not replaced.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What a file was when it was previewed: size, modified time, (on Unix) device and inode, and
+/// the SHA-256 of its bytes, all taken through one open handle. A file that no longer matches
+/// every part is not replaced, so an equal-length file with a preserved time still fails on its
+/// content. When any part cannot be had, no stamp exists and the file can never be replaced.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Stamp {
     size: u64,
-    modified: Option<std::time::SystemTime>,
+    modified: std::time::SystemTime,
+    identity: Option<(u64, u64)>,
+    hash: String,
 }
 
-/// The stamp of a regular file at `path`; `None` for a missing path, a link or a folder.
+#[cfg(unix)]
+fn identity_of(m: &std::fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn identity_of(_: &std::fs::Metadata) -> Option<(u64, u64)> {
+    None
+}
+
+/// Reads the regular file at `path` once through a single handle, hashing at most its recorded
+/// size plus one byte, and returns its stamp. `None` for a missing path, a link, a folder, an
+/// unreadable file, a missing modified time, or a file whose handle metadata changed while it
+/// was read.
 fn stamp_of(path: &Path) -> Option<Stamp> {
-    let m = path.symlink_metadata().ok()?;
-    m.is_file().then(|| Stamp {
-        size: m.len(),
-        modified: m.modified().ok(),
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let before = file.metadata().ok()?;
+    if !before.is_file() {
+        return None;
+    }
+    let mut input = file.take(before.len() + 1);
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        match input.read(&mut buf).ok()? {
+            0 => break,
+            n => {
+                total += n as u64;
+                hasher.update(&buf[..n]);
+            }
+        }
+    }
+    let after = input.into_inner().metadata().ok()?;
+    let modified = before.modified().ok()?;
+    if total != before.len()
+        || after.len() != before.len()
+        || after.modified().ok()? != modified
+        || identity_of(&after) != identity_of(&before)
+    {
+        return None;
+    }
+    Some(Stamp {
+        size: total,
+        modified,
+        identity: identity_of(&before),
+        hash: sha_hex(hasher.finalize()),
     })
 }
 
@@ -50,6 +100,9 @@ pub enum ConflictKind {
     Different,
     /// A folder or a link: never replaced.
     NotAFile,
+    /// A regular file that could not be read reliably (unreadable, no modified time, or changing
+    /// while read), so it cannot be told apart later: never replaced.
+    Unverifiable,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -81,7 +134,7 @@ impl Preview {
         self.conflicts
             .iter()
             .filter(|c| c.kind == ConflictKind::Different)
-            .filter_map(|c| c.stamp.map(|s| (c.id, s)))
+            .filter_map(|c| c.stamp.clone().map(|s| (c.id, s)))
             .collect()
     }
 }
@@ -95,29 +148,6 @@ fn sha_hex(digest: impl AsRef<[u8]>) -> String {
             let _ = write!(s, "{b:02x}");
             s
         })
-}
-
-/// Whether the regular file at `path` has `size` bytes with SHA-256 `expected`. Reads at most one
-/// byte beyond `size`.
-fn file_matches(path: &Path, size: u64, expected: &str) -> bool {
-    let Ok(f) = File::open(path) else {
-        return false;
-    };
-    let mut input = f.take(size + 1);
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut total = 0u64;
-    loop {
-        match input.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                total += n as u64;
-                hasher.update(&buf[..n]);
-            }
-            Err(_) => return false,
-        }
-    }
-    total == size && sha_hex(hasher.finalize()) == expected
 }
 
 /// Lists which photos would meet a file of the same name in `dest`. Nothing is written.
@@ -140,11 +170,10 @@ pub fn preview(items: &[Item], dest: &Path) -> Result<Preview, String> {
         };
         let (kind, stamp) = if meta.is_file() {
             let stamp = stamp_of(&path);
-            let same = meta.len() == item.size && file_matches(&path, item.size, &item.hash);
-            let kind = if same {
-                ConflictKind::Identical
-            } else {
-                ConflictKind::Different
+            let kind = match &stamp {
+                Some(st) if st.size == item.size && st.hash == item.hash => ConflictKind::Identical,
+                Some(_) => ConflictKind::Different,
+                None => ConflictKind::Unverifiable,
             };
             (kind, stamp)
         } else {
@@ -520,7 +549,7 @@ pub fn run_with(
         let first = claimed.insert(safe_name(&item.name).to_lowercase());
         let (policy, stamp) = match policy {
             OnConflict::Replace if !first => (OnConflict::Rename, None),
-            OnConflict::Replace => (OnConflict::Replace, approved.get(&item.id).copied()),
+            OnConflict::Replace => (OnConflict::Replace, approved.get(&item.id).cloned()),
             other => (other, None),
         };
         let result = export_one(item, dest, policy, stamp);
@@ -549,7 +578,7 @@ fn export_one(item: &Item, dest: &Path, policy: OnConflict, stamp: Option<Stamp>
     let name = safe_name(&item.name);
     let policy = match (policy, stamp) {
         (OnConflict::Replace, Some(stamp)) => {
-            return replace_one(item, source, dest, &name, stamp);
+            return replace_one(item, source, dest, &name, &stamp);
         }
         // Not previewed as a different regular file: it is never overwritten.
         (OnConflict::Replace, None) => OnConflict::Skip,
@@ -571,7 +600,7 @@ fn export_one(item: &Item, dest: &Path, policy: OnConflict, stamp: Option<Stamp>
 /// and the swap is one rename within the folder, so the name holds either the old or the new
 /// complete file. A change between the last check and the rename cannot be excluded by the file
 /// system; this is why replacing is an explicit choice.
-fn replace_one(item: &Item, source: &Path, dest: &Path, name: &str, stamp: Stamp) -> FileResult {
+fn replace_one(item: &Item, source: &Path, dest: &Path, name: &str, stamp: &Stamp) -> FileResult {
     let result = |outcome, saved_as: Option<String>, temp_left| FileResult {
         id: item.id,
         outcome,
@@ -579,7 +608,7 @@ fn replace_one(item: &Item, source: &Path, dest: &Path, name: &str, stamp: Stamp
         temp_left,
     };
     let target = dest.join(name);
-    if stamp_of(&target) != Some(stamp) {
+    if stamp_of(&target).as_ref() != Some(stamp) {
         return result(Outcome::SkippedChanged, None, false);
     }
     let mut temp = match copy_verified(source, dest, item.size, &item.hash) {
@@ -587,7 +616,7 @@ fn replace_one(item: &Item, source: &Path, dest: &Path, name: &str, stamp: Stamp
         Copy::Source(outcome) => return result(outcome, None, false),
         Copy::Write => return result(Outcome::WriteFailed, None, false),
     };
-    if stamp_of(&target) != Some(stamp) {
+    if stamp_of(&target).as_ref() != Some(stamp) {
         return result(Outcome::SkippedChanged, None, false);
     }
     match std::fs::rename(&temp.path, &target) {
@@ -1093,6 +1122,46 @@ mod tests {
         let a = item(1, src.path(), "a.jpg", b"new");
         std::fs::write(dst.path().join("a.jpg"), b"old").unwrap();
         let r = go(std::slice::from_ref(&a), dst.path(), OnConflict::Replace);
+        assert_eq!(r.results[0].outcome, Outcome::SkippedExists);
+        assert_eq!(std::fs::read(dst.path().join("a.jpg")).unwrap(), b"old");
+    }
+
+    #[test]
+    fn a_same_size_file_with_a_preserved_time_is_not_replaced() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let a = item(1, src.path(), "a.jpg", b"new bytes");
+        let target = dst.path().join("a.jpg");
+        std::fs::write(&target, b"old bytes").unwrap();
+        let pv = preview(std::slice::from_ref(&a), dst.path()).unwrap();
+        assert_eq!(pv.conflicts[0].kind, ConflictKind::Different);
+        let mtime = std::fs::metadata(&target).unwrap().modified().unwrap();
+        // Another program swaps in different bytes of the same length and restores the time.
+        std::fs::write(&target, b"other byte").unwrap();
+        std::fs::write(&target, b"theirs!!!").unwrap();
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&target)
+            .unwrap();
+        f.set_modified(mtime).unwrap();
+        drop(f);
+        assert_eq!(std::fs::metadata(&target).unwrap().len(), 9);
+        let r = replace_run(std::slice::from_ref(&a), dst.path(), &pv);
+        assert_eq!(r.results[0].outcome, Outcome::SkippedChanged);
+        assert_eq!(std::fs::read(&target).unwrap(), b"theirs!!!");
+        assert_eq!(files_in(dst.path()), ["a.jpg"]);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_approved() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let a = item(1, src.path(), "a.jpg", b"new");
+        std::fs::write(dst.path().join("a.jpg"), b"old").unwrap();
+        let mut pv = preview(std::slice::from_ref(&a), dst.path()).unwrap();
+        pv.conflicts[0].stamp = None;
+        assert!(pv.approved().is_empty());
+        let r = replace_run(std::slice::from_ref(&a), dst.path(), &pv);
         assert_eq!(r.results[0].outcome, Outcome::SkippedExists);
         assert_eq!(std::fs::read(dst.path().join("a.jpg")).unwrap(), b"old");
     }

@@ -81,11 +81,13 @@ export type PreviewSummary = {
   fresh: number;
   identical: number;
   different: number;
-  /** Folders or links at a name: never replaced. */
+  /** Folders, links or unreadable files at a name: never replaced. */
   blocked: number;
   sharedNames: number;
   /** Replace is offered only when some existing file differs. */
   canReplace: boolean;
+  /** Skip and Keep both matter whenever any name is taken or shared. */
+  hasConflicts: boolean;
 };
 
 export function summarizePreview(p: ExportPreview): PreviewSummary {
@@ -95,10 +97,49 @@ export function summarizePreview(p: ExportPreview): PreviewSummary {
     fresh: p.total - p.conflicts.length - p.sharedNames,
     identical: n('identical'),
     different,
-    blocked: n('notAFile'),
+    blocked: n('notAFile') + n('unverifiable'),
     sharedNames: p.sharedNames,
     canReplace: different > 0,
+    hasConflicts: p.conflicts.length + p.sharedNames > 0,
   };
+}
+
+/** What each kind of conflict will do under the chosen policy; only kinds that occur are listed. */
+export function policyNotes(s: PreviewSummary, policy: ConflictPolicy): string[] {
+  const keepBoth = policy === 'rename';
+  const notes: string[] = [];
+  const num = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  if (s.different > 0) {
+    notes.push(
+      policy === 'replace'
+        ? `${num(s.different, 'file', 'files')} with different contents will be replaced.`
+        : keepBoth
+          ? `${num(s.different, 'photo', 'photos')} with a different file of that name saved as “name (2)”.`
+          : `${num(s.different, 'photo', 'photos')} with a different file of that name skipped; the file there stays.`,
+    );
+  }
+  if (s.identical > 0) {
+    notes.push(
+      keepBoth
+        ? `${num(s.identical, 'photo', 'photos')} already there with identical contents saved again as “name (2)”.`
+        : `${s.identical} already there with identical contents, left alone.`,
+    );
+  }
+  if (s.blocked > 0) {
+    notes.push(
+      keepBoth
+        ? `${num(s.blocked, 'photo', 'photos')} matching a folder, link or unreadable file saved as “name (2)”.`
+        : `${s.blocked} match a folder, link or unreadable file; skipped and never replaced.`,
+    );
+  }
+  if (s.sharedNames > 0) {
+    notes.push(
+      policy === 'skip'
+        ? `${s.sharedNames} share a name with an earlier photo in this export and are skipped.`
+        : `${s.sharedNames} share a name with an earlier photo in this export and are saved as “name (2)”.`,
+    );
+  }
+  return notes;
 }
 
 /** Replace is never the default and falls back to Skip when it is not on offer. */
