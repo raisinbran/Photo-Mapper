@@ -43,6 +43,8 @@ struct AppState {
     backup: AtomicBool,
     /// Cancel flag of the running export; `None` when idle.
     export: Mutex<Option<Arc<AtomicBool>>>,
+    /// The folder and preview an export will run against, set by `export_preview`.
+    export_pending: Mutex<Option<ExportPending>>,
     /// Preview cache inside the library folder.
     thumbs_dir: std::path::PathBuf,
     /// Held for a whole import or file check, so a check's earlier view of the files can never
@@ -279,17 +281,22 @@ fn cancel_import(state: tauri::State<'_, AppState>) {
     }
 }
 
-/// Opens the native folder picker, then copies the originals of the given photos there, unchanged.
-/// Returns `None` when the person closes the picker. An existing file is never replaced: with
-/// `rename` set a copy is saved as "name (2).ext", otherwise that photo is skipped.
+/// The folder chosen for an export and what was previewed there; `export_photos` runs only
+/// against exactly this, so the renderer never sends a path.
+struct ExportPending {
+    dest: std::path::PathBuf,
+    ids: Vec<i64>,
+    approved: std::collections::HashMap<i64, export::Stamp>,
+}
+
+/// Opens the native folder picker, then lists which of the given photos would meet a file of the
+/// same name there. Writes nothing. Returns `None` when the person closes the picker.
 #[tauri::command]
-async fn export_photos(
+async fn export_preview(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     ids: Vec<i64>,
-    rename: bool,
-    progress: Channel<export::Progress>,
-) -> CmdResult<Option<export::Report>> {
+) -> CmdResult<Option<export::Preview>> {
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let state = app.state::<AppState>();
@@ -297,11 +304,16 @@ async fn export_photos(
         if running.is_some() {
             return Err("An export is already running.".into());
         }
-        *running = Some(cancel.clone());
+        *running = Some(cancel);
     }
     let worker = app.clone();
     let result =
-        tauri::async_runtime::spawn_blocking(move || -> CmdResult<Option<export::Report>> {
+        tauri::async_runtime::spawn_blocking(move || -> CmdResult<Option<export::Preview>> {
+            let state = worker.state::<AppState>();
+            *state
+                .export_pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
             let Some(picked) = worker
                 .dialog()
                 .file()
@@ -312,31 +324,88 @@ async fn export_photos(
                 return Ok(None);
             };
             let dest = picked.into_path().map_err(|e| e.to_string())?;
-            let state = worker.state::<AppState>();
-            // One file job at a time: a relink must not change source paths under a running export.
             let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
-            let wanted: std::collections::HashSet<i64> = ids.into_iter().collect();
-            let items: Vec<export::Item> = lock(&state)?
-                .photo_files()
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .filter(|f| wanted.contains(&f.id))
-                .map(|f| export::item_for(&f))
-                .collect();
-            let policy = if rename {
-                export::OnConflict::Rename
-            } else {
-                export::OnConflict::Skip
-            };
-            let mut throttle = export::Throttle::new(Duration::from_millis(100));
-            export::run(&items, &dest, policy, &cancel, |done, total| {
+            let items = export_items(&state, &ids)?;
+            let pv = export::preview(&items, &dest)?;
+            *state
+                .export_pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(ExportPending {
+                dest,
+                ids,
+                approved: pv.approved(),
+            });
+            Ok(Some(pv))
+        })
+        .await;
+    if let Ok(mut running) = app.state::<AppState>().export.lock() {
+        *running = None;
+    }
+    result.map_err(|e| format!("The export stopped unexpectedly: {e}"))?
+}
+
+fn export_items(state: &AppState, ids: &[i64]) -> CmdResult<Vec<export::Item>> {
+    let wanted: std::collections::HashSet<i64> = ids.iter().copied().collect();
+    Ok(lock(state)?
+        .photo_files()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|f| wanted.contains(&f.id))
+        .map(|f| export::item_for(&f))
+        .collect())
+}
+
+/// Copies the originals of the given photos, unchanged, into the folder `export_preview` chose.
+/// An existing file is replaced only with `replace`, and only a regular file the preview listed
+/// as different that is still as previewed; with `rename` a copy is saved as "name (2).ext",
+/// otherwise that photo is skipped.
+#[tauri::command]
+async fn export_photos(
+    app: tauri::AppHandle,
+    ids: Vec<i64>,
+    on_conflict: export::OnConflict,
+    progress: Channel<export::Progress>,
+) -> CmdResult<export::Report> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let pending = {
+        let state = app.state::<AppState>();
+        let mut running = state.export.lock().map_err(|_| "export lock poisoned")?;
+        if running.is_some() {
+            return Err("An export is already running.".into());
+        }
+        let mut slot = state
+            .export_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match slot.take() {
+            Some(p) if p.ids == ids => {
+                *running = Some(cancel.clone());
+                p
+            }
+            _ => return Err("Choose the export folder again.".into()),
+        }
+    };
+    let worker = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || -> CmdResult<export::Report> {
+        let state = worker.state::<AppState>();
+        // One file job at a time: a relink must not change source paths under a running export.
+        let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
+        let items = export_items(&state, &pending.ids)?;
+        let mut throttle = export::Throttle::new(Duration::from_millis(100));
+        export::run_with(
+            &items,
+            &pending.dest,
+            on_conflict,
+            &pending.approved,
+            &cancel,
+            |done, total| {
                 if throttle.admit(done, total, Instant::now()) {
                     let _ = progress.send(export::Progress { done, total });
                 }
-            })
-            .map(Some)
-        })
-        .await;
+            },
+        )
+    })
+    .await;
     if let Ok(mut running) = app.state::<AppState>().export.lock() {
         *running = None;
     }
@@ -650,6 +719,7 @@ pub fn run() {
                 isolated_profile: isolated,
                 import: Mutex::new(None),
                 export: Mutex::new(None),
+                export_pending: Mutex::new(None),
                 _lock: library_lock,
                 dir: dir.clone(),
                 restored,
@@ -688,6 +758,7 @@ pub fn run() {
             report_metrics,
             import_photos,
             cancel_import,
+            export_preview,
             export_photos,
             cancel_export,
             check_files,

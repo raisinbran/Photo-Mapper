@@ -3,6 +3,9 @@ import type { ExportReport, Point } from './api';
 import {
   canOpenExport,
   canStartExport,
+  canRunExport,
+  effectivePolicy,
+  summarizePreview,
   canBackup,
   canChooseRestore,
   canRelink,
@@ -46,6 +49,7 @@ describe('per-file results', () => {
     const snap = snapshotForExport([pt(1, 'a.jpg'), pt(2, 'b.jpg'), pt(3, 'c.jpg'), pt(4, 'd.jpg')]);
     const report: ExportReport = {
       copied: 2,
+      replaced: 0,
       skipped: 1,
       failed: 1,
       notStarted: 0,
@@ -95,7 +99,7 @@ describe('job gating', () => {
   });
   const snap = snapshotForExport([pt(1, 'a.jpg')]);
   it('never overlaps import and export', () => {
-    for (const exportStage of ['confirm', 'running', 'done'] as const) {
+    for (const exportStage of ['confirm', 'running', 'review', 'done'] as const) {
       expect(canStartImport({ importing: false, exportStage })).toBe(false);
       expect(canOpenExport({ importing: false, exportStage })).toBe(false);
     }
@@ -107,5 +111,40 @@ describe('job gating', () => {
     expect(canStartExport({ importing: true, exportStage: 'confirm' }, snap)).toBe(false);
     expect(canStartExport({ importing: false, exportStage: 'running' }, snap)).toBe(false);
     expect(canStartExport({ importing: false, exportStage: 'confirm' }, snapshotForExport([]))).toBe(false);
+  });
+});
+
+describe('conflict preview', () => {
+  const c = (id: number, kind: 'identical' | 'different' | 'notAFile') => ({
+    id,
+    name: `${id}.jpg`,
+    kind,
+    existingBytes: 1,
+    newBytes: 2,
+  });
+
+  it('summarises what the folder already holds', () => {
+    const s = summarizePreview({
+      total: 6,
+      conflicts: [c(1, 'identical'), c(2, 'different'), c(3, 'different'), c(4, 'notAFile')],
+      sharedNames: 1,
+    });
+    expect(s).toEqual({ fresh: 1, identical: 1, different: 2, blocked: 1, sharedNames: 1, canReplace: true });
+  });
+
+  it('offers replace only when an existing file differs, and never by default', () => {
+    const none = summarizePreview({ total: 2, conflicts: [c(1, 'identical')], sharedNames: 0 });
+    expect(none.canReplace).toBe(false);
+    expect(effectivePolicy('replace', none)).toBe('skip');
+    const some = summarizePreview({ total: 2, conflicts: [c(1, 'different')], sharedNames: 0 });
+    expect(effectivePolicy('replace', some)).toBe('replace');
+    expect(effectivePolicy('rename', none)).toBe('rename');
+  });
+
+  it('runs only from the review step', () => {
+    const snap = snapshotForExport([pt(1, 'a.jpg')]);
+    expect(canRunExport({ importing: false, exportStage: 'review' }, snap)).toBe(true);
+    expect(canRunExport({ importing: false, exportStage: 'confirm' }, snap)).toBe(false);
+    expect(canRunExport({ importing: true, exportStage: 'review' }, snap)).toBe(false);
   });
 });

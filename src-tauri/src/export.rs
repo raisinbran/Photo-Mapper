@@ -1,22 +1,165 @@
 //! Batch export: copies original files, unchanged, into a folder the person chose. Each file is
 //! written under a temporary name, checked against the fingerprint recorded at import, and only
 //! then given its final name, so a final name never holds partial or unverified bytes. An existing
-//! file is never replaced.
+//! file is replaced only when the person chose that after a preview, the file is a regular file
+//! that has not changed since the preview, and it is swapped for the verified copy in one rename.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// What to do when a file of the same name is already in the destination.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum OnConflict {
     /// Leave the existing file alone and report this photo as skipped.
     Skip,
     /// Save under the next free "name (2).ext".
     Rename,
+    /// Replace an existing file, but only one the preview listed as different and that is still
+    /// exactly as previewed. Any other existing file is left alone.
+    Replace,
+}
+
+/// What a file looked like when it was previewed. A file that no longer matches is not replaced.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stamp {
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+/// The stamp of a regular file at `path`; `None` for a missing path, a link or a folder.
+fn stamp_of(path: &Path) -> Option<Stamp> {
+    let m = path.symlink_metadata().ok()?;
+    m.is_file().then(|| Stamp {
+        size: m.len(),
+        modified: m.modified().ok(),
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictKind {
+    /// The existing file has exactly the bytes that would be written.
+    Identical,
+    /// A regular file with other bytes; the only kind Replace can replace.
+    Different,
+    /// A folder or a link: never replaced.
+    NotAFile,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Conflict {
+    pub id: i64,
+    pub name: String,
+    pub kind: ConflictKind,
+    pub existing_bytes: u64,
+    pub new_bytes: u64,
+    #[serde(skip)]
+    pub stamp: Option<Stamp>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    /// Photos with a readable original that would be written.
+    pub total: usize,
+    pub conflicts: Vec<Conflict>,
+    /// Photos that share a file name with an earlier photo in this export; they are never
+    /// replaced and, when keeping both, get a numbered name.
+    pub shared_names: usize,
+}
+
+impl Preview {
+    /// The stamps Replace may act on: only files previewed as different.
+    pub fn approved(&self) -> HashMap<i64, Stamp> {
+        self.conflicts
+            .iter()
+            .filter(|c| c.kind == ConflictKind::Different)
+            .filter_map(|c| c.stamp.map(|s| (c.id, s)))
+            .collect()
+    }
+}
+
+fn sha_hex(digest: impl AsRef<[u8]>) -> String {
+    digest
+        .as_ref()
+        .iter()
+        .fold(String::with_capacity(64), |mut s, b| {
+            use std::fmt::Write;
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+}
+
+/// Whether the regular file at `path` has `size` bytes with SHA-256 `expected`. Reads at most one
+/// byte beyond `size`.
+fn file_matches(path: &Path, size: u64, expected: &str) -> bool {
+    let Ok(f) = File::open(path) else {
+        return false;
+    };
+    let mut input = f.take(size + 1);
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        match input.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                total += n as u64;
+                hasher.update(&buf[..n]);
+            }
+            Err(_) => return false,
+        }
+    }
+    total == size && sha_hex(hasher.finalize()) == expected
+}
+
+/// Lists which photos would meet a file of the same name in `dest`. Nothing is written.
+pub fn preview(items: &[Item], dest: &Path) -> Result<Preview, String> {
+    if !dest.is_dir() {
+        return Err("The export folder does not exist.".into());
+    }
+    let mut out = Preview::default();
+    let mut claimed = HashSet::new();
+    for item in items.iter().filter(|i| i.source.is_some()) {
+        out.total += 1;
+        let name = safe_name(&item.name);
+        if !claimed.insert(name.to_lowercase()) {
+            out.shared_names += 1;
+            continue;
+        }
+        let path = dest.join(&name);
+        let Ok(meta) = path.symlink_metadata() else {
+            continue;
+        };
+        let (kind, stamp) = if meta.is_file() {
+            let stamp = stamp_of(&path);
+            let same = meta.len() == item.size && file_matches(&path, item.size, &item.hash);
+            let kind = if same {
+                ConflictKind::Identical
+            } else {
+                ConflictKind::Different
+            };
+            (kind, stamp)
+        } else {
+            (ConflictKind::NotAFile, None)
+        };
+        out.conflicts.push(Conflict {
+            id: item.id,
+            name,
+            kind,
+            existing_bytes: meta.len(),
+            new_bytes: item.size,
+            stamp,
+        });
+    }
+    Ok(out)
 }
 
 #[derive(Clone, Debug)]
@@ -37,6 +180,10 @@ pub struct Item {
 #[serde(rename_all = "camelCase")]
 pub enum Outcome {
     Copied,
+    /// An existing, previewed file was swapped for the verified copy.
+    Replaced,
+    /// The file to replace changed or went away after the preview, so it was left alone.
+    SkippedChanged,
     /// A file with this name was already there and the policy was to leave it.
     SkippedExists,
     /// The original is not readable (moved, deleted or permission denied).
@@ -64,6 +211,7 @@ pub struct FileResult {
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub copied: usize,
+    pub replaced: usize,
     pub skipped: usize,
     pub failed: usize,
     pub not_started: usize,
@@ -263,14 +411,7 @@ fn copy_verified(source: &Path, dest: &Path, size: u64, expected: &str) -> Copy 
             return Copy::Write;
         }
     }
-    let hex = hasher
-        .finalize()
-        .iter()
-        .fold(String::with_capacity(64), |mut s, b| {
-            use std::fmt::Write;
-            let _ = write!(s, "{b:02x}");
-            s
-        });
+    let hex = sha_hex(hasher.finalize());
     if total != size || hex != expected {
         return Copy::Source(Outcome::SourceChanged);
     }
@@ -333,10 +474,23 @@ pub(crate) fn place_with(
 
 /// Copies every item into `dest`, which must already be a folder. `progress` gets (0, total)
 /// before the first file and (done, total) after each file. Cancelling stops before the next file; files already copied stay.
+#[cfg(test)]
 pub fn run(
     items: &[Item],
     dest: &Path,
     policy: OnConflict,
+    cancel: &AtomicBool,
+    progress: impl FnMut(usize, usize),
+) -> Result<Report, String> {
+    run_with(items, dest, policy, &HashMap::new(), cancel, progress)
+}
+
+/// `run` with the previewed stamps that `OnConflict::Replace` is allowed to act on.
+pub fn run_with(
+    items: &[Item],
+    dest: &Path,
+    policy: OnConflict,
+    approved: &HashMap<i64, Stamp>,
     cancel: &AtomicBool,
     mut progress: impl FnMut(usize, usize),
 ) -> Result<Report, String> {
@@ -347,6 +501,7 @@ pub fn run(
     // Before the first file is touched, so a window can show the running state and Cancel while a
     // large first file is still copying.
     progress(0, items.len());
+    let mut claimed = HashSet::new();
     for (i, item) in items.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             report.cancelled = true;
@@ -361,10 +516,18 @@ pub fn run(
             }
             break;
         }
-        let result = export_one(item, dest, policy);
+        // A later photo with the same name as an earlier one never replaces it.
+        let first = claimed.insert(safe_name(&item.name).to_lowercase());
+        let (policy, stamp) = match policy {
+            OnConflict::Replace if !first => (OnConflict::Rename, None),
+            OnConflict::Replace => (OnConflict::Replace, approved.get(&item.id).copied()),
+            other => (other, None),
+        };
+        let result = export_one(item, dest, policy, stamp);
         match result.outcome {
             Outcome::Copied => report.copied += 1,
-            Outcome::SkippedExists => report.skipped += 1,
+            Outcome::Replaced => report.replaced += 1,
+            Outcome::SkippedExists | Outcome::SkippedChanged => report.skipped += 1,
             _ => report.failed += 1,
         }
         report.results.push(result);
@@ -373,7 +536,7 @@ pub fn run(
     Ok(report)
 }
 
-fn export_one(item: &Item, dest: &Path, policy: OnConflict) -> FileResult {
+fn export_one(item: &Item, dest: &Path, policy: OnConflict, stamp: Option<Stamp>) -> FileResult {
     let fail = |outcome| FileResult {
         id: item.id,
         outcome,
@@ -384,6 +547,14 @@ fn export_one(item: &Item, dest: &Path, policy: OnConflict) -> FileResult {
         return fail(Outcome::SourceUnavailable);
     };
     let name = safe_name(&item.name);
+    let policy = match (policy, stamp) {
+        (OnConflict::Replace, Some(stamp)) => {
+            return replace_one(item, source, dest, &name, stamp);
+        }
+        // Not previewed as a different regular file: it is never overwritten.
+        (OnConflict::Replace, None) => OnConflict::Skip,
+        (other, _) => other,
+    };
     if policy == OnConflict::Skip && dest.join(&name).symlink_metadata().is_ok() {
         return fail(Outcome::SkippedExists);
     }
@@ -393,6 +564,39 @@ fn export_one(item: &Item, dest: &Path, policy: OnConflict) -> FileResult {
         Copy::Write => return fail(Outcome::WriteFailed),
     };
     publish(item, dest, &name, policy, temp, hard_link)
+}
+
+/// Replaces the previewed file at `name` with a verified copy. The copy is written and verified
+/// first; the target is checked against its previewed stamp before and right before the swap,
+/// and the swap is one rename within the folder, so the name holds either the old or the new
+/// complete file. A change between the last check and the rename cannot be excluded by the file
+/// system; this is why replacing is an explicit choice.
+fn replace_one(item: &Item, source: &Path, dest: &Path, name: &str, stamp: Stamp) -> FileResult {
+    let result = |outcome, saved_as: Option<String>, temp_left| FileResult {
+        id: item.id,
+        outcome,
+        saved_as,
+        temp_left,
+    };
+    let target = dest.join(name);
+    if stamp_of(&target) != Some(stamp) {
+        return result(Outcome::SkippedChanged, None, false);
+    }
+    let mut temp = match copy_verified(source, dest, item.size, &item.hash) {
+        Copy::Done(temp) => temp,
+        Copy::Source(outcome) => return result(outcome, None, false),
+        Copy::Write => return result(Outcome::WriteFailed, None, false),
+    };
+    if stamp_of(&target) != Some(stamp) {
+        return result(Outcome::SkippedChanged, None, false);
+    }
+    match std::fs::rename(&temp.path, &target) {
+        Ok(()) => {
+            temp.armed = false;
+            result(Outcome::Replaced, Some(name.to_string()), false)
+        }
+        Err(_) => result(Outcome::WriteFailed, None, false),
+    }
 }
 
 /// Tries the final name (and, when renaming, the next free numbered ones) until one is created.
@@ -742,5 +946,154 @@ mod tests {
         assert!(safe_name(&"x".repeat(500)).len() <= 200);
         assert_eq!(numbered("a.tar.gz", 2), "a.tar (2).gz");
         assert_eq!(numbered("noext", 2), "noext (2)");
+    }
+
+    fn replace_run(items: &[Item], dest: &Path, pv: &Preview) -> Report {
+        run_with(
+            items,
+            dest,
+            OnConflict::Replace,
+            &pv.approved(),
+            &AtomicBool::new(false),
+            |_, _| {},
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn preview_classifies_conflicts_and_writes_nothing() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let same = item(1, src.path(), "same.jpg", b"same bytes");
+        let diff = item(2, src.path(), "diff.jpg", b"new bytes");
+        let fresh = item(3, src.path(), "fresh.jpg", b"fresh");
+        let dup = item(4, src.path(), "DIFF.jpg", b"other");
+        std::fs::write(dst.path().join("same.jpg"), b"same bytes").unwrap();
+        std::fs::write(dst.path().join("diff.jpg"), b"old").unwrap();
+        let before = files_in(dst.path());
+        let pv = preview(&[same, diff, fresh, dup], dst.path()).unwrap();
+        assert_eq!((pv.total, pv.shared_names), (4, 1));
+        let kinds: Vec<_> = pv.conflicts.iter().map(|c| (c.id, c.kind)).collect();
+        assert_eq!(
+            kinds,
+            [(1, ConflictKind::Identical), (2, ConflictKind::Different)]
+        );
+        assert_eq!(pv.approved().len(), 1);
+        assert_eq!(files_in(dst.path()), before);
+    }
+
+    #[test]
+    fn replace_swaps_only_a_previewed_different_file() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let diff = item(1, src.path(), "d.jpg", b"new bytes");
+        let same = item(2, src.path(), "s.jpg", b"same");
+        std::fs::write(dst.path().join("d.jpg"), b"old").unwrap();
+        std::fs::write(dst.path().join("s.jpg"), b"same").unwrap();
+        // Created after the preview: must not be replaced.
+        let late = item(3, src.path(), "late.jpg", b"late new");
+        let items = [diff, same, late];
+        let pv = preview(&items, dst.path()).unwrap();
+        std::fs::write(dst.path().join("late.jpg"), b"theirs").unwrap();
+        let r = replace_run(&items, dst.path(), &pv);
+        assert_eq!((r.replaced, r.copied, r.skipped), (1, 0, 2));
+        assert_eq!(r.results[0].outcome, Outcome::Replaced);
+        assert_eq!(
+            std::fs::read(dst.path().join("d.jpg")).unwrap(),
+            b"new bytes"
+        );
+        assert_eq!(std::fs::read(dst.path().join("s.jpg")).unwrap(), b"same");
+        assert_eq!(
+            std::fs::read(dst.path().join("late.jpg")).unwrap(),
+            b"theirs"
+        );
+        assert_eq!(files_in(dst.path()), ["d.jpg", "late.jpg", "s.jpg"]);
+    }
+
+    #[test]
+    fn a_file_changed_after_the_preview_is_left_alone() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let a = item(1, src.path(), "a.jpg", b"new bytes");
+        std::fs::write(dst.path().join("a.jpg"), b"old").unwrap();
+        let pv = preview(std::slice::from_ref(&a), dst.path()).unwrap();
+        std::fs::write(dst.path().join("a.jpg"), b"edited meanwhile!").unwrap();
+        let r = replace_run(std::slice::from_ref(&a), dst.path(), &pv);
+        assert_eq!(r.results[0].outcome, Outcome::SkippedChanged);
+        assert_eq!(
+            std::fs::read(dst.path().join("a.jpg")).unwrap(),
+            b"edited meanwhile!"
+        );
+        std::fs::remove_file(dst.path().join("a.jpg")).unwrap();
+        let r = replace_run(std::slice::from_ref(&a), dst.path(), &pv);
+        assert_eq!(r.results[0].outcome, Outcome::SkippedChanged);
+        assert!(files_in(dst.path()).is_empty());
+    }
+
+    #[test]
+    fn a_changed_original_leaves_the_existing_file_and_no_temporary_file() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let a = item(1, src.path(), "a.jpg", b"original");
+        std::fs::write(dst.path().join("a.jpg"), b"old").unwrap();
+        let pv = preview(std::slice::from_ref(&a), dst.path()).unwrap();
+        std::fs::write(a.source.as_ref().unwrap(), b"edited later").unwrap();
+        let r = replace_run(std::slice::from_ref(&a), dst.path(), &pv);
+        assert_eq!(r.results[0].outcome, Outcome::SourceChanged);
+        assert_eq!(files_in(dst.path()), ["a.jpg"]);
+        assert_eq!(std::fs::read(dst.path().join("a.jpg")).unwrap(), b"old");
+    }
+
+    #[test]
+    fn same_name_in_one_batch_never_replaces_the_earlier_copy() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let a = item(1, src.path(), "a.jpg", b"first");
+        let b = item(2, src.path(), "a.jpg", b"second");
+        std::fs::write(dst.path().join("a.jpg"), b"old").unwrap();
+        let items = [a, b];
+        let pv = preview(&items, dst.path()).unwrap();
+        let r = replace_run(&items, dst.path(), &pv);
+        assert_eq!((r.replaced, r.copied), (1, 1));
+        assert_eq!(r.results[1].saved_as.as_deref(), Some("a (2).jpg"));
+        assert_eq!(std::fs::read(dst.path().join("a.jpg")).unwrap(), b"first");
+        assert_eq!(
+            std::fs::read(dst.path().join("a (2).jpg")).unwrap(),
+            b"second"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_or_folder_at_the_name_is_never_replaced() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let outside = Scratch::new("exp-out");
+        std::fs::write(outside.path().join("t"), b"target").unwrap();
+        std::os::unix::fs::symlink(outside.path().join("t"), dst.path().join("l.jpg")).unwrap();
+        std::fs::create_dir(dst.path().join("d.jpg")).unwrap();
+        let l = item(1, src.path(), "l.jpg", b"x");
+        let d = item(2, src.path(), "d.jpg", b"y");
+        let items = [l, d];
+        let pv = preview(&items, dst.path()).unwrap();
+        assert!(pv
+            .conflicts
+            .iter()
+            .all(|c| c.kind == ConflictKind::NotAFile));
+        let r = replace_run(&items, dst.path(), &pv);
+        assert_eq!(r.skipped, 2);
+        assert_eq!(std::fs::read(outside.path().join("t")).unwrap(), b"target");
+        assert!(dst.path().join("d.jpg").is_dir());
+    }
+
+    #[test]
+    fn replace_without_a_preview_behaves_like_skip() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let a = item(1, src.path(), "a.jpg", b"new");
+        std::fs::write(dst.path().join("a.jpg"), b"old").unwrap();
+        let r = go(std::slice::from_ref(&a), dst.path(), OnConflict::Replace);
+        assert_eq!(r.results[0].outcome, Outcome::SkippedExists);
+        assert_eq!(std::fs::read(dst.path().join("a.jpg")).unwrap(), b"old");
     }
 }

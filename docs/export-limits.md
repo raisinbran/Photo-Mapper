@@ -1,7 +1,9 @@
 # Export: known limits
 
-- An export never replaces a file. A name is created with a hard link, which fails if the name exists, so another program cannot make us overwrite its file between a check and the write.
+- By default an export never replaces a file. A name is created with a hard link, which fails if the name exists, so another program cannot make us overwrite its file between a check and the write.
 - The destination file system must support hard links. NTFS, APFS, HFS+ and the common Linux file systems do. FAT, exFAT (many removable drives and SD cards) and some network shares do not: an export there fails per file with "could not be written" and leaves nothing under a final name. There is deliberately no fallback to check-then-rename.
 - Not yet verified on a real Windows or macOS machine: destination behaviour on those file systems, and cleanup of temporary files (`.pm-export-*.part`) after cancel or failure. Linux CI covers the logic only.
 - A copy whose temporary name could not be removed is listed as copied with a note.
-- Replacing existing files, and previewing name conflicts before copying, are not implemented.
+- After choosing the folder, a preview lists which names already exist there: identical files, files with other contents, and folders or links. Nothing is written until the person picks skip, keep both, or replace.
+- Replace is opt-in and narrow. It acts only on regular files the preview listed as different and that still have the same size and modified time. The new copy is verified first, then swapped in with one rename inside the folder (the old name holds the old or the new complete file). Links, folders, identical files, files created after the preview, and the second photo with a shared name are never replaced. A change in the instant between the last check and the rename cannot be excluded by the file system. A replaced file is not kept anywhere; replacing cannot be undone from the app.
+- Not yet verified on a real Windows or macOS machine: replace (rename over an existing file; a read-only target fails safely as "could not be written").

@@ -4,16 +4,17 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** One sentence per outcome that happened. Nothing is ever replaced, and the text says so. */
+/** One sentence per outcome that happened. A file is replaced only when the person chose that. */
 export function exportLines(r: ExportReport): string[] {
   const lines: string[] = [];
   const total = r.results.length;
   lines.push(
     r.cancelled
-      ? `Export cancelled. ${plural(r.copied, 'original')} copied before it stopped.`
-      : `Export finished: ${r.copied} of ${plural(total, 'original')} copied.`,
+      ? `Export cancelled. ${plural(r.copied + r.replaced, 'original')} copied before it stopped.`
+      : `Export finished: ${r.copied + r.replaced} of ${plural(total, 'original')} copied.`,
   );
-  if (r.skipped) lines.push(`${plural(r.skipped, 'photo')} skipped because a file with that name was already there.`);
+  if (r.replaced) lines.push(`Replaced ${plural(r.replaced, 'file')} that already existed in the folder, as you chose.`);
+  if (r.skipped) lines.push(`${plural(r.skipped, 'photo')} skipped and the file in the folder left as it was.`);
   const count = (o: string) => r.results.filter((x) => x.outcome === o).length;
   const gone = count('sourceUnavailable');
   const changed = count('sourceChanged');
