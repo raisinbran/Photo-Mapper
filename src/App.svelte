@@ -5,6 +5,8 @@
     api,
     type AppInfo,
     type CatalogCounts,
+    type Control,
+    type DrawingInfo,
     type ExportPreview,
     type ExportReport,
     type ConflictPolicy,
@@ -34,6 +36,8 @@
   import { chooseRestore, discardRestore, idleRestore, refreshRestore } from './lib/restoreJob';
   import { idleRelink, refreshRoots, relinkRoot } from './lib/relinkJob';
   import ExportPanel from './lib/ExportPanel.svelte';
+  import DrawingsScreen from './lib/DrawingsScreen.svelte';
+  import { mapDrawings, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
@@ -45,7 +49,7 @@
 
   type Scope = 'all' | 'view';
 
-  let screen = $state<'map' | 'settings'>('map');
+  let screen = $state<'map' | 'settings' | 'drawings'>('map');
   let theme = $state(loadThemeSetting());
   let info = $state<AppInfo | null>(null);
   let points = $state.raw<Point[]>([]);
@@ -85,6 +89,13 @@
     // The relink already committed the verified state of this folder's photos; no second check.
     changed: () => loadPoints(),
   };
+  let drawings = $state.raw<DrawingInfo[]>([]);
+  let mapLayers = $state.raw<MapDrawing[]>([]);
+  let brokenDrawings = $state.raw<number[]>([]);
+  let droppedFeatures = $state(0);
+  let drawingBusy = $state(false);
+  let drawingNote = $state<{ text: string; error: boolean } | null>(null);
+  let geometryCache: GeometryCache = new Map();
   let exportStage = $state<'confirm' | 'running' | 'review' | 'done' | null>(null);
   let exportPreview = $state<ExportPreview | null>(null);
   let exportProgress = $state<ImportProgress | null>(null);
@@ -126,6 +137,7 @@
       .catch(() => (online = false));
     void refreshRestore(restore, restoreCalls);
     void refreshRoots(relink, relinkCalls);
+    void refreshDrawings();
     try {
       info = await api.appInfo();
       await loadPoints();
@@ -163,6 +175,71 @@
     counts = result.counts;
     points = result.points;
     if (selectedId !== null && !points.some((p) => p.id === selectedId)) selectedId = null;
+  }
+
+  // Several quick changes can overlap; only the newest request may apply its answer.
+  let drawingSeq = 0;
+  async function refreshDrawings() {
+    const seq = ++drawingSeq;
+    try {
+      const list = await api.listDrawings();
+      const result = await mapDrawings(list, (id) => api.drawingMapGeometry(id), geometryCache);
+      if (seq !== drawingSeq) return;
+      geometryCache = result.cache;
+      drawings = list;
+      droppedFeatures = result.dropped;
+      mapLayers = result.drawings;
+      brokenDrawings = result.failed;
+    } catch (e) {
+      if (seq === drawingSeq) drawingNote = { text: `Drawings could not be loaded: ${e}`, error: true };
+    }
+  }
+
+  /** Runs one drawing change, then reloads; a failure is shown and the list is reloaded anyway. */
+  async function changeDrawing(action: () => Promise<unknown>) {
+    drawingNote = null;
+    try {
+      await action();
+    } catch (e) {
+      drawingNote = { text: `${e}`, error: true };
+    }
+    await refreshDrawings();
+  }
+
+  async function importDrawing() {
+    if (drawingBusy || !canStartImport(jobs)) return;
+    drawingBusy = true;
+    drawingNote = null;
+    try {
+      const r = await api.importDrawing();
+      if (r) {
+        drawingNote = {
+          text: r.created
+            ? 'Drawing added. Place it on the map with control points.'
+            : 'Drawing reloaded from its file.',
+          error: false,
+        };
+        await refreshDrawings();
+      }
+    } catch (e) {
+      drawingNote = { text: `${e}`, error: true };
+      // A failed reload can still have marked the stored drawing out of date; show that too.
+      await refreshDrawings();
+    } finally {
+      drawingBusy = false;
+    }
+  }
+
+  async function registerDrawing(id: number, controls: Control[], revision: string) {
+    try {
+      const fit = await api.registerDrawing(id, controls, revision);
+      await refreshDrawings();
+      return fit;
+    } catch (e) {
+      // A refused save usually means the file was reloaded: show what is stored now.
+      await refreshDrawings();
+      throw e;
+    }
   }
 
   async function importPhotos() {
@@ -337,6 +414,9 @@
     >
       <Icon name="import" /> Import
     </button>
+    <button class="nav" aria-current={screen === 'drawings' ? 'page' : undefined} onclick={() => (screen = 'drawings')}>
+      <Icon name="drawing" /> Drawings
+    </button>
     <div class="grow"></div>
     <button
       class="nav"
@@ -360,6 +440,7 @@
               points={plottable}
               frame={framed}
               {online}
+              drawings={mapLayers}
               label={`Map of ${listName.toLowerCase()}`}
             {selectedId}
               onselect={(id) => (selectedId = id)}
@@ -485,6 +566,24 @@
         {/if}
       </section>
     </div>
+
+    {#if screen === 'drawings'}
+      <DrawingsScreen
+        {drawings}
+        broken={brokenDrawings}
+        dropped={droppedFeatures}
+        busy={drawingBusy || !canStartImport(jobs)}
+        note={drawingNote}
+        onimport={importDrawing}
+        onvisible={(id, on) => changeDrawing(() => api.setDrawingVisible(id, on))}
+        onopacity={(id, v) => changeDrawing(() => api.setDrawingOpacity(id, v))}
+        onlayer={(id, name, on) => changeDrawing(() => api.setDrawingLayerVisible(id, name, on))}
+        onpreview={(controls) => api.previewRegistration(controls)}
+        onregister={registerDrawing}
+        onclear={(id) => changeDrawing(() => api.clearDrawingRegistration(id))}
+        onremove={(id) => changeDrawing(() => api.removeDrawing(id))}
+      />
+    {/if}
 
     {#if screen === 'settings'}
       <Settings

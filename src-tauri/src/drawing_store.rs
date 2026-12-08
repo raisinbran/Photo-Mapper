@@ -62,6 +62,9 @@ pub struct DrawingInfo {
     pub controls: Vec<Control>,
     /// `None` means unregistered: the drawing is listed but never placed on the map.
     pub registration: Option<Registration>,
+    /// Identifies the exact file content and reader that produced the stored geometry. It changes
+    /// whenever the geometry could have, even if the file size and feature count did not.
+    pub revision: String,
 }
 
 fn to_json<T: Serialize>(v: &T) -> Result<String> {
@@ -102,6 +105,7 @@ impl Store {
                  -- units, anything) the controls stay as a proposal and the placement must be
                  -- confirmed again before the drawing is plotted.
                  registration = CASE WHEN drawing.content_hash = excluded.content_hash
+                                        AND drawing.reader_version = excluded.reader_version
                                      THEN drawing.registration ELSE NULL END",
             params![
                 new.root_id,
@@ -201,7 +205,8 @@ impl Store {
         }
         let mut q = self.conn().prepare(
             "SELECT id, root_id, rel_path, size_bytes, file_state, stale, units, feature_count,
-                    bounds, warnings, visible, opacity, controls, registration
+                    bounds, warnings, visible, opacity, controls, registration,
+                    content_hash || ':' || reader_version
              FROM drawing ORDER BY id",
         )?;
         let rows = q.query_map([], |r| {
@@ -220,6 +225,7 @@ impl Store {
                 r.get::<_, f64>(11)?,
                 r.get::<_, Option<String>>(12)?,
                 r.get::<_, Option<String>>(13)?,
+                r.get::<_, String>(14)?,
             ))
         })?;
         let mut out = Vec::new();
@@ -239,6 +245,7 @@ impl Store {
                 opacity,
                 controls,
                 registration,
+                revision,
             ) = row?;
             let bad = |_| StoreError::InvalidValue("stored drawing data is unreadable");
             out.push(DrawingInfo {
@@ -267,6 +274,7 @@ impl Store {
                     .map(|r| serde_json::from_str(&r))
                     .transpose()
                     .map_err(bad)?,
+                revision,
             });
         }
         Ok(out)
@@ -293,13 +301,37 @@ impl Store {
 
     /// Fits the drawing to the map from `controls` and stores both. Returns the fit so the caller
     /// can show its residuals. Nothing is stored when the controls cannot be fitted.
-    pub fn set_drawing_registration(&self, id: i64, controls: &[Control]) -> Result<Registration> {
+    ///
+    /// `expected_revision` is the revision the person was shown when they placed it. If the file
+    /// was reloaded with different content since, nothing is stored: the controls were checked
+    /// against a drawing that is no longer the one stored. The check and the write are one
+    /// statement, so a reload cannot slip between them.
+    pub fn set_drawing_registration(
+        &self,
+        id: i64,
+        controls: &[Control],
+        expected_revision: &str,
+    ) -> Result<Registration> {
         let fit = register::solve(controls).map_err(|e| StoreError::InvalidValue(e.message()))?;
         let rows = self.conn().execute(
-            "UPDATE drawing SET controls = ?2, registration = ?3 WHERE id = ?1",
-            params![id, to_json(&controls)?, to_json(&fit)?],
+            "UPDATE drawing SET controls = ?2, registration = ?3
+             WHERE id = ?1 AND content_hash || ':' || reader_version = ?4",
+            params![id, to_json(&controls)?, to_json(&fit)?, expected_revision],
         )?;
-        self.changed(rows, id)?;
+        if rows == 0 {
+            let exists: bool = self.conn().query_row(
+                "SELECT EXISTS (SELECT 1 FROM drawing WHERE id = ?1)",
+                [id],
+                |r| r.get(0),
+            )?;
+            return Err(if exists {
+                StoreError::InvalidValue(
+                    "The drawing file changed while you were placing it. Check the control points against the reloaded drawing and try again.",
+                )
+            } else {
+                StoreError::UnknownId(id)
+            });
+        }
         Ok(fit)
     }
 
@@ -439,6 +471,49 @@ mod tests {
 
     fn add(store: &mut Store, root: i64, rel: &str, d: &Drawing) -> Added {
         add_h(store, root, rel, d, "abc")
+    }
+
+    fn rev(s: &Store, id: i64) -> String {
+        s.drawings()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.id == id)
+            .unwrap()
+            .revision
+    }
+
+    #[test]
+    fn a_placement_made_against_an_older_revision_is_refused() {
+        let dir = Scratch::new("drw-reg-rev");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let d = drawing(&[("ROAD", true)], 0.0);
+        let id = add_h(&mut s, root, "a.dxf", &d, "h1").id;
+        let shown = rev(&s, id);
+        // The file is reloaded with different content while the person is still typing.
+        add_h(&mut s, root, "a.dxf", &d, "h2");
+        let controls = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: -73.9,
+                lat: 40.7,
+            },
+            Control {
+                drawing: [1000.0, 0.0],
+                lon: -73.8882,
+                lat: 40.7,
+            },
+        ];
+        assert!(matches!(
+            s.set_drawing_registration(id, &controls, &shown),
+            Err(StoreError::InvalidValue(m)) if m.contains("changed")
+        ));
+        let info = &s.drawings().unwrap()[0];
+        assert!(info.registration.is_none() && info.controls.is_empty());
+        // The current revision is accepted.
+        assert!(s
+            .set_drawing_registration(id, &controls, &rev(&s, id))
+            .is_ok());
     }
 
     fn add_h(store: &mut Store, root: i64, rel: &str, d: &Drawing, hash: &str) -> Added {
@@ -647,7 +722,9 @@ mod tests {
                     lat: 40.7,
                 },
             ];
-            let fit = s.set_drawing_registration(id, &controls).unwrap();
+            let fit = s
+                .set_drawing_registration(id, &controls, &rev(&s, id))
+                .unwrap();
             assert!(fit.max_m < 1e-4 && fit.redundant == 0);
             assert!(
                 (fit.scale - 1.0).abs() < 0.01,
@@ -695,14 +772,18 @@ mod tests {
                 lat: 40.7,
             },
         ];
-        s.set_drawing_registration(id, &controls).unwrap();
-        // Identical content keeps the placement.
+        s.set_drawing_registration(id, &controls, &rev(&s, id))
+            .unwrap();
+        let first = s.drawings().unwrap()[0].revision.clone();
+        // Identical content keeps the placement and the revision.
         add_h(&mut s, root, "a.dxf", &d, "h1");
         assert!(s.drawings().unwrap()[0].registration.is_some());
+        assert_eq!(s.drawings().unwrap()[0].revision, first);
         // Different content (for example new units or origin) must not reuse it.
         add_h(&mut s, root, "a.dxf", &d, "h2");
         let info = &s.drawings().unwrap()[0];
         assert!(info.registration.is_none());
+        assert_ne!(info.revision, first, "same size and count, new content");
         assert_eq!(info.controls.len(), 2);
         assert!(matches!(
             s.drawing_map_geometry(id),
@@ -721,7 +802,7 @@ mod tests {
             lon: 0.0,
             lat: 0.0,
         }];
-        match s.set_drawing_registration(id, &one) {
+        match s.set_drawing_registration(id, &one, &rev(&s, id)) {
             Err(StoreError::InvalidValue(m)) => assert!(m.contains("two")),
             other => panic!("{other:?}"),
         }
@@ -739,7 +820,7 @@ mod tests {
             },
         ];
         assert!(matches!(
-            s.set_drawing_registration(77, &two),
+            s.set_drawing_registration(77, &two, "abc:1"),
             Err(StoreError::UnknownId(77))
         ));
         assert!(matches!(

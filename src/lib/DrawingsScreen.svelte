@@ -1,0 +1,108 @@
+<script lang="ts">
+  import type { Control, DrawingInfo, Registration } from './api';
+  import DrawingCard from './DrawingCard.svelte';
+
+  type Props = {
+    drawings: DrawingInfo[];
+    /** Ids that could not be loaded onto the map. */
+    broken: number[];
+    /** Features left off the map because their points were unusable. */
+    dropped: number;
+    busy: boolean;
+    note: { text: string; error: boolean } | null;
+    onimport: () => void;
+    onvisible: (id: number, on: boolean) => void;
+    onopacity: (id: number, value: number) => void;
+    onlayer: (id: number, name: string, on: boolean) => void;
+    onpreview: (controls: Control[]) => Promise<Registration>;
+    onregister: (id: number, controls: Control[], revision: string) => Promise<Registration>;
+    onclear: (id: number) => void;
+    onremove: (id: number) => void;
+  };
+  let { drawings, broken, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onregister, onclear, onremove }: Props =
+    $props();
+</script>
+
+<div class="screen">
+  <h1>Drawings</h1>
+  <p class="intro">
+    Show a CAD drawing on the map, under your photos. Only ASCII DXF files are read for now, and
+    only the lines in them: curves are drawn as short straight pieces, and anything left out is
+    listed. Your files are never changed. Save one from your CAD program as an ASCII DXF first.
+  </p>
+  <div class="line">
+    <button class="button primary" onclick={onimport} disabled={busy}>
+      {busy ? 'Adding…' : 'Add a drawing…'}
+    </button>
+  </div>
+  {#if note}
+    <p class:problem={note.error} role={note.error ? 'alert' : 'status'}>{note.text}</p>
+  {/if}
+  {#if dropped > 0}
+    <p class="problem" role="status">
+      {dropped === 1 ? '1 drawn item has' : `${dropped} drawn items have`} coordinates that cannot be
+      placed on the map and {dropped === 1 ? 'is' : 'are'} left off.
+    </p>
+  {/if}
+  {#each drawings as d (d.id)}
+    <DrawingCard
+      drawing={d}
+      broken={broken.includes(d.id)}
+      onvisible={(on) => onvisible(d.id, on)}
+      onopacity={(v) => onopacity(d.id, v)}
+      onlayer={(name, on) => onlayer(d.id, name, on)}
+      {onpreview}
+      onregister={(controls, revision) => onregister(d.id, controls, revision)}
+      onclear={() => onclear(d.id)}
+      onremove={() => onremove(d.id)}
+    />
+  {:else}
+    <p class="intro">No drawings yet.</p>
+  {/each}
+</div>
+
+<style>
+  .screen {
+    max-width: 880px;
+    padding: var(--space-5) var(--space-6);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-card-gap);
+    overflow-y: auto;
+    height: 100%;
+  }
+  h1 {
+    font-size: var(--text-xl);
+    font-weight: 600;
+    margin: 0 0 var(--space-3);
+  }
+  .intro {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+    max-width: 70ch;
+  }
+  .line {
+    display: flex;
+    gap: var(--space-3);
+    margin: var(--space-2) 0;
+  }
+  .problem {
+    color: var(--color-danger);
+  }
+  .button {
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+  }
+  .button.primary {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+  .button:disabled {
+    opacity: 0.6;
+  }
+</style>

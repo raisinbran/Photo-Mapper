@@ -681,9 +681,10 @@ fn register_drawing(
     state: tauri::State<'_, AppState>,
     id: i64,
     controls: Vec<cad::register::Control>,
+    expected_revision: String,
 ) -> CmdResult<cad::register::Registration> {
     lock(&state)?
-        .set_drawing_registration(id, &controls)
+        .set_drawing_registration(id, &controls, &expected_revision)
         .map_err(|e| e.to_string())
 }
 

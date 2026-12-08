@@ -1,0 +1,361 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import type { Control, DrawingInfo, Registration } from './api';
+  import {
+    controlsSnapshot,
+    fitSummary,
+    needsConfirmation,
+    parseControl,
+    scaleNote,
+    shownPlacement,
+    unitName,
+    warningText,
+    type ControlText,
+    type LocalFit,
+  } from './drawings';
+
+  type Props = {
+    drawing: DrawingInfo;
+    /** The drawing could not be loaded for the map. */
+    broken: boolean;
+    onvisible: (on: boolean) => void;
+    onopacity: (value: number) => void;
+    onlayer: (name: string, on: boolean) => void;
+    onpreview: (controls: Control[]) => Promise<Registration>;
+    onregister: (controls: Control[], revision: string) => Promise<Registration>;
+    onclear: () => void;
+    onremove: () => void;
+  };
+  let { drawing, broken, onvisible, onopacity, onlayer, onpreview, onregister, onclear, onremove }: Props =
+    $props();
+
+  const blank = (): ControlText => ({ x: '', y: '', lon: '', lat: '' });
+  const fromControl = (c: Control): ControlText => ({
+    x: String(c.drawing[0]),
+    y: String(c.drawing[1]),
+    lon: String(c.lon),
+    lat: String(c.lat),
+  });
+  const initialRows = (): ControlText[] => {
+    const rows = drawing.controls.map(fromControl);
+    while (rows.length < 3) rows.push(blank());
+    return rows;
+  };
+
+  let rows = $state<ControlText[]>(untrack(initialRows));
+  /** The last check or save, tied to the exact control text it came from. */
+  let local = $state<LocalFit | null>(null);
+  // Only the newest request may apply its answer.
+  let runSeq = 0;
+  let problem = $state<string | null>(null);
+  let working = $state(false);
+  let confirmRemove = $state(false);
+  // Open while unplaced; saving must not collapse it, or the result vanishes.
+  let placementOpen = $state(untrack(() => drawing.registration === null));
+
+  const placed = $derived(drawing.registration !== null);
+  const view = $derived(shownPlacement(local, rows, drawing.registration, drawing.revision));
+  const shownFit = $derived(view.fit);
+  const reconfirm = $derived(needsConfirmation(drawing));
+  const summary = $derived(shownFit ? fitSummary(shownFit) : null);
+  const scaleWarning = $derived(shownFit ? scaleNote(drawing.units, shownFit.scale) : null);
+
+  /** Rows with any text must parse; fully blank rows are ignored. */
+  function readRows(): Control[] | null {
+    const out: Control[] = [];
+    for (const [i, r] of rows.entries()) {
+      if (!r.x.trim() && !r.y.trim() && !r.lon.trim() && !r.lat.trim()) continue;
+      const parsed = parseControl(r);
+      if (!parsed.ok) {
+        problem = `Control ${i + 1}: ${parsed.reason}`;
+        return null;
+      }
+      out.push(parsed.control);
+    }
+    return out;
+  }
+
+  async function run(save: boolean) {
+    problem = null;
+    const controls = readRows();
+    if (!controls) return;
+    const snapshot = controlsSnapshot(rows);
+    const revision = drawing.revision;
+    const seq = ++runSeq;
+    working = true;
+    try {
+      const result = await (save ? onregister(controls, revision) : onpreview(controls));
+      if (seq !== runSeq) return;
+      if (drawing.revision !== revision) {
+        // The file was reloaded while this ran: the answer belongs to a drawing that is gone.
+        local = null;
+        problem = 'The drawing file changed while the fit ran. Check the control points again.';
+        return;
+      }
+      local = { snapshot, revision, fit: result, saved: save };
+    } catch (e) {
+      if (seq !== runSeq) return;
+      local = null;
+      problem = typeof e === 'string' ? e : 'The controls could not be fitted.';
+    } finally {
+      if (seq === runSeq) working = false;
+    }
+  }
+
+  function clearPlacement() {
+    runSeq++;
+    local = null;
+    problem = null;
+    rows = [blank(), blank(), blank()];
+    onclear();
+  }
+
+  const metres = (v: number) => (v < 10 ? v.toFixed(2) : v.toFixed(1)) + ' m';
+</script>
+
+<section class="drawing" aria-label={drawing.relPath}>
+  <header>
+    <h2>{drawing.relPath}</h2>
+    <p class="status">
+      {#if placed}
+        Placed on the map.
+      {:else}
+        Not on the map yet. Add control points below to place it.
+      {/if}
+      {#if !drawing.filePresent}
+        The file is missing, so it cannot be reloaded.
+      {/if}
+      {#if drawing.stale}
+        The last reload failed. This shows the last good read.
+      {/if}
+      {#if reconfirm}
+        The file changed since you placed it, so it is off the map. Check the control points and
+        save the placement again.
+      {/if}
+      {#if broken}
+        It could not be loaded onto the map.
+      {/if}
+    </p>
+  </header>
+
+  <div class="line">
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={drawing.visible}
+        disabled={!placed}
+        onchange={(e) => onvisible(e.currentTarget.checked)}
+      />
+      Show on the map
+    </label>
+    <label class="check">
+      Opacity
+      <input
+        type="range"
+        min="10"
+        max="100"
+        step="5"
+        value={Math.round(drawing.opacity * 100)}
+        aria-label="Drawing opacity"
+        onchange={(e) => onopacity(Number(e.currentTarget.value) / 100)}
+      />
+      {Math.round(drawing.opacity * 100)}%
+    </label>
+  </div>
+
+  <p class="muted">
+    {drawing.featureCount} lines, in {unitName(drawing.units)}. The file is only read; it is never
+    changed.
+  </p>
+  {#if drawing.warnings.length > 0}
+    <ul class="warnings" aria-label="Left out of this drawing">
+      {#each drawing.warnings as w}
+        <li>{warningText(w)}</li>
+      {/each}
+    </ul>
+  {/if}
+
+  {#if drawing.layers.length > 0}
+    <details>
+      <summary>Layers ({drawing.layers.length})</summary>
+      <ul class="layers">
+        {#each drawing.layers as l (l.name)}
+          <li>
+            <label class="check">
+              <input type="checkbox" checked={l.visible} onchange={(e) => onlayer(l.name, e.currentTarget.checked)} />
+              {l.name}
+            </label>
+          </li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
+
+  <details bind:open={placementOpen}>
+    <summary>Placement</summary>
+    <p class="muted">
+      Give at least two points that are in the drawing and on the map, with a third to check them.
+      Use decimal degrees: west and south are negative. Controls are only as good as where you
+      found them; this does not claim survey accuracy.
+    </p>
+    <div class="grid" role="group" aria-label="Control points">
+      <span class="head">Drawing X</span><span class="head">Drawing Y</span>
+      <span class="head">Longitude</span><span class="head">Latitude</span><span></span>
+      {#each rows as r, i}
+        <input aria-label={`Control ${i + 1} drawing X`} inputmode="decimal" bind:value={r.x} disabled={working} />
+        <input aria-label={`Control ${i + 1} drawing Y`} inputmode="decimal" bind:value={r.y} disabled={working} />
+        <input aria-label={`Control ${i + 1} longitude`} inputmode="decimal" bind:value={r.lon} disabled={working} />
+        <input aria-label={`Control ${i + 1} latitude`} inputmode="decimal" bind:value={r.lat} disabled={working} />
+        <button
+          class="button"
+          aria-label={`Clear control ${i + 1}`}
+          onclick={() => (rows[i] = blank())}
+          disabled={working}>Clear</button
+        >
+      {/each}
+    </div>
+    <div class="line">
+      <button class="button" onclick={() => rows.push(blank())} disabled={working || rows.length >= 12}>
+        Add a control
+      </button>
+      <button class="button" onclick={() => run(false)} disabled={working}>Check the fit</button>
+      <button class="button primary" onclick={() => run(true)} disabled={working}>Save placement</button>
+      {#if placed}
+        <button class="button" onclick={clearPlacement} disabled={working}>Take off the map</button>
+      {/if}
+    </div>
+    {#if problem}
+      <p class="problem" role="alert">{problem}</p>
+    {/if}
+    {#if view.reloaded}
+      <p class="muted" role="status">
+        The drawing file was reloaded with different content. Check the fit again before saving.
+      </p>
+    {/if}
+    {#if view.edited}
+      <p class="muted" role="status">
+        The control points changed since the last check. Check the fit again before saving.
+      </p>
+    {/if}
+    {#if shownFit && summary}
+      <div role="status">
+        <p class="muted"><strong>{view.label}</strong></p>
+        <p class:warn={summary.level === 'check'}>{summary.text}</p>
+        {#if scaleWarning}
+          <p class="warn">{scaleWarning}</p>
+        {/if}
+        <p class="muted">
+          {shownFit.redundant + 2} controls, scale {shownFit.scale.toPrecision(5)} m per unit,
+          turned {shownFit.rotationDeg.toFixed(2)}° anticlockwise.
+          {#if view.label === 'Preview'}This is a preview until you save it.{/if}
+        </p>
+        <ul class="residuals">
+          {#each shownFit.residualsM as r, i}
+            <li>Control {i + 1}: off by {metres(r)}</li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
+  </details>
+
+  <div class="line">
+    {#if confirmRemove}
+      <span>Remove this drawing from the library? The file on disk is not changed.</span>
+      <button class="button" onclick={onremove}>Remove</button>
+      <button class="button" onclick={() => (confirmRemove = false)}>Keep it</button>
+    {:else}
+      <button class="button" onclick={() => (confirmRemove = true)}>Remove from library…</button>
+    {/if}
+  </div>
+</section>
+
+<style>
+  .drawing {
+    background: var(--color-card);
+    border-radius: var(--radius);
+    padding: var(--space-card-pad);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  h2 {
+    font-size: var(--text-md);
+    font-weight: 600;
+    margin: 0;
+    word-break: break-all;
+  }
+  .status,
+  .muted {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+    max-width: 70ch;
+  }
+  .line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .warnings,
+  .layers,
+  .residuals {
+    margin: 0;
+    padding-left: var(--space-5);
+    font-size: var(--text-sm);
+  }
+  .warn {
+    color: var(--color-warning);
+  }
+  .problem {
+    color: var(--color-danger);
+    margin: 0;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+    gap: var(--space-2);
+    margin: var(--space-2) 0;
+  }
+  .head {
+    font-size: var(--text-xs);
+    color: var(--color-text-muted);
+  }
+  .grid input {
+    height: var(--control-height);
+    min-width: 0;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+    font-family: var(--font-mono);
+  }
+  .button {
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+  }
+  .button:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+  }
+  .button.primary {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+  .button:disabled {
+    opacity: 0.6;
+  }
+  summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+</style>

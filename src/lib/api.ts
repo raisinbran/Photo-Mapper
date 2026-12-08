@@ -161,6 +161,8 @@ export type DrawingInfo = {
   controls: Control[];
   /** null means unregistered: listed, but never placed on the map. */
   registration: Registration | null;
+  /** Changes whenever the stored geometry could have changed (content hash and reader version). */
+  revision: string;
 };
 /** A drawing point paired with where it really is. */
 export type Control = { drawing: [number, number]; lon: number; lat: number };
@@ -238,8 +240,9 @@ export const api = {
     invoke<void>('set_drawing_layer_visible', { id, layer, visible }),
   previewRegistration: (controls: Control[]) =>
     invoke<Registration>('preview_registration', { controls }),
-  registerDrawing: (id: number, controls: Control[]) =>
-    invoke<Registration>('register_drawing', { id, controls }),
+  /** `expectedRevision` is the drawing's revision when the person placed it; a reload since is refused. */
+  registerDrawing: (id: number, controls: Control[], expectedRevision: string) =>
+    invoke<Registration>('register_drawing', { id, controls, expectedRevision }),
   clearDrawingRegistration: (id: number) => invoke<void>('clear_drawing_registration', { id }),
   /** [longitude, latitude] points; rejects for an unregistered drawing. */
   drawingMapGeometry: (id: number) => invoke<DrawingFeature[]>('drawing_map_geometry', { id }),
