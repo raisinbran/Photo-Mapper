@@ -517,7 +517,11 @@ impl Cx<'_> {
                 self.warn(WarningCode::Malformed, &ent.kind);
                 continue;
             }
-            let copies = if self.used_layers.contains(layer) { 1 } else { 2 };
+            let copies = if self.used_layers.contains(layer) {
+                1
+            } else {
+                2
+            };
             let bytes = layer.len().saturating_mul(copies);
             if bytes > self.layer_bytes_left {
                 self.full = true;
@@ -1363,12 +1367,7 @@ mod tests {
                 (21, "1"),
                 (0, "ENDBLK"),
             ],
-            &[
-                (0, "INSERT"),
-                (2, "L"),
-                (8, &name),
-                (70, "1000"),
-            ],
+            &[(0, "INSERT"), (2, "L"), (8, &name), (70, "1000")],
         );
         let limits = Limits {
             layer_bytes: 350,
