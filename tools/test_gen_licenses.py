@@ -271,5 +271,9 @@ class Platform(unittest.TestCase):
         self.assertIn("maplibre-gl 6.21.0", str(err.exception))
         self.assertIn("serde 1.0.0", str(err.exception))
 
+    def test_full_file_refuses_to_run_off_linux(self):
+        with unittest.mock.patch.object(g.sys, "platform", "darwin"), unittest.mock.patch.object(g.sys, "argv", ["gen", "--check"]):
+            self.assertEqual(g.main(), 2)
+
 if __name__ == "__main__":
     unittest.main()
