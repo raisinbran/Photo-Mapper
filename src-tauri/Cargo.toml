@@ -26,6 +26,7 @@ tauri-plugin-dialog = "=2.9.0"
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
 ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+proj4rs = { version = "=0.3.1", default-features = false }
 
 
 # Windows only: reads a file's change time (not exposed by stable std) for the startup file check.
