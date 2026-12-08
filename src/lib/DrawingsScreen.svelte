@@ -6,6 +6,8 @@
     drawings: DrawingInfo[];
     /** Ids that could not be loaded onto the map. */
     broken: number[];
+    /** Why each broken drawing failed, by id. */
+    reasons: Record<number, string>;
     /** Features left off the map because their points were unusable. */
     dropped: number;
     busy: boolean;
@@ -19,7 +21,7 @@
     onclear: (id: number) => void;
     onremove: (id: number) => void;
   };
-  let { drawings, broken, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onregister, onclear, onremove }: Props =
+  let { drawings, broken, reasons, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onregister, onclear, onremove }: Props =
     $props();
 </script>
 
@@ -48,6 +50,7 @@
     <DrawingCard
       drawing={d}
       broken={broken.includes(d.id)}
+      reason={reasons[d.id] ?? ''}
       onvisible={(on) => onvisible(d.id, on)}
       onopacity={(v) => onopacity(d.id, v)}
       onlayer={(name, on) => onlayer(d.id, name, on)}
