@@ -103,6 +103,31 @@ pub struct Drawing {
     pub bounds: Option<[f64; 4]>,
 }
 
+/// How many straight pieces an arc is split into: enough that no chord strays more than
+/// `tolerance`, never fewer than one per quarter turn (so a circle smaller than the tolerance is
+/// still a ring, not a point), and never more than the segment cap.
+pub(crate) fn arc_steps(radius: f64, sweep: f64, tolerance: f64) -> usize {
+    let r = radius.abs();
+    let quarter_turns = (sweep.abs() / std::f64::consts::FRAC_PI_2).ceil();
+    let floor = if quarter_turns.is_finite() {
+        (quarter_turns as usize).max(1)
+    } else {
+        1
+    };
+    let by_tolerance = if r <= tolerance || !r.is_finite() {
+        1
+    } else {
+        // Chord sagitta r(1 - cos(d/2)) <= tolerance gives the largest allowed step angle d.
+        let step = 2.0 * (1.0 - tolerance / r).clamp(-1.0, 1.0).acos();
+        if step <= 0.0 || !step.is_finite() {
+            MAX_CURVE_SEGMENTS
+        } else {
+            (sweep.abs() / step).ceil() as usize
+        }
+    };
+    by_tolerance.max(floor).clamp(1, MAX_CURVE_SEGMENTS)
+}
+
 /// Points along a circular arc, both ends included. `sweep` is signed (positive is counter-clockwise).
 /// The result never strays further than `tolerance` from the true arc, within the segment cap.
 pub(crate) fn arc_points(
@@ -113,17 +138,7 @@ pub(crate) fn arc_points(
     tolerance: f64,
 ) -> Vec<Pt> {
     let r = radius.abs();
-    let steps = if r <= tolerance || !r.is_finite() {
-        1
-    } else {
-        // Chord sagitta r(1 - cos(d/2)) <= tolerance gives the largest allowed step angle d.
-        let step = 2.0 * (1.0 - tolerance / r).clamp(-1.0, 1.0).acos();
-        if step <= 0.0 || !step.is_finite() {
-            MAX_CURVE_SEGMENTS
-        } else {
-            ((sweep.abs() / step).ceil() as usize).clamp(1, MAX_CURVE_SEGMENTS)
-        }
-    };
+    let steps = arc_steps(radius, sweep, tolerance);
     (0..=steps)
         .map(|i| {
             let a = start + sweep * (i as f64) / (steps as f64);
@@ -132,13 +147,14 @@ pub(crate) fn arc_points(
         .collect()
 }
 
-/// Points from `p0` to `p1` along the arc a DXF bulge describes (bulge = tan(sweep / 4); positive
-/// is counter-clockwise). A zero or non-finite bulge, or coincident ends, gives the plain segment.
-pub(crate) fn bulge_points(p0: Pt, p1: Pt, bulge: f64, tolerance: f64) -> Vec<Pt> {
+/// Centre, radius, start angle and signed sweep of the arc a DXF bulge describes (bulge =
+/// tan(sweep / 4); positive is counter-clockwise), or `None` when the segment is straight: a
+/// zero or non-finite bulge, or coincident ends.
+fn bulge_arc(p0: Pt, p1: Pt, bulge: f64) -> Option<(Pt, f64, f64, f64)> {
     let (dx, dy) = (p1[0] - p0[0], p1[1] - p0[1]);
     let chord = dx.hypot(dy);
-    if !bulge.is_finite() || bulge.abs() < 1e-12 || chord < 1e-12 {
-        return vec![p0, p1];
+    if !bulge.is_finite() || bulge.abs() < 1e-12 || chord < 1e-12 || !chord.is_finite() {
+        return None;
     }
     let sweep = 4.0 * bulge.atan();
     let sagitta = bulge.abs() * chord / 2.0;
@@ -151,6 +167,23 @@ pub(crate) fn bulge_points(p0: Pt, p1: Pt, bulge: f64, tolerance: f64) -> Vec<Pt
         (p0[1] + p1[1]) / 2.0 + ny * offset,
     ];
     let start = (p0[1] - center[1]).atan2(p0[0] - center[0]);
+    Some((center, radius, start, sweep))
+}
+
+/// How many points `bulge_points` returns, without building them.
+pub(crate) fn bulge_point_count(p0: Pt, p1: Pt, bulge: f64, tolerance: f64) -> usize {
+    match bulge_arc(p0, p1, bulge) {
+        None => 2,
+        Some((_, radius, _, sweep)) => arc_steps(radius, sweep, tolerance) + 1,
+    }
+}
+
+/// Points from `p0` to `p1` along the arc a DXF bulge describes. A straight segment gives just the
+/// two ends.
+pub(crate) fn bulge_points(p0: Pt, p1: Pt, bulge: f64, tolerance: f64) -> Vec<Pt> {
+    let Some((center, radius, start, sweep)) = bulge_arc(p0, p1, bulge) else {
+        return vec![p0, p1];
+    };
     let mut pts = arc_points(center, radius, start, sweep, tolerance);
     // Land exactly on the stored vertices rather than on rounded trigonometry.
     if let Some(first) = pts.first_mut() {
@@ -216,6 +249,40 @@ mod tests {
             assert!((dist(*p, centre) - r).abs() < 1e-9);
         }
         assert!(pts.iter().any(|p| p[1] < -9.99));
+    }
+
+    #[test]
+    fn a_circle_smaller_than_the_tolerance_is_still_a_ring() {
+        let ring = arc_points([5.0, 5.0], 0.001, 0.0, std::f64::consts::TAU, 0.01);
+        // At least a quarter turn per piece: four pieces, five points, last equals first.
+        assert_eq!(ring.len(), 5);
+        let area: f64 = ring[..4]
+            .iter()
+            .zip(ring[1..5].iter())
+            .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+            .sum::<f64>()
+            / 2.0;
+        assert!(area > 0.0);
+        assert_eq!(arc_steps(0.0, 1.0, 0.01), 1);
+        assert_eq!(arc_steps(1.0, f64::NAN, 0.01), 1);
+    }
+
+    #[test]
+    fn point_count_matches_the_points_built() {
+        for (b, tol) in [
+            (0.0, 0.01),
+            (1.0, 0.005),
+            (-2.0, 0.001),
+            (0.3, 5.0),
+            (1e-14, 0.01),
+        ] {
+            let p = bulge_points([0.0, 0.0], [10.0, 3.0], b, tol);
+            assert_eq!(
+                p.len(),
+                bulge_point_count([0.0, 0.0], [10.0, 3.0], b, tol),
+                "{b} {tol}"
+            );
+        }
     }
 
     #[test]
