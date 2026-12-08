@@ -4,6 +4,7 @@
 
 pub mod codec;
 pub mod dxf;
+pub mod register;
 
 use serde::{Deserialize, Serialize};
 
