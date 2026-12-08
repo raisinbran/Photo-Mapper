@@ -136,6 +136,14 @@ impl Frame {
         a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     }
 
+    /// Three-dimensional chord distance cannot alias the antipode like a tangent projection.
+    fn chord_distance(&self, lon_deg: f64, lat_deg: f64) -> f64 {
+        let p = ecef(lon_deg.to_radians(), lat_deg.to_radians(), 0.0);
+        (p[0] - self.origin[0])
+            .hypot(p[1] - self.origin[1])
+            .hypot(p[2] - self.origin[2])
+    }
+
     /// East and north of a surface point, metres. Longitude difference is wrapped so a site that
     /// straddles the antimeridian is still one small area.
     fn forward(&self, lon_deg: f64, lat_deg: f64) -> Pt {
@@ -225,13 +233,16 @@ pub fn solve(controls: &[Control]) -> Result<Registration, RegError> {
     }
     controls.iter().try_for_each(check)?;
     let frame = frame_for(controls);
+    if controls
+        .iter()
+        .any(|c| frame.chord_distance(c.lon, c.lat) > MAX_RADIUS_M)
+    {
+        return Err(RegError::TooLarge);
+    }
     let w: Vec<Pt> = controls
         .iter()
         .map(|c| frame.forward(c.lon, c.lat))
         .collect();
-    if w.iter().any(|p| p[0].hypot(p[1]) > MAX_RADIUS_M) {
-        return Err(RegError::TooLarge);
-    }
     let distinct = distinct_controls(controls, &w);
     if distinct < 2 {
         return Err(RegError::Degenerate);
@@ -509,6 +520,28 @@ mod tests {
         assert!(r.max_m > 1.0);
         // A genuinely third control still counts.
         assert_eq!(solve(&truth(2.35, 48.85, &GRID[..3])).unwrap().redundant, 1);
+    }
+
+    #[test]
+    fn antipodal_controls_are_not_a_local_site() {
+        let controls = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: 0.0,
+                lat: 0.0,
+            },
+            Control {
+                drawing: [1.0, 0.0],
+                lon: 179.9,
+                lat: 0.0,
+            },
+            Control {
+                drawing: [-1.0, 0.0],
+                lon: -179.9,
+                lat: 0.0,
+            },
+        ];
+        assert_eq!(solve(&controls), Err(RegError::TooLarge));
     }
 
     #[test]
