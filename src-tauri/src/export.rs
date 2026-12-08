@@ -308,6 +308,9 @@ pub struct Report {
     pub not_started: usize,
     pub cancelled: bool,
     pub results: Vec<FileResult>,
+    /// Names (basename only) of old files in the folder that look like temporary copies from an
+    /// interrupted export. They are only reported; this app never deletes them.
+    pub leftover_temps: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -384,6 +387,12 @@ pub fn safe_name(raw: &str) -> String {
             .find(|i| name.is_char_boundary(*i))
             .unwrap_or(0);
         name.truncate(keep);
+        if ext.is_empty() {
+            // A cut that ends in a dot or space is not a valid Windows name.
+            while name.ends_with('.') || name.ends_with(' ') {
+                name.pop();
+            }
+        }
         name.push_str(&ext);
     }
     name
@@ -414,7 +423,7 @@ pub fn item_for(f: &crate::catalog::PhotoFile) -> Item {
     }
 }
 
-/// How old a leftover temporary file must be before a later export removes it.
+/// How old a leftover temporary file must be before an export reports it.
 const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// True for `.pm-export-<pid>-<nanos>-<n>.part`, the exact shape `Temp::create` generates.
@@ -432,29 +441,27 @@ fn is_temp_name(name: &str) -> bool {
             .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Removes temporary files that an earlier, interrupted export left in `dest`: only regular
-/// files (never links) with the generated name shape that have not been touched for an hour.
-fn remove_stale_temps(dest: &Path, now: std::time::SystemTime) {
+/// Names of regular files in `dest` that have the generated temporary-name shape and have not
+/// been touched for an hour. Nothing proves this app made them or that no other export is still
+/// using them, so they are only reported and never deleted.
+fn find_stale_temps(dest: &Path, now: std::time::SystemTime) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dest) else {
-        return;
+        return Vec::new();
     };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if !name.to_str().is_some_and(is_temp_name) {
-            continue;
-        }
-        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
-            continue;
-        };
-        let old = meta
-            .modified()
-            .ok()
-            .and_then(|m| now.duration_since(m).ok())
-            .is_some_and(|age| age >= STALE_AFTER);
-        if meta.is_file() && old {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
+    let mut found: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            if !is_temp_name(&name) {
+                return None;
+            }
+            let meta = std::fs::symlink_metadata(entry.path()).ok()?;
+            let age = now.duration_since(meta.modified().ok()?).ok()?;
+            (meta.is_file() && age >= STALE_AFTER).then_some(name)
+        })
+        .collect();
+    found.sort();
+    found
 }
 
 /// A temporary file this export created itself. It is removed on drop unless `keep` was called,
@@ -640,8 +647,10 @@ pub fn run_with(
     if !dest.is_dir() {
         return Err("The export folder does not exist.".into());
     }
-    remove_stale_temps(dest, std::time::SystemTime::now());
-    let mut report = Report::default();
+    let mut report = Report {
+        leftover_temps: find_stale_temps(dest, std::time::SystemTime::now()),
+        ..Report::default()
+    };
     // Before the first file is touched, so a window can show the running state and Cancel while a
     // large first file is still copying.
     progress(0, items.len());
@@ -1078,27 +1087,28 @@ mod tests {
     }
 
     #[test]
-    fn a_later_export_removes_only_old_leftover_temporary_files() {
+    fn old_leftover_temporary_files_are_reported_and_never_deleted() {
         let dst = Scratch::new("exp-dst");
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
         let mk = |name: &str, aged: bool| {
-            let p = dst.path().join(name);
-            let f = std::fs::File::create(&p).unwrap();
+            let f = std::fs::File::create(dst.path().join(name)).unwrap();
             if aged {
                 f.set_modified(old).unwrap();
             }
         };
-        mk(".pm-export-1-2-3.part", true);
-        mk(".pm-export-4-5-6.part", false); // recent: maybe another export in progress
-        mk(".pm-export-sentinel.part", true); // not our naming
+        mk(".pm-export-1-2-3.part", true); // looks like ours and old: reported
+        mk(".pm-export-4-5-6.part", false); // recent: may be a running export
+        mk(".pm-export-sentinel.part", true); // not the generated shape
         mk("keep.part", true);
         let r = go(&[], dst.path(), OnConflict::Skip);
         assert_eq!(r.failed, 0);
+        assert_eq!(r.leftover_temps, [".pm-export-1-2-3.part"]);
         let mut left = files_in(dst.path());
         left.sort();
         assert_eq!(
             left,
             [
+                ".pm-export-1-2-3.part",
                 ".pm-export-4-5-6.part",
                 ".pm-export-sentinel.part",
                 "keep.part"
@@ -1124,6 +1134,8 @@ mod tests {
         assert_eq!(long.len(), 200);
         assert!(long.ends_with(".jpeg"));
         assert!(safe_name(&format!("a.{}", "b".repeat(300))).len() <= 200);
+        let cut = safe_name(&format!("{} . {}", "a".repeat(198), "b".repeat(100)));
+        assert!(!cut.ends_with(' ') && !cut.ends_with('.') && cut.len() <= 200);
         assert_eq!(numbered("a.tar.gz", 2), "a.tar (2).gz");
         assert_eq!(numbered("noext", 2), "noext (2)");
     }
