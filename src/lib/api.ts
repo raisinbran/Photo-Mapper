@@ -145,6 +145,8 @@ export type DrawingInfo = {
   controls: Control[];
   /** null means unregistered: listed, but never placed on the map. */
   registration: Registration | null;
+  /** Changes whenever the stored geometry could have changed (content hash and reader version). */
+  revision: string;
 };
 /** A drawing point paired with where it really is. */
 export type Control = { drawing: [number, number]; lon: number; lat: number };

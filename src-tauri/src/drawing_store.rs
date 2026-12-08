@@ -62,6 +62,9 @@ pub struct DrawingInfo {
     pub controls: Vec<Control>,
     /// `None` means unregistered: the drawing is listed but never placed on the map.
     pub registration: Option<Registration>,
+    /// Identifies the exact file content and reader that produced the stored geometry. It changes
+    /// whenever the geometry could have, even if the file size and feature count did not.
+    pub revision: String,
 }
 
 fn to_json<T: Serialize>(v: &T) -> Result<String> {
@@ -102,6 +105,7 @@ impl Store {
                  -- units, anything) the controls stay as a proposal and the placement must be
                  -- confirmed again before the drawing is plotted.
                  registration = CASE WHEN drawing.content_hash = excluded.content_hash
+                                        AND drawing.reader_version = excluded.reader_version
                                      THEN drawing.registration ELSE NULL END",
             params![
                 new.root_id,
@@ -201,7 +205,8 @@ impl Store {
         }
         let mut q = self.conn().prepare(
             "SELECT id, root_id, rel_path, size_bytes, file_state, stale, units, feature_count,
-                    bounds, warnings, visible, opacity, controls, registration
+                    bounds, warnings, visible, opacity, controls, registration,
+                    content_hash || ':' || reader_version
              FROM drawing ORDER BY id",
         )?;
         let rows = q.query_map([], |r| {
@@ -220,6 +225,7 @@ impl Store {
                 r.get::<_, f64>(11)?,
                 r.get::<_, Option<String>>(12)?,
                 r.get::<_, Option<String>>(13)?,
+                r.get::<_, String>(14)?,
             ))
         })?;
         let mut out = Vec::new();
@@ -239,6 +245,7 @@ impl Store {
                 opacity,
                 controls,
                 registration,
+                revision,
             ) = row?;
             let bad = |_| StoreError::InvalidValue("stored drawing data is unreadable");
             out.push(DrawingInfo {
@@ -267,6 +274,7 @@ impl Store {
                     .map(|r| serde_json::from_str(&r))
                     .transpose()
                     .map_err(bad)?,
+                revision,
             });
         }
         Ok(out)
@@ -696,13 +704,16 @@ mod tests {
             },
         ];
         s.set_drawing_registration(id, &controls).unwrap();
-        // Identical content keeps the placement.
+        let first = s.drawings().unwrap()[0].revision.clone();
+        // Identical content keeps the placement and the revision.
         add_h(&mut s, root, "a.dxf", &d, "h1");
         assert!(s.drawings().unwrap()[0].registration.is_some());
+        assert_eq!(s.drawings().unwrap()[0].revision, first);
         // Different content (for example new units or origin) must not reuse it.
         add_h(&mut s, root, "a.dxf", &d, "h2");
         let info = &s.drawings().unwrap()[0];
         assert!(info.registration.is_none());
+        assert_ne!(info.revision, first, "same size and count, new content");
         assert_eq!(info.controls.len(), 2);
         assert!(matches!(
             s.drawing_map_geometry(id),

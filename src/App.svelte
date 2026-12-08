@@ -89,9 +89,10 @@
   let drawings = $state.raw<DrawingInfo[]>([]);
   let mapLayers = $state.raw<MapDrawing[]>([]);
   let brokenDrawings = $state.raw<number[]>([]);
+  let droppedFeatures = $state(0);
   let drawingBusy = $state(false);
   let drawingNote = $state<{ text: string; error: boolean } | null>(null);
-  const geometryCache: GeometryCache = new Map();
+  let geometryCache: GeometryCache = new Map();
   let exportStage = $state<'confirm' | 'running' | 'done' | null>(null);
   let exportProgress = $state<ImportProgress | null>(null);
   let exportReport = $state<ExportReport | null>(null);
@@ -180,7 +181,9 @@
       const list = await api.listDrawings();
       const result = await mapDrawings(list, (id) => api.drawingMapGeometry(id), geometryCache);
       if (seq !== drawingSeq) return;
+      geometryCache = result.cache;
       drawings = list;
+      droppedFeatures = result.dropped;
       mapLayers = result.drawings;
       brokenDrawings = result.failed;
     } catch (e) {
@@ -537,6 +540,7 @@
       <DrawingsScreen
         {drawings}
         broken={brokenDrawings}
+        dropped={droppedFeatures}
         busy={drawingBusy || !canStartImport(jobs)}
         note={drawingNote}
         onimport={importDrawing}

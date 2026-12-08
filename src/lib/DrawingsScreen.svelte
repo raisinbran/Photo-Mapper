@@ -6,6 +6,8 @@
     drawings: DrawingInfo[];
     /** Ids that could not be loaded onto the map. */
     broken: number[];
+    /** Features left off the map because their points were unusable. */
+    dropped: number;
     busy: boolean;
     note: { text: string; error: boolean } | null;
     onimport: () => void;
@@ -17,7 +19,7 @@
     onclear: (id: number) => void;
     onremove: (id: number) => void;
   };
-  let { drawings, broken, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onregister, onclear, onremove }: Props =
+  let { drawings, broken, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onregister, onclear, onremove }: Props =
     $props();
 </script>
 
@@ -35,6 +37,12 @@
   </div>
   {#if note}
     <p class:problem={note.error} role={note.error ? 'alert' : 'status'}>{note.text}</p>
+  {/if}
+  {#if dropped > 0}
+    <p class="problem" role="status">
+      {dropped === 1 ? '1 drawn item has' : `${dropped} drawn items have`} coordinates that cannot be
+      placed on the map and {dropped === 1 ? 'is' : 'are'} left off.
+    </p>
   {/if}
   {#each drawings as d (d.id)}
     <DrawingCard

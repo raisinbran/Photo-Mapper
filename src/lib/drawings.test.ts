@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { DrawingFeature, DrawingInfo } from './api';
+import type { DrawingFeature, DrawingInfo, Registration } from './api';
 import {
+  controlsSnapshot,
   fitSummary,
+  needsConfirmation,
+  shownPlacement,
   hiddenLayers,
   mapDrawings,
   parseControl,
@@ -125,8 +128,7 @@ describe('mapDrawings', () => {
   const info = (id: number, over: Partial<DrawingInfo> = {}) =>
     ({
       id,
-      sizeBytes: 10,
-      featureCount: 1,
+      revision: 'r1',
       visible: true,
       opacity: 0.5,
       layers: [{ name: 'OLD', visible: false }, { name: 'ROAD', visible: true }],
@@ -135,14 +137,15 @@ describe('mapDrawings', () => {
     }) as unknown as DrawingInfo;
   const geom = [feat('ROAD', [[1, 2], [3, 4]]), feat('OLD', [[1, 2], [3, 4]])];
 
-  it('fetches once per placement, applies layer toggles without refetching, and drops stale cache', async () => {
-    const cache: GeometryCache = new Map();
+  it('fetches once per revision and placement, and applies layer toggles without refetching', async () => {
+    let cache: GeometryCache = new Map();
     let calls = 0;
     const fetchGeometry = async () => {
       calls++;
       return geom;
     };
     const a = await mapDrawings([info(1)], fetchGeometry, cache);
+    cache = a.cache;
     expect(calls).toBe(1);
     expect(a.drawings).toHaveLength(1);
     expect(a.drawings[0].opacity).toBe(0.5);
@@ -150,17 +153,68 @@ describe('mapDrawings', () => {
 
     const toggled = info(1, { layers: [{ name: 'OLD', visible: true }, { name: 'ROAD', visible: false }] });
     const b = await mapDrawings([toggled], fetchGeometry, cache);
+    cache = b.cache;
     expect(calls).toBe(1);
     expect(b.drawings[0].lines.features.map((f) => f.properties.layer)).toEqual(['OLD']);
 
     const moved = info(1, { registration: { scale: 2 } } as Partial<DrawingInfo>);
     expect(placementKey(moved)).not.toBe(placementKey(info(1)));
-    await mapDrawings([moved], fetchGeometry, cache);
+    const c = await mapDrawings([moved], fetchGeometry, cache);
+    cache = c.cache;
     expect(calls).toBe(2);
     expect(cache.size).toBe(1);
 
-    await mapDrawings([], fetchGeometry, cache);
+    expect((await mapDrawings([], fetchGeometry, cache)).cache.size).toBe(0);
+  });
+
+  it('refetches after a same-size refresh because the revision changed', async () => {
+    let calls = 0;
+    const fetchGeometry = async () => {
+      calls++;
+      return geom;
+    };
+    const a = await mapDrawings([info(1)], fetchGeometry, new Map());
+    const b = await mapDrawings([info(1, { revision: 'r2' })], fetchGeometry, a.cache);
+    expect(calls).toBe(2);
+    expect(b.cache.size).toBe(1);
+  });
+
+  it('never changes the cache it is given, so a late answer leaves nothing behind', async () => {
+    const cache: GeometryCache = new Map();
+    let release: (g: DrawingFeature[]) => void = () => {};
+    const slow = new Promise<DrawingFeature[]>((r) => (release = r));
+    const pending = mapDrawings([info(1)], () => slow, cache);
+    release(geom);
+    const r = await pending;
     expect(cache.size).toBe(0);
+    expect(r.cache.size).toBe(1);
+  });
+
+  it('applies only the newest of out-of-order refreshes when the caller commits by sequence', async () => {
+    // The same guard App uses: commit a result only if no newer refresh has started.
+    let committed: GeometryCache = new Map();
+    let seq = 0;
+    async function refresh(list: DrawingInfo[], fetchGeometry: () => Promise<DrawingFeature[]>) {
+      const mine = ++seq;
+      const r = await mapDrawings(list, fetchGeometry, committed);
+      if (mine === seq) committed = r.cache;
+      return mine === seq;
+    }
+    let releaseOld: (g: DrawingFeature[]) => void = () => {};
+    const old = new Promise<DrawingFeature[]>((r) => (releaseOld = r));
+    const first = refresh([info(1, { revision: 'old' })], () => old);
+    const second = refresh([info(1, { revision: 'new' })], async () => geom);
+    expect(await second).toBe(true);
+    releaseOld(geom);
+    expect(await first).toBe(false);
+    expect([...committed.keys()].every((k) => k.includes(':new:'))).toBe(true);
+  });
+
+  it('counts features that could not be placed', async () => {
+    const bad = [feat('ROAD', [[1, 2], [3, 4]]), feat('ROAD', [[1, 2], [Number.NaN, 4]])];
+    const r = await mapDrawings([info(1)], async () => bad, new Map());
+    expect(r.dropped).toBe(1);
+    expect(r.drawings[0].lines.features).toHaveLength(1);
   });
 
   it('skips unregistered and switched-off drawings and reports one that fails', async () => {
@@ -194,5 +248,55 @@ describe('warning and scale text', () => {
     expect(scaleNote('feet', 1)).toContain('3.28');
     expect(scaleNote('unitless', 5)).toBeNull();
     expect(scaleNote('meters', NaN)).toBeNull();
+  });
+});
+
+describe('placement view', () => {
+  const row = (x: string, y: string, lon: string, lat: string) => ({ x, y, lon, lat });
+  const rowsA = [row('0', '0', '-73.9', '40.7'), row('1000', '0', '-73.888', '40.7'), row('', '', '', '')];
+  const fit = (scale: number) => ({ scale }) as unknown as Registration;
+
+  it('ignores blank rows and spaces when comparing control text', () => {
+    const spaced = [row(' 0', '0 ', '-73.9', '40.7'), row('1000', '0', '-73.888', '40.7')];
+    expect(controlsSnapshot(spaced)).toBe(controlsSnapshot(rowsA));
+    expect(controlsSnapshot([...rowsA, row('', '', '', '5')])).not.toBe(controlsSnapshot(rowsA));
+  });
+
+  it('labels a check as a preview and a save as the saved placement', () => {
+    const snapshot = controlsSnapshot(rowsA);
+    expect(shownPlacement({ snapshot, fit: fit(1), saved: false }, rowsA, null)).toEqual({
+      fit: fit(1),
+      label: 'Preview',
+      edited: false,
+    });
+    expect(shownPlacement({ snapshot, fit: fit(1), saved: true }, rowsA, fit(1)).label).toBe(
+      'Saved placement',
+    );
+  });
+
+  it('hides a preview once the text is edited and asks for a new check', () => {
+    const local = { snapshot: controlsSnapshot(rowsA), fit: fit(1), saved: false };
+    const edited = [row('0', '0', '-73.9', '40.7'), row('1000', '0', '-73.5', '40.7')];
+    expect(shownPlacement(local, edited, null)).toEqual({ fit: null, label: null, edited: true });
+  });
+
+  it('keeps showing the stored placement, labelled as saved, after an edit', () => {
+    const local = { snapshot: controlsSnapshot(rowsA), fit: fit(1), saved: true };
+    const edited = [row('0', '0', '-73.9', '40.7'), row('1000', '0', '-73.5', '40.7')];
+    const v = shownPlacement(local, edited, fit(1));
+    expect(v.fit).toEqual(fit(1));
+    expect(v.label).toBe('Saved placement');
+    expect(v.edited).toBe(true);
+  });
+
+  it('shows nothing before any check on an unplaced drawing', () => {
+    expect(shownPlacement(null, rowsA, null)).toEqual({ fit: null, label: null, edited: false });
+  });
+
+  it('asks for confirmation when controls survive a file change that dropped the placement', () => {
+    const c = [{ drawing: [0, 0], lon: 1, lat: 1 }] as DrawingInfo['controls'];
+    expect(needsConfirmation({ controls: c, registration: null })).toBe(true);
+    expect(needsConfirmation({ controls: c, registration: fit(1) })).toBe(false);
+    expect(needsConfirmation({ controls: [], registration: null })).toBe(false);
   });
 });

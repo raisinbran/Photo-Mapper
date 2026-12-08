@@ -2,12 +2,16 @@
   import { untrack } from 'svelte';
   import type { Control, DrawingInfo, Registration } from './api';
   import {
+    controlsSnapshot,
     fitSummary,
+    needsConfirmation,
     parseControl,
     scaleNote,
+    shownPlacement,
     unitName,
     warningText,
     type ControlText,
+    type LocalFit,
   } from './drawings';
 
   type Props = {
@@ -39,9 +43,10 @@
   };
 
   let rows = $state<ControlText[]>(untrack(initialRows));
-  let fit = $state<Registration | null>(null);
-  /** The fit on screen was only checked, not saved. */
-  let preview = $state(false);
+  /** The last check or save, tied to the exact control text it came from. */
+  let local = $state<LocalFit | null>(null);
+  // Only the newest request may apply its answer.
+  let runSeq = 0;
   let problem = $state<string | null>(null);
   let working = $state(false);
   let confirmRemove = $state(false);
@@ -49,7 +54,9 @@
   let placementOpen = $state(untrack(() => drawing.registration === null));
 
   const placed = $derived(drawing.registration !== null);
-  const shownFit = $derived(fit ?? drawing.registration);
+  const view = $derived(shownPlacement(local, rows, drawing.registration));
+  const shownFit = $derived(view.fit);
+  const reconfirm = $derived(needsConfirmation(drawing));
   const summary = $derived(shownFit ? fitSummary(shownFit) : null);
   const scaleWarning = $derived(shownFit ? scaleNote(drawing.units, shownFit.scale) : null);
 
@@ -72,20 +79,25 @@
     problem = null;
     const controls = readRows();
     if (!controls) return;
+    const snapshot = controlsSnapshot(rows);
+    const seq = ++runSeq;
     working = true;
     try {
-      fit = await (save ? onregister(controls) : onpreview(controls));
-      preview = !save;
+      const result = await (save ? onregister(controls) : onpreview(controls));
+      if (seq !== runSeq) return;
+      local = { snapshot, fit: result, saved: save };
     } catch (e) {
-      fit = null;
+      if (seq !== runSeq) return;
+      local = null;
       problem = typeof e === 'string' ? e : 'The controls could not be fitted.';
     } finally {
-      working = false;
+      if (seq === runSeq) working = false;
     }
   }
 
   function clearPlacement() {
-    fit = null;
+    runSeq++;
+    local = null;
     problem = null;
     rows = [blank(), blank(), blank()];
     onclear();
@@ -108,6 +120,10 @@
       {/if}
       {#if drawing.stale}
         The last reload failed. This shows the last good read.
+      {/if}
+      {#if reconfirm}
+        The file changed since you placed it, so it is off the map. Check the control points and
+        save the placement again.
       {/if}
       {#if broken}
         It could not be loaded onto the map.
@@ -179,10 +195,10 @@
       <span class="head">Drawing X</span><span class="head">Drawing Y</span>
       <span class="head">Longitude</span><span class="head">Latitude</span><span></span>
       {#each rows as r, i}
-        <input aria-label={`Control ${i + 1} drawing X`} inputmode="decimal" bind:value={r.x} />
-        <input aria-label={`Control ${i + 1} drawing Y`} inputmode="decimal" bind:value={r.y} />
-        <input aria-label={`Control ${i + 1} longitude`} inputmode="decimal" bind:value={r.lon} />
-        <input aria-label={`Control ${i + 1} latitude`} inputmode="decimal" bind:value={r.lat} />
+        <input aria-label={`Control ${i + 1} drawing X`} inputmode="decimal" bind:value={r.x} disabled={working} />
+        <input aria-label={`Control ${i + 1} drawing Y`} inputmode="decimal" bind:value={r.y} disabled={working} />
+        <input aria-label={`Control ${i + 1} longitude`} inputmode="decimal" bind:value={r.lon} disabled={working} />
+        <input aria-label={`Control ${i + 1} latitude`} inputmode="decimal" bind:value={r.lat} disabled={working} />
         <button
           class="button"
           aria-label={`Clear control ${i + 1}`}
@@ -204,8 +220,14 @@
     {#if problem}
       <p class="problem" role="alert">{problem}</p>
     {/if}
+    {#if view.edited}
+      <p class="muted" role="status">
+        The control points changed since the last check. Check the fit again before saving.
+      </p>
+    {/if}
     {#if shownFit && summary}
       <div role="status">
+        <p class="muted"><strong>{view.label}</strong></p>
         <p class:warn={summary.level === 'check'}>{summary.text}</p>
         {#if scaleWarning}
           <p class="warn">{scaleWarning}</p>
@@ -213,7 +235,7 @@
         <p class="muted">
           {shownFit.redundant + 2} controls, scale {shownFit.scale.toPrecision(5)} m per unit,
           turned {shownFit.rotationDeg.toFixed(2)}° anticlockwise.
-          {#if fit && preview}This is a preview until you save it.{/if}
+          {#if view.label === 'Preview'}This is a preview until you save it.{/if}
         </p>
         <ul class="residuals">
           {#each shownFit.residualsM as r, i}
