@@ -71,6 +71,10 @@ fn to_json<T: Serialize>(v: &T) -> Result<String> {
     serde_json::to_string(v).map_err(|_| StoreError::InvalidValue("unserializable drawing data"))
 }
 
+/// Most features and points `drawing_map_geometry` returns.
+pub const MAP_MAX_FEATURES: usize = 250_000;
+pub const MAP_MAX_POINTS: usize = 1_500_000;
+
 impl Store {
     /// Adds a drawing, or refreshes the one already stored for this file. A refresh keeps the
     /// person's drawing and layer settings, clears the stale flag and marks the file present.
@@ -365,6 +369,14 @@ impl Store {
         let Some(features) = self.drawing_geometry(id)? else {
             return Ok(None);
         };
+        // Everything below copies and then serialises the geometry, so the renderer is only sent
+        // what the map can draw. A part-drawn plan would mislead, so a bigger one is refused.
+        let points: usize = features.iter().map(|f| f.points.len()).sum();
+        if features.len() > MAP_MAX_FEATURES || points > MAP_MAX_POINTS {
+            return Err(StoreError::InvalidValue(
+                "this drawing has too much detail to show on the map (limit 250,000 lines and 1,500,000 points); remove unneeded layers from the file and import it again",
+            ));
+        }
         let placed = features
             .into_iter()
             .map(|f| {
@@ -751,6 +763,46 @@ mod tests {
             s.drawing_map_geometry(id),
             Err(StoreError::InvalidValue(_))
         ));
+    }
+
+    #[test]
+    fn map_geometry_over_the_cap_is_refused_with_a_clear_message() {
+        let dir = Scratch::new("drw-map-cap");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let mut d = drawing(&[("ROAD", true)], 0.0);
+        let f = d.features[0].clone();
+        d.features = vec![f; MAP_MAX_FEATURES + 1];
+        let id = add(&mut s, root, "big.dxf", &d).id;
+        let controls = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: -73.9,
+                lat: 40.7,
+            },
+            Control {
+                drawing: [1000.0, 0.0],
+                lon: -73.9 + 0.0118,
+                lat: 40.7,
+            },
+        ];
+        s.set_drawing_registration(id, &controls, &rev(&s, id))
+            .unwrap();
+        match s.drawing_map_geometry(id) {
+            Err(StoreError::InvalidValue(m)) => assert!(m.contains("too much detail"), "{m}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        // At the cap it still draws.
+        let mut d = drawing(&[("ROAD", true)], 0.0);
+        let f = d.features[0].clone();
+        d.features = vec![f; MAP_MAX_FEATURES];
+        let id2 = add(&mut s, root, "ok.dxf", &d).id;
+        s.set_drawing_registration(id2, &controls, &rev(&s, id2))
+            .unwrap();
+        assert_eq!(
+            s.drawing_map_geometry(id2).unwrap().unwrap().len(),
+            MAP_MAX_FEATURES
+        );
     }
 
     #[test]
