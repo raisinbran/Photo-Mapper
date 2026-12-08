@@ -198,3 +198,33 @@ macOS `.app` and `.dmg` have not yet been inspected to confirm that the file lan
 - The candidate's existing limits still apply: redacted emails, supplemented texts and one generic
   MPL-2.0 text.
 
+
+## Rebuilt with notice resource (main fa50fff)
+
+macOS 27.0.1 arm64, Rust 1.100.1, Node 22.23.5, 2026-12-07. The build was not run. This is the inspection the
+historical note above left open, for arm64 only; x86_64 was not rebuilt.
+
+```sh
+npm ci
+(cd src-tauri && cargo fetch --locked)
+python3 tools/gen_licenses.py --check
+CI=true npx tauri build --bundles app,dmg -- --locked
+```
+
+- `Contents/Resources/THIRD_PARTY_LICENSES.txt` is in the `.app` and in the `.app` inside the `.dmg`
+  (mounted read-only). Both are 1,073,891 bytes, identical to the repository file, SHA-256
+  `335a5edea1f77ffea47d370c54e80edb08e21739c18a6f66cc3627395dd6f9cf`. It ends with the
+  `ADDITIONAL NOTICES` section.
+- `codesign --verify --deep --strict` passes on both copies of the app (ad-hoc, runtime). The `.dmg` is not
+  signed, and `spctl --assess` rejects the app, as before.
+- `.app`: 7,468,287 bytes of files (7.12 MiB). Executable: 6,324,880 bytes, SHA-256
+  `0c36e1338477c54879f054fef4e1ac20cd23255decbd514727c9805832c39477`.
+- `.dmg`: 3,513,523 bytes (3.35 MiB), SHA-256
+  `bab2d15d20b657dc48fbb9f29674771bb2c9420747da2babfe5c3174d0129594`.
+- `gen_licenses.py --check` fails on this Mac (exit 1): `THIRD_PARTY_LICENSES.txt is out of date; run
+  python3 tools/gen_licenses.py`. The output depends on the host: npm installs only the host's platform
+  packages, and the differences are in `lightningcss-*`, `fsevents` and the lists of unavailable or
+  licence-less packages. The committed file matches a Linux x64 install, so do not regenerate it here.
+- The standard library section was written from Rust 1.97.0. The 1.100.1 `COPYRIGHT-library.html` used for
+  this build also has an entry, with no file name, for Apache-2.0 WITH LLVM-exception AND (Apache-2.0 OR MIT),
+  Copyright 2003-2019 University of Illinois at Urbana-Champaign, which that section does not list.
