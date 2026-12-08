@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -248,6 +249,14 @@ class Platform(unittest.TestCase):
         self.assertIn("NOT been checked against the built", out)
         self.assertIn("NOT a complete, unmodified notice set", out)
         self.assertIn("still an outstanding packaging requirement", g.render({}, {}))
+
+
+    def test_additional_notices_versions_match_the_lockfile(self):
+        lock = (g.ROOT / "src-tauri" / "Cargo.lock").read_text(encoding="utf-8")
+        text = (g.NOTICES / "additional-notices.txt").read_text(encoding="utf-8")
+        for name in ("ring", "regex-syntax"):
+            version = re.search(rf'name = "{name}"\nversion = "([^"]+)"', lock)[1]
+            self.assertIn(f"{name} {version}:", text, f"{name} changed; re-check its extra notice")
 
 
 if __name__ == "__main__":

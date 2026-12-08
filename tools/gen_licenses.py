@@ -234,6 +234,7 @@ def render(texts, report, platform=None):
         out += ["=" * 78, text, "", "Packages: " + ", ".join(sorted(pkgs)), ""]
     for key, title in SECTIONS:
         out += ["=" * 78, f"{title} ({len(report.get(key, []))}):", ", ".join(report.get(key, [])) or "none", ""]
+    out += ["=" * 78, (NOTICES / "additional-notices.txt").read_text(encoding="utf-8")]
     return "\n".join(out)
 
 
