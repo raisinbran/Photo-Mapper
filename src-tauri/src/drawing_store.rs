@@ -75,6 +75,15 @@ fn to_json<T: Serialize>(v: &T) -> Result<String> {
 pub const MAP_MAX_FEATURES: usize = 250_000;
 pub const MAP_MAX_POINTS: usize = 1_500_000;
 
+/// Largest stored geometry read for the map: room for the feature and point caps plus layer names.
+const MAP_MAX_BLOB_BYTES: i64 = 32 * 1024 * 1024;
+
+fn too_detailed() -> StoreError {
+    StoreError::InvalidValue(
+        "this drawing has too much detail to show on the map (limit 250,000 lines and 1,500,000 points); remove unneeded layers from the file and import it again",
+    )
+}
+
 impl Store {
     /// Adds a drawing, or refreshes the one already stored for this file. A refresh keeps the
     /// person's drawing and layer settings, clears the stale flag and marks the file present.
@@ -353,30 +362,45 @@ impl Store {
     /// The geometry as `[longitude, latitude]` points, or `None` for an unknown id. A drawing
     /// that has not been registered is an error: it must never be drawn from guessed coordinates.
     pub fn drawing_map_geometry(&self, id: i64) -> Result<Option<Vec<Feature>>> {
-        let reg: Option<Option<String>> = self
+        let row: Option<(Option<String>, i64, i64)> = self
             .conn()
             .query_row(
-                "SELECT registration FROM drawing WHERE id = ?1",
+                "SELECT registration, feature_count, length(geometry) FROM drawing WHERE id = ?1",
                 [id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let Some(reg) = reg else { return Ok(None) };
+        let Some((reg, feature_count, blob_len)) = row else {
+            return Ok(None);
+        };
+        // Refuse from the stored counts before the blob is read, so an oversized drawing is never
+        // loaded just to be turned away.
+        if feature_count > MAP_MAX_FEATURES as i64 || blob_len > MAP_MAX_BLOB_BYTES {
+            return Err(too_detailed());
+        }
         let reg: Registration = serde_json::from_str(&reg.ok_or(StoreError::InvalidValue(
             "the drawing is not placed on the map yet",
         ))?)
         .map_err(|_| StoreError::InvalidValue("stored drawing data is unreadable"))?;
-        let Some(features) = self.drawing_geometry(id)? else {
-            return Ok(None);
-        };
-        // Everything below copies and then serialises the geometry, so the renderer is only sent
-        // what the map can draw. A part-drawn plan would mislead, so a bigger one is refused.
-        let points: usize = features.iter().map(|f| f.points.len()).sum();
-        if features.len() > MAP_MAX_FEATURES || points > MAP_MAX_POINTS {
-            return Err(StoreError::InvalidValue(
-                "this drawing has too much detail to show on the map (limit 250,000 lines and 1,500,000 points); remove unneeded layers from the file and import it again",
-            ));
+        let blob: Vec<u8> =
+            self.conn()
+                .query_row("SELECT geometry FROM drawing WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })?;
+        // Counted from the bytes, without allocating, before anything is decoded or copied. A
+        // part-drawn plan would mislead, so a bigger one is refused rather than clipped.
+        let (n, points) = codec::count(&blob).ok_or(StoreError::InvalidValue(
+            "stored drawing geometry is unreadable",
+        ))?;
+        if n > MAP_MAX_FEATURES || points > MAP_MAX_POINTS {
+            return Err(too_detailed());
         }
+        let features = codec::decode(&blob)
+            .ok_or(StoreError::InvalidValue(
+                "stored drawing geometry is unreadable",
+            ))?
+            .features;
+        drop(blob);
         let placed = features
             .into_iter()
             .map(|f| {
@@ -765,15 +789,11 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn map_geometry_over_the_cap_is_refused_with_a_clear_message() {
-        let dir = Scratch::new("drw-map-cap");
-        let mut s = open(&dir);
-        let root = s.add_root("Site", "/data/site").unwrap();
+    /// A registered drawing whose features are `shape` clones of one feature.
+    fn placed(s: &mut Store, root: i64, rel: &str, features: Vec<Feature>) -> i64 {
         let mut d = drawing(&[("ROAD", true)], 0.0);
-        let f = d.features[0].clone();
-        d.features = vec![f; MAP_MAX_FEATURES + 1];
-        let id = add(&mut s, root, "big.dxf", &d).id;
+        d.features = features;
+        let id = add(s, root, rel, &d).id;
         let controls = [
             Control {
                 drawing: [0.0, 0.0],
@@ -786,23 +806,83 @@ mod tests {
                 lat: 40.7,
             },
         ];
-        s.set_drawing_registration(id, &controls, &rev(&s, id))
+        s.set_drawing_registration(id, &controls, &rev(s, id))
             .unwrap();
-        match s.drawing_map_geometry(id) {
-            Err(StoreError::InvalidValue(m)) => assert!(m.contains("too much detail"), "{m}"),
-            other => panic!("expected a refusal, got {other:?}"),
+        id
+    }
+
+    fn line(points: usize) -> Feature {
+        Feature {
+            layer: "ROAD".into(),
+            points: (0..points).map(|i| [i as f64 * 1e-6, 0.0]).collect(),
+            closed: false,
         }
-        // At the cap it still draws.
-        let mut d = drawing(&[("ROAD", true)], 0.0);
-        let f = d.features[0].clone();
-        d.features = vec![f; MAP_MAX_FEATURES];
-        let id2 = add(&mut s, root, "ok.dxf", &d).id;
-        s.set_drawing_registration(id2, &controls, &rev(&s, id2))
-            .unwrap();
+    }
+
+    fn refused(r: Result<Option<Vec<Feature>>>) {
+        match r {
+            Err(StoreError::InvalidValue(m)) => assert!(m.contains("too much detail"), "{m}"),
+            other => panic!(
+                "expected a refusal, got {:?}",
+                other.map(|o| o.map(|v| v.len()))
+            ),
+        }
+    }
+
+    #[test]
+    fn map_geometry_feature_cap_is_exact() {
+        let dir = Scratch::new("drw-map-cap-f");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let at = placed(&mut s, root, "at.dxf", vec![line(2); MAP_MAX_FEATURES]);
         assert_eq!(
-            s.drawing_map_geometry(id2).unwrap().unwrap().len(),
+            s.drawing_map_geometry(at).unwrap().unwrap().len(),
             MAP_MAX_FEATURES
         );
+        let over = placed(
+            &mut s,
+            root,
+            "over.dxf",
+            vec![line(2); MAP_MAX_FEATURES + 1],
+        );
+        refused(s.drawing_map_geometry(over));
+    }
+
+    #[test]
+    fn map_geometry_point_cap_is_exact() {
+        let dir = Scratch::new("drw-map-cap-p");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let at = placed(&mut s, root, "at.dxf", vec![line(MAP_MAX_POINTS)]);
+        let g = s.drawing_map_geometry(at).unwrap().unwrap();
+        assert_eq!(g[0].points.len(), MAP_MAX_POINTS);
+        let over = placed(&mut s, root, "over.dxf", vec![line(MAP_MAX_POINTS + 1)]);
+        refused(s.drawing_map_geometry(over));
+    }
+
+    #[test]
+    fn an_oversized_stored_drawing_is_refused_from_its_counts_without_decoding() {
+        let dir = Scratch::new("drw-map-cap-b");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let id = placed(&mut s, root, "a.dxf", vec![line(2)]);
+        // Counts that disagree with a tiny blob: only the stored counts can have refused this,
+        // because the blob itself would decode fine.
+        s.conn()
+            .execute(
+                "UPDATE drawing SET feature_count = ?2 WHERE id = ?1",
+                params![id, MAP_MAX_FEATURES as i64 + 1],
+            )
+            .unwrap();
+        refused(s.drawing_map_geometry(id));
+        // A blob over the byte ceiling is refused the same way.
+        s.conn()
+            .execute(
+                "UPDATE drawing SET feature_count = 1, geometry = zeroblob(?2) WHERE id = ?1",
+                params![id, MAP_MAX_BLOB_BYTES + 1],
+            )
+            .unwrap();
+        refused(s.drawing_map_geometry(id));
     }
 
     #[test]

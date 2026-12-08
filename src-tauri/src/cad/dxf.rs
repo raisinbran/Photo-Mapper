@@ -14,11 +14,17 @@ use super::{
 };
 
 /// Bump when the reader's output for the same file can change, so stored geometry is re-read.
-pub const READER_VERSION: i64 = 2;
+///
+/// Not bumped for a lower `Limits`: a file inside the old limits reads identically, and a bump
+/// would clear every stored placement. A stored drawing larger than the map caps is refused when
+/// it is drawn (see `drawing_map_geometry`) and shrinks to the new limits when its file is read again.
+pub const READER_VERSION: i64 = 1;
 /// Largest file read. The whole file is held in memory as text and then as parsed pairs.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_BLOCK_DEPTH: usize = 16;
 const MAX_ARRAY_CELLS: f64 = 10_000.0;
+/// Model-space entities expanded per batch while reading.
+const CHUNK: usize = 4096;
 
 /// Ceilings on what one drawing may produce, enforced while it is expanded and before anything is
 /// allocated, so a small file cannot ask for gigabytes. Reading stops with a `Truncated` warning.
@@ -137,42 +143,82 @@ fn num(v: &str) -> Result<f64, Bad> {
     v.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or(Bad)
 }
 
-fn parse_raw(text: &str) -> Result<Vec<Raw>, DxfError> {
-    let mut raws: Vec<Raw> = Vec::new();
-    let mut lines = text.lines().enumerate();
-    while let Some((n, code_line)) = lines.next() {
-        if code_line.trim().is_empty() && raws.is_empty() {
-            continue;
+/// Entities one at a time, so the file never has to be held as parsed pairs all at once.
+struct RawIter<'a> {
+    lines: std::iter::Enumerate<std::str::Lines<'a>>,
+    cur: Option<Raw>,
+    started: bool,
+    done: bool,
+}
+
+fn parse_raw(text: &str) -> RawIter<'_> {
+    RawIter {
+        lines: text.lines().enumerate(),
+        cur: None,
+        started: false,
+        done: false,
+    }
+}
+
+impl Iterator for RawIter<'_> {
+    type Item = Result<Raw, DxfError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
         }
-        let code: i32 = code_line.trim().parse().map_err(|_| {
-            if raws.is_empty() {
-                DxfError::NotDxf
-            } else {
-                DxfError::BadLine(n + 1)
-            }
-        })?;
-        let Some((_, value)) = lines.next() else {
-            break;
+        let fail = |it: &mut Self, e: DxfError| {
+            it.done = true;
+            Some(Err(e))
         };
-        let value = value.trim();
-        if code == 999 {
-            continue;
-        }
-        if code == 0 {
-            raws.push(Raw {
-                kind: value.to_string(),
-                data: Vec::new(),
-            });
-        } else if let Some(last) = raws.last_mut() {
-            last.data.push((code, value.to_string()));
-        } else {
-            return Err(DxfError::NotDxf);
+        loop {
+            let Some((n, code_line)) = self.lines.next() else {
+                self.done = true;
+                if !self.started {
+                    return Some(Err(DxfError::NotDxf));
+                }
+                return self.cur.take().map(Ok);
+            };
+            if code_line.trim().is_empty() && !self.started {
+                continue;
+            }
+            let Ok(code) = code_line.trim().parse::<i32>() else {
+                let e = if self.started {
+                    DxfError::BadLine(n + 1)
+                } else {
+                    DxfError::NotDxf
+                };
+                return fail(self, e);
+            };
+            let Some((_, value)) = self.lines.next() else {
+                self.done = true;
+                return self.cur.take().map(Ok);
+            };
+            let value = value.trim();
+            if code == 999 {
+                continue;
+            }
+            if code == 0 {
+                if !self.started {
+                    if value != "SECTION" {
+                        return fail(self, DxfError::NotDxf);
+                    }
+                    self.started = true;
+                }
+                let done = self.cur.replace(Raw {
+                    kind: value.to_string(),
+                    data: Vec::new(),
+                });
+                if let Some(raw) = done {
+                    return Some(Ok(raw));
+                }
+            } else if let Some(last) = self.cur.as_mut() {
+                last.data.push((code, value.to_string()));
+            } else {
+                return fail(self, DxfError::NotDxf);
+            }
         }
     }
-    if raws.first().map(|r| r.kind.as_str()) != Some("SECTION") {
-        return Err(DxfError::NotDxf);
-    }
-    Ok(raws)
 }
 
 /// 2D affine map: `x' = a x + c y + e`, `y' = b x + d y + f`.
@@ -264,17 +310,47 @@ pub fn parse_with(text: &str, tolerance: f64, limits: &Limits) -> Result<Drawing
     if !(tolerance.is_finite() && tolerance > 0.0) {
         return Err(DxfError::BadTolerance);
     }
-    let raws = parse_raw(text)?;
+    // A byte-order mark in front of the first line is not part of it.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
 
     let mut units = Units::Unitless;
     let mut section = Section::Other;
     let mut hidden: BTreeSet<String> = BTreeSet::new();
     let mut declared: BTreeSet<String> = BTreeSet::new();
-    let mut blocks: HashMap<String, Block> = HashMap::new();
     let mut open_block: Option<(String, Block)> = None;
+    // Model-space entities are expanded in chunks as they are read, so the limits stop the work
+    // and the memory growth early instead of after the whole file has been parsed. Blocks must
+    // come first, as the format requires; a reference to a block defined later is unresolved.
     let mut top: Vec<Raw> = Vec::new();
+    let mut cx = Cx {
+        blocks: HashMap::new(),
+        tol: tolerance,
+        features: Vec::new(),
+        warns: BTreeMap::new(),
+        used_layers: BTreeSet::new(),
+        limits: *limits,
+        inserts: 0,
+        visits: 0,
+        points_left: limits.points,
+        layer_bytes_left: limits.layer_bytes,
+        full: false,
+    };
 
-    for raw in raws {
+    for raw in parse_raw(text) {
+        let raw = raw?;
+        // A polyline's vertices must reach `walk` together with it, so cut only between entities.
+        let continues = matches!(raw.kind.as_str(), "VERTEX" | "SEQEND");
+        if section == Section::Entities
+            && (!continues && top.len() >= CHUNK
+                || matches!(raw.kind.as_str(), "ENDSEC" | "SECTION" | "EOF"))
+        {
+            cx.tol = units.meters_per_unit().map_or(tolerance, |m| tolerance / m);
+            cx.walk(&top, &Xf::IDENTITY, "0", 0, true);
+            top.clear();
+            if cx.full {
+                break;
+            }
+        }
         match raw.kind.as_str() {
             "SECTION" => {
                 section = match raw.s(2) {
@@ -326,7 +402,7 @@ pub fn parse_with(text: &str, tolerance: f64, limits: &Limits) -> Result<Drawing
                     }
                     "ENDBLK" => {
                         if let Some((name, block)) = open_block.take() {
-                            blocks.insert(name, block);
+                            cx.blocks.insert(name, std::rc::Rc::new(block));
                         }
                     }
                     _ => {
@@ -340,21 +416,12 @@ pub fn parse_with(text: &str, tolerance: f64, limits: &Limits) -> Result<Drawing
             },
         }
     }
-
-    let mut cx = Cx {
-        blocks: &blocks,
-        tol: units.meters_per_unit().map_or(tolerance, |m| tolerance / m),
-        features: Vec::new(),
-        warns: BTreeMap::new(),
-        used_layers: BTreeSet::new(),
-        limits: *limits,
-        inserts: 0,
-        visits: 0,
-        points_left: limits.points,
-        layer_bytes_left: limits.layer_bytes,
-        full: false,
-    };
-    cx.walk(&top, &Xf::IDENTITY, "0", 0, true);
+    // A file that ends inside ENTITIES, with no ENDSEC or EOF line.
+    if section == Section::Entities && !cx.full {
+        cx.tol = units.meters_per_unit().map_or(tolerance, |m| tolerance / m);
+        cx.walk(&top, &Xf::IDENTITY, "0", 0, true);
+    }
+    drop(top);
 
     let mut names: BTreeSet<String> = declared;
     names.extend(cx.used_layers);
@@ -392,8 +459,8 @@ pub fn parse_with(text: &str, tolerance: f64, limits: &Limits) -> Result<Drawing
     })
 }
 
-struct Cx<'a> {
-    blocks: &'a HashMap<String, Block>,
+struct Cx {
+    blocks: HashMap<String, std::rc::Rc<Block>>,
     tol: f64,
     features: Vec<Feature>,
     warns: BTreeMap<(WarningCode, String), usize>,
@@ -436,7 +503,7 @@ impl From<Bad> for Skip {
     }
 }
 
-impl Cx<'_> {
+impl Cx {
     fn warn(&mut self, code: WarningCode, subject: &str) {
         *self.warns.entry((code, subject.to_string())).or_insert(0) += 1;
     }
@@ -579,7 +646,7 @@ impl Cx<'_> {
             return Err(bad());
         }
         let name = ent.s(2).ok_or_else(bad)?.to_uppercase();
-        let block = self.blocks.get(&name).ok_or_else(bad)?;
+        let block = std::rc::Rc::clone(self.blocks.get(&name).ok_or_else(bad)?);
         let ocs = extrusion(ent)?;
         let (ix, iy) = (ent.num_or(10, 0.0)?, ent.num_or(20, 0.0)?);
         let (sx, sy) = (ent.num_or(41, 1.0)?, ent.num_or(42, 1.0)?);
@@ -1296,6 +1363,100 @@ mod tests {
         d.warnings
             .iter()
             .any(|w| w.code == WarningCode::Truncated && w.subject == what)
+    }
+
+    #[test]
+    fn a_utf8_byte_order_mark_is_accepted() {
+        let text = format!(
+            "\u{feff}{}",
+            dxf(&[
+                (0, "SECTION"),
+                (2, "ENTITIES"),
+                (0, "LINE"),
+                (10, "0"),
+                (20, "0"),
+                (11, "1"),
+                (21, "1"),
+                (0, "ENDSEC"),
+                (0, "EOF")
+            ])
+        );
+        assert_eq!(parse(&text, 0.01).unwrap().features.len(), 1);
+        let bytes = text.into_bytes();
+        assert_eq!(parse_bytes(&bytes, 0.01).unwrap().features.len(), 1);
+    }
+
+    fn many_lines(n: usize) -> String {
+        let mut p: Vec<(i32, String)> = vec![(0, "SECTION".into()), (2, "ENTITIES".into())];
+        for i in 0..n {
+            for (c, v) in [
+                (0, "LINE".to_string()),
+                (10, i.to_string()),
+                (20, "0".into()),
+                (11, "1".into()),
+                (21, "1".into()),
+            ] {
+                p.push((c, v));
+            }
+        }
+        p.extend(
+            [(0, "ENDSEC".to_string()), (0, "EOF".into())].map(|(c, v): (i32, String)| (c, v)),
+        );
+        let refs: Vec<(i32, &str)> = p.iter().map(|(c, v)| (*c, v.as_str())).collect();
+        dxf(&refs)
+    }
+
+    #[test]
+    fn model_space_is_expanded_in_chunks_with_the_same_result_as_one_pass() {
+        // More entities than one chunk, so the flush path runs more than once.
+        let d = parse(&many_lines(CHUNK * 2 + 5), 0.01).unwrap();
+        assert_eq!(d.features.len(), CHUNK * 2 + 5);
+        assert_eq!(d.features[CHUNK].points[0], [CHUNK as f64, 0.0]);
+    }
+
+    #[test]
+    fn reading_stops_at_the_feature_cap_and_ignores_the_rest() {
+        let limits = Limits {
+            features: 10,
+            ..Limits::DEFAULT
+        };
+        // Damage after the cap: only a reader that stopped early never meets it.
+        let text = many_lines(CHUNK + 20).replace("ENDSEC", "bad line\nENDSEC");
+        assert!(parse(&text, 0.01).is_err());
+        let d = parse_with(&text, 0.01, &limits).unwrap();
+        assert_eq!(d.features.len(), 10);
+        assert!(truncated(&d, "features"));
+    }
+
+    #[test]
+    fn a_polyline_is_never_split_across_chunks() {
+        let mut p: Vec<(i32, String)> = vec![(0, "SECTION".into()), (2, "ENTITIES".into())];
+        for _ in 0..CHUNK - 1 {
+            p.extend([
+                (0, "LINE".to_string()),
+                (10, "0".into()),
+                (20, "0".into()),
+                (11, "1".into()),
+                (21, "1".into()),
+            ]);
+        }
+        p.extend([(0, "POLYLINE".to_string()), (70, "0".into())]);
+        for i in 0..5 {
+            p.extend([
+                (0, "VERTEX".to_string()),
+                (10, i.to_string()),
+                (20, "0".into()),
+            ]);
+        }
+        p.extend([
+            (0, "SEQEND".to_string()),
+            (0, "ENDSEC".into()),
+            (0, "EOF".into()),
+        ]);
+        let refs: Vec<(i32, &str)> = p.iter().map(|(c, v)| (*c, v.as_str())).collect();
+        let d = parse(&dxf(&refs), 0.01).unwrap();
+        assert_eq!(d.features.len(), CHUNK);
+        assert_eq!(d.features.last().unwrap().points.len(), 5);
     }
 
     // Features are about 100 bytes plus 16 per point; the measured 1.1M-line file peaked at
