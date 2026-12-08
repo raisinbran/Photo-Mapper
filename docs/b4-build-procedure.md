@@ -118,8 +118,10 @@ python3 tools/check_bundle_crates.py "$APP/Contents/MacOS/photo-mapper" --candid
 python3 tools/check_bundle_crates.py src-tauri/target/release/photo-mapper.exe --candidate third-party-windows.txt
 ```
 
-Use `--candidate` with the notice file you saved above, so the binary is compared with the file that will
-ship; `--platform macos|windows` regenerates a candidate instead and can differ from the saved one. Exit
+Use `--candidate` with the candidate you saved above, so the binary is compared with that saved candidate
+(a per-platform review file that is never shipped); `--platform macos|windows` regenerates a candidate instead
+and can differ from the saved one. This comparison does not verify the notice that ships: see "Bundled notice
+file" below. Exit
 status: 0 nothing missing, 1 crates in the binary are missing from the candidate, 2 usage or read error, or
 a binary with no embedded crate paths (stripped or path-trimmed), which is inconclusive. It scans the executable for the embedded `registry/src/.../name-version/` source paths and exits 1 if a
 crate is in the binary but not in the candidate set. Only crates with an embedded path are visible
@@ -128,8 +130,26 @@ evidence, not proof. Windows x64 (the bare `photo-mapper.exe`, not an installer)
 missing. macOS arm64: 73 crates seen, none missing. macOS x86_64 (cross-built on arm64, never run): 73
 crates seen, none missing. The macOS `.dmg` contents (historical, at main a204223) are in
 `b4-macos-results.md`; the Windows NSIS/MSI contents (historical, same commit) are in
-`b4-windows-installer-results.md`. Both predate the notice resource added in PR #78, so the newer
-installers still need to be rebuilt and inspected.
+`b4-windows-installer-results.md`. Both predate the notice resource added in PR #78. Rebuilt at main
+fa50fff, the macOS `.app`/`.dmg` and the Windows MSI (extracted) hold `THIRD_PARTY_LICENSES.txt` (the bundled
+file, SHA-256 `335a5ede...f9cf`, identical to the repo file); the NSIS installer script lists it but the
+setup was not extracted. The bundled file is not the per-platform candidate, which is never shipped.
+
+### Bundled notice file
+
+What ships is the repository's `THIRD_PARTY_LICENSES.txt` (resource in `src-tauri/tauri.conf.json`), not the
+candidate. To verify a built package, compare the installed copy with the repository file and check that it
+carries the appended section:
+
+```sh
+shasum -a 256 "$APP/Contents/Resources/THIRD_PARTY_LICENSES.txt" THIRD_PARTY_LICENSES.txt   # macOS
+grep -c "^ADDITIONAL NOTICES" "$APP/Contents/Resources/THIRD_PARTY_LICENSES.txt"            # expect 1
+```
+
+On Windows extract the MSI (`msiexec /a <msi> /qn TARGETDIR=<empty temp dir>`) and compare
+`THIRD_PARTY_LICENSES.txt` beside `photo-mapper.exe` with `Get-FileHash -Algorithm SHA256`. The two hashes must
+match. This confirms the right file is packaged; it does not make the file complete (it is still a partial,
+redacted review copy, see `THIRD_PARTY_NOTICES.md`), and the crate scan above remains partial evidence.
 
 ## Launch (isolated profile)
 
@@ -186,9 +206,9 @@ download will do until that is checked.
 - Build-tool provenance inventory and checksum verification are not yet recorded; see Prerequisites.
 - The macOS `.dmg` and the Windows NSIS/MSI installers were built and inspected at main a204223, not
   installed or opened by a user, and carried no third-party notices (`b4-macos-results.md`,
-  `b4-windows-installer-results.md`). PR #78 since added `THIRD_PARTY_LICENSES.txt` as a bundle resource
-  (checked on the Linux deb only); the macOS and Windows installers have not been rebuilt and inspected
-  with it. No auto-update was built or tested.
+  `b4-windows-installer-results.md`). PR #78 since added `THIRD_PARTY_LICENSES.txt` as a bundle resource;
+  rebuilt installers at main fa50fff carry it (macOS and MSI inspected, NSIS script only). Installation and
+  launch from an installer were not tested. No auto-update was built or tested.
 - The per-platform notice set is generated and partly compared with the built executables (see above),
   but not verified against the full bundle or an installer;
   `THIRD_PARTY_LICENSES.txt` is a partial, redacted review copy (see `THIRD_PARTY_NOTICES.md`).
