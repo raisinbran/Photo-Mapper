@@ -1298,13 +1298,10 @@ mod tests {
             .any(|w| w.code == WarningCode::Truncated && w.subject == what)
     }
 
-    #[test]
-    fn default_limits_keep_the_worst_case_memory_bounded() {
-        // Features are about 100 bytes plus 16 per point; the measured 1.1M-line file peaked at
-        // 743 MiB, so these defaults must stay well under that.
-        assert!(Limits::DEFAULT.features <= 500_000);
-        assert!(Limits::DEFAULT.points * 16 <= 64 * 1024 * 1024);
-    }
+    // Features are about 100 bytes plus 16 per point; the measured 1.1M-line file peaked at
+    // 743 MiB, so these defaults must stay well under that.
+    const _: () = assert!(Limits::DEFAULT.features <= 500_000);
+    const _: () = assert!(Limits::DEFAULT.points * 16 <= 64 * 1024 * 1024);
 
     #[test]
     fn nested_arrays_of_huge_circles_are_stopped_by_the_point_budget() {
