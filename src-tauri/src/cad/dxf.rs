@@ -10,6 +10,8 @@ use std::path::Path;
 
 use super::{arc_points, bulge_points, Drawing, Feature, Layer, Pt, Units, Warning, WarningCode};
 
+/// Bump when the reader's output for the same file can change, so stored geometry is re-read.
+pub const READER_VERSION: i64 = 1;
 /// Largest file read. The whole file is held in memory as text and then as parsed pairs.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Features kept before reading stops with a `Truncated` warning.

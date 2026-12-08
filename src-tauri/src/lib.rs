@@ -3,6 +3,7 @@ pub mod cad;
 mod catalog;
 mod db;
 mod decode;
+mod drawing_store;
 mod export;
 mod import;
 mod link;

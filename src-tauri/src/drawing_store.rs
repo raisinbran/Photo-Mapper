@@ -1,0 +1,524 @@
+//! Library storage for read-only CAD drawings: where the original is, what was read from it, and
+//! how the person wants it shown. The original file is never written; removing a drawing here
+//! removes only its library rows.
+
+use rusqlite::{params, OptionalExtension};
+use serde::Serialize;
+
+use crate::cad::{codec, Drawing, Feature, Units, Warning};
+use crate::catalog::check_rel_path;
+use crate::db::{Result, Store, StoreError};
+
+pub struct NewDrawing<'a> {
+    pub root_id: i64,
+    pub rel_path: &'a str,
+    pub size_bytes: u64,
+    pub content_hash: &'a str,
+    pub drawing: &'a Drawing,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Added {
+    pub id: i64,
+    /// False when the same file was already in the library and was refreshed in place.
+    pub created: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LayerState {
+    pub name: String,
+    pub visible: bool,
+}
+
+/// Everything about a drawing except its geometry, which is fetched on its own.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DrawingInfo {
+    pub id: i64,
+    pub root_id: i64,
+    pub rel_path: String,
+    pub size_bytes: i64,
+    pub file_present: bool,
+    /// The last reload failed; the geometry shown is from the last good read.
+    pub stale: bool,
+    pub units: Units,
+    pub feature_count: i64,
+    pub bounds: Option<[f64; 4]>,
+    pub warnings: Vec<Warning>,
+    pub visible: bool,
+    pub opacity: f64,
+    pub layers: Vec<LayerState>,
+}
+
+fn to_json<T: Serialize>(v: &T) -> Result<String> {
+    serde_json::to_string(v).map_err(|_| StoreError::InvalidValue("unserializable drawing data"))
+}
+
+impl Store {
+    /// Adds a drawing, or refreshes the one already stored for this file. A refresh keeps the
+    /// person's drawing and layer settings, clears the stale flag and marks the file present.
+    pub fn add_drawing(&mut self, new: &NewDrawing) -> Result<Added> {
+        check_rel_path(new.rel_path)?;
+        let size = i64::try_from(new.size_bytes)
+            .map_err(|_| StoreError::InvalidPath(new.rel_path.to_string()))?;
+        let d = new.drawing;
+        let geometry = codec::encode(&d.features);
+        let units = to_json(&d.units)?;
+        let warnings = to_json(&d.warnings)?;
+        let bounds = d.bounds.as_ref().map(to_json).transpose()?;
+        let tx = self.conn_mut().transaction()?;
+        let prior: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM drawing WHERE root_id = ?1 AND rel_path = ?2",
+                params![new.root_id, new.rel_path],
+                |r| r.get(0),
+            )
+            .optional()?;
+        tx.execute(
+            "INSERT INTO drawing (root_id, rel_path, format, size_bytes, content_hash, units,
+                 reader_version, feature_count, bounds, warnings, geometry)
+             VALUES (?1, ?2, 'dxf', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT (root_id, rel_path) DO UPDATE SET
+                 size_bytes = excluded.size_bytes, content_hash = excluded.content_hash,
+                 file_state = 'present', stale = 0, units = excluded.units,
+                 reader_version = excluded.reader_version,
+                 feature_count = excluded.feature_count, bounds = excluded.bounds,
+                 warnings = excluded.warnings, geometry = excluded.geometry",
+            params![
+                new.root_id,
+                new.rel_path,
+                size,
+                new.content_hash,
+                units,
+                crate::cad::dxf::READER_VERSION,
+                d.features.len() as i64,
+                bounds,
+                warnings,
+                geometry
+            ],
+        )?;
+        let id: i64 = tx.query_row(
+            "SELECT id FROM drawing WHERE root_id = ?1 AND rel_path = ?2",
+            params![new.root_id, new.rel_path],
+            |r| r.get(0),
+        )?;
+        {
+            let mut keep = tx.prepare(
+                "INSERT OR IGNORE INTO drawing_layer (drawing_id, name, visible) VALUES (?1, ?2, ?3)",
+            )?;
+            for l in &d.layers {
+                keep.execute(params![id, l.name, l.visible])?;
+            }
+        }
+        // Drop layers the new read no longer has; SQLite has no "NOT IN (list)" for a bound list.
+        let known: std::collections::HashSet<&str> =
+            d.layers.iter().map(|l| l.name.as_str()).collect();
+        let stored: Vec<String> = {
+            let mut q = tx.prepare("SELECT name FROM drawing_layer WHERE drawing_id = ?1")?;
+            let rows = q.query_map([id], |r| r.get(0))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        for name in stored.iter().filter(|n| !known.contains(n.as_str())) {
+            tx.execute(
+                "DELETE FROM drawing_layer WHERE drawing_id = ?1 AND name = ?2",
+                params![id, name],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Added {
+            id,
+            created: prior.is_none(),
+        })
+    }
+
+    pub fn drawings(&self) -> Result<Vec<DrawingInfo>> {
+        let mut layers: std::collections::HashMap<i64, Vec<LayerState>> = Default::default();
+        {
+            let mut q = self.conn().prepare(
+                "SELECT drawing_id, name, visible FROM drawing_layer ORDER BY drawing_id, name",
+            )?;
+            let rows = q.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    LayerState {
+                        name: r.get(1)?,
+                        visible: r.get(2)?,
+                    },
+                ))
+            })?;
+            for row in rows {
+                let (id, layer) = row?;
+                layers.entry(id).or_default().push(layer);
+            }
+        }
+        let mut q = self.conn().prepare(
+            "SELECT id, root_id, rel_path, size_bytes, file_state, stale, units, feature_count,
+                    bounds, warnings, visible, opacity
+             FROM drawing ORDER BY id",
+        )?;
+        let rows = q.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, bool>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, Option<String>>(8)?,
+                r.get::<_, String>(9)?,
+                r.get::<_, bool>(10)?,
+                r.get::<_, f64>(11)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (
+                id,
+                root_id,
+                rel_path,
+                size_bytes,
+                state,
+                stale,
+                units,
+                count,
+                bounds,
+                warnings,
+                visible,
+                opacity,
+            ) = row?;
+            let bad = |_| StoreError::InvalidValue("stored drawing data is unreadable");
+            out.push(DrawingInfo {
+                id,
+                root_id,
+                rel_path,
+                size_bytes,
+                file_present: state == "present",
+                stale,
+                units: serde_json::from_str(&units).map_err(bad)?,
+                feature_count: count,
+                bounds: bounds
+                    .map(|b| serde_json::from_str(&b))
+                    .transpose()
+                    .map_err(bad)?,
+                warnings: serde_json::from_str(&warnings).map_err(bad)?,
+                visible,
+                opacity,
+                layers: layers.remove(&id).unwrap_or_default(),
+            });
+        }
+        Ok(out)
+    }
+
+    /// The stored geometry, or `None` for an unknown id. A blob that fails to decode is an error,
+    /// not an empty drawing.
+    pub fn drawing_geometry(&self, id: i64) -> Result<Option<Vec<Feature>>> {
+        let blob: Option<Vec<u8>> = self
+            .conn()
+            .query_row("SELECT geometry FROM drawing WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        match blob {
+            None => Ok(None),
+            Some(b) => codec::decode(&b)
+                .map(|g| Some(g.features))
+                .ok_or(StoreError::InvalidValue(
+                    "stored drawing geometry is unreadable",
+                )),
+        }
+    }
+
+    pub fn set_drawing_visible(&self, id: i64, visible: bool) -> Result<()> {
+        self.changed(
+            self.conn().execute(
+                "UPDATE drawing SET visible = ?2 WHERE id = ?1",
+                params![id, visible],
+            )?,
+            id,
+        )
+    }
+
+    pub fn set_drawing_opacity(&self, id: i64, opacity: f64) -> Result<()> {
+        if !(0.0..=1.0).contains(&opacity) {
+            return Err(StoreError::InvalidValue("opacity must be between 0 and 1"));
+        }
+        self.changed(
+            self.conn().execute(
+                "UPDATE drawing SET opacity = ?2 WHERE id = ?1",
+                params![id, opacity],
+            )?,
+            id,
+        )
+    }
+
+    pub fn set_drawing_layer_visible(&self, id: i64, layer: &str, visible: bool) -> Result<()> {
+        self.changed(
+            self.conn().execute(
+                "UPDATE drawing_layer SET visible = ?3 WHERE drawing_id = ?1 AND name = ?2",
+                params![id, layer, visible],
+            )?,
+            id,
+        )
+    }
+
+    /// A reload failed: keep the last good geometry and flag it. Unknown ids are an error.
+    pub fn mark_drawing_stale(&self, id: i64) -> Result<()> {
+        self.changed(
+            self.conn()
+                .execute("UPDATE drawing SET stale = 1 WHERE id = ?1", [id])?,
+            id,
+        )
+    }
+
+    /// Removes the library's record of a drawing. The file itself is never touched.
+    pub fn remove_drawing(&self, id: i64) -> Result<()> {
+        self.changed(
+            self.conn()
+                .execute("DELETE FROM drawing WHERE id = ?1", [id])?,
+            id,
+        )
+    }
+
+    fn changed(&self, rows: usize, id: i64) -> Result<()> {
+        if rows == 0 {
+            return Err(StoreError::UnknownId(id));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cad::{Layer, WarningCode};
+    use crate::test_support::Scratch;
+
+    fn open(dir: &Scratch) -> Store {
+        Store::open(&dir.path().join("library.sqlite3")).unwrap()
+    }
+
+    fn drawing(layers: &[(&str, bool)], x: f64) -> Drawing {
+        Drawing {
+            units: Units::UsSurveyFeet,
+            layers: layers
+                .iter()
+                .map(|(n, v)| Layer {
+                    name: n.to_string(),
+                    visible: *v,
+                })
+                .collect(),
+            features: vec![Feature {
+                layer: "ROAD".into(),
+                points: vec![[x, 0.0], [x + 10.0, 5.0]],
+                closed: false,
+            }],
+            warnings: vec![Warning {
+                code: WarningCode::Unsupported,
+                subject: "SPLINE".into(),
+                count: 3,
+            }],
+            bounds: Some([x, 0.0, x + 10.0, 5.0]),
+        }
+    }
+
+    fn add(store: &mut Store, root: i64, rel: &str, d: &Drawing) -> Added {
+        store
+            .add_drawing(&NewDrawing {
+                root_id: root,
+                rel_path: rel,
+                size_bytes: 123,
+                content_hash: "abc",
+                drawing: d,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn a_drawing_survives_a_restart_with_geometry_units_and_warnings() {
+        let dir = Scratch::new("drw-restart");
+        let root;
+        {
+            let mut s = open(&dir);
+            root = s.add_root("Site", "/data/site").unwrap();
+            let added = add(
+                &mut s,
+                root,
+                "plans/a.dxf",
+                &drawing(&[("ROAD", true), ("OLD", false)], 5.0),
+            );
+            assert!(added.created);
+        }
+        let s = open(&dir);
+        let list = s.drawings().unwrap();
+        assert_eq!(list.len(), 1);
+        let d = &list[0];
+        assert_eq!(
+            (d.root_id, d.rel_path.as_str(), d.size_bytes),
+            (root, "plans/a.dxf", 123)
+        );
+        assert_eq!(d.units, Units::UsSurveyFeet);
+        assert_eq!(d.bounds, Some([5.0, 0.0, 15.0, 5.0]));
+        assert_eq!(d.feature_count, 1);
+        assert_eq!(d.warnings[0].subject, "SPLINE");
+        assert!(d.file_present && !d.stale && d.visible && d.opacity == 1.0);
+        let layers: Vec<(&str, bool)> = d
+            .layers
+            .iter()
+            .map(|l| (l.name.as_str(), l.visible))
+            .collect();
+        assert_eq!(layers, [("OLD", false), ("ROAD", true)]);
+        let g = s.drawing_geometry(d.id).unwrap().unwrap();
+        assert_eq!(g[0].points, vec![[5.0, 0.0], [15.0, 5.0]]);
+        assert!(s.drawing_geometry(999).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_refresh_keeps_settings_and_replaces_geometry_and_layers() {
+        let dir = Scratch::new("drw-refresh");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let first = add(
+            &mut s,
+            root,
+            "a.dxf",
+            &drawing(&[("ROAD", true), ("OLD", true)], 0.0),
+        );
+        s.set_drawing_visible(first.id, false).unwrap();
+        s.set_drawing_opacity(first.id, 0.4).unwrap();
+        s.set_drawing_layer_visible(first.id, "ROAD", false)
+            .unwrap();
+        s.mark_drawing_stale(first.id).unwrap();
+
+        let second = add(
+            &mut s,
+            root,
+            "a.dxf",
+            &drawing(&[("ROAD", true), ("NEW", true)], 100.0),
+        );
+        assert_eq!(
+            second,
+            Added {
+                id: first.id,
+                created: false
+            }
+        );
+        let d = &s.drawings().unwrap()[0];
+        assert!(!d.visible && d.opacity == 0.4 && !d.stale);
+        let layers: Vec<(&str, bool)> = d
+            .layers
+            .iter()
+            .map(|l| (l.name.as_str(), l.visible))
+            .collect();
+        // ROAD keeps the person's choice; OLD is gone; NEW arrives with the drawing's default.
+        assert_eq!(layers, [("NEW", true), ("ROAD", false)]);
+        assert_eq!(
+            s.drawing_geometry(first.id).unwrap().unwrap()[0].points[0],
+            [100.0, 0.0]
+        );
+        assert_eq!(s.drawings().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn invalid_input_is_refused() {
+        let dir = Scratch::new("drw-invalid");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let d = drawing(&[("ROAD", true)], 0.0);
+        for rel in ["", "/abs.dxf", "../x.dxf", "c:x.dxf", "a\\b.dxf"] {
+            let r = s.add_drawing(&NewDrawing {
+                root_id: root,
+                rel_path: rel,
+                size_bytes: 1,
+                content_hash: "h",
+                drawing: &d,
+            });
+            assert!(matches!(r, Err(StoreError::InvalidPath(_))), "{rel:?}");
+        }
+        let r = s.add_drawing(&NewDrawing {
+            root_id: 9999,
+            rel_path: "a.dxf",
+            size_bytes: 1,
+            content_hash: "h",
+            drawing: &d,
+        });
+        assert!(matches!(r, Err(StoreError::Sql(_))), "unknown root");
+        let id = add(&mut s, root, "a.dxf", &d).id;
+        for bad in [-0.1, 1.1, f64::NAN] {
+            assert!(matches!(
+                s.set_drawing_opacity(id, bad),
+                Err(StoreError::InvalidValue(_))
+            ));
+        }
+        assert!(matches!(
+            s.set_drawing_visible(77, true),
+            Err(StoreError::UnknownId(77))
+        ));
+        assert!(matches!(
+            s.set_drawing_layer_visible(id, "NOPE", true),
+            Err(StoreError::UnknownId(_))
+        ));
+        assert!(matches!(
+            s.remove_drawing(77),
+            Err(StoreError::UnknownId(77))
+        ));
+    }
+
+    #[test]
+    fn removing_a_drawing_removes_its_layers_and_leaves_the_file_alone() {
+        let dir = Scratch::new("drw-remove");
+        let file = dir.path().join("a.dxf");
+        std::fs::write(&file, b"keep me").unwrap();
+        let mut s = open(&dir);
+        let root = s.add_root("Site", dir.path().to_str().unwrap()).unwrap();
+        let id = add(&mut s, root, "a.dxf", &drawing(&[("ROAD", true)], 0.0)).id;
+        s.remove_drawing(id).unwrap();
+        assert!(s.drawings().unwrap().is_empty());
+        let layers: i64 = s
+            .conn()
+            .query_row("SELECT count(*) FROM drawing_layer", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(layers, 0);
+        assert_eq!(std::fs::read(&file).unwrap(), b"keep me");
+    }
+
+    #[test]
+    fn a_damaged_geometry_blob_is_an_error_not_an_empty_drawing() {
+        let dir = Scratch::new("drw-damaged");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let id = add(&mut s, root, "a.dxf", &drawing(&[("ROAD", true)], 0.0)).id;
+        s.conn()
+            .execute(
+                "UPDATE drawing SET geometry = x'00010203' WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+        assert!(matches!(
+            s.drawing_geometry(id),
+            Err(StoreError::InvalidValue(_))
+        ));
+    }
+
+    #[test]
+    fn a_version_4_library_upgrades_and_keeps_its_photos() {
+        let dir = Scratch::new("drw-upgrade");
+        let path = dir.path().join("library.sqlite3");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            for sql in crate::db::MIGRATIONS.iter().take(4) {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 4).unwrap();
+            conn.execute(
+                "INSERT INTO source_root (label, path) VALUES ('r', '/r')",
+                [],
+            )
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.schema_version().unwrap(), crate::db::SCHEMA_VERSION);
+        assert_eq!(s.roots().unwrap().len(), 1);
+        assert!(s.drawings().unwrap().is_empty());
+    }
+}
