@@ -114,11 +114,13 @@ impl Store {
                  reader_version = excluded.reader_version,
                  feature_count = excluded.feature_count, bounds = excluded.bounds,
                  warnings = excluded.warnings, geometry = excluded.geometry,
-                 -- A placement was confirmed against one file. If the content changed (new origin,
-                 -- units, anything) the controls stay as a proposal and the placement must be
-                 -- confirmed again before the drawing is plotted.
+                 -- A placement was confirmed against one geometry. If the file changed, or a newer
+                 -- reader produced different geometry or units from the same file, the controls
+                 -- stay as a proposal and the placement must be confirmed again. A reader change
+                 -- that leaves the geometry identical keeps it.
                  registration = CASE WHEN drawing.content_hash = excluded.content_hash
-                                        AND drawing.reader_version = excluded.reader_version
+                                        AND drawing.geometry = excluded.geometry
+                                        AND drawing.units = excluded.units
                                      THEN drawing.registration ELSE NULL END",
             params![
                 new.root_id,
@@ -917,6 +919,64 @@ mod tests {
         assert!(info.registration.is_none());
         assert_ne!(info.revision, first, "same size and count, new content");
         assert_eq!(info.controls.len(), 2);
+        assert!(matches!(
+            s.drawing_map_geometry(id),
+            Err(StoreError::InvalidValue(_))
+        ));
+    }
+
+    #[test]
+    fn a_legacy_read_keeps_the_placement_only_when_the_geometry_is_identical() {
+        let dir = Scratch::new("drw-legacy");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let d = drawing(&[("ROAD", true)], 0.0);
+        let id = add_h(&mut s, root, "a.dxf", &d, "h1").id;
+        let controls = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: -73.9,
+                lat: 40.7,
+            },
+            Control {
+                drawing: [1000.0, 0.0],
+                lon: -73.8882,
+                lat: 40.7,
+            },
+        ];
+        s.set_drawing_registration(id, &controls, &rev(&s, id))
+            .unwrap();
+        let as_legacy = |s: &Store| {
+            s.conn()
+                .execute("UPDATE drawing SET reader_version = 1 WHERE id = ?1", [id])
+                .unwrap();
+        };
+        // A stored v1 drawing stays usable as it is until its file is read again.
+        as_legacy(&s);
+        assert!(s.drawing_map_geometry(id).unwrap().is_some());
+        let legacy = rev(&s, id);
+        assert!(legacy.ends_with(":1"));
+        // Same file, same geometry from the newer reader: the placement survives, the revision
+        // moves on (so the renderer's cache is refreshed).
+        add_h(&mut s, root, "a.dxf", &d, "h1");
+        let info = &s.drawings().unwrap()[0];
+        assert!(info.registration.is_some());
+        assert_ne!(info.revision, legacy);
+        // Same file, different geometry from the newer reader: the placement is cleared, the
+        // controls stay as a proposal, and the revision changes.
+        as_legacy(&s);
+        let legacy = rev(&s, id);
+        add_h(
+            &mut s,
+            root,
+            "a.dxf",
+            &drawing(&[("ROAD", true)], 5.0),
+            "h1",
+        );
+        let info = &s.drawings().unwrap()[0];
+        assert!(info.registration.is_none());
+        assert_eq!(info.controls.len(), 2);
+        assert_ne!(info.revision, legacy);
         assert!(matches!(
             s.drawing_map_geometry(id),
             Err(StoreError::InvalidValue(_))

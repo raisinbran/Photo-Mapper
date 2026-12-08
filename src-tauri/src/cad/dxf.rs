@@ -13,12 +13,13 @@ use super::{
     Warning, WarningCode,
 };
 
-/// Bump when the reader's output for the same file can change, so stored geometry is re-read.
+/// Bump when the reader's output for the same file can change. A stored drawing keeps its old
+/// version and geometry until its file is read again; a re-read keeps the placement only when the
+/// new geometry is identical (see `Store::add_drawing`).
 ///
-/// Not bumped for a lower `Limits`: a file inside the old limits reads identically, and a bump
-/// would clear every stored placement. A stored drawing larger than the map caps is refused when
-/// it is drawn (see `drawing_map_geometry`) and shrinks to the new limits when its file is read again.
-pub const READER_VERSION: i64 = 1;
+/// 2: model space is read in chunks and the limits are lower (500k features, 4M points), so a very
+/// large file now reads as a truncated drawing.
+pub const READER_VERSION: i64 = 2;
 /// Largest file read. The whole file is held in memory as text and then as parsed pairs.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_BLOCK_DEPTH: usize = 16;
@@ -141,6 +142,28 @@ impl Raw {
 
 fn num(v: &str) -> Result<f64, Bad> {
     v.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or(Bad)
+}
+
+/// True when a BLOCKS section starts after an ENTITIES section has. Looks only at section headers
+/// (a 0 SECTION line followed by a 2 name line), and allocates nothing.
+fn blocks_after_entities(text: &str) -> bool {
+    let mut lines = text.lines();
+    let mut seen_entities = false;
+    let mut after_section = false;
+    while let (Some(code), Some(value)) = (lines.next(), lines.next()) {
+        let (code, value) = (code.trim(), value.trim());
+        if code == "0" {
+            after_section = value == "SECTION";
+        } else if code == "2" && after_section {
+            match value {
+                "ENTITIES" => seen_entities = true,
+                "BLOCKS" if seen_entities => return true,
+                _ => {}
+            }
+            after_section = false;
+        }
+    }
+    false
 }
 
 /// Entities one at a time, so the file never has to be held as parsed pairs all at once.
@@ -322,6 +345,13 @@ pub fn parse_with(text: &str, tolerance: f64, limits: &Limits) -> Result<Drawing
     // and the memory growth early instead of after the whole file has been parsed. Blocks must
     // come first, as the format requires; a reference to a block defined later is unresolved.
     let mut top: Vec<Raw> = Vec::new();
+    // A file that lists ENTITIES before BLOCKS needs every block before any insert resolves, so
+    // it is read whole as before.
+    let chunk = if blocks_after_entities(text) {
+        usize::MAX
+    } else {
+        CHUNK
+    };
     let mut cx = Cx {
         blocks: HashMap::new(),
         tol: tolerance,
@@ -341,7 +371,8 @@ pub fn parse_with(text: &str, tolerance: f64, limits: &Limits) -> Result<Drawing
         // A polyline's vertices must reach `walk` together with it, so cut only between entities.
         let continues = matches!(raw.kind.as_str(), "VERTEX" | "SEQEND");
         if section == Section::Entities
-            && (!continues && top.len() >= CHUNK
+            && chunk != usize::MAX
+            && (!continues && top.len() >= chunk
                 || matches!(raw.kind.as_str(), "ENDSEC" | "SECTION" | "EOF"))
         {
             cx.tol = units.meters_per_unit().map_or(tolerance, |m| tolerance / m);
@@ -417,7 +448,7 @@ pub fn parse_with(text: &str, tolerance: f64, limits: &Limits) -> Result<Drawing
         }
     }
     // A file that ends inside ENTITIES, with no ENDSEC or EOF line.
-    if section == Section::Entities && !cx.full {
+    if !top.is_empty() && !cx.full {
         cx.tol = units.meters_per_unit().map_or(tolerance, |m| tolerance / m);
         cx.walk(&top, &Xf::IDENTITY, "0", 0, true);
     }
@@ -1363,6 +1394,36 @@ mod tests {
         d.warnings
             .iter()
             .any(|w| w.code == WarningCode::Truncated && w.subject == what)
+    }
+
+    #[test]
+    fn entities_listed_before_blocks_still_resolve_their_inserts() {
+        let text = dxf(&[
+            (0, "SECTION"),
+            (2, "ENTITIES"),
+            (0, "INSERT"),
+            (2, "L"),
+            (10, "10"),
+            (20, "0"),
+            (0, "ENDSEC"),
+            (0, "SECTION"),
+            (2, "BLOCKS"),
+            (0, "BLOCK"),
+            (2, "L"),
+            (10, "0"),
+            (20, "0"),
+            (0, "LINE"),
+            (10, "0"),
+            (20, "0"),
+            (11, "1"),
+            (21, "1"),
+            (0, "ENDBLK"),
+            (0, "ENDSEC"),
+            (0, "EOF"),
+        ]);
+        let d = parse(&text, 0.01).unwrap();
+        assert_eq!(d.features.len(), 1);
+        assert!(d.warnings.is_empty());
     }
 
     #[test]
