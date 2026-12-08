@@ -13,6 +13,8 @@ use super::{
     Warning, WarningCode,
 };
 
+/// Bump when the reader's output for the same file can change, so stored geometry is re-read.
+pub const READER_VERSION: i64 = 1;
 /// Largest file read. The whole file is held in memory as text and then as parsed pairs.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_BLOCK_DEPTH: usize = 16;
@@ -74,8 +76,8 @@ impl fmt::Display for DxfError {
 
 impl std::error::Error for DxfError {}
 
-/// Read a DXF file from disk. `tolerance` is the largest distance, in drawing units, a flattened
-/// curve may stray from the true curve.
+/// Read a DXF file from disk. `tolerance` is the largest distance a flattened curve may stray from
+/// the true curve: metres when the drawing declares a known unit, otherwise drawing units.
 pub fn read_file(path: &Path, tolerance: f64) -> Result<Drawing, DxfError> {
     let file = std::fs::File::open(path).map_err(|e| DxfError::Io(e.kind().to_string()))?;
     let mut bytes = Vec::new();
@@ -86,11 +88,16 @@ pub fn read_file(path: &Path, tolerance: f64) -> Result<Drawing, DxfError> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(DxfError::TooLarge);
     }
+    parse_bytes(&bytes, tolerance)
+}
+
+/// Parse DXF bytes already read, so a caller can hash and parse exactly the same bytes.
+pub fn parse_bytes(bytes: &[u8], tolerance: f64) -> Result<Drawing, DxfError> {
     if bytes.starts_with(b"AutoCAD Binary DXF") {
         return Err(DxfError::Binary);
     }
     // R2007 and later are UTF-8; older files use a code page. Only names can differ.
-    parse(&String::from_utf8_lossy(&bytes), tolerance)
+    parse(&String::from_utf8_lossy(bytes), tolerance)
 }
 
 struct Raw {
@@ -335,7 +342,7 @@ pub fn parse_with(text: &str, tolerance: f64, limits: &Limits) -> Result<Drawing
 
     let mut cx = Cx {
         blocks: &blocks,
-        tol: tolerance,
+        tol: units.meters_per_unit().map_or(tolerance, |m| tolerance / m),
         features: Vec::new(),
         warns: BTreeMap::new(),
         used_layers: BTreeSet::new(),
@@ -1513,6 +1520,31 @@ mod tests {
         assert_eq!(parse(&ok, f64::NAN), Err(DxfError::BadTolerance));
         let damaged = format!("{}x\ny\n", dxf(&[(0, "SECTION"), (2, "ENTITIES")]));
         assert!(matches!(parse(&damaged, 0.01), Err(DxfError::BadLine(_))));
+    }
+
+    #[test]
+    fn tolerance_is_metres_when_units_are_declared() {
+        let circle = [(0, "CIRCLE"), (10, "0"), (20, "0"), (40, "100")];
+        let mut feet = vec![
+            (0, "SECTION"),
+            (2, "HEADER"),
+            (9, "$INSUNITS"),
+            (70, "2"),
+            (0, "ENDSEC"),
+        ];
+        feet.extend([(0, "SECTION"), (2, "ENTITIES")]);
+        feet.extend(circle);
+        feet.extend([(0, "ENDSEC"), (0, "EOF")]);
+        let in_feet = parse(&dxf(&feet), 0.01).unwrap();
+        let unitless = parse(&entities(&circle), 0.01).unwrap();
+        // 0.01 m is about 0.0328 ft, a looser limit than 0.01 drawing units: fewer segments.
+        assert!(in_feet.features[0].points.len() < unitless.features[0].points.len());
+        // Every chord midpoint stays within 0.01 m = 0.0328 ft of the circle.
+        let p = &in_feet.features[0].points;
+        for w in p.windows(2) {
+            let mid = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
+            assert!(100.0 - mid[0].hypot(mid[1]) <= 0.01 / 0.3048 + 1e-9);
+        }
     }
 
     #[test]

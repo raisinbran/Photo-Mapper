@@ -3,6 +3,8 @@ pub mod cad;
 mod catalog;
 mod db;
 mod decode;
+mod drawing_import;
+mod drawing_store;
 mod export;
 mod import;
 mod link;
@@ -528,6 +530,80 @@ async fn relink_root(
     .map_err(|e| format!("The relink stopped unexpectedly: {e}"))?
 }
 
+/// Opens the native file picker for an ASCII DXF drawing and adds it to the library, or refreshes
+/// it if it is already there. The file is only read. Returns `None` when the picker is closed.
+#[tauri::command]
+async fn import_drawing(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> CmdResult<Option<drawing_import::Imported>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choose a drawing")
+            .add_filter("ASCII DXF drawing", drawing_import::EXTENSIONS)
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let file = picked.into_path().map_err(|e| e.to_string())?;
+        let state = app.state::<AppState>();
+        let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
+        drawing_import::import(&state.store, &file).map(Some)
+    })
+    .await
+    .map_err(|e| format!("The drawing import stopped unexpectedly: {e}"))?
+}
+
+/// Every drawing in the library with its display settings, without geometry.
+#[tauri::command]
+fn list_drawings(state: tauri::State<'_, AppState>) -> CmdResult<Vec<drawing_store::DrawingInfo>> {
+    lock(&state)?.drawings().map_err(|e| e.to_string())
+}
+
+/// The stored geometry of one drawing, in the drawing's own coordinates.
+#[tauri::command]
+fn drawing_geometry(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<Vec<cad::Feature>> {
+    lock(&state)?
+        .drawing_geometry(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| StoreError::UnknownId(id).to_string())
+}
+
+#[tauri::command]
+fn set_drawing_visible(state: tauri::State<'_, AppState>, id: i64, visible: bool) -> CmdResult<()> {
+    lock(&state)?
+        .set_drawing_visible(id, visible)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_drawing_opacity(state: tauri::State<'_, AppState>, id: i64, opacity: f64) -> CmdResult<()> {
+    lock(&state)?
+        .set_drawing_opacity(id, opacity)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_drawing_layer_visible(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    layer: String,
+    visible: bool,
+) -> CmdResult<()> {
+    lock(&state)?
+        .set_drawing_layer_visible(id, &layer, visible)
+        .map_err(|e| e.to_string())
+}
+
+/// Removes a drawing from the library. The file on disk is not touched.
+#[tauri::command]
+fn remove_drawing(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
+    lock(&state)?.remove_drawing(id).map_err(|e| e.to_string())
+}
+
 /// Cancels a staged restore; the current library stays as it is.
 #[tauri::command]
 fn discard_restore(state: tauri::State<'_, AppState>) -> CmdResult<()> {
@@ -703,7 +779,14 @@ pub fn run() {
             discard_restore,
             list_roots,
             relink_root,
-            open_osm_copyright
+            open_osm_copyright,
+            import_drawing,
+            list_drawings,
+            drawing_geometry,
+            set_drawing_visible,
+            set_drawing_opacity,
+            set_drawing_layer_visible,
+            remove_drawing
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");

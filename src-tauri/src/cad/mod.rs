@@ -2,9 +2,10 @@
 //! drawing's own coordinates. Nothing here writes a drawing, opens a network connection or decides
 //! a coordinate system; registration and display come in later steps.
 
+pub mod codec;
 pub mod dxf;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// A point in drawing coordinates, in the drawing's own units.
 pub type Pt = [f64; 2];
@@ -13,7 +14,7 @@ pub type Pt = [f64; 2];
 const MAX_CURVE_SEGMENTS: usize = 4096;
 
 /// Linear unit declared by the drawing. `Unitless` means the file did not say.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Units {
     Unitless,
@@ -65,7 +66,7 @@ pub struct Layer {
 }
 
 /// Something the reader left out or changed, so the user is told instead of shown a silent gap.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Warning {
     pub code: WarningCode,
     /// Entity type or other subject, such as `SPLINE`.
@@ -73,7 +74,7 @@ pub struct Warning {
     pub count: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WarningCode {
     /// The entity type is not drawn.
