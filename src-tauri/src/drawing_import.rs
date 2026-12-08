@@ -50,16 +50,31 @@ pub fn import(store: &Mutex<Store>, picked: &Path) -> Result<Imported, String> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| root.to_string());
 
+    // A failed read of a drawing already in the library must not leave its old geometry looking
+    // current: the drawing is flagged out of date and the message says so.
+    let failed = |msg: String| -> String {
+        if let Ok(s) = store.lock() {
+            if let Ok(Some(id)) = s.drawing_id_at(root, &name) {
+                if s.mark_drawing_stale(id).is_ok() {
+                    return format!(
+                        "{msg} The earlier version stays in your library, marked out of date."
+                    );
+                }
+            }
+        }
+        msg
+    };
+
     let mut bytes = Vec::new();
     std::fs::File::open(&path)
         .and_then(|f| f.take(dxf::MAX_FILE_BYTES + 1).read_to_end(&mut bytes))
-        .map_err(|_| "The drawing could not be read.")?;
+        .map_err(|_| failed("The drawing could not be read.".into()))?;
     if bytes.len() as u64 > dxf::MAX_FILE_BYTES {
-        return Err(dxf::DxfError::TooLarge.to_string());
+        return Err(failed(dxf::DxfError::TooLarge.to_string()));
     }
     let (hash, size) = crate::metadata::content_hash(bytes.as_slice())
-        .map_err(|_| "The drawing could not be read.")?;
-    let drawing = dxf::parse_bytes(&bytes, CURVE_TOLERANCE_M).map_err(|e| e.to_string())?;
+        .map_err(|_| failed("The drawing could not be read.".into()))?;
+    let drawing = dxf::parse_bytes(&bytes, CURVE_TOLERANCE_M).map_err(|e| failed(e.to_string()))?;
     drop(bytes);
 
     let mut store = store.lock().map_err(|_| "The library is busy.")?;
@@ -158,6 +173,55 @@ mod tests {
                 "{err}"
             );
         }
+        assert!(s.lock().unwrap().drawings().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_failed_reimport_flags_the_old_drawing_out_of_date_and_a_good_one_clears_it() {
+        let dir = Scratch::new("drw-import-stale");
+        let s = store(&dir);
+        let file = put(&dir, "site", "plan.dxf", LINE.as_bytes());
+        let id = import(&s, &file).unwrap().id;
+        assert!(!s.lock().unwrap().drawings().unwrap()[0].stale);
+
+        // Corrupted: the re-import fails, the old geometry stays, and it is marked out of date.
+        std::fs::write(&file, b"this is no longer a drawing").unwrap();
+        let err = import(&s, &file).unwrap_err();
+        assert!(err.contains("marked out of date"), "{err}");
+        {
+            let st = s.lock().unwrap();
+            let d = &st.drawings().unwrap()[0];
+            assert!(d.stale && d.feature_count == 1);
+            assert_eq!(
+                st.drawing_geometry(id).unwrap().unwrap()[0].points[1],
+                [10.0, 5.0]
+            );
+        }
+
+        // Binary DXF counts as a failure too.
+        std::fs::write(&file, b"AutoCAD Binary DXF\r\n\x1a\x00").unwrap();
+        assert!(import(&s, &file).is_err());
+        assert!(s.lock().unwrap().drawings().unwrap()[0].stale);
+
+        // Repaired: the refresh succeeds and clears the flag.
+        std::fs::write(&file, LINE.replace("11\n10", "11\n30")).unwrap();
+        let again = import(&s, &file).unwrap();
+        assert_eq!(again, Imported { id, created: false });
+        let st = s.lock().unwrap();
+        assert!(!st.drawings().unwrap()[0].stale);
+        assert_eq!(
+            st.drawing_geometry(id).unwrap().unwrap()[0].points[1],
+            [30.0, 5.0]
+        );
+    }
+
+    #[test]
+    fn a_failed_first_import_has_nothing_to_flag() {
+        let dir = Scratch::new("drw-import-first");
+        let s = store(&dir);
+        let file = put(&dir, "site", "bad.dxf", b"junk");
+        let err = import(&s, &file).unwrap_err();
+        assert!(!err.contains("out of date"), "{err}");
         assert!(s.lock().unwrap().drawings().unwrap().is_empty());
     }
 }
