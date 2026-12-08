@@ -32,8 +32,8 @@ Maximize useful, independently verified progress per scarce credit, not the numb
 ## Decision order
 
 1. Which agent fits best? Small jobs, complex implementation and native-device runs: Claude. Larger cloud-safe planning, research and documentation: ChatGPT. Codex only as the fallback above.
-2. Is physical access required? Pick the agent on the required operating system. Native verification uses at most one machine (prefer the Mac) and stays short.
-3. Who independently verifies the result? ChatGPT, never the author. Run the checks first, then review at the current head, then merge. A model switch by the author is not independent review. If no reviewer is available, report review as pending.
+2. Is physical access required? Pick the agent on the required operating system. For discretionary re-verification, use one machine (prefer the Mac) and keep it short. When acceptance or platform-specific risk requires it (for example native replace or packaging), verify on both Windows and macOS, unless the owner directs otherwise.
+3. Who independently verifies the result? ChatGPT, never the author. Run the checks first, then review at the current head, then merge. A model switch by the author is not independent review, and work authored in a chat session must be reviewed by a different session or reviewer, not the same author on another model. If no reviewer is available, report review as pending.
 4. Is another agent already working in this area? Preserve that assignment; parallelize only independent tasks.
 
 When work is larger than a small job, Claude drafts a ready-to-paste handoff prompt for the owner that names the exact PR and head, instead of starting a Claude reviewer thread.
