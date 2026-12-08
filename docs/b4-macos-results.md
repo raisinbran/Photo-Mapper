@@ -178,6 +178,11 @@ the built bundle: `Contents/Info.plist`, `Contents/MacOS/photo-mapper`, `Content
 
 ### Notice gaps
 
+Historical: these findings are for main a204223. PR #78 (merged since) bundles `THIRD_PARTY_LICENSES.txt`
+as a resource and appends the std, `ring` fiat, `regex-syntax` Unicode and MPL source notices. A rebuilt
+macOS `.app` and `.dmg` have not yet been inspected to confirm that the file lands in
+`Contents/Resources`.
+
 - No notice file is in the `.app` or the `.dmg`. `THIRD_PARTY_LICENSES.txt`, `THIRD_PARTY_NOTICES.md` and
   the generated candidate are not bundled, and `tauri.conf.json` declares no resources. Before
   distribution a notice file has to be added to the bundle (for example through `bundle.resources`, which

@@ -126,8 +126,10 @@ crate is in the binary but not in the candidate set. Only crates with an embedde
 (74 of the roughly 300 crates in the Linux build, which found none missing), so a clean result is
 evidence, not proof. Windows x64 (the bare `photo-mapper.exe`, not an installer): 65 crates seen, none
 missing. macOS arm64: 73 crates seen, none missing. macOS x86_64 (cross-built on arm64, never run): 73
-crates seen, none missing. The macOS `.dmg` contents are recorded in `b4-macos-results.md`; no Windows
-installer was checked.
+crates seen, none missing. The macOS `.dmg` contents (historical, at main a204223) are in
+`b4-macos-results.md`; the Windows NSIS/MSI contents (historical, same commit) are in
+`b4-windows-installer-results.md`. Both predate the notice resource added in PR #78, so the newer
+installers still need to be rebuilt and inspected.
 
 ## Launch (isolated profile)
 
@@ -182,8 +184,11 @@ download will do until that is checked.
 
 - No Developer ID, notarization or Authenticode signing (project rule: no paid services).
 - Build-tool provenance inventory and checksum verification are not yet recorded; see Prerequisites.
-- The macOS `.dmg` was built and inspected but not opened by a user or installed; it carries no
-  third-party notices (`b4-macos-results.md`). No Windows installer or auto-update was built or tested.
+- The macOS `.dmg` and the Windows NSIS/MSI installers were built and inspected at main a204223, not
+  installed or opened by a user, and carried no third-party notices (`b4-macos-results.md`,
+  `b4-windows-installer-results.md`). PR #78 since added `THIRD_PARTY_LICENSES.txt` as a bundle resource
+  (checked on the Linux deb only); the macOS and Windows installers have not been rebuilt and inspected
+  with it. No auto-update was built or tested.
 - The per-platform notice set is generated and partly compared with the built executables (see above),
   but not verified against the full bundle or an installer;
   `THIRD_PARTY_LICENSES.txt` is a partial, redacted review copy (see `THIRD_PARTY_NOTICES.md`).
