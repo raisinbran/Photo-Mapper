@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 6;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -32,6 +32,8 @@ pub enum StoreError {
     NewerSchema(i64),
     UnknownId(i64),
     InvalidPath(String),
+    /// A value outside what the library accepts, such as an opacity above 1.
+    InvalidValue(&'static str),
     Poisoned,
 }
 
@@ -42,6 +44,7 @@ impl std::fmt::Display for StoreError {
             StoreError::NewerSchema(v) => write!(f, "library schema {v} is newer than this app"),
             StoreError::UnknownId(id) => write!(f, "no item with id {id}"),
             StoreError::InvalidPath(p) => write!(f, "invalid library path {p:?}"),
+            StoreError::InvalidValue(what) => write!(f, "invalid value: {what}"),
             StoreError::Poisoned => write!(f, "library lock poisoned"),
         }
     }
@@ -111,6 +114,40 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
          key TEXT PRIMARY KEY CHECK (key IN ('online_maps')),
          value TEXT NOT NULL
      );",
+    // v5: 4A. Read-only CAD drawings. The original stays where it is (source root + relative
+    // path, like photos); the table keeps the geometry read from it so a drawing still shows when
+    // the file is away. Coordinates are the drawing's own: registration to the map is a later step.
+    "CREATE TABLE drawing (
+         id INTEGER PRIMARY KEY,
+         root_id INTEGER NOT NULL REFERENCES source_root(id),
+         rel_path TEXT NOT NULL
+             CHECK (rel_path <> '' AND substr(rel_path, 1, 1) <> '/' AND instr(rel_path, ':') = 0),
+         format TEXT NOT NULL CHECK (format IN ('dxf')),
+         size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+         content_hash TEXT NOT NULL,
+         file_state TEXT NOT NULL DEFAULT 'present' CHECK (file_state IN ('present', 'missing')),
+         stale INTEGER NOT NULL DEFAULT 0 CHECK (stale IN (0, 1)),
+         units TEXT NOT NULL,
+         reader_version INTEGER NOT NULL,
+         feature_count INTEGER NOT NULL CHECK (feature_count >= 0),
+         bounds TEXT,
+         warnings TEXT NOT NULL,
+         geometry BLOB NOT NULL,
+         visible INTEGER NOT NULL DEFAULT 1 CHECK (visible IN (0, 1)),
+         opacity REAL NOT NULL DEFAULT 1 CHECK (opacity BETWEEN 0 AND 1),
+         imported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+         UNIQUE (root_id, rel_path)
+     );
+     CREATE TABLE drawing_layer (
+         drawing_id INTEGER NOT NULL REFERENCES drawing(id) ON DELETE CASCADE,
+         name TEXT NOT NULL,
+         visible INTEGER NOT NULL CHECK (visible IN (0, 1)),
+         PRIMARY KEY (drawing_id, name)
+     );",
+    // v6: 4A. Where a drawing sits on the map: the control points the person gave and the fit
+    // solved from them. NULL means unregistered, and an unregistered drawing is never drawn.
+    "ALTER TABLE drawing ADD COLUMN controls TEXT;
+     ALTER TABLE drawing ADD COLUMN registration TEXT;",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.

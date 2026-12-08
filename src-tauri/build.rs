@@ -26,6 +26,17 @@ const COMMANDS: &[&str] = &[
     "list_roots",
     "relink_root",
     "open_osm_copyright",
+    "import_drawing",
+    "list_drawings",
+    "drawing_geometry",
+    "set_drawing_visible",
+    "set_drawing_opacity",
+    "set_drawing_layer_visible",
+    "remove_drawing",
+    "preview_registration",
+    "register_drawing",
+    "clear_drawing_registration",
+    "drawing_map_geometry",
 ];
 
 fn main() {

@@ -127,6 +127,58 @@ export type RestoreState = {
 
 export type RootInfo = { id: number; label: string; path: string; photos: number; missing: number };
 
+export type DrawingWarning = { code: string; subject: string; count: number };
+export type DrawingLayer = { name: string; visible: boolean };
+export type DrawingUnits =
+  | 'unitless'
+  | 'inches'
+  | 'feet'
+  | 'us_survey_feet'
+  | 'miles'
+  | 'millimeters'
+  | 'centimeters'
+  | 'meters'
+  | 'kilometers'
+  | 'yards'
+  | 'other';
+/** A CAD drawing in the library. Coordinates are the drawing's own until it is registered. */
+export type DrawingInfo = {
+  id: number;
+  rootId: number;
+  relPath: string;
+  sizeBytes: number;
+  filePresent: boolean;
+  /** The last reload failed; what is shown is from the last good read. */
+  stale: boolean;
+  units: DrawingUnits;
+  featureCount: number;
+  /** [minX, minY, maxX, maxY] in drawing coordinates. */
+  bounds: [number, number, number, number] | null;
+  warnings: DrawingWarning[];
+  visible: boolean;
+  opacity: number;
+  layers: DrawingLayer[];
+  controls: Control[];
+  /** null means unregistered: listed, but never placed on the map. */
+  registration: Registration | null;
+};
+/** A drawing point paired with where it really is. */
+export type Control = { drawing: [number, number]; lon: number; lat: number };
+export type Registration = {
+  origin: [number, number];
+  a: [number, number];
+  b: [number, number];
+  /** Metres on the ground per drawing unit. */
+  scale: number;
+  rotationDeg: number;
+  residualsM: number[];
+  rmsM: number;
+  maxM: number;
+  /** Controls beyond the two a fit needs; 0 means nothing independently checks it. */
+  redundant: number;
+};
+export type DrawingFeature = { layer: string; points: [number, number][]; closed: boolean };
+
 export type Relinked = {
   applied: boolean;
   redirected: boolean;
@@ -174,6 +226,25 @@ export const api = {
   stageRestore: () => invoke<{ photos: number; tempLeft: string | null } | null>('stage_restore'),
   discardRestore: () => invoke<void>('discard_restore'),
   listRoots: () => invoke<RootInfo[]>('list_roots'),
+  /** Opens the native picker for an ASCII DXF; resolves to null when closed without choosing. */
+  importDrawing: () => invoke<{ id: number; created: boolean } | null>('import_drawing'),
+  listDrawings: () => invoke<DrawingInfo[]>('list_drawings'),
+  drawingGeometry: (id: number) => invoke<DrawingFeature[]>('drawing_geometry', { id }),
+  setDrawingVisible: (id: number, visible: boolean) =>
+    invoke<void>('set_drawing_visible', { id, visible }),
+  setDrawingOpacity: (id: number, opacity: number) =>
+    invoke<void>('set_drawing_opacity', { id, opacity }),
+  setDrawingLayerVisible: (id: number, layer: string, visible: boolean) =>
+    invoke<void>('set_drawing_layer_visible', { id, layer, visible }),
+  previewRegistration: (controls: Control[]) =>
+    invoke<Registration>('preview_registration', { controls }),
+  registerDrawing: (id: number, controls: Control[]) =>
+    invoke<Registration>('register_drawing', { id, controls }),
+  clearDrawingRegistration: (id: number) => invoke<void>('clear_drawing_registration', { id }),
+  /** [longitude, latitude] points; rejects for an unregistered drawing. */
+  drawingMapGeometry: (id: number) => invoke<DrawingFeature[]>('drawing_map_geometry', { id }),
+  /** Removes the drawing from the library only; the file on disk is not touched. */
+  removeDrawing: (id: number) => invoke<void>('remove_drawing', { id }),
   relinkRoot: (rootId: number) => invoke<Relinked | null>('relink_root', { rootId }),
   /** Opens the OpenStreetMap copyright page in the browser; takes no input, the address is fixed natively. */
   openOsmCopyright: () => invoke<void>('open_osm_copyright'),

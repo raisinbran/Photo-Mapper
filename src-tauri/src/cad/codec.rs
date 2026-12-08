@@ -1,0 +1,185 @@
+//! Compact binary form of a drawing's flattened geometry, kept in the library. Little-endian,
+//! versioned by its magic bytes. Decoding treats the bytes as untrusted: every count is checked
+//! against the bytes that remain before anything is allocated.
+
+use super::{Feature, Pt};
+
+/// Bump the last byte when the layout changes; old blobs are then re-read from the source file.
+const MAGIC: &[u8; 4] = b"PMG1";
+
+/// Layers named by a stored geometry, in the order features refer to them.
+pub struct Geometry {
+    pub layers: Vec<String>,
+    pub features: Vec<Feature>,
+}
+
+pub fn encode(features: &[Feature]) -> Vec<u8> {
+    let mut layers: Vec<&str> = Vec::new();
+    let mut index = std::collections::HashMap::new();
+    for f in features {
+        index.entry(f.layer.as_str()).or_insert_with(|| {
+            layers.push(f.layer.as_str());
+            layers.len() - 1
+        });
+    }
+    let points: usize = features.iter().map(|f| f.points.len()).sum();
+    let mut out = Vec::with_capacity(16 + features.len() * 9 + points * 16);
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&(layers.len() as u32).to_le_bytes());
+    for l in &layers {
+        out.extend_from_slice(&(l.len() as u32).to_le_bytes());
+        out.extend_from_slice(l.as_bytes());
+    }
+    out.extend_from_slice(&(features.len() as u32).to_le_bytes());
+    for f in features {
+        out.extend_from_slice(&(index[f.layer.as_str()] as u32).to_le_bytes());
+        out.push(f.closed as u8);
+        out.extend_from_slice(&(f.points.len() as u32).to_le_bytes());
+        for p in &f.points {
+            out.extend_from_slice(&p[0].to_le_bytes());
+            out.extend_from_slice(&p[1].to_le_bytes());
+        }
+    }
+    out
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        if self.0.len() < n {
+            return None;
+        }
+        let (head, rest) = self.0.split_at(n);
+        self.0 = rest;
+        Some(head)
+    }
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+    fn f64(&mut self) -> Option<f64> {
+        Some(f64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+}
+
+/// `None` for anything that is not exactly what `encode` writes, including non-finite numbers.
+pub fn decode(bytes: &[u8]) -> Option<Geometry> {
+    let mut r = Reader(bytes);
+    if r.take(4)? != MAGIC {
+        return None;
+    }
+    let n_layers = r.u32()? as usize;
+    // A layer needs at least its 4-byte length, so the count cannot exceed what is left.
+    if n_layers > r.0.len() / 4 {
+        return None;
+    }
+    let mut layers = Vec::with_capacity(n_layers);
+    for _ in 0..n_layers {
+        let len = r.u32()? as usize;
+        layers.push(String::from_utf8(r.take(len)?.to_vec()).ok()?);
+    }
+    let n_features = r.u32()? as usize;
+    if n_features > r.0.len() / 9 {
+        return None;
+    }
+    let mut features = Vec::with_capacity(n_features);
+    for _ in 0..n_features {
+        let layer = layers.get(r.u32()? as usize)?.clone();
+        let closed = match r.take(1)?[0] {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let n = r.u32()? as usize;
+        if n > r.0.len() / 16 {
+            return None;
+        }
+        let mut points: Vec<Pt> = Vec::with_capacity(n);
+        for _ in 0..n {
+            let (x, y) = (r.f64()?, r.f64()?);
+            if !(x.is_finite() && y.is_finite()) {
+                return None;
+            }
+            points.push([x, y]);
+        }
+        features.push(Feature {
+            layer,
+            points,
+            closed,
+        });
+    }
+    r.0.is_empty().then_some(Geometry { layers, features })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Vec<Feature> {
+        vec![
+            Feature {
+                layer: "A".into(),
+                points: vec![[0.0, 0.5], [1e9, -2.25]],
+                closed: false,
+            },
+            Feature {
+                layer: "B é".into(),
+                points: vec![[1.0, 1.0], [2.0, 1.0], [2.0, 2.0]],
+                closed: true,
+            },
+            Feature {
+                layer: "A".into(),
+                points: vec![],
+                closed: false,
+            },
+        ]
+    }
+
+    #[test]
+    fn round_trips_exactly() {
+        let g = decode(&encode(&sample())).unwrap();
+        assert_eq!(g.features, sample());
+        assert_eq!(g.layers, ["A", "B é"]);
+        assert!(decode(&encode(&[])).unwrap().features.is_empty());
+    }
+
+    #[test]
+    fn every_truncation_and_trailing_byte_is_refused() {
+        let bytes = encode(&sample());
+        for n in 0..bytes.len() {
+            assert!(decode(&bytes[..n]).is_none(), "prefix {n}");
+        }
+        let mut more = bytes.clone();
+        more.push(0);
+        assert!(decode(&more).is_none());
+    }
+
+    #[test]
+    fn hostile_counts_do_not_allocate_or_pass() {
+        let mut b = MAGIC.to_vec();
+        b.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(decode(&b).is_none());
+        let mut b = encode(&[]);
+        let n = b.len();
+        b[n - 4..].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(decode(&b).is_none());
+    }
+
+    #[test]
+    fn bad_flag_layer_index_and_non_finite_are_refused() {
+        let good = encode(&sample());
+        // First feature: layer count(4)+magic(4) + two layers (4+1)+(4+4) + feature count(4) = 25,
+        // then its layer index at 25..29, the closed flag at 29, the point count at 30..34 and
+        // the first x at 34..42.
+        let mut b = good.clone();
+        b[29] = 2;
+        assert!(decode(&b).is_none());
+        let mut b = good.clone();
+        b[25] = 9;
+        assert!(decode(&b).is_none());
+        let mut b = good.clone();
+        b[34..42].copy_from_slice(&f64::NAN.to_le_bytes());
+        assert!(decode(&b).is_none());
+        assert!(decode(b"XXXX").is_none());
+    }
+}
