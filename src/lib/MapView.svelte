@@ -143,7 +143,7 @@
     }
     map.setPaintProperty('selected', 'circle-stroke-color', cssVar('--color-text'));
     for (const l of map.getStyle().layers) {
-      if (l.id.startsWith('drawing-')) map.setPaintProperty(l.id, 'line-color', cssVar('--color-text'));
+      if (l.id.startsWith('drawing-')) map.setPaintProperty(l.id, 'line-color', cssVar('--color-drawing'));
     }
   }
 
@@ -171,7 +171,7 @@
             type: 'line',
             source: id,
             layout: { 'line-join': 'round', 'line-cap': 'round' },
-            paint: { 'line-width': 1.5, 'line-color': cssVar('--color-text'), 'line-opacity': d.opacity },
+            paint: { 'line-width': 1.5, 'line-color': cssVar('--color-drawing'), 'line-opacity': d.opacity },
           },
           'clusters',
         );
