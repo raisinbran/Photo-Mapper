@@ -55,6 +55,7 @@ describe('per-file results', () => {
       failed: 1,
       notStarted: 0,
       cancelled: false,
+      leftoverTemps: [],
       results: [
         { id: 1, outcome: 'copied', savedAs: 'a.jpg', tempLeft: false },
         { id: 2, outcome: 'copied', savedAs: 'b (2).jpg', tempLeft: true },
