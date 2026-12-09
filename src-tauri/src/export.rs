@@ -309,6 +309,9 @@ pub struct Report {
     pub not_started: usize,
     pub cancelled: bool,
     pub results: Vec<FileResult>,
+    /// Names (basename only) of old files in the folder that look like temporary copies from an
+    /// interrupted export. They are only reported; this app never deletes them.
+    pub leftover_temps: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -350,6 +353,8 @@ const RESERVED: &[&str] = &[
     "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
+const MAX_NAME: usize = 200;
+
 /// A file name that is safe to create on Windows, macOS and Linux. Folders, control characters
 /// and characters Windows forbids become "_"; the name is otherwise kept.
 pub fn safe_name(raw: &str) -> String {
@@ -371,12 +376,25 @@ pub fn safe_name(raw: &str) -> String {
     if name.is_empty() || RESERVED.contains(&stem.as_str()) {
         name.insert(0, '_');
     }
-    if name.len() > 200 {
-        let keep = (0..=200)
+    if name.len() > MAX_NAME {
+        // Shorten the stem, never the extension, so the file keeps its type.
+        let ext_at = match name.rfind('.') {
+            Some(dot) if dot > 0 && name.len() - dot <= 16 => dot,
+            _ => name.len(),
+        };
+        let ext = name[ext_at..].to_string();
+        let keep = (0..=MAX_NAME - ext.len())
             .rev()
             .find(|i| name.is_char_boundary(*i))
             .unwrap_or(0);
         name.truncate(keep);
+        if ext.is_empty() {
+            // A cut that ends in a dot or space is not a valid Windows name.
+            while name.ends_with('.') || name.ends_with(' ') {
+                name.pop();
+            }
+        }
+        name.push_str(&ext);
     }
     name
 }
@@ -418,6 +436,47 @@ pub fn item_for(f: &crate::catalog::PhotoFile) -> Item {
         hash: f.content_hash.clone(),
         size: u64::try_from(f.size_bytes).unwrap_or(0),
     }
+}
+
+/// How old a leftover temporary file must be before an export reports it.
+const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// True for `.pm-export-<pid>-<nanos>-<n>.part`, the exact shape `Temp::create` generates.
+fn is_temp_name(name: &str) -> bool {
+    let Some(rest) = name
+        .strip_prefix(".pm-export-")
+        .and_then(|r| r.strip_suffix(".part"))
+    else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('-').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Names of regular files in `dest` that have the generated temporary-name shape and have not
+/// been touched for an hour. Nothing proves this app made them or that no other export is still
+/// using them, so they are only reported and never deleted.
+fn find_stale_temps(dest: &Path, now: std::time::SystemTime) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dest) else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            if !is_temp_name(&name) {
+                return None;
+            }
+            let meta = std::fs::symlink_metadata(entry.path()).ok()?;
+            let age = now.duration_since(meta.modified().ok()?).ok()?;
+            (meta.is_file() && age >= STALE_AFTER).then_some(name)
+        })
+        .collect();
+    found.sort();
+    found
 }
 
 /// A temporary file this export created itself. It is removed on drop unless `keep` was called,
@@ -603,7 +662,10 @@ pub fn run_with(
     if !dest.is_dir() {
         return Err("The export folder does not exist.".into());
     }
-    let mut report = Report::default();
+    let mut report = Report {
+        leftover_temps: find_stale_temps(dest, std::time::SystemTime::now()),
+        ..Report::default()
+    };
     // Before the first file is touched, so a window can show the running state and Cancel while a
     // large first file is still copying.
     progress(0, items.len());
@@ -1050,6 +1112,36 @@ mod tests {
     }
 
     #[test]
+    fn old_leftover_temporary_files_are_reported_and_never_deleted() {
+        let dst = Scratch::new("exp-dst");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        let mk = |name: &str, aged: bool| {
+            let f = std::fs::File::create(dst.path().join(name)).unwrap();
+            if aged {
+                f.set_modified(old).unwrap();
+            }
+        };
+        mk(".pm-export-1-2-3.part", true); // looks like ours and old: reported
+        mk(".pm-export-4-5-6.part", false); // recent: may be a running export
+        mk(".pm-export-sentinel.part", true); // not the generated shape
+        mk("keep.part", true);
+        let r = go(&[], dst.path(), OnConflict::Skip);
+        assert_eq!(r.failed, 0);
+        assert_eq!(r.leftover_temps, [".pm-export-1-2-3.part"]);
+        let mut left = files_in(dst.path());
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                ".pm-export-1-2-3.part",
+                ".pm-export-4-5-6.part",
+                ".pm-export-sentinel.part",
+                "keep.part"
+            ]
+        );
+    }
+
+    #[test]
     fn names_are_made_safe_without_losing_the_original_name() {
         assert_eq!(safe_name("IMG_0001.JPG"), "IMG_0001.JPG");
         assert_eq!(safe_name("../../evil.jpg"), "evil.jpg");
@@ -1061,6 +1153,14 @@ mod tests {
         assert_eq!(safe_name(""), "_");
         assert_eq!(safe_name("日本語.jpg"), "日本語.jpg");
         assert!(safe_name(&"x".repeat(500)).len() <= 200);
+        let long = safe_name(&format!("{}.JPG", "é".repeat(300)));
+        assert!(long.len() <= 200 && long.ends_with(".JPG"));
+        let long = safe_name(&format!("{}.jpeg", "a".repeat(300)));
+        assert_eq!(long.len(), 200);
+        assert!(long.ends_with(".jpeg"));
+        assert!(safe_name(&format!("a.{}", "b".repeat(300))).len() <= 200);
+        let cut = safe_name(&format!("{} . {}", "a".repeat(198), "b".repeat(100)));
+        assert!(!cut.ends_with(' ') && !cut.ends_with('.') && cut.len() <= 200);
         assert_eq!(numbered("a.tar.gz", 2), "a.tar (2).gz");
         assert_eq!(numbered("noext", 2), "noext (2)");
     }
