@@ -115,7 +115,7 @@ export type ExportReport = {
   failed: number;
   notStarted: number;
   cancelled: boolean;
-  results: { id: number; outcome: ExportOutcome; savedAs: string | null; tempLeft: boolean }[];
+  results: { id: number; outcome: ExportOutcome; savedAs: string | null; tempLeft: string | null }[];
   /** Names only: old files in the folder shaped like this app's temporary copies. Never deleted by the app. */
   leftoverTemps: string[];
 };
