@@ -25,3 +25,21 @@ export function exportLines(r: ExportReport): string[] {
   if (r.notStarted) lines.push(`${plural(r.notStarted, 'photo')} not started.`);
   return lines;
 }
+
+/**
+ * Old temporary-looking files found in the export folder, or null when there are none.
+ * A matching name and age do not prove that this app made a file, so the wording only
+ * says the names look like leftovers; the app never deletes them.
+ */
+export function leftoverNotice(r: ExportReport): { text: string; names: string[] } | null {
+  const names = r.leftoverTemps ?? [];
+  if (!names.length) return null;
+  const count = plural(names.length, 'file');
+  return {
+    text:
+      `${count} in this folder ${names.length === 1 ? 'has a name' : 'have names'} like the temporary copies an interrupted export leaves behind. ` +
+      'A matching name does not prove this app made the file, so the app has not touched it. ' +
+      'If you are sure it is not needed and no export is running, delete it yourself. See export-limits.md in the documentation.',
+    names,
+  };
+}

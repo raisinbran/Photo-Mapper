@@ -116,6 +116,8 @@ export type ExportReport = {
   notStarted: number;
   cancelled: boolean;
   results: { id: number; outcome: ExportOutcome; savedAs: string | null; tempLeft: boolean }[];
+  /** Names only: old files in the folder shaped like this app's temporary copies. Never deleted by the app. */
+  leftoverTemps: string[];
 };
 
 export type BackupInfo = { fileName: string; photos: number; bytes: number; tempLeft: string | null };

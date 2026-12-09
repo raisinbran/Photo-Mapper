@@ -11,6 +11,7 @@ Maximize useful, independently verified progress per scarce credit, not the numb
 ### ChatGPT Chat: cloud-safe work and all independent reviews
 
 - Does every independent PR and plan review (it has read/write access to the GitHub repository and unlimited usage).
+- Review verdicts must be exactly `APPROVED` or `REJECTED` (capitals, as the first word of the review comment), stated for a named head commit. Anything else ("looks good", "approved with notes") is not a verdict and does not authorise a merge. Non-blocking notes go after the verdict.
 - Takes planning, research, documentation and cloud-buildable code that is larger than a small job.
 - Its code is preliminary: it cannot run the Rust or npm checks, so a Claude or Codex session runs the checks on the branch before review. It does not edit CI, workflows, the privacy gate or controlling plans without review by another agent, and never adds a per-PR exception to a check.
 - Chat cannot replace real Windows or Mac hardware. Stay in Chat; never autonomously switch to ChatGPT Work.
