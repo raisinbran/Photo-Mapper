@@ -5,6 +5,7 @@
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 
+use crate::cad::crs::{self, Confirmation, KnownPlacement};
 use crate::cad::register::{self, Control, Registration};
 use crate::cad::{codec, Drawing, Feature, Units, Warning};
 use crate::catalog::check_rel_path;
@@ -40,6 +41,19 @@ pub struct LayerState {
     pub visible: bool,
 }
 
+/// A drawing placed by a known coordinate system, with what the person should still be told.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownCrsInfo {
+    #[serde(flatten)]
+    pub placement: KnownPlacement,
+    pub name: String,
+    /// Set when the system's datum differs from WGS 84 and no datum-grid shift is applied.
+    pub datum_note: Option<&'static str>,
+    /// Always false: datum-grid shifts are not available, so the placement can be off by metres.
+    pub datum_shift_applied: bool,
+}
+
 /// Everything about a drawing except its geometry, which is fetched on its own.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +76,8 @@ pub struct DrawingInfo {
     pub controls: Vec<Control>,
     /// `None` means unregistered: the drawing is listed but never placed on the map.
     pub registration: Option<Registration>,
+    /// Set when the drawing is placed by a known coordinate system instead. Never both.
+    pub known_crs: Option<KnownCrsInfo>,
     /// Identifies the exact file content and reader that produced the stored geometry. It changes
     /// whenever the geometry could have, even if the file size and feature count did not.
     pub revision: String,
@@ -121,7 +137,11 @@ impl Store {
                  registration = CASE WHEN drawing.content_hash = excluded.content_hash
                                         AND drawing.geometry = excluded.geometry
                                         AND drawing.units = excluded.units
-                                     THEN drawing.registration ELSE NULL END",
+                                     THEN drawing.registration ELSE NULL END,
+                 known_crs = CASE WHEN drawing.content_hash = excluded.content_hash
+                                     AND drawing.geometry = excluded.geometry
+                                     AND drawing.units = excluded.units
+                                  THEN drawing.known_crs ELSE NULL END",
             params![
                 new.root_id,
                 new.rel_path,
@@ -221,7 +241,7 @@ impl Store {
         let mut q = self.conn().prepare(
             "SELECT id, root_id, rel_path, size_bytes, file_state, stale, units, feature_count,
                     bounds, warnings, visible, opacity, controls, registration,
-                    content_hash || ':' || reader_version
+                    known_crs, content_hash || ':' || reader_version
              FROM drawing ORDER BY id",
         )?;
         let rows = q.query_map([], |r| {
@@ -240,7 +260,8 @@ impl Store {
                 r.get::<_, f64>(11)?,
                 r.get::<_, Option<String>>(12)?,
                 r.get::<_, Option<String>>(13)?,
-                r.get::<_, String>(14)?,
+                r.get::<_, Option<String>>(14)?,
+                r.get::<_, String>(15)?,
             ))
         })?;
         let mut out = Vec::new();
@@ -260,6 +281,7 @@ impl Store {
                 opacity,
                 controls,
                 registration,
+                known_crs,
                 revision,
             ) = row?;
             let bad = |_| StoreError::InvalidValue("stored drawing data is unreadable");
@@ -289,6 +311,20 @@ impl Store {
                     .map(|r| serde_json::from_str(&r))
                     .transpose()
                     .map_err(bad)?,
+                known_crs: known_crs
+                    .map(|k| {
+                        let placement: KnownPlacement = serde_json::from_str(&k).map_err(bad)?;
+                        let def = crs::lookup(&placement.code).ok_or(StoreError::InvalidValue(
+                            "stored drawing data is unreadable",
+                        ))?;
+                        Ok::<_, StoreError>(KnownCrsInfo {
+                            name: def.name,
+                            datum_note: def.datum_note,
+                            datum_shift_applied: false,
+                            placement,
+                        })
+                    })
+                    .transpose()?,
                 revision,
             });
         }
@@ -329,7 +365,7 @@ impl Store {
     ) -> Result<Registration> {
         let fit = register::solve(controls).map_err(|e| StoreError::InvalidValue(e.message()))?;
         let rows = self.conn().execute(
-            "UPDATE drawing SET controls = ?2, registration = ?3
+            "UPDATE drawing SET controls = ?2, registration = ?3, known_crs = NULL
              WHERE id = ?1 AND content_hash || ':' || reader_version = ?4",
             params![id, to_json(&controls)?, to_json(&fit)?, expected_revision],
         )?;
@@ -350,11 +386,52 @@ impl Store {
         Ok(fit)
     }
 
+    /// Places the drawing with a catalog coordinate system, after checking the choice against the
+    /// region or places the person gave. Replaces any control-point placement. The revision check
+    /// works as in `set_drawing_registration`.
+    pub fn set_drawing_known_crs(
+        &self,
+        id: i64,
+        code: &str,
+        confirmation: Confirmation,
+        expected_revision: &str,
+    ) -> Result<KnownPlacement> {
+        let row: Option<(String, Option<String>)> = self
+            .conn()
+            .query_row(
+                "SELECT units, bounds FROM drawing WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (units, bounds) = row.ok_or(StoreError::UnknownId(id))?;
+        let bad = |_| StoreError::InvalidValue("stored drawing data is unreadable");
+        let units: Units = serde_json::from_str(&units).map_err(bad)?;
+        let bounds: Option<[f64; 4]> = bounds
+            .map(|b| serde_json::from_str(&b))
+            .transpose()
+            .map_err(bad)?;
+        let placement = crs::confirm(code, units, bounds, confirmation)
+            .map_err(|e| StoreError::InvalidValue(e.message()))?;
+        let rows = self.conn().execute(
+            "UPDATE drawing SET known_crs = ?2, registration = NULL, controls = NULL
+             WHERE id = ?1 AND content_hash || ':' || reader_version = ?3",
+            params![id, to_json(&placement)?, expected_revision],
+        )?;
+        if rows == 0 {
+            return Err(StoreError::InvalidValue(
+                "The drawing file changed while you were placing it. Check the placement against the reloaded drawing and try again.",
+            ));
+        }
+        Ok(placement)
+    }
+
     /// Takes the drawing off the map again; its controls are forgotten.
     pub fn clear_drawing_registration(&self, id: i64) -> Result<()> {
         self.changed(
             self.conn().execute(
-                "UPDATE drawing SET controls = NULL, registration = NULL WHERE id = ?1",
+                "UPDATE drawing SET controls = NULL, registration = NULL, known_crs = NULL
+                 WHERE id = ?1",
                 [id],
             )?,
             id,
@@ -364,15 +441,17 @@ impl Store {
     /// The geometry as `[longitude, latitude]` points, or `None` for an unknown id. A drawing
     /// that has not been registered is an error: it must never be drawn from guessed coordinates.
     pub fn drawing_map_geometry(&self, id: i64) -> Result<Option<Vec<Feature>>> {
-        let row: Option<(Option<String>, i64, i64)> = self
+        type MapRow = (Option<String>, Option<String>, String, i64, i64);
+        let row: Option<MapRow> = self
             .conn()
             .query_row(
-                "SELECT registration, feature_count, length(geometry) FROM drawing WHERE id = ?1",
+                "SELECT registration, known_crs, units, feature_count, length(geometry)
+                 FROM drawing WHERE id = ?1",
                 [id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?;
-        let Some((reg, feature_count, blob_len)) = row else {
+        let Some((reg, known, units, feature_count, blob_len)) = row else {
             return Ok(None);
         };
         // Refuse from the stored counts before the blob is read, so an oversized drawing is never
@@ -380,10 +459,25 @@ impl Store {
         if feature_count > MAP_MAX_FEATURES as i64 || blob_len > MAP_MAX_BLOB_BYTES {
             return Err(too_detailed());
         }
-        let reg: Registration = serde_json::from_str(&reg.ok_or(StoreError::InvalidValue(
-            "the drawing is not placed on the map yet",
-        ))?)
-        .map_err(|_| StoreError::InvalidValue("stored drawing data is unreadable"))?;
+        let unreadable = || StoreError::InvalidValue("stored drawing data is unreadable");
+        enum Placed {
+            Fit(Registration),
+            Known(crs::CrsDef, Units),
+        }
+        let placed = match (reg, known) {
+            (_, Some(k)) => {
+                let k: KnownPlacement = serde_json::from_str(&k).map_err(|_| unreadable())?;
+                let def = crs::lookup(&k.code).ok_or_else(unreadable)?;
+                let units: Units = serde_json::from_str(&units).map_err(|_| unreadable())?;
+                Placed::Known(def, units)
+            }
+            (Some(r), None) => Placed::Fit(serde_json::from_str(&r).map_err(|_| unreadable())?),
+            (None, None) => {
+                return Err(StoreError::InvalidValue(
+                    "the drawing is not placed on the map yet",
+                ))
+            }
+        };
         let blob: Vec<u8> =
             self.conn()
                 .query_row("SELECT geometry FROM drawing WHERE id = ?1", [id], |r| {
@@ -403,15 +497,19 @@ impl Store {
             ))?
             .features;
         drop(blob);
-        let placed = features
-            .into_iter()
-            .map(|f| {
-                reg.to_lonlat_all(&f.points)
-                    .map(|points| Feature { points, ..f })
-                    .map_err(|e| StoreError::InvalidValue(e.message()))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        Ok(Some(placed))
+        let out = match placed {
+            Placed::Fit(reg) => features
+                .into_iter()
+                .map(|f| {
+                    reg.to_lonlat_all(&f.points)
+                        .map(|points| Feature { points, ..f })
+                        .map_err(|e| StoreError::InvalidValue(e.message()))
+                })
+                .collect::<Result<Vec<_>>>()?,
+            Placed::Known(def, units) => crs::project_features(&def, units, features)
+                .map_err(|e| StoreError::InvalidValue(e.message()))?,
+        };
+        Ok(Some(out))
     }
 
     pub fn set_drawing_visible(&self, id: i64, visible: bool) -> Result<()> {
@@ -788,6 +886,103 @@ mod tests {
         assert!(matches!(
             s.drawing_map_geometry(id),
             Err(StoreError::InvalidValue(_))
+        ));
+    }
+
+    fn utm_drawing() -> Drawing {
+        let mut d = drawing(&[("ROAD", true)], 585_650.0);
+        d.units = Units::Meters;
+        d.features[0].points = vec![[585_650.0, 4_511_369.0], [585_750.0, 4_511_369.0]];
+        d.bounds = Some([585_650.0, 4_511_369.0, 585_750.0, 4_511_369.0]);
+        d
+    }
+
+    fn ny_region() -> Confirmation {
+        Confirmation::Region {
+            region: [-74.1, 40.6, -73.8, 40.9],
+        }
+    }
+
+    #[test]
+    fn a_known_system_places_the_drawing_only_after_confirmation_and_replaces_a_fit() {
+        let dir = Scratch::new("drw-crs");
+        let id;
+        {
+            let mut s = open(&dir);
+            let root = s.add_root("Site", "/data/site").unwrap();
+            id = add(&mut s, root, "a.dxf", &utm_drawing()).id;
+            // The wrong zone is refused and stores nothing.
+            assert!(s
+                .set_drawing_known_crs(id, "EPSG:32617", ny_region(), &rev(&s, id))
+                .is_err());
+            assert!(s.drawings().unwrap()[0].known_crs.is_none());
+            assert!(s.drawing_map_geometry(id).is_err());
+            // Right zone, confirmed by region.
+            s.set_drawing_known_crs(id, "EPSG:26918", ny_region(), &rev(&s, id))
+                .unwrap();
+            let info = &s.drawings().unwrap()[0];
+            let k = info.known_crs.as_ref().unwrap();
+            assert!(k.name.contains("UTM zone 18N") && !k.datum_shift_applied);
+            assert!(k.datum_note.unwrap().contains("no datum grid"));
+            assert!(info.registration.is_none());
+            // A refresh with identical content keeps it.
+            add(&mut s, root, "a.dxf", &utm_drawing());
+            assert!(s.drawings().unwrap()[0].known_crs.is_some());
+        }
+        let mut s = open(&dir);
+        let g = s.drawing_map_geometry(id).unwrap().unwrap();
+        assert!(
+            (g[0].points[0][0] + 73.985).abs() < 0.001
+                && (g[0].points[0][1] - 40.749).abs() < 0.001
+        );
+        assert!(g[0].points[1][0] > g[0].points[0][0]);
+        // Control points replace it, and it replaces control points.
+        let controls = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: -73.9,
+                lat: 40.7,
+            },
+            Control {
+                drawing: [1000.0, 0.0],
+                lon: -73.9 + 0.0118,
+                lat: 40.7,
+            },
+        ];
+        s.set_drawing_registration(id, &controls, &rev(&s, id))
+            .unwrap();
+        assert!(s.drawings().unwrap()[0].known_crs.is_none());
+        s.set_drawing_known_crs(id, "EPSG:32618", ny_region(), &rev(&s, id))
+            .unwrap();
+        let info = &s.drawings().unwrap()[0];
+        assert!(info.registration.is_none() && info.controls.is_empty());
+        // Changed content drops the placement.
+        let mut other = utm_drawing();
+        other.features[0].points[1] = [585_760.0, 4_511_369.0];
+        let root = s.drawings().unwrap()[0].root_id;
+        add(&mut s, root, "a.dxf", &other);
+        assert!(s.drawings().unwrap()[0].known_crs.is_none());
+        s.set_drawing_known_crs(id, "EPSG:32618", ny_region(), &rev(&s, id))
+            .unwrap();
+        s.clear_drawing_registration(id).unwrap();
+        assert!(s.drawings().unwrap()[0].known_crs.is_none());
+    }
+
+    #[test]
+    fn a_known_system_placement_against_an_older_revision_is_refused() {
+        let dir = Scratch::new("drw-crs-rev");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let id = add(&mut s, root, "a.dxf", &utm_drawing()).id;
+        let old = rev(&s, id);
+        add_h(&mut s, root, "a.dxf", &utm_drawing(), "different");
+        assert!(s
+            .set_drawing_known_crs(id, "EPSG:32618", ny_region(), &old)
+            .is_err());
+        assert!(s.drawings().unwrap()[0].known_crs.is_none());
+        assert!(matches!(
+            s.set_drawing_known_crs(99, "EPSG:32618", ny_region(), &old),
+            Err(StoreError::UnknownId(99))
         ));
     }
 

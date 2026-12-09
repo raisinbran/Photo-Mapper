@@ -688,6 +688,33 @@ fn register_drawing(
         .map_err(|e| e.to_string())
 }
 
+/// The coordinate systems a drawing can be placed with, for the picker.
+#[tauri::command]
+fn list_known_crs() -> Vec<cad::crs::CrsDef> {
+    cad::crs::all()
+}
+
+/// Catalog systems whose area overlaps a region `[west, south, east, north]`. A suggestion only.
+#[tauri::command]
+fn suggest_known_crs(region: [f64; 4]) -> Vec<cad::crs::CrsDef> {
+    cad::crs::candidates(region)
+}
+
+/// Places a drawing with a catalog coordinate system. Refused unless the person's region or known
+/// places agree with where the system puts the drawing.
+#[tauri::command]
+fn place_drawing_with_crs(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    code: String,
+    confirmation: cad::crs::Confirmation,
+    expected_revision: String,
+) -> CmdResult<cad::crs::KnownPlacement> {
+    lock(&state)?
+        .set_drawing_known_crs(id, &code, confirmation, &expected_revision)
+        .map_err(|e| e.to_string())
+}
+
 /// Takes a drawing off the map. Its controls are forgotten; the drawing stays in the library.
 #[tauri::command]
 fn clear_drawing_registration(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
@@ -902,6 +929,9 @@ pub fn run() {
             remove_drawing,
             preview_registration,
             register_drawing,
+            list_known_crs,
+            suggest_known_crs,
+            place_drawing_with_crs,
             clear_drawing_registration,
             drawing_map_geometry
         ])

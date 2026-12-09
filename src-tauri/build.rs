@@ -37,6 +37,9 @@ const COMMANDS: &[&str] = &[
     "register_drawing",
     "clear_drawing_registration",
     "drawing_map_geometry",
+    "list_known_crs",
+    "suggest_known_crs",
+    "place_drawing_with_crs",
 ];
 
 fn main() {
