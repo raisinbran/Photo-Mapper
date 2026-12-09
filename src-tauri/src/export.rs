@@ -611,6 +611,21 @@ fn fill(
 /// Copies `source` into a new temporary file, hashing the bytes read, and accepts only a copy
 /// whose size and hash match the import. The source must be a regular file of the recorded size,
 /// and at most one byte more than that is read from it.
+/// True when `path` is its own canonical form (no link anywhere in it) and a fresh open of it is
+/// the same file as `open` (volume and file index). Fails closed where identities are unknown.
+fn path_names_open_file(path: &Path, open: &File) -> bool {
+    if std::fs::canonicalize(path).ok().as_deref() != Some(path) {
+        return false;
+    }
+    let (Some(held), Some(now)) = (
+        identity_of(open),
+        File::open(path).ok().as_ref().and_then(identity_of),
+    ) else {
+        return false;
+    };
+    held == now
+}
+
 /// Copies `source` into a new temporary file; a failed partial copy is removed with `remove`.
 fn copy_verified(
     source: &Path,
@@ -629,6 +644,13 @@ fn copy_verified(
             }
         }
         _ => return failed(Outcome::SourceUnavailable),
+    }
+    // The list was resolved when the person confirmed, possibly minutes ago, and the open follows
+    // links. Before any byte is copied, the path must still be the plain path it was and name the
+    // very file this handle has open, so nothing from outside the folder reaches the temporary
+    // file even briefly.
+    if !path_names_open_file(source, &input) {
+        return failed(Outcome::SourceUnavailable);
     }
     let mut input = input.take(size + 1);
     let Ok(mut temp) = Temp::create(dest) else {
@@ -908,7 +930,10 @@ mod tests {
     use crate::test_support::Scratch;
 
     fn item(id: i64, dir: &Path, name: &str, bytes: &[u8]) -> Item {
-        let source = dir.join(format!("src-{id}"));
+        // Canonical, as the paths the app resolves are (the temp folder is a link on macOS).
+        let source = std::fs::canonicalize(dir)
+            .unwrap()
+            .join(format!("src-{id}"));
         std::fs::write(&source, bytes).unwrap();
         Item {
             id,
@@ -1331,6 +1356,51 @@ mod tests {
             .iter()
             .all(|x| x.outcome == Outcome::SourceUnavailable));
         assert!(files_in(dst.path()).is_empty());
+    }
+
+    /// The export list is resolved when the person confirms, and each file is opened minutes later.
+    /// A link put at the resolved path in between is followed by the open.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_swapped_in_after_resolution_is_refused_before_any_byte_is_copied() {
+        let area = Scratch::new("exp-area");
+        let dst = Scratch::new("exp-dst");
+        let real = std::fs::canonicalize(area.path()).unwrap();
+        let outside = real.join("outside.jpg");
+        let a = item(1, &real, "a.jpg", b"the real photo!");
+        let source = a.source.clone().unwrap();
+        // Same size, different bytes, outside the root: the swap target.
+        std::fs::write(&outside, b"SECRET OUTSIDE!").unwrap();
+        std::fs::remove_file(&source).unwrap();
+        std::os::unix::fs::symlink(&outside, &source).unwrap();
+
+        // Nothing is published and nothing is copied.
+        let r = go(std::slice::from_ref(&a), dst.path(), OnConflict::Rename);
+        assert_eq!(r.results[0].outcome, Outcome::SourceUnavailable);
+        assert!(files_in(dst.path()).is_empty());
+
+        // No temporary file was even created: the outside bytes are never copied, so there is
+        // nothing to leave behind when removal is denied.
+        let r = export_one_with(&a, dst.path(), OnConflict::Rename, None, &deny);
+        assert_eq!(r.outcome, Outcome::SourceUnavailable);
+        assert_eq!(r.temp_left, None);
+        assert!(files_in(dst.path()).is_empty());
+
+        // A link, even to a file with the recorded content, is refused rather than followed.
+        std::fs::write(&outside, b"the real photo!").unwrap();
+        let r = go(std::slice::from_ref(&a), dst.path(), OnConflict::Rename);
+        assert_eq!(r.results[0].outcome, Outcome::SourceUnavailable);
+        assert!(files_in(dst.path()).is_empty());
+
+        // The plain file back in place exports normally.
+        std::fs::remove_file(&source).unwrap();
+        std::fs::write(&source, b"the real photo!").unwrap();
+        let r = go(&[a], dst.path(), OnConflict::Rename);
+        assert_eq!(r.results[0].outcome, Outcome::Copied);
+        assert_eq!(
+            std::fs::read(dst.path().join("a.jpg")).unwrap(),
+            b"the real photo!"
+        );
     }
 
     #[test]
