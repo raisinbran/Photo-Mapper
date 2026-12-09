@@ -401,9 +401,9 @@ pub fn safe_name(raw: &str) -> String {
 
 /// Names that the destination may treat as one file: canonically equivalent spellings (NFC and
 /// NFD, as on macOS) and names differing only in case, including "ß" against "SS". Used on every
-/// platform, so a batch is numbered the same way wherever it runs. On a case-sensitive volume a
-/// name may therefore be numbered although it did not need to be; that is harmless, since no
-/// file is ever overwritten.
+/// platform, so a batch behaves the same way wherever it runs. Under Replace a later photo with
+/// the same key never replaces an earlier one; it is renamed, which keeps its own name unless a
+/// file of exactly that name exists, so a name is numbered only on a real conflict.
 fn collision_key(name: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     name.nfd()
