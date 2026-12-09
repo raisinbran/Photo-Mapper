@@ -162,7 +162,7 @@ pub enum ConflictKind {
     Different,
     /// A folder or a link: never replaced.
     NotAFile,
-    /// A regular file that could not be read reliably (unreadable, no modified time, or changing
+    /// A regular file that is read-only, or that could not be read reliably (unreadable, no modified time, or changing
     /// while read), so it cannot be told apart later: never replaced.
     Unverifiable,
 }
@@ -222,7 +222,7 @@ pub fn preview(items: &[Item], dest: &Path) -> Result<Preview, String> {
     for item in items.iter().filter(|i| i.source.is_some()) {
         out.total += 1;
         let name = safe_name(&item.name);
-        if !claimed.insert(name.to_lowercase()) {
+        if !claimed.insert(collision_key(&name)) {
             out.shared_names += 1;
             continue;
         }
@@ -233,6 +233,7 @@ pub fn preview(items: &[Item], dest: &Path) -> Result<Preview, String> {
         let (kind, stamp) = if meta.is_file() {
             let stamp = stamp_of(&path);
             let kind = match &stamp {
+                Some(_) if is_read_only(&path) => ConflictKind::Unverifiable,
                 Some(st) if st.size == item.size && st.hash == item.hash => ConflictKind::Identical,
                 Some(_) => ConflictKind::Different,
                 None => ConflictKind::Unverifiable,
@@ -378,6 +379,20 @@ pub fn safe_name(raw: &str) -> String {
         name.truncate(keep);
     }
     name
+}
+
+/// Names that the destination may treat as one file: canonically equivalent spellings (NFC and
+/// NFD, as on macOS) and names differing only in case, including "ß" against "SS". Used on every
+/// platform, so a batch is numbered the same way wherever it runs; case-sensitive volumes may
+/// number a name that did not need it, which is harmless.
+fn collision_key(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    name.nfd()
+        .collect::<String>()
+        .to_uppercase()
+        .to_lowercase()
+        .nfd()
+        .collect()
 }
 
 fn numbered(name: &str, n: u32) -> String {
@@ -609,7 +624,7 @@ pub fn run_with(
         }
         // A later photo with the same name as an earlier one never replaces it.
         // Same rule as the preview: only photos that can be written claim a name.
-        let first = item.source.is_none() || claimed.insert(safe_name(&item.name).to_lowercase());
+        let first = item.source.is_none() || claimed.insert(collision_key(&safe_name(&item.name)));
         let (policy, stamp) = match policy {
             OnConflict::Replace if !first => (OnConflict::Rename, None),
             OnConflict::Replace => (OnConflict::Replace, approved.get(&item.id).cloned()),
@@ -658,6 +673,12 @@ fn export_one(item: &Item, dest: &Path, policy: OnConflict, stamp: Option<Stamp>
     publish(item, dest, &name, policy, temp, hard_link)
 }
 
+fn is_read_only(path: &Path) -> bool {
+    path.symlink_metadata()
+        .map(|m| m.permissions().readonly())
+        .unwrap_or(true)
+}
+
 /// Replaces the previewed file at `name` with a verified copy. The copy is written and verified
 /// first; the target is checked against its previewed stamp before and right before the swap,
 /// and the swap is one rename within the folder, so the name holds either the old or the new
@@ -681,6 +702,10 @@ fn replace_one(item: &Item, source: &Path, dest: &Path, name: &str, stamp: &Stam
     };
     if stamp_of(&target).as_ref() != Some(stamp) {
         return result(Outcome::SkippedChanged, None, false);
+    }
+    // Rename ignores a file's read-only flag on Unix but fails on Windows; refuse everywhere.
+    if is_read_only(&target) {
+        return result(Outcome::WriteFailed, None, false);
     }
     match std::fs::rename(&temp.path, &target) {
         Ok(()) => {
@@ -1153,6 +1178,53 @@ mod tests {
             std::fs::read(dst.path().join("a (2).jpg")).unwrap(),
             b"second"
         );
+    }
+
+    #[test]
+    fn names_the_destination_treats_as_one_are_shared() {
+        // "e" + combining accent (NFD) against the single character (NFC), and ß against SS.
+        for (x, y) in [
+            ("cafe\u{301}.jpg", "caf\u{e9}.jpg"),
+            ("stra\u{df}e.jpg", "STRASSE.JPG"),
+        ] {
+            let src = Scratch::new("exp-src");
+            let dst = Scratch::new("exp-dst");
+            let a = item(1, src.path(), x, b"first");
+            let b = item(2, src.path(), y, b"second");
+            let items = [a, b];
+            let pv = preview(&items, dst.path()).unwrap();
+            assert_eq!(pv.shared_names, 1);
+            let r = replace_run(&items, dst.path(), &pv);
+            assert_eq!((r.copied, r.skipped), (2, 0));
+            assert_eq!(files_in(dst.path()).len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_read_only_file_is_not_offered_for_replacing_and_is_never_replaced() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let a = item(1, src.path(), "a.jpg", b"new");
+        let target = dst.path().join("a.jpg");
+        std::fs::write(&target, b"old").unwrap();
+        let pv = preview(std::slice::from_ref(&a), dst.path()).unwrap();
+        assert_eq!(pv.conflicts[0].kind, ConflictKind::Different);
+        let mut perm = std::fs::metadata(&target).unwrap().permissions();
+        perm.set_readonly(true);
+        std::fs::set_permissions(&target, perm).unwrap();
+        // Previewed before the flag was set: the run itself still refuses.
+        let r = replace_run(std::slice::from_ref(&a), dst.path(), &pv);
+        assert_eq!(r.replaced, 0);
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert_eq!(files_in(dst.path()), ["a.jpg"]);
+        // A new preview lists it as not replaceable.
+        let pv = preview(std::slice::from_ref(&a), dst.path()).unwrap();
+        assert_eq!(pv.conflicts[0].kind, ConflictKind::Unverifiable);
+        assert!(pv.approved().is_empty());
+        let mut perm = std::fs::metadata(&target).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        std::fs::set_permissions(&target, perm).unwrap();
     }
 
     #[cfg(unix)]
