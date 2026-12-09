@@ -34,9 +34,23 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   does not override: a task-specific instruction not to merge, draft status, branch protection, or
   the publication privacy checks. Update the branch first when it is behind, and merge only at the
   approved head. The owner can confirm or withdraw this delegation on this PR or in the project chat.
-- Model choice: use Opus only for critical backend or infrastructure work (for example the initial
-  backend and scaffolding). Other new tasks run in their own Sonnet 5.5 Medium-effort thread.
-  Running several threads in parallel is fine; do not limit them without evidence of higher cost.
+- Agent selection: before planning or delegating, read `agents/agent_task_allocation.md`. Claude is
+  the default implementer, including complex work. ChatGPT does all independent PR and plan reviews
+  and larger cloud-safe planning, research and documentation. Codex is a fallback only, when the
+  owner asks or Claude is unavailable. Do not overlap native or backend edits between agents.
+- Model choice: follow `agents/claude_model_split.md`. Opus only for critical backend or
+  infrastructure work; other new tasks run in their own Sonnet 5.5 Medium-effort thread. Several
+  threads in parallel are fine; do not limit them without evidence of higher cost.
+- Effort ceiling: never start a session, subagent or task above Medium effort without the owner's
+  explicit permission in chat and a one-line justification. Pass this to every session and subagent.
+- No agent names in PR text: write "independent review", not a product name.
+- Never claim a GitHub comment or review was posted before the tool result confirms it.
+- `pde-gh-write` is permanently forbidden for this repository (see `agents/agent_task_allocation.md`).
+- Cleanup: delete your own temporary files, folders and worktrees when done, and delete merged
+  `claude/*` branches. Never run `git worktree prune` from a cloud or sandboxed session.
+- No paid services for this app: ad-hoc signing only unless the owner decides to pay.
+- Differences from the Scribe repo's agent docs are listed, with reasons, in
+  `agents/scribe-alignment.md`.
 
 ## Commands
 

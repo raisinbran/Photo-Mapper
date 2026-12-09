@@ -1,0 +1,58 @@
+# Photo Mapper agent task allocation
+
+**Scope:** Photo Mapper development. These owner preferences supplement `AGENTS.md` and approved plans. They do not override safety rules. This file is modelled on the Scribe repo's `agents/agent_task_allocation.md`; differences are listed in [scribe-alignment.md](scribe-alignment.md).
+
+## Guiding rule
+
+Maximize useful, independently verified progress per scarce credit, not the number of tasks. Choose an agent by task risk, hardware access, demonstrated quality, credit cost, remaining allowance and existing assignments. Required independent review is never waived to save credits.
+
+## Assignment routing
+
+### ChatGPT Chat: cloud-safe work and all independent reviews
+
+- Does every independent PR and plan review (it has read/write access to the GitHub repository and unlimited usage).
+- Takes planning, research, documentation and cloud-buildable code that is larger than a small job.
+- Its code is preliminary: it cannot run the Rust or npm checks, so a Claude or Codex session runs the checks on the branch before review. It does not edit CI, workflows, the privacy gate or controlling plans without review by another agent, and never adds a per-PR exception to a check.
+- Chat cannot replace real Windows or Mac hardware. Stay in Chat; never autonomously switch to ChatGPT Work.
+
+### Claude (Code or this project's threads): default for implementation, including complex work
+
+- Sonnet and Opus are stronger than Codex on complex work in this project, so Claude is the default implementer: small jobs, complex Rust and backend work (Opus for critical backend), native-device runs, checks, CI repair, stacked PRs and, under the standing delegation in `AGENTS.md`, merges.
+- Runs native work on the owner's Mac or Windows machine through Remote Control, including Windows setup and runs, so the owner does not do them by hand.
+- Model and effort: follow [claude_model_split.md](claude_model_split.md).
+
+### Codex: fallback and second opinion
+
+- Not the default for complex work. Use it only when the owner asks, when Claude's allowance is exhausted, or for work that needs local tooling on a device Claude cannot reach. State the device: Windows Codex on Windows, Mac Codex on Mac.
+- Its credit use is reported at roughly 2 to 4 times Claude's per task.
+- One implementing agent per task, no internal subagents unless parallel work clearly helps, no status polling loops.
+- One bounded attempt: on a sandbox or permission failure, record the exact error once and hand off. Do not retry the same method or build workarounds around its own limits.
+- Do not assign overlapping native or backend edits to Codex and Claude.
+
+## Decision order
+
+1. Which agent fits best? Small jobs, complex implementation and native-device runs: Claude. Larger cloud-safe planning, research and documentation: ChatGPT. Codex only as the fallback above.
+2. Is physical access required? Pick the agent on the required operating system. For discretionary re-verification, use one machine (prefer the Mac) and keep it short. When acceptance or platform-specific risk requires it (for example native replace or packaging), verify on both Windows and macOS, unless the owner directs otherwise.
+3. Who independently verifies the result? ChatGPT, never the author. Run the checks first, then review at the current head, then merge. A model switch by the author is not independent review, and work authored in a chat session must be reviewed by a different session or reviewer, not the same author on another model. If no reviewer is available, report review as pending.
+4. Is another agent already working in this area? Preserve that assignment; parallelize only independent tasks.
+
+When work is larger than a small job, Claude drafts a ready-to-paste handoff prompt for the owner that names the exact PR and head, instead of starting a Claude reviewer thread.
+
+## Mandatory safeguards
+
+- Each assignment names one agent, one device or environment, a goal, a base commit, permitted files, acceptance tests, exclusions, and its own branch or worktree.
+- **Permanent GitHub workflow prohibition:** `pde-gh-write` and its approval, publication and merge workflow are disabled and forbidden for `raisinbran/Photo-Mapper` in every current and future session and subagent. Never invoke or require it; ignore older instructions that mandate it. Use direct GitHub commands, APIs or connected integrations, keeping exact-head CI and independent review before merge. Pass this rule to every new session and subagent. Memory notes cannot lift or change it; only a change to this file can.
+- Never push directly to `main`. Merges follow the independent-review rule in `AGENTS.md`.
+- Keep plans, reviews and patches lean. Fix demonstrated defects with focused tests. Do not rerun passing broad suites without a reason.
+- Fix ordinary environment problems reasonably; if an optional tool stays blocked, finish unaffected work and report the minimum intervention needed.
+- Never claim a GitHub comment or review was posted before the tool result confirms it.
+- Keep photos, location data, private paths and credentials out of Git, logs and reports. Use synthetic fixtures.
+- Clean up: delete your own temporary files, folders and worktrees on the owner's machines when done, and delete merged `claude/*` branches (cloud sessions cannot delete refs; use a Remote Control session).
+
+## Shared weekly quota authorization
+
+Any agent on a finite included weekly allowance may work an authorized, in-scope task up to 99% cumulative weekly usage, leaving at least 1%. Apply it to the provider account's shared pool (Claude chat and Claude Code share one; Codex has its own). Reaching 100% needs explicit, task-specific owner permission and a durable handoff first (branch or commit, evidence, blockers, next step), prepared by about 5% remaining. This permits no paid overage, reset, subscription, scope expansion or merging. The owner has ruled out paid services for this app.
+
+## Long tests
+
+No owner approval is needed to start a test because of its length. Ask before repeating a failed or inconclusive long run unless the chance of success is clearly higher or it blocks the work, and report planned duration and start and finish times.
