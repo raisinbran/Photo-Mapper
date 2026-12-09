@@ -196,6 +196,43 @@ fn settle(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Present from just before a restore's journal is removed until online maps have been turned off
+/// in the restored library.
+const CONSENT_MARKER: &str = "restore-consent-reset";
+
+fn write_consent_marker(dir: &Path) -> Result<(), String> {
+    let path = dir.join(CONSENT_MARKER);
+    if present(&path)? {
+        return Ok(());
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| format!("Could not write the restore marker: {e}"))?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    sync_dir(dir)
+}
+
+/// Turns online maps off in the restored library, then removes the marker. Safe to repeat.
+fn finish_consent_reset(dir: &Path) -> Result<(), String> {
+    let library = dir.join(LIBRARY);
+    withdraw_consent(&library)?;
+    settle(&library)?;
+    std::fs::remove_file(dir.join(CONSENT_MARKER))
+        .map_err(|e| format!("Could not remove the restore marker: {e}"))?;
+    sync_dir(dir)
+}
+
+/// A backup carries the consent of the library it came from, perhaps another person's or machine's.
+/// The staged copy comes back with online maps off, so the person must opt in again here. Done on
+/// the copy, before it is published; the backup file itself is never modified.
+fn withdraw_consent(path: &Path) -> Result<(), String> {
+    Store::open(path)
+        .and_then(|store| store.set_online_maps(false))
+        .map_err(|_| "That backup could not be prepared for restore.".to_string())
+}
+
 /// The backup staged in `dir`, if any, with its photo count.
 pub fn staged(dir: &Path) -> Option<Staged> {
     let path = dir.join(PENDING);
@@ -258,6 +295,7 @@ fn stage_copy(
     }
     // Brought up to the current schema and read like the app reads a library, before publishing.
     let photos = validate(&temp.path)?;
+    withdraw_consent(&temp.path)?;
     settle(&temp.path)?;
     match place_with(&temp.path, &dir.join(PENDING), hard_link, remove) {
         Ok(removed) => {
@@ -462,6 +500,10 @@ pub fn apply_pending(dir: &Path, stamp: &str) -> Result<Option<Applied>, String>
 fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Applied>, String> {
     let journal_path = dir.join(JOURNAL);
     let pending = dir.join(PENDING);
+    if !present(&journal_path)? && present(&dir.join(CONSENT_MARKER))? {
+        // A restore finished its swap but stopped before turning online maps off.
+        finish_consent_reset(dir)?;
+    }
     let journal = if present(&journal_path)? {
         let text = std::fs::read_to_string(&journal_path)
             .map_err(|e| format!("Could not read the restore journal: {e}"))?;
@@ -472,6 +514,9 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
             return Ok(None);
         }
         validate(&pending)?;
+        // A copy staged by an older version may still carry consent; reset it before the journal
+        // records the checksum, so a resume sees the same bytes.
+        withdraw_consent(&pending)?;
         settle(&pending)?;
         let mut originals = Vec::new();
         for name in FILES {
@@ -581,10 +626,20 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
     sync_dir(dir)
         .and_then(|_| sync_dir(&holder))
         .map_err(finish)?;
+    // Consent never comes across a restore. The staged copy was reset before it was journalled,
+    // but one journalled by an older version still says "on", and the checks above pin the
+    // library to those exact bytes. So the reset follows them, and this marker, synced before the
+    // journal goes, makes it a recoverable step: whatever happens next, a later start sees either
+    // the journal or the marker, and the reset is repeated until it has been done.
+    write_consent_marker(dir).map_err(finish)?;
     std::fs::remove_file(&journal_path)
         .map_err(|e| finish(format!("Could not finish the restore journal: {e}")))?;
     sync_dir(dir).map_err(finish)?;
     fault.step().map_err(finish)?;
+
+    finish_consent_reset(dir).map_err(|e| {
+        format!("The restore finished, but online maps could not be turned off in the restored library: {e}")
+    })?;
 
     let photos = {
         let conn = Connection::open_with_flags(&library, OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -888,6 +943,186 @@ mod tests {
             wal_bytes
         );
         assert_eq!(count(&held.join(LIBRARY)), 2);
+    }
+
+    /// A backup carries the setting of the library it came from. Restoring it must not turn online
+    /// maps on: the person never agreed to disclose this library's area from this profile.
+    #[test]
+    fn restoring_a_backup_with_online_maps_on_comes_back_with_them_off() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let src = Scratch::new("rs-bk-src");
+        let mut store = Store::open(&src.path().join(LIBRARY)).unwrap();
+        fill(&mut store, 2);
+        store.set_online_maps(true).unwrap();
+        let store = Mutex::new(store);
+        let file = bk
+            .path()
+            .join(backup::create(&store, bk.path()).unwrap().file_name);
+        assert!(
+            Store::open(&file).unwrap().online_maps().unwrap(),
+            "fixture must carry consent"
+        );
+        let before = std::fs::read(&file).unwrap();
+        // The restoring profile has its own library, with online maps on or off.
+        let live = Store::open(&lib.path().join(LIBRARY)).unwrap();
+        live.set_online_maps(true).unwrap();
+        drop(live);
+        stage(lib.path(), &file).unwrap();
+        assert!(!Store::open(&lib.path().join(PENDING))
+            .unwrap()
+            .online_maps()
+            .unwrap());
+        apply_pending(lib.path(), "20261209T000000Z")
+            .unwrap()
+            .unwrap();
+        let restored = Store::open(&lib.path().join(LIBRARY)).unwrap();
+        assert_eq!(restored.catalog_counts().unwrap().total, 2);
+        assert!(
+            !restored.online_maps().unwrap(),
+            "restored library kept consent"
+        );
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "the backup file must stay untouched"
+        );
+    }
+
+    /// A copy staged by an older version still says "on". Applying it must come up with maps off,
+    /// both on a fresh apply and when an interrupted apply is resumed.
+    #[test]
+    fn a_legacy_staged_copy_with_consent_on_is_applied_with_maps_off() {
+        for stop in (0..8).map(Some).chain([None]) {
+            let lib = Scratch::new("rs-lib");
+            let bk = Scratch::new("rs-bk");
+            let file = backup_of(2, bk.path());
+            crash_image(lib.path(), 1);
+            stage(lib.path(), &file).unwrap();
+            {
+                let legacy = Store::open(&lib.path().join(PENDING)).unwrap();
+                legacy.set_online_maps(true).unwrap();
+            }
+            settle(&lib.path().join(PENDING)).unwrap();
+            assert!(Store::open(&lib.path().join(PENDING))
+                .unwrap()
+                .online_maps()
+                .unwrap());
+            if let Some(n) = stop {
+                let mut fault = Fault::after(n);
+                // Later stops are past the last step and simply complete.
+                let _ = apply_with(lib.path(), "20261209T000000Z", &mut fault);
+            }
+            apply_pending(lib.path(), "20261209T000000Z").unwrap();
+            let restored = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            assert_eq!(restored.catalog_counts().unwrap().total, 2, "stop {stop:?}");
+            assert!(
+                !restored.online_maps().unwrap(),
+                "consent survived, stop {stop:?}"
+            );
+        }
+    }
+
+    /// A swap journalled by an older version names a staged file that still says "on", and the
+    /// checksum must keep matching. Whatever step the completion is interrupted at, including the
+    /// instant after the journal is removed, the library ends with maps off once a later start
+    /// finishes the job, and a failed reset blocks rather than letting the library open with it on.
+    #[test]
+    fn a_legacy_journal_naming_a_consenting_copy_completes_with_maps_off_after_any_interruption() {
+        for stop in 0..9usize {
+            let lib = Scratch::new("rs-lib");
+            let bk = Scratch::new("rs-bk");
+            let file = backup_of(2, bk.path());
+            crash_image(lib.path(), 1);
+            stage(lib.path(), &file).unwrap();
+            let mut fault = Fault::after(2); // journal written, current library partly moved aside
+            assert!(apply_with(lib.path(), "20261209T000000Z", &mut fault).is_err());
+            // Rewrite history as the older version would have left it: consent on, checksum to match.
+            let pending = lib.path().join(PENDING);
+            Store::open(&pending)
+                .unwrap()
+                .set_online_maps(true)
+                .unwrap();
+            settle(&pending).unwrap();
+            let journal_path = lib.path().join(JOURNAL);
+            let mut journal =
+                Journal::parse(&std::fs::read_to_string(&journal_path).unwrap()).unwrap();
+            journal.staged_sha256 = sha256_of(&pending).unwrap();
+            std::fs::remove_file(&journal_path).unwrap();
+            write_journal(lib.path(), &journal_path, &journal).unwrap();
+            // Interrupted at `stop`, then the app is started again, as often as it takes.
+            let mut fault = Fault::after(stop);
+            let _ = apply_with(lib.path(), "20261209T000001Z", &mut fault);
+            let mut starts = 0;
+            while lib.path().join(JOURNAL).exists() || lib.path().join(CONSENT_MARKER).exists() {
+                apply_pending(lib.path(), "20261209T000002Z").unwrap();
+                starts += 1;
+                assert!(starts < 3, "stop {stop}: restore never settled");
+            }
+            let restored = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            assert_eq!(restored.catalog_counts().unwrap().total, 2, "stop {stop}");
+            assert!(
+                !restored.online_maps().unwrap(),
+                "consent survived, stop {stop}"
+            );
+        }
+    }
+
+    /// A reset that fails after the journal is gone is reported, keeps the marker, and is retried
+    /// at the next start; nothing quietly drops the obligation.
+    #[test]
+    fn a_failed_consent_reset_is_retried_at_the_next_start() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(2, bk.path());
+        stage(lib.path(), &file).unwrap();
+        // A finished swap, then the state a crash right after the journal's removal leaves: the
+        // marker, no journal, and a library that says "on".
+        apply_pending(lib.path(), "20261209T000000Z").unwrap();
+        std::fs::write(lib.path().join(CONSENT_MARKER), b"").unwrap();
+        let _ = std::fs::remove_file(lib.path().join(JOURNAL));
+        {
+            let on = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            on.set_online_maps(true).unwrap();
+        }
+        settle(&lib.path().join(LIBRARY)).unwrap();
+        apply_pending(lib.path(), "20261209T000001Z").unwrap();
+        assert!(!lib.path().join(CONSENT_MARKER).exists());
+        assert!(!Store::open(&lib.path().join(LIBRARY))
+            .unwrap()
+            .online_maps()
+            .unwrap());
+    }
+
+    /// An actual reset failure: the marker is there, the library cannot be opened. The start stops
+    /// with a clear message, the marker stays, and once the library is readable the next start
+    /// finishes the reset.
+    #[test]
+    fn a_reset_that_really_fails_keeps_the_marker_and_blocks_until_it_works() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(2, bk.path());
+        stage(lib.path(), &file).unwrap();
+        apply_pending(lib.path(), "20261209T000000Z").unwrap();
+        let library = lib.path().join(LIBRARY);
+        let good = std::fs::read(&library).unwrap();
+        std::fs::write(&library, b"not a database at all").unwrap();
+        std::fs::write(lib.path().join(CONSENT_MARKER), b"").unwrap();
+        let err = apply_pending(lib.path(), "20261209T000001Z").unwrap_err();
+        assert!(!err.is_empty());
+        assert!(
+            lib.path().join(CONSENT_MARKER).exists(),
+            "the obligation must survive"
+        );
+        std::fs::write(&library, good).unwrap();
+        {
+            let on = Store::open(&library).unwrap();
+            on.set_online_maps(true).unwrap();
+        }
+        settle(&library).unwrap();
+        apply_pending(lib.path(), "20261209T000002Z").unwrap();
+        assert!(!lib.path().join(CONSENT_MARKER).exists());
+        assert!(!Store::open(&library).unwrap().online_maps().unwrap());
     }
 
     #[test]
