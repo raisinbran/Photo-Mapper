@@ -155,10 +155,11 @@ impl Meta {
 }
 
 /// The person's consent to online maps as one synchronized record, so a request can be bound to
-/// it before it queues and checked against it at the moment it starts. It holds the setting and an
+/// it before it queues and checked against it at logical admission, the last check before the
+/// request is handed to the HTTP library. It holds the setting and an
 /// epoch that grows each time consent is withdrawn; both are read together under one lock, so no
 /// off/on cycle can slip between "same epoch" and "still on". A request bound to an epoch before
-/// a withdrawal never starts after it, even if the person turned maps back on; the renderer asks
+/// a withdrawal is never admitted after it, even if the person turned maps back on; the renderer asks
 /// again. The database stays the stored copy: `set` writes it while holding this lock, and the
 /// check path never touches the database.
 pub struct Consent {
@@ -378,10 +379,11 @@ impl TileClient {
     /// PNG bytes for one tile: from the cache while fresh, otherwise from the network (asking the
     /// server whether a stale copy is still good).
     ///
-    /// `permit` is the person's current consent. It is asked at the moment a request would leave
-    /// the app (after a slot is free and the pause is checked), not only when the call begins. A
-    /// request whose connection is already open when consent is withdrawn is allowed to finish;
-    /// one still waiting is dropped without touching the network.
+    /// `permit` is the person's current consent. It is asked after a slot is free and the pause is
+    /// checked, and once more as the last step before the request is handed to the transport
+    /// (logical admission), not only when the call begins. A request waiting for a slot is dropped
+    /// without touching the network. One admitted before a withdrawal is not recalled: the transport
+    /// may still open its connection, and one already open finishes.
     pub fn tile_if(&self, key: TileKey, permit: &dyn Fn() -> bool) -> Result<Vec<u8>, TileError> {
         if !permit() {
             return Err(TileError::NotPermitted);
@@ -745,7 +747,7 @@ mod tests {
     }
 
     /// Consent withdrawn after the slot is won, in the last instant before the send, is honoured:
-    /// the final check sits at the request-start boundary, not earlier.
+    /// the final check sits at logical admission, not earlier.
     #[test]
     fn consent_withdrawn_after_the_slot_is_won_stops_the_request() {
         let dir = Scratch::new("tiles-boundary");
