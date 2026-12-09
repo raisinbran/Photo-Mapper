@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -611,21 +611,6 @@ fn fill(
 /// Copies `source` into a new temporary file, hashing the bytes read, and accepts only a copy
 /// whose size and hash match the import. The source must be a regular file of the recorded size,
 /// and at most one byte more than that is read from it.
-/// True when `path` is its own canonical form (no link anywhere in it) and a fresh open of it is
-/// the same file as `open` (volume and file index). Fails closed where identities are unknown.
-fn path_names_open_file(path: &Path, open: &File) -> bool {
-    if std::fs::canonicalize(path).ok().as_deref() != Some(path) {
-        return false;
-    }
-    let (Some(held), Some(now)) = (
-        identity_of(open),
-        File::open(path).ok().as_ref().and_then(identity_of),
-    ) else {
-        return false;
-    };
-    held == now
-}
-
 /// Copies `source` into a new temporary file; a failed partial copy is removed with `remove`.
 fn copy_verified(
     source: &Path,
@@ -633,6 +618,19 @@ fn copy_verified(
     size: u64,
     expected: &str,
     remove: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> Copy {
+    copy_verified_between(source, dest, size, expected, remove, &|| {})
+}
+
+/// `copy_verified` with a hook that runs between the hashing pass and the copying pass, so a test
+/// can change the file or its path at exactly that point.
+fn copy_verified_between(
+    source: &Path,
+    dest: &Path,
+    size: u64,
+    expected: &str,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+    between_passes: &dyn Fn(),
 ) -> Copy {
     let Ok(input) = File::open(source) else {
         return failed(Outcome::SourceUnavailable);
@@ -646,13 +644,22 @@ fn copy_verified(
         _ => return failed(Outcome::SourceUnavailable),
     }
     // The list was resolved when the person confirmed, possibly minutes ago, and the open follows
-    // links. Before any byte is copied, the path must still be the plain path it was and name the
-    // very file this handle has open, so nothing from outside the folder reaches the temporary
-    // file even briefly.
-    if !path_names_open_file(source, &input) {
+    // links, so the path may now lead anywhere. Nothing is written until everything this handle
+    // holds has been read and hashed and equals the recorded content; the copy then reads the same
+    // handle again and is checked again. Bytes from any other file never reach the temporary file.
+    if let Err(outcome) = fill(
+        &mut (&input).take(size + 1),
+        &mut std::io::sink(),
+        size,
+        expected,
+    ) {
+        return failed(outcome);
+    }
+    if (&input).seek(SeekFrom::Start(0)).is_err() {
         return failed(Outcome::SourceUnavailable);
     }
-    let mut input = input.take(size + 1);
+    between_passes();
+    let mut input = (&input).take(size + 1);
     let Ok(mut temp) = Temp::create(dest) else {
         return failed(Outcome::WriteFailed);
     };
@@ -930,10 +937,7 @@ mod tests {
     use crate::test_support::Scratch;
 
     fn item(id: i64, dir: &Path, name: &str, bytes: &[u8]) -> Item {
-        // Canonical, as the paths the app resolves are (the temp folder is a link on macOS).
-        let source = std::fs::canonicalize(dir)
-            .unwrap()
-            .join(format!("src-{id}"));
+        let source = dir.join(format!("src-{id}"));
         std::fs::write(&source, bytes).unwrap();
         Item {
             id,
@@ -1168,20 +1172,40 @@ mod tests {
     fn a_failed_copy_removes_its_partial_file_and_names_one_that_stays() {
         let src = Scratch::new("exp-src");
         let dst = Scratch::new("exp-dst");
-        // The original changed after import: its hash no longer matches after the bytes are copied.
+        // The original changed after import: it is rejected by the hashing pass, before anything
+        // is written, so no temporary file exists to leave behind.
         let a = item(1, src.path(), "a.jpg", b"original");
         std::fs::write(a.source.as_ref().unwrap(), b"EDITED!!").unwrap();
         for policy in [OnConflict::Rename, OnConflict::Skip] {
-            let r = export_one_with(&a, dst.path(), policy, None, &remove_file);
+            let r = export_one_with(&a, dst.path(), policy, None, &deny);
             assert_eq!(r.outcome, Outcome::SourceChanged);
             assert_eq!(r.temp_left, None);
             assert!(files_in(dst.path()).is_empty());
         }
+        // Changed between the hashing and the copying pass: the partial copy is removed.
+        std::fs::write(a.source.as_ref().unwrap(), b"original").unwrap();
+        let source = a.source.clone().unwrap();
+        let rewrite = || std::fs::write(&source, b"EDITED!!").unwrap();
+        let removed =
+            copy_verified_between(&source, dst.path(), a.size, &a.hash, &remove_file, &rewrite);
+        assert!(matches!(
+            removed,
+            Copy::Failed {
+                outcome: Outcome::SourceChanged,
+                temp_left: None
+            }
+        ));
+        assert!(files_in(dst.path()).is_empty());
         // Removal denied: the outcome is unchanged and the leftover's base name is reported.
-        let r = export_one_with(&a, dst.path(), OnConflict::Rename, None, &deny);
-        assert_eq!(r.outcome, Outcome::SourceChanged);
-        assert_eq!(r.temp_left, Some(only_file(dst.path())));
-        assert!(!r.temp_left.unwrap().contains(std::path::MAIN_SEPARATOR));
+        std::fs::write(&source, b"original").unwrap();
+        let Copy::Failed { outcome, temp_left } =
+            copy_verified_between(&source, dst.path(), a.size, &a.hash, &deny, &rewrite)
+        else {
+            panic!("a changed original is rejected")
+        };
+        assert_eq!(outcome, Outcome::SourceChanged);
+        assert_eq!(temp_left, Some(only_file(dst.path())));
+        assert!(!temp_left.unwrap().contains(std::path::MAIN_SEPARATOR));
     }
 
     #[test]
@@ -1359,48 +1383,70 @@ mod tests {
     }
 
     /// The export list is resolved when the person confirms, and each file is opened minutes later.
-    /// A link put at the resolved path in between is followed by the open.
+    /// The open follows links, so the path may lead to another file by then.
     #[cfg(unix)]
     #[test]
-    fn a_link_swapped_in_after_resolution_is_refused_before_any_byte_is_copied() {
+    fn bytes_of_a_file_swapped_in_after_resolution_are_never_copied() {
         let area = Scratch::new("exp-area");
+        let outside_root = Scratch::new("exp-outside");
         let dst = Scratch::new("exp-dst");
-        let real = std::fs::canonicalize(area.path()).unwrap();
-        let outside = real.join("outside.jpg");
-        let a = item(1, &real, "a.jpg", b"the real photo!");
+        let a = item(1, area.path(), "a.jpg", b"the real photo!");
         let source = a.source.clone().unwrap();
-        // Same size, different bytes, outside the root: the swap target.
-        std::fs::write(&outside, b"SECRET OUTSIDE!").unwrap();
-        std::fs::remove_file(&source).unwrap();
-        std::os::unix::fs::symlink(&outside, &source).unwrap();
+        let sentinel = outside_root.path().join("secret.jpg");
+        // Same size, different bytes, in a different root: what the swap points at.
+        std::fs::write(&sentinel, b"SECRET OUTSIDE!").unwrap();
+        let point_at_sentinel = |source: &Path| {
+            std::fs::remove_file(source).unwrap();
+            std::os::unix::fs::symlink(&sentinel, source).unwrap();
+        };
 
-        // Nothing is published and nothing is copied.
+        // Swapped before the open: refused, and no temporary file is even created, so there is
+        // nothing to leave behind when the removal would be denied.
+        point_at_sentinel(&source);
+        for remove in [&remove_file as &dyn Fn(&Path) -> std::io::Result<()>, &deny] {
+            let r = export_one_with(&a, dst.path(), OnConflict::Rename, None, remove);
+            assert_eq!((r.outcome, r.temp_left), (Outcome::SourceChanged, None));
+            assert!(files_in(dst.path()).is_empty());
+        }
+
+        // A link to a file whose content is the recorded content exports those bytes: nothing else.
+        std::fs::write(&sentinel, b"the real photo!").unwrap();
         let r = go(std::slice::from_ref(&a), dst.path(), OnConflict::Rename);
-        assert_eq!(r.results[0].outcome, Outcome::SourceUnavailable);
-        assert!(files_in(dst.path()).is_empty());
-
-        // No temporary file was even created: the outside bytes are never copied, so there is
-        // nothing to leave behind when removal is denied.
-        let r = export_one_with(&a, dst.path(), OnConflict::Rename, None, &deny);
-        assert_eq!(r.outcome, Outcome::SourceUnavailable);
-        assert_eq!(r.temp_left, None);
-        assert!(files_in(dst.path()).is_empty());
-
-        // A link, even to a file with the recorded content, is refused rather than followed.
-        std::fs::write(&outside, b"the real photo!").unwrap();
-        let r = go(std::slice::from_ref(&a), dst.path(), OnConflict::Rename);
-        assert_eq!(r.results[0].outcome, Outcome::SourceUnavailable);
-        assert!(files_in(dst.path()).is_empty());
-
-        // The plain file back in place exports normally.
-        std::fs::remove_file(&source).unwrap();
-        std::fs::write(&source, b"the real photo!").unwrap();
-        let r = go(&[a], dst.path(), OnConflict::Rename);
         assert_eq!(r.results[0].outcome, Outcome::Copied);
         assert_eq!(
             std::fs::read(dst.path().join("a.jpg")).unwrap(),
             b"the real photo!"
         );
+        std::fs::remove_file(dst.path().join("a.jpg")).unwrap();
+
+        // Swapped between the hashing pass and the copying pass: the open handle still names the
+        // file that was hashed, so the copy is that file's bytes and the sentinel is never read.
+        std::fs::remove_file(&source).unwrap();
+        std::fs::write(&source, b"the real photo!").unwrap();
+        std::fs::write(&sentinel, b"SECRET OUTSIDE!").unwrap();
+        let Copy::Done(mut temp) =
+            copy_verified_between(&source, dst.path(), a.size, &a.hash, &remove_file, &|| {
+                point_at_sentinel(&source)
+            })
+        else {
+            panic!("the handle opened before the swap is still the verified file")
+        };
+        assert_eq!(std::fs::read(&temp.path).unwrap(), b"the real photo!");
+        temp.discard(&remove_file);
+
+        // Written in place between the passes: the second pass rejects it. These bytes are the
+        // person's own file changed under the export, not another file, and they are reported
+        // like any partial copy when they cannot be removed.
+        std::fs::remove_file(&source).unwrap();
+        std::fs::write(&source, b"the real photo!").unwrap();
+        let rewrite = || std::fs::write(&source, b"REWRITTEN BYTES").unwrap();
+        let Copy::Failed { outcome, temp_left } =
+            copy_verified_between(&source, dst.path(), a.size, &a.hash, &deny, &rewrite)
+        else {
+            panic!("a changed file must be rejected")
+        };
+        assert_eq!(outcome, Outcome::SourceChanged);
+        assert!(temp_left.is_some());
     }
 
     #[test]
