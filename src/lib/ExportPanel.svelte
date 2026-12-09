@@ -9,7 +9,7 @@
     summarizePreview,
     type ExportSnapshot,
   } from './exportJob';
-  import { exportLines, leftoverNotice } from './exportText';
+  import { exportLines, leftoverNotice, tempLeftNotice } from './exportText';
 
   let {
     snapshot,
@@ -116,6 +116,17 @@
       </div>
       <button class="btn" onclick={ondismiss}>Dismiss</button>
     </div>
+    {@const left = tempLeftNotice(report)}
+    {#if left}
+      <div role="alert">
+        <p>{left.text}</p>
+        <ul>
+          {#each left.names as name (name)}
+            <li><span class="name">{name}</span></li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
     {#if leftoverNotice(report)}
       {@const notice = leftoverNotice(report)}
       {#if notice}
