@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { DrawingFeature, DrawingInfo, Registration } from './api';
 import {
+  confirmationText,
   controlsSnapshot,
+  createLatestRun,
+  createPlacementGuards,
+  settleSuggestion,
+  filterCrs,
+  offeredSystems,
+  regionKey,
+  isPlaced,
+  parseRegion,
+  unitsKnown,
   fitSummary,
   needsConfirmation,
   shownPlacement,
@@ -325,8 +335,125 @@ describe('placement view', () => {
 
   it('asks for confirmation when controls survive a file change that dropped the placement', () => {
     const c = [{ drawing: [0, 0], lon: 1, lat: 1 }] as DrawingInfo['controls'];
-    expect(needsConfirmation({ controls: c, registration: null })).toBe(true);
-    expect(needsConfirmation({ controls: c, registration: fit(1) })).toBe(false);
-    expect(needsConfirmation({ controls: [], registration: null })).toBe(false);
+    expect(needsConfirmation({ controls: c, registration: null, knownCrs: null })).toBe(true);
+    expect(needsConfirmation({ controls: c, registration: fit(1), knownCrs: null })).toBe(false);
+    expect(needsConfirmation({ controls: [], registration: null, knownCrs: null })).toBe(false);
+  });
+});
+
+describe('known coordinate systems', () => {
+  const crs = (code: string, name: string) =>
+    ({ code, name, unit: 'meters', area: [0, 0, 1, 1], datumNote: null }) as import('./api').CrsDef;
+
+  it('counts a known system as placed, and puts it in the placement key', () => {
+    const base = { id: 1, revision: 'r', visible: true, registration: null, knownCrs: null } as unknown as DrawingInfo;
+    const known = { ...base, knownCrs: { code: 'EPSG:32618' } } as unknown as DrawingInfo;
+    expect(isPlaced(base)).toBe(false);
+    expect(isPlaced(known)).toBe(true);
+    expect(plottable([base, known])).toEqual([known]);
+    expect(placementKey(base)).not.toBe(placementKey(known));
+    expect(needsConfirmation({ controls: [{ drawing: [0, 0], lon: 1, lat: 1 }], registration: null, knownCrs: known.knownCrs })).toBe(false);
+  });
+
+  it('parses a region and refuses one too wide, backwards or out of range', () => {
+    const t = (w: string, s: string, e: string, n: string) => parseRegion({ west: w, south: s, east: e, north: n });
+    expect(t('-74.1', '40.6', '-73.8', '40.9')).toEqual({ ok: true, region: [-74.1, 40.6, -73.8, 40.9] });
+    for (const bad of [
+      t('-76', '40', '-73', '41'),
+      t('-73.8', '40.6', '-74.1', '40.9'),
+      t('-74', '40.9', '-73', '40.6'),
+      t('-74', '40', '-73', '91'),
+      t('', '40', '-73', '41'),
+      t('x', '40', '-73', '41'),
+    ]) {
+      expect(bad.ok).toBe(false);
+    }
+  });
+
+  it('filters the catalog by code or name words', () => {
+    const list = [crs('EPSG:32618', 'WGS 84 / UTM zone 18N'), crs('EPSG:26918', 'NAD83 / UTM zone 18N'), crs('EPSG:2227', 'NAD83 / California zone 3')];
+    expect(filterCrs(list, '').length).toBe(3);
+    expect(filterCrs(list, 'nad83 utm').map((c) => c.code)).toEqual(['EPSG:26918']);
+    expect(filterCrs(list, '2227').map((c) => c.code)).toEqual(['EPSG:2227']);
+    expect(filterCrs(list, 'zzz')).toEqual([]);
+  });
+
+  it('knows whether a unit is usable and describes the confirmation', () => {
+    expect(unitsKnown('meters')).toBe(true);
+    expect(unitsKnown('unitless')).toBe(false);
+    expect(unitsKnown('other')).toBe(false);
+    expect(confirmationText({ confirmation: { kind: 'region' }, maxErrorM: null })).toMatch(/region/);
+    expect(confirmationText({ confirmation: { kind: 'controls' }, maxErrorM: 3.456 })).toMatch(/3\.46 m/);
+  });
+});
+
+describe('suggestions and the placement guard', () => {
+  const sys = (code: string) => ({ code, name: code, unit: 'meters', area: [0, 0, 1, 1], datumNote: null }) as import('./api').CrsDef;
+  const all = [sys('A'), sys('B'), sys('C')];
+  const rt = (w: string) => ({ west: w, south: '40', east: '-73', north: '41' });
+
+  it('ties a suggestion to the exact region and to region mode', () => {
+    const k1 = regionKey(rt('-74'));
+    const s = { key: k1, list: [sys('A')] };
+    expect(offeredSystems(all, s, 'region', k1)).toEqual([sys('A')]);
+    // Region edited: the old suggestion no longer applies.
+    expect(offeredSystems(all, s, 'region', regionKey(rt('-74.5')))).toBe(all);
+    // Places-I-know mode shows everything even though a suggestion is kept.
+    expect(offeredSystems(all, s, 'controls', k1)).toBe(all);
+    expect(offeredSystems(all, null, 'region', k1)).toBe(all);
+    expect(regionKey(rt(' -74 '))).toBe(k1);
+  });
+
+  it('drops a late answer after the region changed or region mode was left', () => {
+    const k = regionKey(rt('-74'));
+    const list = [sys('A')];
+    const ok = settleSuggestion({ key: k, how: 'region' }, { key: k, how: 'region' }, list, 'B');
+    // Kept, and the chosen system is cleared because it is not among the suggestions.
+    expect(ok).toEqual({ suggestion: { key: k, list }, chosen: '' });
+    expect(settleSuggestion({ key: k, how: 'region' }, { key: k, how: 'region' }, list, 'A')?.chosen).toBe('A');
+    // Region edited meanwhile.
+    expect(settleSuggestion({ key: k, how: 'region' }, { key: regionKey(rt('-70')), how: 'region' }, list, 'B')).toBeNull();
+    // Switched to places I know meanwhile: nothing, including the selection, changes.
+    expect(settleSuggestion({ key: k, how: 'region' }, { key: k, how: 'controls' }, list, 'B')).toBeNull();
+  });
+
+  it('keeps one placement write per drawing across a screen remount', async () => {
+    const seen: number[][] = [];
+    // The guards live above the screen; a remounted screen is handed the same object.
+    const guards = createPlacementGuards((ids) => seen.push(ids));
+    let release!: () => void;
+    const first = guards.run(7, () => new Promise<string>((r) => (release = () => r('first'))));
+    expect(guards.isBusy(7)).toBe(true);
+    // "Remount": a new screen uses the same guards and is refused for that drawing only.
+    await expect(guards.run(7, async () => 'second')).rejects.toMatch(/still running/);
+    await expect(guards.run(8, async () => 'other')).resolves.toBe('other');
+    release();
+    await expect(first).resolves.toBe('first');
+    expect(guards.isBusy(7)).toBe(false);
+    expect(seen[0]).toEqual([7]);
+    // A failing write frees the drawing too.
+    await expect(guards.run(7, async () => { throw 'boom'; })).rejects.toBe('boom');
+    await expect(guards.run(7, async () => 'third')).resolves.toBe('third');
+  });
+
+  it('a clear that abandons a running check cannot leave the controls disabled', () => {
+    const states: boolean[] = [];
+    const run = createLatestRun((w) => states.push(w));
+    const preview = run.begin();
+    expect(states).toEqual([true]);
+    // Clear finishes first and abandons the preview.
+    run.invalidate();
+    expect(states).toEqual([true, false]);
+    // The preview then finishes late: it must not apply, and must not flip anything back.
+    expect(run.isCurrent(preview)).toBe(false);
+    run.end(preview);
+    expect(states).toEqual([true, false]);
+    // A newer request is unaffected by an older one ending.
+    const a = run.begin();
+    const b = run.begin();
+    run.end(a);
+    expect(states).toEqual([true, false, true]);
+    run.end(b);
+    expect(states).toEqual([true, false, true, false]);
   });
 });

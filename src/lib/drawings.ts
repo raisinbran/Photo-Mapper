@@ -1,6 +1,6 @@
 // Pure helpers for showing CAD drawings on the map and entering control points. No DOM and no
 // MapLibre import, so they are tested directly.
-import type { Control, DrawingFeature, DrawingInfo, Registration } from './api';
+import type { Control, CrsDef, DrawingFeature, DrawingInfo, Registration } from './api';
 
 export type LineFeature = {
   type: 'Feature';
@@ -76,9 +76,14 @@ function isPlace(p: [number, number]): boolean {
   );
 }
 
-/** Drawings that should be on the map now: registered and switched on. */
+/** On the map, by control points or by a known coordinate system. */
+export function isPlaced(d: Pick<DrawingInfo, 'registration' | 'knownCrs'>): boolean {
+  return d.registration != null || d.knownCrs != null;
+}
+
+/** Drawings that should be on the map now: placed and switched on. */
 export function plottable(drawings: DrawingInfo[]): DrawingInfo[] {
-  return drawings.filter((d) => d.visible && d.registration !== null);
+  return drawings.filter((d) => d.visible && isPlaced(d));
 }
 
 export type ControlText = { x: string; y: string; lon: string; lat: string };
@@ -151,7 +156,7 @@ export type GeometryCache = ReadonlyMap<string, DrawingFeature[]>;
  * count still gets a new key.
  */
 export function placementKey(d: DrawingInfo): string {
-  return `${d.id}:${d.revision}:${JSON.stringify(d.registration)}`;
+  return `${d.id}:${d.revision}:${JSON.stringify(d.registration)}:${JSON.stringify(d.knownCrs)}`;
 }
 
 export type MapResult = {
@@ -326,6 +331,150 @@ export function shownPlacement(
 }
 
 /** The file was reloaded with different content: the controls remain, but must be confirmed. */
-export function needsConfirmation(d: Pick<DrawingInfo, 'controls' | 'registration'>): boolean {
-  return d.controls.length > 0 && d.registration === null;
+export function needsConfirmation(d: Pick<DrawingInfo, 'controls' | 'registration' | 'knownCrs'>): boolean {
+  return d.controls.length > 0 && !isPlaced(d);
+}
+
+export type RegionText = { west: string; south: string; east: string; north: string };
+export type RegionResult =
+  | { ok: true; region: [number, number, number, number] }
+  | { ok: false; reason: string };
+
+/** Longest side of a confirmation region, in degrees. A disambiguation aid: it keeps a box from matching the same numbers in far-apart zones, but a box on a zone boundary can still match two. */
+export const MAX_REGION_DEG = 2;
+
+/** A region box from four text boxes, with the same limits the app enforces when it saves. */
+export function parseRegion(t: RegionText): RegionResult {
+  const [west, south, east, north] = [t.west, t.south, t.east, t.north].map(num);
+  if (west === null || south === null || east === null || north === null) {
+    return { ok: false, reason: 'Enter west, south, east and north as decimal degrees.' };
+  }
+  if (south < -90 || north > 90 || west < -180 || east > 180) {
+    return { ok: false, reason: 'Longitude runs from -180 to 180 and latitude from -90 to 90.' };
+  }
+  if (west >= east || south >= north) {
+    return { ok: false, reason: 'West must be less than east and south less than north.' };
+  }
+  if (east - west > MAX_REGION_DEG || north - south > MAX_REGION_DEG) {
+    return { ok: false, reason: `Use a box no more than ${MAX_REGION_DEG} degrees on each side.` };
+  }
+  return { ok: true, region: [west, south, east, north] };
+}
+
+/** Systems matching what was typed, by code or name. Empty text matches all. */
+export function filterCrs(list: CrsDef[], query: string): CrsDef[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return list.filter((c) => {
+    const hay = `${c.code} ${c.name}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+/** True when the drawing's unit is known, which a known system needs to convert its numbers. */
+export function unitsKnown(units: string): boolean {
+  return units !== 'unitless' && units !== 'other';
+}
+
+/** Words for the person about how a placement was confirmed. */
+export function confirmationText(c: { confirmation: { kind: string }; maxErrorM: number | null }): string {
+  if (c.confirmation.kind === 'region') return 'Checked against the region you gave.';
+  const m = c.maxErrorM ?? 0;
+  return `Checked against places you know; the largest miss is ${m < 10 ? m.toFixed(2) : m.toFixed(1)} m.`;
+}
+
+/** The text of a region box with stray spaces ignored, so a suggestion can be tied to it exactly. */
+export function regionKey(t: RegionText): string {
+  return JSON.stringify([t.west, t.south, t.east, t.north].map((v) => v.trim()));
+}
+
+/** Suggested systems for exactly one region. */
+export type Suggestion = { key: string; list: CrsDef[] };
+
+/**
+ * The systems to offer. A suggestion applies only in region mode and only to the region it was
+ * made for; any other time the whole catalog is offered, so valid choices are never hidden.
+ */
+export function offeredSystems(
+  catalog: CrsDef[],
+  suggestion: Suggestion | null,
+  how: 'region' | 'controls',
+  key: string,
+): CrsDef[] {
+  return suggestion && how === 'region' && suggestion.key === key ? suggestion.list : catalog;
+}
+
+export type SuggestionContext = { key: string; how: 'region' | 'controls' };
+
+/**
+ * What to do with a suggestion answer that arrives later. It is used only if the person is still
+ * in region mode on the same region it was asked for; otherwise it is dropped and neither the
+ * suggestion nor the chosen system changes. Otherwise returns the new suggestion and the chosen
+ * system, which is cleared when it is not among the suggestions.
+ */
+export function settleSuggestion(
+  asked: SuggestionContext,
+  now: SuggestionContext,
+  list: CrsDef[],
+  chosen: string,
+): { suggestion: Suggestion; chosen: string } | null {
+  if (asked.how !== now.how || now.how !== 'region' || asked.key !== now.key) return null;
+  return {
+    suggestion: { key: asked.key, list },
+    chosen: list.some((c) => c.code === chosen) ? chosen : '',
+  };
+}
+
+/**
+ * One placement write at a time per drawing, kept outside any screen so it survives leaving the
+ * Drawings screen and coming back. `busy` lists the drawings with a write in flight.
+ */
+export function createPlacementGuards(onchange: (busy: number[]) => void = () => {}) {
+  const running = new Set<number>();
+  const report = () => onchange([...running]);
+  return {
+    isBusy: (id: number) => running.has(id),
+    async run<T>(id: number, fn: () => Promise<T>): Promise<T> {
+      if (running.has(id)) throw 'Another placement change is still running. Wait for it to finish.';
+      running.add(id);
+      report();
+      try {
+        return await fn();
+      } finally {
+        running.delete(id);
+        report();
+      }
+    },
+  };
+}
+
+/**
+ * Tracks the newest of several overlapping requests so only it may apply its answer, and reports
+ * whether one is in flight. `invalidate` abandons the current request and clears the in-flight
+ * state at once, so the abandoned request's late finish cannot leave a control disabled.
+ */
+export function createLatestRun(onworking: (working: boolean) => void = () => {}) {
+  let current = 0;
+  let active = false;
+  const set = (v: boolean) => {
+    if (active !== v) {
+      active = v;
+      onworking(v);
+    }
+  };
+  return {
+    begin(): number {
+      current += 1;
+      set(true);
+      return current;
+    },
+    isCurrent: (token: number) => token === current,
+    /** Ends a request; has no effect if a newer one started or it was invalidated. */
+    end(token: number) {
+      if (token === current) set(false);
+    },
+    invalidate() {
+      current += 1;
+      set(false);
+    },
+  };
 }

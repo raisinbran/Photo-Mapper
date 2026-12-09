@@ -1,8 +1,11 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { Control, DrawingInfo, Registration } from './api';
+  import type { Control, CrsConfirmation, DrawingInfo, KnownPlacement, Registration } from './api';
+  import KnownCrsPicker, { type CrsApi } from './KnownCrsPicker.svelte';
   import {
     controlsSnapshot,
+    createLatestRun,
+    isPlaced,
     fitSummary,
     needsConfirmation,
     parseControl,
@@ -25,10 +28,13 @@
     onlayer: (name: string, on: boolean) => void;
     onpreview: (controls: Control[]) => Promise<Registration>;
     onregister: (controls: Control[], revision: string) => Promise<Registration>;
-    onclear: () => void;
+    crs: CrsApi;
+    /** Another placement write on this drawing is running (kept above this screen). */
+    locked: boolean;
+    onclear: () => void | Promise<void>;
     onremove: () => void;
   };
-  let { drawing, broken, reason, onvisible, onopacity, onlayer, onpreview, onregister, onclear, onremove }: Props =
+  let { drawing, broken, reason, onvisible, onopacity, onlayer, onpreview, onregister, crs, locked, onclear, onremove }: Props =
     $props();
 
   const blank = (): ControlText => ({ x: '', y: '', lon: '', lat: '' });
@@ -48,14 +54,15 @@
   /** The last check or save, tied to the exact control text it came from. */
   let local = $state<LocalFit | null>(null);
   // Only the newest request may apply its answer.
-  let runSeq = 0;
+  const latest = createLatestRun((w) => (working = w));
   let problem = $state<string | null>(null);
   let working = $state(false);
   let confirmRemove = $state(false);
+  const mutating = $derived(locked);
   // Open while unplaced; saving must not collapse it, or the result vanishes.
-  let placementOpen = $state(untrack(() => drawing.registration === null));
+  let placementOpen = $state(untrack(() => !isPlaced(drawing)));
 
-  const placed = $derived(drawing.registration !== null);
+  const placed = $derived(isPlaced(drawing));
   const view = $derived(shownPlacement(local, rows, drawing.registration, drawing.revision));
   const shownFit = $derived(view.fit);
   const reconfirm = $derived(needsConfirmation(drawing));
@@ -83,11 +90,10 @@
     if (!controls) return;
     const snapshot = controlsSnapshot(rows);
     const revision = drawing.revision;
-    const seq = ++runSeq;
-    working = true;
+    const seq = latest.begin();
     try {
       const result = await (save ? onregister(controls, revision) : onpreview(controls));
-      if (seq !== runSeq) return;
+      if (!latest.isCurrent(seq)) return;
       if (drawing.revision !== revision) {
         // The file was reloaded while this ran: the answer belongs to a drawing that is gone.
         local = null;
@@ -96,20 +102,25 @@
       }
       local = { snapshot, revision, fit: result, saved: save };
     } catch (e) {
-      if (seq !== runSeq) return;
+      if (!latest.isCurrent(seq)) return;
       local = null;
       problem = typeof e === 'string' ? e : 'The controls could not be fitted.';
     } finally {
-      if (seq === runSeq) working = false;
+      latest.end(seq);
     }
   }
 
-  function clearPlacement() {
-    runSeq++;
-    local = null;
-    problem = null;
-    rows = [blank(), blank(), blank()];
-    onclear();
+  async function clearPlacement() {
+    try {
+      // Refused while another placement write runs; the entries are reset only once it is done.
+      await onclear();
+      latest.invalidate();
+      local = null;
+      problem = null;
+      rows = [blank(), blank(), blank()];
+    } catch (e) {
+      problem = typeof e === 'string' ? e : 'The drawing could not be taken off the map.';
+    }
   }
 
   const metres = (v: number) => (v < 10 ? v.toFixed(2) : v.toFixed(1)) + ' m';
@@ -122,7 +133,7 @@
       {#if placed}
         Placed on the map.
       {:else}
-        Not on the map yet. Add control points below to place it.
+        Not on the map yet. Add control points or choose a coordinate system below to place it.
       {/if}
       {#if !drawing.filePresent}
         The file is missing, so it cannot be reloaded.
@@ -195,6 +206,8 @@
 
   <details bind:open={placementOpen}>
     <summary>Placement</summary>
+    <KnownCrsPicker {drawing} {crs} locked={mutating} />
+    <h3>Control points</h3>
     <p class="muted">
       Give at least two points that are in the drawing and on the map, with a third to check them.
       Use decimal degrees: west and south are negative. Controls are only as good as where you
@@ -204,26 +217,26 @@
       <span class="head">Drawing X</span><span class="head">Drawing Y</span>
       <span class="head">Longitude</span><span class="head">Latitude</span><span></span>
       {#each rows as r, i}
-        <input aria-label={`Control ${i + 1} drawing X`} inputmode="decimal" bind:value={r.x} disabled={working} />
-        <input aria-label={`Control ${i + 1} drawing Y`} inputmode="decimal" bind:value={r.y} disabled={working} />
-        <input aria-label={`Control ${i + 1} longitude`} inputmode="decimal" bind:value={r.lon} disabled={working} />
-        <input aria-label={`Control ${i + 1} latitude`} inputmode="decimal" bind:value={r.lat} disabled={working} />
+        <input aria-label={`Control ${i + 1} drawing X`} inputmode="decimal" bind:value={r.x} disabled={working || mutating} />
+        <input aria-label={`Control ${i + 1} drawing Y`} inputmode="decimal" bind:value={r.y} disabled={working || mutating} />
+        <input aria-label={`Control ${i + 1} longitude`} inputmode="decimal" bind:value={r.lon} disabled={working || mutating} />
+        <input aria-label={`Control ${i + 1} latitude`} inputmode="decimal" bind:value={r.lat} disabled={working || mutating} />
         <button
           class="button"
           aria-label={`Clear control ${i + 1}`}
           onclick={() => (rows[i] = blank())}
-          disabled={working}>Clear</button
+          disabled={working || mutating}>Clear</button
         >
       {/each}
     </div>
     <div class="line">
-      <button class="button" onclick={() => rows.push(blank())} disabled={working || rows.length >= 12}>
+      <button class="button" onclick={() => rows.push(blank())} disabled={working || mutating || rows.length >= 12}>
         Add a control
       </button>
-      <button class="button" onclick={() => run(false)} disabled={working}>Check the fit</button>
-      <button class="button primary" onclick={() => run(true)} disabled={working}>Save placement</button>
+      <button class="button" onclick={() => run(false)} disabled={working || mutating}>Check the fit</button>
+      <button class="button primary" onclick={() => run(true)} disabled={working || mutating}>Save placement</button>
       {#if placed}
-        <button class="button" onclick={clearPlacement} disabled={working}>Take off the map</button>
+        <button class="button" onclick={clearPlacement} disabled={working || mutating}>Take off the map</button>
       {/if}
     </div>
     {#if problem}
@@ -355,6 +368,11 @@
   }
   .button:disabled {
     opacity: 0.6;
+  }
+  h3 {
+    font-size: var(--text-md);
+    font-weight: 600;
+    margin: var(--space-3) 0 0;
   }
   summary {
     cursor: pointer;

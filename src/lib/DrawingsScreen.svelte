@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Control, DrawingInfo, Registration } from './api';
+  import type { CrsApi } from './KnownCrsPicker.svelte';
   import DrawingCard from './DrawingCard.svelte';
 
   type Props = {
@@ -18,10 +19,15 @@
     onlayer: (id: number, name: string, on: boolean) => void;
     onpreview: (controls: Control[]) => Promise<Registration>;
     onregister: (id: number, controls: Control[], revision: string) => Promise<Registration>;
-    onclear: (id: number) => void;
+    crs: Omit<CrsApi, 'place'> & {
+      place: (id: number, code: string, confirmation: Parameters<CrsApi['place']>[1], revision: string) => ReturnType<CrsApi['place']>;
+    };
+    /** Ids with a placement write in flight. */
+    placing: number[];
+    onclear: (id: number) => void | Promise<void>;
     onremove: (id: number) => void;
   };
-  let { drawings, broken, reasons, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onregister, onclear, onremove }: Props =
+  let { drawings, broken, reasons, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onregister, crs, placing, onclear, onremove }: Props =
     $props();
 </script>
 
@@ -56,6 +62,8 @@
       onlayer={(name, on) => onlayer(d.id, name, on)}
       {onpreview}
       onregister={(controls, revision) => onregister(d.id, controls, revision)}
+      crs={{ ...crs, place: (code, c, revision) => crs.place(d.id, code, c, revision) }}
+      locked={placing.includes(d.id)}
       onclear={() => onclear(d.id)}
       onremove={() => onremove(d.id)}
     />
