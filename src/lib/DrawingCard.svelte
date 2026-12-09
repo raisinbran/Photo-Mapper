@@ -362,9 +362,13 @@
   .button:hover:not(:disabled) {
     background: var(--color-surface-hover);
   }
-  .button.primary {
+  .button.primary,
+  .button.primary:hover:not(:disabled) {
     background: var(--color-accent);
     color: var(--color-on-accent);
+  }
+  .button.primary:hover:not(:disabled) {
+    filter: brightness(1.1);
   }
   .button:disabled {
     opacity: 0.6;

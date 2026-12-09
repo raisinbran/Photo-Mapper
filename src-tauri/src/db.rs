@@ -44,7 +44,7 @@ impl std::fmt::Display for StoreError {
             StoreError::NewerSchema(v) => write!(f, "library schema {v} is newer than this app"),
             StoreError::UnknownId(id) => write!(f, "no item with id {id}"),
             StoreError::InvalidPath(p) => write!(f, "invalid library path {p:?}"),
-            StoreError::InvalidValue(what) => write!(f, "invalid value: {what}"),
+            StoreError::InvalidValue(what) => write!(f, "{what}"),
             StoreError::Poisoned => write!(f, "library lock poisoned"),
         }
     }
@@ -548,5 +548,16 @@ mod tests {
             Store::open(&path),
             Err(StoreError::NewerSchema(v)) if v == SCHEMA_VERSION + 1
         ));
+    }
+}
+
+#[cfg(test)]
+mod store_error_text {
+    use super::StoreError;
+
+    #[test]
+    fn invalid_value_reads_as_plain_wording() {
+        let text = StoreError::InvalidValue("opacity must be between 0 and 1").to_string();
+        assert_eq!(text, "opacity must be between 0 and 1");
     }
 }

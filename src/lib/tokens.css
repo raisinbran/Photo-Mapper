@@ -45,6 +45,7 @@
   --color-text-muted: #4e5560;
   --color-accent: #4149b8;
   --color-on-accent: #ffffff;
+  --color-drawing: #d9480f;
   --color-focus: #4149b8;
   --color-ok: #16703b;
   --color-warning: #8a5a00;
@@ -70,6 +71,7 @@
   --color-text-muted: #b5bac1;
   --color-accent: #9aa1f7;
   --color-on-accent: #16171a;
+  --color-drawing: #d9480f;
   --color-focus: #a5abf8;
   --color-ok: #57c98a;
   --color-warning: #f0b232;
