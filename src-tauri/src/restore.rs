@@ -1329,6 +1329,37 @@ mod tests {
         }
     }
 
+    /// 100,000 features that all name the same 1 MiB layer: about 1.8 MB stored, but decoding
+    /// would copy the name per feature (about 100 GB).
+    #[test]
+    fn a_compact_backup_that_would_explode_when_decoded_is_judged_without_decoding() {
+        let name = vec![b'L'; 1 << 20];
+        let n = 100_000u32;
+        let mut blob = b"PMG1".to_vec();
+        blob.extend_from_slice(&1u32.to_le_bytes());
+        blob.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        blob.extend_from_slice(&name);
+        blob.extend_from_slice(&n.to_le_bytes());
+        for _ in 0..n {
+            blob.extend_from_slice(&0u32.to_le_bytes());
+            blob.push(0);
+            blob.extend_from_slice(&0u32.to_le_bytes());
+        }
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_with_drawing(bk.path());
+        let c = Connection::open(&file).unwrap();
+        c.execute(
+            "UPDATE drawing SET geometry = ?1, feature_count = ?2 WHERE id = 1",
+            rusqlite::params![blob, n],
+        )
+        .unwrap();
+        drop(c);
+        // Legitimate large drawings are not refused for size, so this is accepted; the point is
+        // that it is judged without allocating anything near what decoding would.
+        stage(lib.path(), &file).unwrap();
+    }
+
     fn drop_source_roots(path: &Path) {
         let c = Connection::open(path).unwrap();
         c.pragma_update(None, "foreign_keys", false).unwrap();
