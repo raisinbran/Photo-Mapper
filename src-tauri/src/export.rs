@@ -506,6 +506,18 @@ impl Temp {
         self.file = None;
     }
 
+    /// Closes the handle and removes this exact file, so a failed operation leaves nothing behind.
+    /// True when the file may still be in the folder (`NotFound` counts as gone). Never retried
+    /// on drop: the caller reports it.
+    pub(crate) fn discard(&mut self, remove: &dyn Fn(&Path) -> std::io::Result<()>) -> bool {
+        self.file = None;
+        self.armed = false;
+        match remove(&self.path) {
+            Ok(()) => false,
+            Err(e) => e.kind() != ErrorKind::NotFound,
+        }
+    }
+
     /// Tries names from `name_for(attempt)` until one can be created exclusively.
     fn create_with(dest: &Path, name_for: impl Fn(u32) -> String) -> std::io::Result<Temp> {
         for attempt in 0..100 {
@@ -534,34 +546,28 @@ impl Drop for Temp {
     }
 }
 
-enum Copy {
-    Done(Temp),
-    Source(Outcome),
-    Write,
+fn remove_file(path: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(path)
 }
 
-/// Copies `source` into a new temporary file, hashing the bytes read, and accepts only a copy
-/// whose size and hash match the import. The source must be a regular file of the recorded size,
-/// and at most one byte more than that is read from it.
-fn copy_verified(source: &Path, dest: &Path, size: u64, expected: &str) -> Copy {
-    let Ok(input) = File::open(source) else {
-        return Copy::Source(Outcome::SourceUnavailable);
-    };
-    match input.metadata() {
-        Ok(m) if m.is_file() => {
-            if m.len() != size {
-                return Copy::Source(Outcome::SourceChanged);
-            }
-        }
-        _ => return Copy::Source(Outcome::SourceUnavailable),
+enum Copy {
+    Done(Temp),
+    /// Nothing was accepted. `temp_left` is true when the partial copy could not be removed.
+    Failed {
+        outcome: Outcome,
+        temp_left: bool,
+    },
+}
+
+fn failed(outcome: Outcome) -> Copy {
+    Copy::Failed {
+        outcome,
+        temp_left: false,
     }
-    let mut input = input.take(size + 1);
-    let Ok(mut temp) = Temp::create(dest) else {
-        return Copy::Write;
-    };
-    let Some(mut out) = temp.file.take() else {
-        return Copy::Write;
-    };
+}
+
+/// Streams `input` into `out`, accepting only the recorded size and hash.
+fn fill(input: &mut impl Read, out: &mut File, size: u64, expected: &str) -> Result<(), Outcome> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut total = 0u64;
@@ -569,22 +575,57 @@ fn copy_verified(source: &Path, dest: &Path, size: u64, expected: &str) -> Copy 
         let n = match input.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => n,
-            Err(_) => return Copy::Source(Outcome::SourceUnavailable),
+            Err(_) => return Err(Outcome::SourceUnavailable),
         };
         total += n as u64;
         hasher.update(&buf[..n]);
-        if out.write_all(&buf[..n]).is_err() {
-            return Copy::Write;
+        out.write_all(&buf[..n]).map_err(|_| Outcome::WriteFailed)?;
+    }
+    if total != size || sha_hex(hasher.finalize()) != expected {
+        return Err(Outcome::SourceChanged);
+    }
+    out.sync_all().map_err(|_| Outcome::WriteFailed)
+}
+
+/// Copies `source` into a new temporary file, hashing the bytes read, and accepts only a copy
+/// whose size and hash match the import. The source must be a regular file of the recorded size,
+/// and at most one byte more than that is read from it.
+/// Copies `source` into a new temporary file; a failed partial copy is removed with `remove`.
+fn copy_verified(
+    source: &Path,
+    dest: &Path,
+    size: u64,
+    expected: &str,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> Copy {
+    let Ok(input) = File::open(source) else {
+        return failed(Outcome::SourceUnavailable);
+    };
+    match input.metadata() {
+        Ok(m) if m.is_file() => {
+            if m.len() != size {
+                return failed(Outcome::SourceChanged);
+            }
+        }
+        _ => return failed(Outcome::SourceUnavailable),
+    }
+    let mut input = input.take(size + 1);
+    let Ok(mut temp) = Temp::create(dest) else {
+        return failed(Outcome::WriteFailed);
+    };
+    let Some(mut out) = temp.file.take() else {
+        return failed(Outcome::WriteFailed);
+    };
+    let verdict = fill(&mut input, &mut out, size, expected);
+    // The handle must be closed before the file can be removed on Windows.
+    drop(out);
+    match verdict {
+        Ok(()) => Copy::Done(temp),
+        Err(outcome) => {
+            let temp_left = temp.discard(remove);
+            Copy::Failed { outcome, temp_left }
         }
     }
-    let hex = sha_hex(hasher.finalize());
-    if total != size || hex != expected {
-        return Copy::Source(Outcome::SourceChanged);
-    }
-    if out.sync_all().is_err() {
-        return Copy::Write;
-    }
-    Copy::Done(temp)
 }
 
 pub(crate) fn hard_link(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -598,12 +639,7 @@ pub(crate) fn failure_message(
     remove: &dyn Fn(&Path) -> std::io::Result<()>,
     message: String,
 ) -> String {
-    temp.armed = false;
-    let left = match remove(&temp.path) {
-        Ok(()) => false,
-        Err(e) => e.kind() != ErrorKind::NotFound,
-    };
-    if left {
+    if temp.discard(remove) {
         format!(
             "{message} A temporary file named {} may remain in the folder; it can hold the \
              same private data, so delete it.",
@@ -618,16 +654,7 @@ pub(crate) fn failure_message(
 /// the name exists, so the check and the creation are one atomic step. A file system that cannot
 /// make hard links is not exported to; there is no check-then-rename fallback, because another
 /// program could create the name in between and the rename would replace it. Returns whether the
-/// temporary name could also be removed.
-pub(crate) fn place(
-    temp: &Path,
-    final_path: &Path,
-    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
-) -> std::io::Result<bool> {
-    place_with(temp, final_path, link, |p| std::fs::remove_file(p))
-}
-
-/// `place` with the removal of the temporary name injectable, so a failed cleanup can be tested.
+/// temporary name could also be removed; `remove` is injectable to test a failed cleanup.
 pub(crate) fn place_with(
     temp: &Path,
     final_path: &Path,
@@ -707,6 +734,16 @@ pub fn run_with(
 }
 
 fn export_one(item: &Item, dest: &Path, policy: OnConflict, stamp: Option<Stamp>) -> FileResult {
+    export_one_with(item, dest, policy, stamp, &remove_file)
+}
+
+fn export_one_with(
+    item: &Item,
+    dest: &Path,
+    policy: OnConflict,
+    stamp: Option<Stamp>,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> FileResult {
     let fail = |outcome| FileResult {
         id: item.id,
         outcome,
@@ -719,7 +756,7 @@ fn export_one(item: &Item, dest: &Path, policy: OnConflict, stamp: Option<Stamp>
     let name = safe_name(&item.name);
     let policy = match (policy, stamp) {
         (OnConflict::Replace, Some(stamp)) => {
-            return replace_one(item, source, dest, &name, &stamp);
+            return replace_one(item, source, dest, &name, &stamp, remove);
         }
         // Not previewed as a different regular file: it is never overwritten.
         (OnConflict::Replace, None) => OnConflict::Skip,
@@ -728,12 +765,16 @@ fn export_one(item: &Item, dest: &Path, policy: OnConflict, stamp: Option<Stamp>
     if policy == OnConflict::Skip && dest.join(&name).symlink_metadata().is_ok() {
         return fail(Outcome::SkippedExists);
     }
-    let temp = match copy_verified(source, dest, item.size, &item.hash) {
+    let temp = match copy_verified(source, dest, item.size, &item.hash, remove) {
         Copy::Done(temp) => temp,
-        Copy::Source(outcome) => return fail(outcome),
-        Copy::Write => return fail(Outcome::WriteFailed),
+        Copy::Failed { outcome, temp_left } => {
+            return FileResult {
+                temp_left,
+                ..fail(outcome)
+            }
+        }
     };
-    publish(item, dest, &name, policy, temp, hard_link)
+    publish(item, dest, &name, policy, temp, hard_link, remove)
 }
 
 fn is_read_only(path: &Path) -> bool {
@@ -747,7 +788,14 @@ fn is_read_only(path: &Path) -> bool {
 /// and the swap is one rename within the folder, so the name holds either the old or the new
 /// complete file. A change between the last check and the rename cannot be excluded by the file
 /// system; this is why replacing is an explicit choice.
-fn replace_one(item: &Item, source: &Path, dest: &Path, name: &str, stamp: &Stamp) -> FileResult {
+fn replace_one(
+    item: &Item,
+    source: &Path,
+    dest: &Path,
+    name: &str,
+    stamp: &Stamp,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> FileResult {
     let result = |outcome, saved_as: Option<String>, temp_left| FileResult {
         id: item.id,
         outcome,
@@ -758,24 +806,38 @@ fn replace_one(item: &Item, source: &Path, dest: &Path, name: &str, stamp: &Stam
     if stamp_of(&target).as_ref() != Some(stamp) {
         return result(Outcome::SkippedChanged, None, false);
     }
-    let mut temp = match copy_verified(source, dest, item.size, &item.hash) {
+    let mut temp = match copy_verified(source, dest, item.size, &item.hash, remove) {
         Copy::Done(temp) => temp,
-        Copy::Source(outcome) => return result(outcome, None, false),
-        Copy::Write => return result(Outcome::WriteFailed, None, false),
+        Copy::Failed { outcome, temp_left } => return result(outcome, None, temp_left),
     };
     if stamp_of(&target).as_ref() != Some(stamp) {
-        return result(Outcome::SkippedChanged, None, false);
+        return result(Outcome::SkippedChanged, None, temp.discard(remove));
     }
     // Rename ignores a file's read-only flag on Unix but fails on Windows; refuse everywhere.
     if is_read_only(&target) {
-        return result(Outcome::WriteFailed, None, false);
+        return result(Outcome::WriteFailed, None, temp.discard(remove));
     }
     match std::fs::rename(&temp.path, &target) {
         Ok(()) => {
             temp.armed = false;
             result(Outcome::Replaced, Some(name.to_string()), false)
         }
-        Err(_) => result(Outcome::WriteFailed, None, false),
+        Err(_) => result(Outcome::WriteFailed, None, temp.discard(remove)),
+    }
+}
+
+/// A result with no file in place; the temporary copy is removed and reported if it stays.
+fn gave_up(
+    item: &Item,
+    outcome: Outcome,
+    temp: &mut Temp,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> FileResult {
+    FileResult {
+        id: item.id,
+        outcome,
+        saved_as: None,
+        temp_left: temp.discard(remove),
     }
 }
 
@@ -787,13 +849,8 @@ fn publish(
     policy: OnConflict,
     mut temp: Temp,
     link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
 ) -> FileResult {
-    let fail = |outcome| FileResult {
-        id: item.id,
-        outcome,
-        saved_as: None,
-        temp_left: false,
-    };
     let mut n = 1;
     loop {
         let candidate = if n == 1 {
@@ -801,7 +858,7 @@ fn publish(
         } else {
             numbered(name, n)
         };
-        match place(&temp.path, &dest.join(&candidate), &link) {
+        match place_with(&temp.path, &dest.join(&candidate), &link, remove) {
             Ok(removed) => {
                 // The copy is in place; the temporary name is only dropped if it was removed.
                 temp.armed = false;
@@ -814,11 +871,11 @@ fn publish(
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 if policy == OnConflict::Skip || n >= 9999 {
-                    return fail(Outcome::SkippedExists);
+                    return gave_up(item, Outcome::SkippedExists, &mut temp, remove);
                 }
                 n += 1;
             }
-            Err(_) => return fail(Outcome::WriteFailed),
+            Err(_) => return gave_up(item, Outcome::WriteFailed, &mut temp, remove),
         }
     }
 }
@@ -987,13 +1044,21 @@ mod tests {
         let dst = Scratch::new("exp-dst");
         let a = item(1, src.path(), "a.jpg", b"new bytes");
         let source = a.source.clone().unwrap();
-        let temp = copy_verified(&source, dst.path(), a.size, &a.hash);
+        let temp = copy_verified(&source, dst.path(), a.size, &a.hash, &remove_file);
         let Copy::Done(temp) = temp else {
             panic!("copy should verify")
         };
         // Another program creates the name after our "does it exist" check but before placement.
         std::fs::write(dst.path().join("a.jpg"), b"theirs").unwrap();
-        let r = publish(&a, dst.path(), "a.jpg", OnConflict::Skip, temp, hard_link);
+        let r = publish(
+            &a,
+            dst.path(),
+            "a.jpg",
+            OnConflict::Skip,
+            temp,
+            hard_link,
+            &remove_file,
+        );
         assert_eq!(r.outcome, Outcome::SkippedExists);
         assert_eq!(std::fs::read(dst.path().join("a.jpg")).unwrap(), b"theirs");
         assert_eq!(
@@ -1003,14 +1068,96 @@ mod tests {
         );
 
         // A file system without hard links: fail, do not fall back to a replacing rename.
-        let Copy::Done(temp) = copy_verified(&source, dst.path(), a.size, &a.hash) else {
+        let Copy::Done(temp) = copy_verified(&source, dst.path(), a.size, &a.hash, &remove_file)
+        else {
             panic!("copy should verify")
         };
         let no_links = |_: &Path, _: &Path| Err(std::io::Error::from(ErrorKind::Unsupported));
-        let r = publish(&a, dst.path(), "b.jpg", OnConflict::Rename, temp, no_links);
+        let r = publish(
+            &a,
+            dst.path(),
+            "b.jpg",
+            OnConflict::Rename,
+            temp,
+            no_links,
+            &remove_file,
+        );
         assert_eq!(r.outcome, Outcome::WriteFailed);
         assert_eq!(files_in(dst.path()), ["a.jpg"]);
         assert_eq!(std::fs::read(dst.path().join("a.jpg")).unwrap(), b"theirs");
+    }
+
+    fn deny(_: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::from(ErrorKind::PermissionDenied))
+    }
+
+    #[test]
+    fn a_failed_copy_removes_its_partial_file_and_reports_one_that_stays() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        // The original changed after import: its hash no longer matches after the bytes are copied.
+        let a = item(1, src.path(), "a.jpg", b"original");
+        std::fs::write(a.source.as_ref().unwrap(), b"EDITED!!").unwrap();
+        for policy in [OnConflict::Rename, OnConflict::Skip] {
+            let r = export_one_with(&a, dst.path(), policy, None, &remove_file);
+            assert_eq!(r.outcome, Outcome::SourceChanged);
+            assert!(!r.temp_left);
+            assert!(files_in(dst.path()).is_empty());
+        }
+        // Removal denied: the outcome is unchanged and the leftover is reported.
+        let r = export_one_with(&a, dst.path(), OnConflict::Rename, None, &deny);
+        assert_eq!(r.outcome, Outcome::SourceChanged);
+        assert!(r.temp_left);
+        assert_eq!(files_in(dst.path()).len(), 1);
+    }
+
+    #[test]
+    fn failed_placement_and_failed_replace_report_a_leftover_temporary_file() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let a = item(1, src.path(), "a.jpg", b"new bytes");
+        let source = a.source.clone().unwrap();
+        let no_links = |_: &Path, _: &Path| Err(std::io::Error::from(ErrorKind::Unsupported));
+        let Copy::Done(temp) = copy_verified(&source, dst.path(), a.size, &a.hash, &remove_file)
+        else {
+            panic!("copy should verify")
+        };
+        let r = publish(
+            &a,
+            dst.path(),
+            "a.jpg",
+            OnConflict::Rename,
+            temp,
+            no_links,
+            &deny,
+        );
+        assert_eq!(r.outcome, Outcome::WriteFailed);
+        assert!(r.temp_left);
+        assert_eq!(files_in(dst.path()).len(), 1);
+        std::fs::remove_file(dst.path().join(&files_in(dst.path())[0])).unwrap();
+
+        // A read-only target refuses the swap after the copy was verified.
+        let target = dst.path().join("a.jpg");
+        std::fs::write(&target, b"old").unwrap();
+        let mut perm = std::fs::metadata(&target).unwrap().permissions();
+        perm.set_readonly(true);
+        std::fs::set_permissions(&target, perm).unwrap();
+        let stamp = stamp_of(&target).unwrap();
+        let r = replace_one(&a, &source, dst.path(), "a.jpg", &stamp, &deny);
+        assert_eq!(r.outcome, Outcome::WriteFailed);
+        assert!(r.temp_left);
+        let r = replace_one(&a, &source, dst.path(), "a.jpg", &stamp, &remove_file);
+        assert_eq!(r.outcome, Outcome::WriteFailed);
+        assert!(!r.temp_left);
+        assert_eq!(
+            files_in(dst.path()).len(),
+            2,
+            "the target and the one reported leftover"
+        );
+        let mut perm = std::fs::metadata(&target).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        std::fs::set_permissions(&target, perm).unwrap();
     }
 
     #[test]
@@ -1342,7 +1489,7 @@ mod tests {
         // target both times replace_one checks it: only the read-only guard stands in the way.
         let stamp = stamp_of(&target).unwrap();
         let source = a.source.clone().unwrap();
-        let r = replace_one(&a, &source, dst.path(), "a.jpg", &stamp);
+        let r = replace_one(&a, &source, dst.path(), "a.jpg", &stamp, &remove_file);
         assert_eq!(r.outcome, Outcome::WriteFailed);
         assert!(!r.temp_left);
         assert_eq!(std::fs::read(&target).unwrap(), b"old");
