@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -148,6 +148,9 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     // solved from them. NULL means unregistered, and an unregistered drawing is never drawn.
     "ALTER TABLE drawing ADD COLUMN controls TEXT;
      ALTER TABLE drawing ADD COLUMN registration TEXT;",
+    // v7: 4A. A drawing placed by a known coordinate system (catalog code plus the confirmation the
+    // person gave) instead of control points. NULL means not placed this way.
+    "ALTER TABLE drawing ADD COLUMN known_crs TEXT;",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.

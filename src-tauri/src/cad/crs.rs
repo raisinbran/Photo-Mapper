@@ -8,9 +8,10 @@
 //! Datum-grid shifts are not available: where that matters the entry says so.
 
 use proj4rs::proj::Proj;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use super::{Pt, Units};
+use super::register::Control;
+use super::{Feature, Pt, Units};
 
 const WGS84_LONLAT: &str = "+proj=longlat +datum=WGS84 +no_defs";
 const NAD83_NOTE: &str = "NAD83 is treated as identical to WGS84. The two differ by about one to two metres in North America, and no datum grid is applied.";
@@ -194,6 +195,176 @@ pub fn to_lonlat(def: &CrsDef, drawing_unit: Units, pts: &[Pt]) -> Result<Projec
     })
 }
 
+/// What the person told us to back the choice of system. A system alone is never enough: the same
+/// UTM numbers are valid in every zone, so the choice must be checked against a known place.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Confirmation {
+    /// "This drawing is somewhere in this box" (`[west, south, east, north]`, at most
+    /// `MAX_REGION_DEG` on a side so it cannot span two UTM zones).
+    Region { region: [f64; 4] },
+    /// Places the person knows, each given as a drawing point and where it is on Earth.
+    Controls { controls: Vec<Control> },
+}
+
+/// A confirmed placement by catalog code. Stored as JSON on the drawing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownPlacement {
+    pub code: String,
+    pub confirmation: Confirmation,
+    /// Farthest a stated control lies from where the system puts it, in metres. `None` for a region.
+    pub max_error_m: Option<f64>,
+}
+
+pub const MAX_REGION_DEG: f64 = 2.0;
+pub const MAX_CONFIRM_CONTROLS: usize = 20;
+/// A control further than this from the system's answer means the system, zone or unit is wrong.
+pub const MAX_CONTROL_ERROR_M: f64 = 50.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmError {
+    UnknownSystem,
+    NoBounds,
+    BadRegion,
+    BadControls,
+    /// A corner or the centre of the drawing falls outside the system's area of use.
+    OutsideArea,
+    /// The drawing's centre is not inside the region the person gave.
+    NotInRegion,
+    /// A control is too far from where the system puts it.
+    ControlMismatch,
+    Crs(CrsError),
+}
+
+impl ConfirmError {
+    pub fn message(self) -> &'static str {
+        match self {
+            ConfirmError::UnknownSystem => "That coordinate system is not in the list.",
+            ConfirmError::NoBounds => "The drawing is empty, so there is nothing to place.",
+            ConfirmError::BadRegion => {
+                "Give a region of at most 2 degrees on each side, west to east and south to north."
+            }
+            ConfirmError::BadControls => "Give between one and twenty places you know.",
+            ConfirmError::OutsideArea => {
+                "The drawing falls outside the area this system covers. Check the system and the drawing's units."
+            }
+            ConfirmError::NotInRegion => {
+                "With that system the drawing lands outside the region you gave. The zone or the system is probably wrong."
+            }
+            ConfirmError::ControlMismatch => {
+                "A place you gave is more than 50 metres from where this system puts it. The zone, the system or the units is probably wrong."
+            }
+            ConfirmError::Crs(e) => e.message(),
+        }
+    }
+}
+
+fn haversine_m(a: Pt, b: Pt) -> f64 {
+    let (p1, p2) = (a[1].to_radians(), b[1].to_radians());
+    let dl = (b[0] - a[0]).to_radians();
+    let h = ((p2 - p1) / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
+    2.0 * 6_371_008.8 * h.sqrt().asin()
+}
+
+fn finite_lonlat(lon: f64, lat: f64) -> bool {
+    lon.is_finite()
+        && lat.is_finite()
+        && (-180.0..=180.0).contains(&lon)
+        && (-90.0..=90.0).contains(&lat)
+}
+
+/// Checks `code` against `confirmation` for a drawing with `bounds` (`[min_x, min_y, max_x, max_y]`)
+/// in `unit`. Returns what to store. The area-of-use box is checked on the corners and centre, but
+/// passing it proves nothing about the zone: only the confirmation does.
+pub fn confirm(
+    code: &str,
+    unit: Units,
+    bounds: Option<[f64; 4]>,
+    confirmation: Confirmation,
+) -> Result<KnownPlacement, ConfirmError> {
+    let def = lookup(code).ok_or(ConfirmError::UnknownSystem)?;
+    let b = bounds.ok_or(ConfirmError::NoBounds)?;
+    let sample = [
+        [b[0], b[1]],
+        [b[2], b[1]],
+        [b[2], b[3]],
+        [b[0], b[3]],
+        [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0],
+    ];
+    let placed = to_lonlat(&def, unit, &sample).map_err(ConfirmError::Crs)?;
+    if placed.outside_area > 0 {
+        return Err(ConfirmError::OutsideArea);
+    }
+    let centre = placed.points[4];
+    let mut max_error = None;
+    match &confirmation {
+        Confirmation::Region { region: r } => {
+            let ok = r.iter().all(|v| v.is_finite())
+                && finite_lonlat(r[0], r[1])
+                && finite_lonlat(r[2], r[3])
+                && r[0] < r[2]
+                && r[1] < r[3]
+                && r[2] - r[0] <= MAX_REGION_DEG
+                && r[3] - r[1] <= MAX_REGION_DEG;
+            if !ok {
+                return Err(ConfirmError::BadRegion);
+            }
+            if centre[0] < r[0] || centre[0] > r[2] || centre[1] < r[1] || centre[1] > r[3] {
+                return Err(ConfirmError::NotInRegion);
+            }
+        }
+        Confirmation::Controls { controls } => {
+            if controls.is_empty()
+                || controls.len() > MAX_CONFIRM_CONTROLS
+                || controls.iter().any(|c| {
+                    !(c.drawing[0].is_finite() && c.drawing[1].is_finite())
+                        || !finite_lonlat(c.lon, c.lat)
+                })
+            {
+                return Err(ConfirmError::BadControls);
+            }
+            let pts: Vec<Pt> = controls.iter().map(|c| c.drawing).collect();
+            let at = to_lonlat(&def, unit, &pts).map_err(ConfirmError::Crs)?;
+            let worst = controls
+                .iter()
+                .zip(&at.points)
+                .map(|(c, p)| haversine_m([c.lon, c.lat], *p))
+                .fold(0.0, f64::max);
+            if worst > MAX_CONTROL_ERROR_M {
+                return Err(ConfirmError::ControlMismatch);
+            }
+            max_error = Some(worst);
+        }
+    }
+    Ok(KnownPlacement {
+        code: def.code,
+        confirmation,
+        max_error_m: max_error,
+    })
+}
+
+/// Projects every feature with one projection setup. Fails as a whole if any point cannot convert.
+pub fn project_features(
+    def: &CrsDef,
+    unit: Units,
+    features: Vec<Feature>,
+) -> Result<Vec<Feature>, CrsError> {
+    let all: Vec<Pt> = features
+        .iter()
+        .flat_map(|f| f.points.iter().copied())
+        .collect();
+    let out = to_lonlat(def, unit, &all)?.points;
+    let mut it = out.into_iter();
+    Ok(features
+        .into_iter()
+        .map(|f| {
+            let points = it.by_ref().take(f.points.len()).collect();
+            Feature { points, ..f }
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,5 +532,109 @@ mod tests {
         assert_eq!(seen.len(), all.len());
         assert!(lookup("EPSG:26918").unwrap().datum_note.is_some());
         assert!(lookup("EPSG:32618").unwrap().datum_note.is_none());
+    }
+
+    fn region(w: f64, s: f64, e: f64, n: f64) -> Confirmation {
+        Confirmation::Region {
+            region: [w, s, e, n],
+        }
+    }
+
+    #[test]
+    fn region_confirmation_separates_utm_zones() {
+        let b = Some([585_000.0, 4_511_000.0, 586_000.0, 4_512_000.0]);
+        // Zone 18N puts this in New York; zone 17N puts it 6 degrees west.
+        let ny = region(-74.1, 40.6, -73.8, 40.9);
+        assert!(confirm("EPSG:32618", Units::Meters, b, ny.clone()).is_ok());
+        assert_eq!(
+            confirm("EPSG:32617", Units::Meters, b, ny).unwrap_err(),
+            ConfirmError::NotInRegion
+        );
+    }
+
+    #[test]
+    fn a_region_wider_than_two_degrees_or_backwards_is_refused() {
+        let b = Some([585_000.0, 4_511_000.0, 586_000.0, 4_512_000.0]);
+        for r in [
+            region(-76.0, 40.0, -73.0, 41.0),
+            region(-73.8, 40.6, -74.1, 40.9),
+            region(f64::NAN, 40.6, -73.8, 40.9),
+        ] {
+            assert_eq!(
+                confirm("EPSG:32618", Units::Meters, b, r).unwrap_err(),
+                ConfirmError::BadRegion
+            );
+        }
+    }
+
+    #[test]
+    fn control_confirmation_checks_distance_and_catches_the_wrong_zone() {
+        let b = Some([585_000.0, 4_511_000.0, 586_000.0, 4_512_000.0]);
+        let good = Confirmation::Controls {
+            controls: vec![Control {
+                drawing: [585_650.836_909, 4_511_369.002_883],
+                lon: -73.985_428,
+                lat: 40.748_817,
+            }],
+        };
+        let k = confirm("EPSG:32618", Units::Meters, b, good.clone()).unwrap();
+        assert!(k.max_error_m.unwrap() < 1.0);
+        assert_eq!(
+            confirm("EPSG:32617", Units::Meters, b, good).unwrap_err(),
+            ConfirmError::ControlMismatch
+        );
+        let none = Confirmation::Controls { controls: vec![] };
+        assert_eq!(
+            confirm("EPSG:32618", Units::Meters, b, none).unwrap_err(),
+            ConfirmError::BadControls
+        );
+    }
+
+    #[test]
+    fn confirm_refuses_unknown_system_no_bounds_unknown_units_and_out_of_area() {
+        let r = region(-74.1, 40.6, -73.8, 40.9);
+        let b = Some([585_000.0, 4_511_000.0, 586_000.0, 4_512_000.0]);
+        assert_eq!(
+            confirm("EPSG:1", Units::Meters, b, r.clone()).unwrap_err(),
+            ConfirmError::UnknownSystem
+        );
+        assert_eq!(
+            confirm("EPSG:32618", Units::Meters, None, r.clone()).unwrap_err(),
+            ConfirmError::NoBounds
+        );
+        assert_eq!(
+            confirm("EPSG:32618", Units::Unitless, b, r.clone()).unwrap_err(),
+            ConfirmError::Crs(CrsError::UnknownUnits)
+        );
+        // Zone 33N numbers far east of the zone are outside its area of use.
+        let far = Some([1_500_000.0, 1000.0, 1_501_000.0, 2000.0]);
+        assert_eq!(
+            confirm("EPSG:32633", Units::Meters, far, r).unwrap_err(),
+            ConfirmError::OutsideArea
+        );
+    }
+
+    #[test]
+    fn project_features_keeps_shape_and_order() {
+        let def = lookup("EPSG:32618").unwrap();
+        let f = vec![
+            Feature {
+                layer: "A".into(),
+                points: vec![[585_000.0, 4_511_000.0], [585_100.0, 4_511_000.0]],
+                closed: false,
+            },
+            Feature {
+                layer: "B".into(),
+                points: vec![[585_000.0, 4_511_100.0]],
+                closed: true,
+            },
+        ];
+        let g = project_features(&def, Units::Meters, f).unwrap();
+        assert_eq!(
+            (g[0].points.len(), g[1].points.len(), g[1].closed),
+            (2, 1, true)
+        );
+        assert_eq!(g[1].layer, "B");
+        assert!(g[0].points[1][0] > g[0].points[0][0]);
     }
 }
