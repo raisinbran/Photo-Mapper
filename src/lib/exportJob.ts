@@ -34,7 +34,7 @@ export function resultRows(report: ExportReport, snapshot: ExportSnapshot): Resu
   return report.results.map((r) => {
     const label = labels.get(r.id) ?? `Photo ${r.id}`;
     const saved = r.outcome === 'copied' && r.savedAs && r.savedAs !== label ? ` as ${r.savedAs}` : '';
-    const note = r.tempLeft ? ' (a temporary file could not be removed from the folder)' : '';
+    const note = r.tempLeft ? ` (temporary file ${r.tempLeft} could not be removed from the folder)` : '';
     return { id: r.id, label, text: `${OUTCOME_TEXT[r.outcome]}${saved}${note}` };
   });
 }

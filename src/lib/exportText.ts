@@ -43,3 +43,18 @@ export function leftoverNotice(r: ExportReport): { text: string; names: string[]
     names,
   };
 }
+
+/**
+ * Temporary files this export created and could not remove, by file name. They can hold the same
+ * private data as the photos, so this is shown at once, not inside the per-photo details.
+ */
+export function tempLeftNotice(r: ExportReport): { text: string; names: string[] } | null {
+  const names = r.results.flatMap((x) => (x.tempLeft ? [x.tempLeft] : []));
+  if (!names.length) return null;
+  return {
+    text:
+      `${plural(names.length, 'temporary file')} from this export could not be removed from the folder. ` +
+      `${names.length === 1 ? 'It can hold' : 'They can hold'} the same private data as your photos, so delete ${names.length === 1 ? 'it' : 'them'} yourself.`,
+    names,
+  };
+}

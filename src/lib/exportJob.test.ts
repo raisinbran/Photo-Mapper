@@ -57,15 +57,15 @@ describe('per-file results', () => {
       cancelled: false,
       leftoverTemps: [],
       results: [
-        { id: 1, outcome: 'copied', savedAs: 'a.jpg', tempLeft: false },
-        { id: 2, outcome: 'copied', savedAs: 'b (2).jpg', tempLeft: true },
-        { id: 3, outcome: 'skippedExists', savedAs: null, tempLeft: false },
-        { id: 4, outcome: 'sourceChanged', savedAs: null, tempLeft: false },
+        { id: 1, outcome: 'copied', savedAs: 'a.jpg', tempLeft: null },
+        { id: 2, outcome: 'copied', savedAs: 'b (2).jpg', tempLeft: '.pm-export-1-2-3.part' },
+        { id: 3, outcome: 'skippedExists', savedAs: null, tempLeft: null },
+        { id: 4, outcome: 'sourceChanged', savedAs: null, tempLeft: null },
       ],
     };
     expect(resultRows(report, snap).map((r) => `${r.label}: ${r.text}`)).toEqual([
       'a.jpg: Copied',
-      'b.jpg: Copied as b (2).jpg (a temporary file could not be removed from the folder)',
+      'b.jpg: Copied as b (2).jpg (temporary file .pm-export-1-2-3.part could not be removed from the folder)',
       'c.jpg: Skipped: a file with this name, or one this folder treats as the same name, was already there',
       'd.jpg: Not copied: the original changed since import',
     ]);
