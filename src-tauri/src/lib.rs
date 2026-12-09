@@ -465,11 +465,11 @@ fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResul
     Ok(())
 }
 
-/// PNG bytes of one OpenStreetMap tile. The request is bound to the current consent epoch before
-/// it can queue and checked against it after any wait, after the cooldown, and again immediately
-/// before the send, so a request begun before the person turned online maps off never starts
-/// afterwards, even if they turned maps back on. A request whose connection is already open when
-/// consent is withdrawn finishes: the HTTP library cannot recall one. No lock is held across
+/// PNG bytes of one OpenStreetMap tile. The request is bound to the current consent epoch on entry,
+/// before it can wait anywhere, and checked against it after any wait for a slot, after the
+/// cooldown, and once more immediately before it is handed to the HTTP library. That last check is
+/// the logical admission point. Revocation that lands after it cannot recall the request: the
+/// library may still open the connection, and one already open finishes. No lock is held across
 /// network traffic.
 #[tauri::command]
 async fn online_tile(
@@ -478,13 +478,18 @@ async fn online_tile(
     x: u32,
     y: u32,
 ) -> CmdResult<tauri::ipc::Response> {
+    // Bound here, before the work is handed to the blocking pool, so time spent waiting for a
+    // pool thread cannot move the request into a later epoch.
+    let epoch = {
+        let state = app.state::<AppState>();
+        state
+            .consent
+            .begin()
+            .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let key = tiles::TileKey::new(z, x, y).map_err(|e| e.to_string())?;
-        let epoch = state
-            .consent
-            .begin()
-            .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
         let allowed = || state.consent.allows(epoch);
         let client = {
             let mut slot = state.tiles.lock().map_err(|_| "tile lock poisoned")?;

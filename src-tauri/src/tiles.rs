@@ -443,8 +443,9 @@ impl TileClient {
                 req = req.header("If-Modified-Since", modified);
             }
         }
-        // The request-start boundary: the last look at consent, with nothing but the send after it.
-        // Withdrawal after this point is "in flight"; the transport cannot recall an open request.
+        // Logical admission: the last look at consent before the request is handed to the
+        // transport. A withdrawal after this point is not stopped; the transport may still open
+        // the connection and cannot recall one that is open.
         if !permit() {
             return Err(TileError::NotPermitted);
         }
@@ -798,6 +799,31 @@ mod tests {
         assert!(c
             .tile_if(TileKey::new(2, 2, 0).unwrap(), &|| consent.allows(epoch))
             .is_ok());
+    }
+
+    /// The epoch is bound before the work is queued anywhere (the command binds it before the
+    /// blocking pool). A worker held until after an off/on cycle must still carry the old epoch.
+    #[test]
+    fn a_worker_held_across_an_off_on_cycle_keeps_its_original_epoch() {
+        let dir = Scratch::new("tiles-held-worker");
+        let (base, hits, _) =
+            serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
+        let c = Arc::new(client(&base, &dir));
+        let consent = Arc::new(Consent::new(true));
+        let epoch = consent.begin().unwrap(); // bound at submission
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let worker = {
+            let (c, consent) = (c.clone(), consent.clone());
+            std::thread::spawn(move || {
+                go_rx.recv().unwrap(); // not scheduled until released
+                c.tile_if(TileKey::new(1, 0, 0).unwrap(), &|| consent.allows(epoch))
+            })
+        };
+        consent.set(false, || Ok::<(), ()>(())).unwrap();
+        consent.set(true, || Ok::<(), ()>(())).unwrap();
+        go_tx.send(()).unwrap();
+        assert_eq!(worker.join().unwrap(), Err(TileError::NotPermitted));
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
     }
 
     /// The exact interleaving that two separate reads could miss: an off/on cycle lands between a

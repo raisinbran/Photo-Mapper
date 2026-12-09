@@ -1091,6 +1091,37 @@ mod tests {
             .unwrap());
     }
 
+    /// An actual reset failure: the marker is there, the library cannot be opened. The start stops
+    /// with a clear message, the marker stays, and once the library is readable the next start
+    /// finishes the reset.
+    #[test]
+    fn a_reset_that_really_fails_keeps_the_marker_and_blocks_until_it_works() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(2, bk.path());
+        stage(lib.path(), &file).unwrap();
+        apply_pending(lib.path(), "20261209T000000Z").unwrap();
+        let library = lib.path().join(LIBRARY);
+        let good = std::fs::read(&library).unwrap();
+        std::fs::write(&library, b"not a database at all").unwrap();
+        std::fs::write(lib.path().join(CONSENT_MARKER), b"").unwrap();
+        let err = apply_pending(lib.path(), "20261209T000001Z").unwrap_err();
+        assert!(!err.is_empty());
+        assert!(
+            lib.path().join(CONSENT_MARKER).exists(),
+            "the obligation must survive"
+        );
+        std::fs::write(&library, good).unwrap();
+        {
+            let on = Store::open(&library).unwrap();
+            on.set_online_maps(true).unwrap();
+        }
+        settle(&library).unwrap();
+        apply_pending(lib.path(), "20261209T000002Z").unwrap();
+        assert!(!lib.path().join(CONSENT_MARKER).exists());
+        assert!(!Store::open(&library).unwrap().online_maps().unwrap());
+    }
+
     #[test]
     fn nothing_staged_means_nothing_happens_and_a_missing_library_is_fine() {
         let lib = Scratch::new("rs-lib");
