@@ -7,7 +7,7 @@
     MAX_REGION_DEG,
     parseControl,
     parseRegion,
-    acceptSuggestion,
+    settleSuggestion,
     offeredSystems,
     regionKey,
     type Suggestion,
@@ -64,16 +64,17 @@
       problem = r.reason;
       return;
     }
-    const asked = key;
+    const asked = { key, how };
     const mine = ++seq;
     try {
       const list = await crs.suggest(r.region);
-      // A late answer for a region that has since been edited is dropped.
-      if (mine !== seq || !acceptSuggestion(asked, key)) return;
-      suggestion = { key: asked, list };
-      if (!list.some((c) => c.code === chosen)) chosen = '';
+      // A late answer for another region, or after leaving region mode, changes nothing.
+      const settled = mine === seq ? settleSuggestion(asked, { key, how }, list, chosen) : null;
+      if (!settled) return;
+      suggestion = settled.suggestion;
+      chosen = settled.chosen;
     } catch (e) {
-      if (mine === seq && acceptSuggestion(asked, key)) {
+      if (mine === seq && asked.key === key && asked.how === how) {
         problem = typeof e === 'string' ? e : 'Could not look up systems for that region.';
       }
     }

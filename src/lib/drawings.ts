@@ -403,27 +403,46 @@ export function offeredSystems(
   return suggestion && how === 'region' && suggestion.key === key ? suggestion.list : catalog;
 }
 
-/** A late answer is kept only if the region it was asked for is still the one on screen. */
-export function acceptSuggestion(askedKey: string, currentKey: string): boolean {
-  return askedKey === currentKey;
+export type SuggestionContext = { key: string; how: 'region' | 'controls' };
+
+/**
+ * What to do with a suggestion answer that arrives later. It is used only if the person is still
+ * in region mode on the same region it was asked for; otherwise it is dropped and neither the
+ * suggestion nor the chosen system changes. Otherwise returns the new suggestion and the chosen
+ * system, which is cleared when it is not among the suggestions.
+ */
+export function settleSuggestion(
+  asked: SuggestionContext,
+  now: SuggestionContext,
+  list: CrsDef[],
+  chosen: string,
+): { suggestion: Suggestion; chosen: string } | null {
+  if (asked.how !== now.how || now.how !== 'region' || asked.key !== now.key) return null;
+  return {
+    suggestion: { key: asked.key, list },
+    chosen: list.some((c) => c.code === chosen) ? chosen : '',
+  };
 }
 
 /**
- * Runs one placement write at a time. Placing with control points, placing with a system and
- * taking a drawing off the map all replace the same stored placement, so an overlap could leave
- * the opposite of what the person did last. `onbusy` reports when a write starts and ends.
+ * One placement write at a time per drawing, kept outside any screen so it survives leaving the
+ * Drawings screen and coming back. `busy` lists the drawings with a write in flight.
  */
-export function exclusiveRunner(onbusy: (busy: boolean) => void = () => {}) {
-  let busy = false;
-  return async function run<T>(fn: () => Promise<T>): Promise<T> {
-    if (busy) throw 'Another placement change is still running. Wait for it to finish.';
-    busy = true;
-    onbusy(true);
-    try {
-      return await fn();
-    } finally {
-      busy = false;
-      onbusy(false);
-    }
+export function createPlacementGuards(onchange: (busy: number[]) => void = () => {}) {
+  const running = new Set<number>();
+  const report = () => onchange([...running]);
+  return {
+    isBusy: (id: number) => running.has(id),
+    async run<T>(id: number, fn: () => Promise<T>): Promise<T> {
+      if (running.has(id)) throw 'Another placement change is still running. Wait for it to finish.';
+      running.add(id);
+      report();
+      try {
+        return await fn();
+      } finally {
+        running.delete(id);
+        report();
+      }
+    },
   };
 }

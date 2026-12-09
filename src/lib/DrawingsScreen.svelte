@@ -22,10 +22,12 @@
     crs: Omit<CrsApi, 'place'> & {
       place: (id: number, code: string, confirmation: Parameters<CrsApi['place']>[1], revision: string) => ReturnType<CrsApi['place']>;
     };
+    /** Ids with a placement write in flight. */
+    placing: number[];
     onclear: (id: number) => void | Promise<void>;
     onremove: (id: number) => void;
   };
-  let { drawings, broken, reasons, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onregister, crs, onclear, onremove }: Props =
+  let { drawings, broken, reasons, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onregister, crs, placing, onclear, onremove }: Props =
     $props();
 </script>
 
@@ -61,6 +63,7 @@
       {onpreview}
       onregister={(controls, revision) => onregister(d.id, controls, revision)}
       crs={{ ...crs, place: (code, c, revision) => crs.place(d.id, code, c, revision) }}
+      locked={placing.includes(d.id)}
       onclear={() => onclear(d.id)}
       onremove={() => onremove(d.id)}
     />

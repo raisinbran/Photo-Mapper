@@ -38,7 +38,7 @@
   import { idleRelink, refreshRoots, relinkRoot } from './lib/relinkJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
-  import { mapDrawings, type GeometryCache, type MapDrawing } from './lib/drawings';
+  import { createPlacementGuards, mapDrawings, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
@@ -233,28 +233,38 @@
     }
   }
 
+  // Control-point save, known-system save and taking a drawing off the map replace the same
+  // stored placement, so they run one at a time per drawing. Kept here so it survives leaving
+  // the Drawings screen and coming back.
+  let placing = $state.raw<number[]>([]);
+  const placementGuards = createPlacementGuards((ids) => (placing = ids));
+
   async function registerDrawing(id: number, controls: Control[], revision: string) {
-    try {
-      const fit = await api.registerDrawing(id, controls, revision);
-      await refreshDrawings();
-      return fit;
-    } catch (e) {
-      // A refused save usually means the file was reloaded: show what is stored now.
-      await refreshDrawings();
-      throw e;
-    }
+    return placementGuards.run(id, async () => {
+      try {
+        const fit = await api.registerDrawing(id, controls, revision);
+        await refreshDrawings();
+        return fit;
+      } catch (e) {
+        // A refused save usually means the file was reloaded: show what is stored now.
+        await refreshDrawings();
+        throw e;
+      }
+    });
   }
 
   async function placeWithCrs(id: number, code: string, confirmation: CrsConfirmation, revision: string) {
-    try {
-      const placed = await api.placeDrawingWithCrs(id, code, confirmation, revision);
-      await refreshDrawings();
-      return placed;
-    } catch (e) {
-      // A refused placement usually means the file was reloaded: show what is stored now.
-      await refreshDrawings();
-      throw e;
-    }
+    return placementGuards.run(id, async () => {
+      try {
+        const placed = await api.placeDrawingWithCrs(id, code, confirmation, revision);
+        await refreshDrawings();
+        return placed;
+      } catch (e) {
+        // A refused placement usually means the file was reloaded: show what is stored now.
+        await refreshDrawings();
+        throw e;
+      }
+    });
   }
 
   async function importPhotos() {
@@ -597,7 +607,9 @@
         onpreview={(controls) => api.previewRegistration(controls)}
         onregister={registerDrawing}
         crs={{ list: api.listKnownCrs, suggest: api.suggestKnownCrs, place: placeWithCrs }}
-        onclear={(id) => changeDrawing(() => api.clearDrawingRegistration(id))}
+        {placing}
+        onclear={(id) =>
+          placementGuards.run(id, () => changeDrawing(() => api.clearDrawingRegistration(id)))}
         onremove={(id) => changeDrawing(() => api.removeDrawing(id))}
       />
     {/if}

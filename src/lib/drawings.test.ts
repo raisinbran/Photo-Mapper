@@ -3,8 +3,8 @@ import type { DrawingFeature, DrawingInfo, Registration } from './api';
 import {
   confirmationText,
   controlsSnapshot,
-  acceptSuggestion,
-  exclusiveRunner,
+  createPlacementGuards,
+  settleSuggestion,
   filterCrs,
   offeredSystems,
   regionKey,
@@ -403,25 +403,35 @@ describe('suggestions and the placement guard', () => {
     expect(regionKey(rt(' -74 '))).toBe(k1);
   });
 
-  it('drops a late answer made for a region that has since changed', () => {
-    const asked = regionKey(rt('-74'));
-    expect(acceptSuggestion(asked, regionKey(rt('-74')))).toBe(true);
-    expect(acceptSuggestion(asked, regionKey(rt('-70')))).toBe(false);
+  it('drops a late answer after the region changed or region mode was left', () => {
+    const k = regionKey(rt('-74'));
+    const list = [sys('A')];
+    const ok = settleSuggestion({ key: k, how: 'region' }, { key: k, how: 'region' }, list, 'B');
+    // Kept, and the chosen system is cleared because it is not among the suggestions.
+    expect(ok).toEqual({ suggestion: { key: k, list }, chosen: '' });
+    expect(settleSuggestion({ key: k, how: 'region' }, { key: k, how: 'region' }, list, 'A')?.chosen).toBe('A');
+    // Region edited meanwhile.
+    expect(settleSuggestion({ key: k, how: 'region' }, { key: regionKey(rt('-70')), how: 'region' }, list, 'B')).toBeNull();
+    // Switched to places I know meanwhile: nothing, including the selection, changes.
+    expect(settleSuggestion({ key: k, how: 'region' }, { key: k, how: 'controls' }, list, 'B')).toBeNull();
   });
 
-  it('runs one placement write at a time and reports busy', async () => {
-    const seen: boolean[] = [];
-    const run = exclusiveRunner((b) => seen.push(b));
+  it('keeps one placement write per drawing across a screen remount', async () => {
+    const seen: number[][] = [];
+    // The guards live above the screen; a remounted screen is handed the same object.
+    const guards = createPlacementGuards((ids) => seen.push(ids));
     let release!: () => void;
-    const first = run(() => new Promise<string>((r) => (release = () => r('first'))));
-    // A second write started while the first is pending is refused, not queued.
-    await expect(run(async () => 'second')).rejects.toMatch(/still running/);
-    expect(seen).toEqual([true]);
+    const first = guards.run(7, () => new Promise<string>((r) => (release = () => r('first'))));
+    expect(guards.isBusy(7)).toBe(true);
+    // "Remount": a new screen uses the same guards and is refused for that drawing only.
+    await expect(guards.run(7, async () => 'second')).rejects.toMatch(/still running/);
+    await expect(guards.run(8, async () => 'other')).resolves.toBe('other');
     release();
     await expect(first).resolves.toBe('first');
-    expect(seen).toEqual([true, false]);
-    // The guard is free again, and a failing write frees it too.
-    await expect(run(async () => { throw 'boom'; })).rejects.toBe('boom');
-    await expect(run(async () => 'third')).resolves.toBe('third');
+    expect(guards.isBusy(7)).toBe(false);
+    expect(seen[0]).toEqual([7]);
+    // A failing write frees the drawing too.
+    await expect(guards.run(7, async () => { throw 'boom'; })).rejects.toBe('boom');
+    await expect(guards.run(7, async () => 'third')).resolves.toBe('third');
   });
 });
