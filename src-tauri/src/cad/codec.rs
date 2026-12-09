@@ -112,8 +112,9 @@ pub fn decode(bytes: &[u8]) -> Option<Geometry> {
 }
 
 /// Feature and point counts of a stored geometry, found by walking the structure without
-/// allocating anything. `None` under the same conditions as `decode`, except that point values
-/// are not checked for being finite.
+/// allocating anything. `None` under exactly the conditions `decode` refuses (a test keeps the two
+/// in step), so it validates a blob of any size without the allocation `decode` makes: `decode`
+/// copies a layer name for every feature, so a small blob can expand enormously there.
 pub fn count(bytes: &[u8]) -> Option<(usize, usize)> {
     let mut r = Reader(bytes);
     if r.take(4)? != MAGIC {
@@ -125,7 +126,7 @@ pub fn count(bytes: &[u8]) -> Option<(usize, usize)> {
     }
     for _ in 0..n_layers {
         let len = r.u32()? as usize;
-        r.take(len)?;
+        std::str::from_utf8(r.take(len)?).ok()?;
     }
     let n_features = r.u32()? as usize;
     if n_features > r.0.len() / 9 {
@@ -133,13 +134,21 @@ pub fn count(bytes: &[u8]) -> Option<(usize, usize)> {
     }
     let mut points = 0usize;
     for _ in 0..n_features {
-        r.u32()?;
-        r.take(1)?;
+        if r.u32()? as usize >= n_layers {
+            return None;
+        }
+        if r.take(1)?[0] > 1 {
+            return None;
+        }
         let n = r.u32()? as usize;
         if n > r.0.len() / 16 {
             return None;
         }
-        r.take(n * 16)?;
+        for _ in 0..n {
+            if !(r.f64()?.is_finite() && r.f64()?.is_finite()) {
+                return None;
+            }
+        }
         points += n;
     }
     r.0.is_empty().then_some((n_features, points))
@@ -225,5 +234,23 @@ mod tests {
         b[34..42].copy_from_slice(&f64::NAN.to_le_bytes());
         assert!(decode(&b).is_none());
         assert!(decode(b"XXXX").is_none());
+    }
+
+    #[test]
+    fn count_and_decode_agree_on_every_single_byte_change() {
+        let bytes = encode(&sample());
+        for i in 0..bytes.len() {
+            for v in [0u8, 1, 2, 0x7f, 0x80, 0xff] {
+                let mut b = bytes.clone();
+                b[i] = v;
+                assert_eq!(count(&b).is_some(), decode(&b).is_some(), "byte {i} = {v}");
+            }
+        }
+        // The NaN and infinity patterns, which no single byte value above produces.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut b = bytes.clone();
+            b[34..42].copy_from_slice(&bad.to_le_bytes());
+            assert!(count(&b).is_none() && decode(&b).is_none());
+        }
     }
 }

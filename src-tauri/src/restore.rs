@@ -126,6 +126,9 @@ fn validate(path: &Path) -> Result<i64, String> {
     let photos = store.all_photos().map_err(bad)?;
     let files = store.photo_files().map_err(bad)?;
     store.online_maps().map_err(bad)?;
+    store
+        .check_drawings()
+        .map_err(|_| "That backup's drawings are unreadable and it was not used.".to_string())?;
     // Every table the app needs, and no photo pointing at a source folder that is not there.
     let bad_sql =
         |_: rusqlite::Error| "That backup is not a usable Photo Mapper library.".to_string();
@@ -1405,6 +1408,191 @@ mod tests {
             .contains("integrity"));
         assert!(!lib.path().join(JOURNAL).exists() && holders(lib.path()).is_empty());
         assert!(lib.path().join("library.sqlite3-wal").exists());
+    }
+
+    /// A backup of a library with two drawings: `d.dxf` (opacity changed, layer hidden, placed
+    /// with control points) and `e.dxf` (placed with a known coordinate system).
+    fn backup_with_drawing(into: &Path) -> PathBuf {
+        use crate::cad::crs::Confirmation;
+        use crate::cad::register::Control;
+        let lib = Scratch::new("rs-dw-src");
+        let mut store = Store::open(&lib.path().join(LIBRARY)).unwrap();
+        fill(&mut store, 2);
+        let text = "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nA\n10\n583960\n20\n4507500\n11\n584960\n21\n4508500\n0\nENDSEC\n0\nEOF\n";
+        let drawing = crate::cad::dxf::parse(text, 0.01).unwrap();
+        let mut add = |name: &str, n: u64| {
+            store
+                .add_drawing(&crate::drawing_store::NewDrawing {
+                    root_id: 1,
+                    rel_path: name,
+                    size_bytes: text.len() as u64,
+                    content_hash: &format!("{n:064x}"),
+                    drawing: &drawing,
+                })
+                .unwrap()
+                .id
+        };
+        let (d, e) = (add("d.dxf", 7), add("e.dxf", 8));
+        let rev = |s: &Store, id: i64| {
+            s.drawings()
+                .unwrap()
+                .into_iter()
+                .find(|x| x.id == id)
+                .unwrap()
+                .revision
+        };
+        store.set_drawing_opacity(d, 0.5).unwrap();
+        store.set_drawing_layer_visible(d, "A", false).unwrap();
+        let controls = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: -73.9,
+                lat: 40.7,
+            },
+            Control {
+                drawing: [1000.0, 0.0],
+                lon: -73.8882,
+                lat: 40.7,
+            },
+        ];
+        store
+            .set_drawing_registration(d, &controls, &rev(&store, d))
+            .unwrap();
+        let region = Confirmation::Region {
+            region: [-74.1, 40.6, -73.8, 40.9],
+        };
+        store
+            .set_drawing_known_crs(e, "EPSG:32618", region, &rev(&store, e))
+            .unwrap();
+        let store = Mutex::new(store);
+        let info = backup::create(&store, into).unwrap();
+        into.join(info.file_name)
+    }
+
+    fn damage(file: &Path, sql: &str) {
+        let c = Connection::open(file).unwrap();
+        c.execute(sql, []).unwrap();
+    }
+
+    /// Changes bytes of the first drawing's geometry without changing its length. `f` gets the
+    /// blob and the offset of its first feature record (layer index u32, closed u8, count u32,
+    /// then 16 bytes per point).
+    fn damage_blob(file: &Path, f: impl Fn(&mut Vec<u8>, usize)) {
+        let c = Connection::open(file).unwrap();
+        let mut blob: Vec<u8> = c
+            .query_row(
+                "SELECT geometry FROM drawing ORDER BY id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let n_layers = u32::from_le_bytes(blob[4..8].try_into().unwrap()) as usize;
+        let mut at = 8;
+        for _ in 0..n_layers {
+            let len = u32::from_le_bytes(blob[at..at + 4].try_into().unwrap()) as usize;
+            at += 4 + len;
+        }
+        f(&mut blob, at + 4);
+        c.execute("UPDATE drawing SET geometry = ?1 WHERE id = 1", [blob])
+            .unwrap();
+    }
+
+    #[test]
+    fn a_backup_with_a_drawing_restores_its_state() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_with_drawing(bk.path());
+        stage(lib.path(), &file).unwrap();
+        let staged = Store::open(&lib.path().join(PENDING)).unwrap();
+        let d = staged.drawings().unwrap();
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0].opacity, 0.5);
+        assert!(!d[0].layers[0].visible);
+        assert!(d[0].registration.is_some() && d[0].known_crs.is_none());
+        assert!(d[1].registration.is_none() && d[1].known_crs.is_some());
+        for x in &d {
+            assert_eq!(staged.drawing_geometry(x.id).unwrap().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_backup_with_an_unreadable_drawing_is_refused_and_nothing_is_staged() {
+        type Damage = Box<dyn Fn(&Path)>;
+        let sql = |s: &'static str| -> Damage { Box::new(move |f| damage(f, s)) };
+        let blob = |f: fn(&mut Vec<u8>, usize)| -> Damage { Box::new(move |p| damage_blob(p, f)) };
+        let cases: Vec<(&str, Damage)> = vec![
+            ("blob too short", sql("UPDATE drawing SET geometry = x'0102'")),
+            (
+                "blob truncated",
+                sql("UPDATE drawing SET geometry = substr(geometry, 1, length(geometry) - 3)"),
+            ),
+            ("wrong count", sql("UPDATE drawing SET feature_count = 9")),
+            ("units", sql("UPDATE drawing SET units = 'not json'")),
+            ("warnings", sql("UPDATE drawing SET warnings = '{'")),
+            ("bounds", sql("UPDATE drawing SET bounds = '[1]'")),
+            (
+                "registration",
+                sql("UPDATE drawing SET registration = '{\"bad\":1}' WHERE id = 1"),
+            ),
+            (
+                "well-formed unknown CRS code",
+                sql("UPDATE drawing SET known_crs = replace(known_crs, 'EPSG:32618', 'EPSG:99999') WHERE id = 2"),
+            ),
+            // Same length as a good blob, so only a full validation can tell.
+            ("layer name not UTF-8", blob(|b, _| b[12] = 0xFF)),
+            (
+                "layer index out of range",
+                blob(|b, f| b[f..f + 4].copy_from_slice(&99u32.to_le_bytes())),
+            ),
+            ("closed flag not 0 or 1", blob(|b, f| b[f + 4] = 2)),
+            (
+                "non-finite coordinate",
+                blob(|b, f| b[f + 9..f + 17].copy_from_slice(&f64::NAN.to_le_bytes())),
+            ),
+        ];
+        for (name, damage) in cases {
+            let lib = Scratch::new("rs-lib");
+            let bk = Scratch::new("rs-bk");
+            let file = backup_with_drawing(bk.path());
+            damage(&file);
+            let mut live = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            fill(&mut live, 1);
+            let err = stage(lib.path(), &file).unwrap_err();
+            assert!(err.contains("drawings"), "{name}: {err}");
+            assert!(staged(lib.path()).is_none(), "{name}");
+            assert_eq!(live.catalog_counts().unwrap().total, 1);
+        }
+    }
+
+    /// 100,000 features that all name the same 1 MiB layer: about 1.8 MB stored, but decoding
+    /// would copy the name per feature (about 100 GB).
+    #[test]
+    fn a_compact_backup_that_would_explode_when_decoded_is_judged_without_decoding() {
+        let name = vec![b'L'; 1 << 20];
+        let n = 100_000u32;
+        let mut blob = b"PMG1".to_vec();
+        blob.extend_from_slice(&1u32.to_le_bytes());
+        blob.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        blob.extend_from_slice(&name);
+        blob.extend_from_slice(&n.to_le_bytes());
+        for _ in 0..n {
+            blob.extend_from_slice(&0u32.to_le_bytes());
+            blob.push(0);
+            blob.extend_from_slice(&0u32.to_le_bytes());
+        }
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_with_drawing(bk.path());
+        let c = Connection::open(&file).unwrap();
+        c.execute(
+            "UPDATE drawing SET geometry = ?1, feature_count = ?2 WHERE id = 1",
+            rusqlite::params![blob, n],
+        )
+        .unwrap();
+        drop(c);
+        // Legitimate large drawings are not refused for size, so this is accepted; the point is
+        // that it is judged without allocating anything near what decoding would.
+        stage(lib.path(), &file).unwrap();
     }
 
     fn drop_source_roots(path: &Path) {
