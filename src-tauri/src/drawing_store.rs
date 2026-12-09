@@ -331,6 +331,27 @@ impl Store {
         Ok(out)
     }
 
+    /// Checks every stored drawing the way the app will read it: its JSON columns and placement
+    /// parse, and its geometry blob is well formed with the feature count the row claims. Blobs
+    /// are walked one at a time without being decoded, so the work stays bounded by the file.
+    pub fn check_drawings(&self) -> Result<()> {
+        self.drawings()?;
+        let bad = || StoreError::InvalidValue("stored drawing geometry is unreadable");
+        let mut q = self
+            .conn()
+            .prepare("SELECT feature_count, geometry FROM drawing")?;
+        let mut rows = q.query([])?;
+        while let Some(r) = rows.next()? {
+            let claimed: i64 = r.get(0)?;
+            let blob = r.get_ref(1)?.as_blob().map_err(|_| bad())?;
+            let (features, _) = codec::count(blob).ok_or_else(bad)?;
+            if features as i64 != claimed {
+                return Err(bad());
+            }
+        }
+        Ok(())
+    }
+
     /// The stored geometry, or `None` for an unknown id. A blob that fails to decode is an error,
     /// not an empty drawing.
     pub fn drawing_geometry(&self, id: i64) -> Result<Option<Vec<Feature>>> {

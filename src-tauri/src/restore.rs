@@ -126,6 +126,9 @@ fn validate(path: &Path) -> Result<i64, String> {
     let photos = store.all_photos().map_err(bad)?;
     let files = store.photo_files().map_err(bad)?;
     store.online_maps().map_err(bad)?;
+    store
+        .check_drawings()
+        .map_err(|_| "That backup's drawings are unreadable and it was not used.".to_string())?;
     // Every table the app needs, and no photo pointing at a source folder that is not there.
     let bad_sql =
         |_: rusqlite::Error| "That backup is not a usable Photo Mapper library.".to_string();
@@ -1170,6 +1173,74 @@ mod tests {
             .contains("integrity"));
         assert!(!lib.path().join(JOURNAL).exists() && holders(lib.path()).is_empty());
         assert!(lib.path().join("library.sqlite3-wal").exists());
+    }
+
+    /// A backup of a library with one drawing (layer hidden, opacity changed) and its photos.
+    fn backup_with_drawing(into: &Path) -> PathBuf {
+        let lib = Scratch::new("rs-dw-src");
+        let mut store = Store::open(&lib.path().join(LIBRARY)).unwrap();
+        fill(&mut store, 2);
+        let text = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nA\n10\n0\n20\n0\n11\n1\n21\n1\n0\nENDSEC\n0\nEOF\n";
+        let drawing = crate::cad::dxf::parse(text, 0.01).unwrap();
+        let id = store
+            .add_drawing(&crate::drawing_store::NewDrawing {
+                root_id: 1,
+                rel_path: "d.dxf",
+                size_bytes: text.len() as u64,
+                content_hash: &format!("{:064x}", 7),
+                drawing: &drawing,
+            })
+            .unwrap()
+            .id;
+        store.set_drawing_opacity(id, 0.5).unwrap();
+        store.set_drawing_layer_visible(id, "A", false).unwrap();
+        let store = Mutex::new(store);
+        let info = backup::create(&store, into).unwrap();
+        into.join(info.file_name)
+    }
+
+    fn damage(file: &Path, sql: &str) {
+        let c = Connection::open(file).unwrap();
+        c.execute(sql, []).unwrap();
+    }
+
+    #[test]
+    fn a_backup_with_a_drawing_restores_its_state() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_with_drawing(bk.path());
+        stage(lib.path(), &file).unwrap();
+        let staged = Store::open(&lib.path().join(PENDING)).unwrap();
+        let d = staged.drawings().unwrap();
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].opacity, 0.5);
+        assert!(!d[0].layers[0].visible);
+        assert_eq!(staged.drawing_geometry(d[0].id).unwrap().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_backup_with_an_unreadable_drawing_is_refused_and_nothing_is_staged() {
+        for sql in [
+            "UPDATE drawing SET geometry = x'0102'",
+            "UPDATE drawing SET geometry = substr(geometry, 1, length(geometry) - 3)",
+            "UPDATE drawing SET feature_count = 9",
+            "UPDATE drawing SET units = 'not json'",
+            "UPDATE drawing SET warnings = '{'",
+            "UPDATE drawing SET bounds = '[1]'",
+            "UPDATE drawing SET registration = '{\"bad\":1}'",
+            "UPDATE drawing SET known_crs = '{\"code\":\"EPSG:0\"}'",
+        ] {
+            let lib = Scratch::new("rs-lib");
+            let bk = Scratch::new("rs-bk");
+            let file = backup_with_drawing(bk.path());
+            damage(&file, sql);
+            let mut live = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            fill(&mut live, 1);
+            let err = stage(lib.path(), &file).unwrap_err();
+            assert!(err.contains("drawings"), "{sql}: {err}");
+            assert!(staged(lib.path()).is_none(), "{sql}");
+            assert_eq!(live.catalog_counts().unwrap().total, 1);
+        }
     }
 
     fn drop_source_roots(path: &Path) {
