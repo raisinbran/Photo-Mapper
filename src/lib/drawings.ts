@@ -340,7 +340,7 @@ export type RegionResult =
   | { ok: true; region: [number, number, number, number] }
   | { ok: false; reason: string };
 
-/** Longest side of a confirmation region, in degrees. A UTM zone is 6 wide, so 2 cannot span two. */
+/** Longest side of a confirmation region, in degrees. A disambiguation aid: it keeps a box from matching the same numbers in far-apart zones, but a box on a zone boundary can still match two. */
 export const MAX_REGION_DEG = 2;
 
 /** A region box from four text boxes, with the same limits the app enforces when it saves. */
@@ -380,4 +380,50 @@ export function confirmationText(c: { confirmation: { kind: string }; maxErrorM:
   if (c.confirmation.kind === 'region') return 'Checked against the region you gave.';
   const m = c.maxErrorM ?? 0;
   return `Checked against places you know; the largest miss is ${m < 10 ? m.toFixed(2) : m.toFixed(1)} m.`;
+}
+
+/** The text of a region box with stray spaces ignored, so a suggestion can be tied to it exactly. */
+export function regionKey(t: RegionText): string {
+  return JSON.stringify([t.west, t.south, t.east, t.north].map((v) => v.trim()));
+}
+
+/** Suggested systems for exactly one region. */
+export type Suggestion = { key: string; list: CrsDef[] };
+
+/**
+ * The systems to offer. A suggestion applies only in region mode and only to the region it was
+ * made for; any other time the whole catalog is offered, so valid choices are never hidden.
+ */
+export function offeredSystems(
+  catalog: CrsDef[],
+  suggestion: Suggestion | null,
+  how: 'region' | 'controls',
+  key: string,
+): CrsDef[] {
+  return suggestion && how === 'region' && suggestion.key === key ? suggestion.list : catalog;
+}
+
+/** A late answer is kept only if the region it was asked for is still the one on screen. */
+export function acceptSuggestion(askedKey: string, currentKey: string): boolean {
+  return askedKey === currentKey;
+}
+
+/**
+ * Runs one placement write at a time. Placing with control points, placing with a system and
+ * taking a drawing off the map all replace the same stored placement, so an overlap could leave
+ * the opposite of what the person did last. `onbusy` reports when a write starts and ends.
+ */
+export function exclusiveRunner(onbusy: (busy: boolean) => void = () => {}) {
+  let busy = false;
+  return async function run<T>(fn: () => Promise<T>): Promise<T> {
+    if (busy) throw 'Another placement change is still running. Wait for it to finish.';
+    busy = true;
+    onbusy(true);
+    try {
+      return await fn();
+    } finally {
+      busy = false;
+      onbusy(false);
+    }
+  };
 }

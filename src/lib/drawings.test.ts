@@ -3,7 +3,11 @@ import type { DrawingFeature, DrawingInfo, Registration } from './api';
 import {
   confirmationText,
   controlsSnapshot,
+  acceptSuggestion,
+  exclusiveRunner,
   filterCrs,
+  offeredSystems,
+  regionKey,
   isPlaced,
   parseRegion,
   unitsKnown,
@@ -379,5 +383,45 @@ describe('known coordinate systems', () => {
     expect(unitsKnown('other')).toBe(false);
     expect(confirmationText({ confirmation: { kind: 'region' }, maxErrorM: null })).toMatch(/region/);
     expect(confirmationText({ confirmation: { kind: 'controls' }, maxErrorM: 3.456 })).toMatch(/3\.46 m/);
+  });
+});
+
+describe('suggestions and the placement guard', () => {
+  const sys = (code: string) => ({ code, name: code, unit: 'meters', area: [0, 0, 1, 1], datumNote: null }) as import('./api').CrsDef;
+  const all = [sys('A'), sys('B'), sys('C')];
+  const rt = (w: string) => ({ west: w, south: '40', east: '-73', north: '41' });
+
+  it('ties a suggestion to the exact region and to region mode', () => {
+    const k1 = regionKey(rt('-74'));
+    const s = { key: k1, list: [sys('A')] };
+    expect(offeredSystems(all, s, 'region', k1)).toEqual([sys('A')]);
+    // Region edited: the old suggestion no longer applies.
+    expect(offeredSystems(all, s, 'region', regionKey(rt('-74.5')))).toBe(all);
+    // Places-I-know mode shows everything even though a suggestion is kept.
+    expect(offeredSystems(all, s, 'controls', k1)).toBe(all);
+    expect(offeredSystems(all, null, 'region', k1)).toBe(all);
+    expect(regionKey(rt(' -74 '))).toBe(k1);
+  });
+
+  it('drops a late answer made for a region that has since changed', () => {
+    const asked = regionKey(rt('-74'));
+    expect(acceptSuggestion(asked, regionKey(rt('-74')))).toBe(true);
+    expect(acceptSuggestion(asked, regionKey(rt('-70')))).toBe(false);
+  });
+
+  it('runs one placement write at a time and reports busy', async () => {
+    const seen: boolean[] = [];
+    const run = exclusiveRunner((b) => seen.push(b));
+    let release!: () => void;
+    const first = run(() => new Promise<string>((r) => (release = () => r('first'))));
+    // A second write started while the first is pending is refused, not queued.
+    await expect(run(async () => 'second')).rejects.toMatch(/still running/);
+    expect(seen).toEqual([true]);
+    release();
+    await expect(first).resolves.toBe('first');
+    expect(seen).toEqual([true, false]);
+    // The guard is free again, and a failing write frees it too.
+    await expect(run(async () => { throw 'boom'; })).rejects.toBe('boom');
+    await expect(run(async () => 'third')).resolves.toBe('third');
   });
 });

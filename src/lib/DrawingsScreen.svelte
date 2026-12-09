@@ -22,7 +22,7 @@
     crs: Omit<CrsApi, 'place'> & {
       place: (id: number, code: string, confirmation: Parameters<CrsApi['place']>[1], revision: string) => ReturnType<CrsApi['place']>;
     };
-    onclear: (id: number) => void;
+    onclear: (id: number) => void | Promise<void>;
     onremove: (id: number) => void;
   };
   let { drawings, broken, reasons, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onregister, crs, onclear, onremove }: Props =

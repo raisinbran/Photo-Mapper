@@ -7,6 +7,10 @@
     MAX_REGION_DEG,
     parseControl,
     parseRegion,
+    acceptSuggestion,
+    offeredSystems,
+    regionKey,
+    type Suggestion,
     unitsKnown,
     unitName,
     type ControlText,
@@ -18,8 +22,9 @@
     suggest: (region: [number, number, number, number]) => Promise<CrsDef[]>;
     place: (code: string, confirmation: CrsConfirmation, revision: string) => Promise<KnownPlacement>;
   };
-  type Props = { drawing: DrawingInfo; crs: CrsApi };
-  let { drawing, crs }: Props = $props();
+  /** `locked` is true while any other placement change on this drawing is running. */
+  type Props = { drawing: DrawingInfo; crs: CrsApi; locked: boolean };
+  let { drawing, crs, locked }: Props = $props();
 
   const blankRow = (): ControlText => ({ x: '', y: '', lon: '', lat: '' });
   let how = $state<'region' | 'controls'>('region');
@@ -28,7 +33,7 @@
   let query = $state('');
   let chosen = $state('');
   let catalog = $state<CrsDef[]>([]);
-  let suggested = $state<CrsDef[] | null>(null);
+  let suggestion = $state<Suggestion | null>(null);
   let problem = $state<string | null>(null);
   let working = $state(false);
   let loadFailed = $state(false);
@@ -36,7 +41,9 @@
   let seq = 0;
 
   const usable = $derived(unitsKnown(drawing.units));
-  const pool = $derived(suggested ?? catalog);
+  const key = $derived(regionKey(region));
+  const pool = $derived(offeredSystems(catalog, suggestion, how, key));
+  const narrowed = $derived(pool !== catalog);
   const matches = $derived(filterCrs(pool, query));
   const picked = $derived(catalog.find((c) => c.code === chosen) ?? null);
   const current = $derived(drawing.knownCrs);
@@ -50,12 +57,6 @@
     });
   });
 
-  // A suggestion belongs to the region it was made for; editing the box drops it.
-  $effect(() => {
-    void [region.west, region.south, region.east, region.north];
-    untrack(() => (suggested = null));
-  });
-
   async function suggest() {
     problem = null;
     const r = parseRegion(region);
@@ -63,14 +64,18 @@
       problem = r.reason;
       return;
     }
+    const asked = key;
     const mine = ++seq;
     try {
       const list = await crs.suggest(r.region);
-      if (mine !== seq) return;
-      suggested = list;
+      // A late answer for a region that has since been edited is dropped.
+      if (mine !== seq || !acceptSuggestion(asked, key)) return;
+      suggestion = { key: asked, list };
       if (!list.some((c) => c.code === chosen)) chosen = '';
     } catch (e) {
-      if (mine === seq) problem = typeof e === 'string' ? e : 'Could not look up systems for that region.';
+      if (mine === seq && acceptSuggestion(asked, key)) {
+        problem = typeof e === 'string' ? e : 'Could not look up systems for that region.';
+      }
     }
   }
 
@@ -145,7 +150,7 @@
     <p class="muted">The drawing's numbers are read as {unitName(drawing.units)}.</p>
   {/if}
 
-  <fieldset disabled={working || !usable}>
+  <fieldset disabled={working || locked || !usable}>
     <legend>Confirm it with</legend>
     <label class="check">
       <input type="radio" name={`how-${drawing.id}`} value="region" bind:group={how} /> A region
@@ -157,7 +162,9 @@
     {#if how === 'region'}
       <p class="muted">
         A box the drawing lies in, in decimal degrees (west and south are negative), at most
-        {MAX_REGION_DEG} degrees on each side.
+        {MAX_REGION_DEG} degrees on each side. Only the middle of the drawing is checked against
+        it, and a box on the edge of a zone can fit two zones, so make it small and near the
+        drawing.
       </p>
       <div class="grid4" role="group" aria-label="Region">
         <span class="head">West</span><span class="head">South</span>
@@ -169,8 +176,9 @@
       </div>
       <div class="line">
         <button class="button" onclick={suggest}>Suggest systems for this region</button>
-        {#if suggested}
-          <span class="muted">{suggested.length} match this region. You still choose.</span>
+        {#if narrowed}
+          <span class="muted">{pool.length} match this region. You still choose.</span>
+          <button class="button" onclick={() => (suggestion = null)}>Show all systems</button>
         {/if}
       </div>
     {:else}

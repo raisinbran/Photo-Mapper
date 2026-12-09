@@ -4,6 +4,7 @@
   import KnownCrsPicker, { type CrsApi } from './KnownCrsPicker.svelte';
   import {
     controlsSnapshot,
+    exclusiveRunner,
     isPlaced,
     fitSummary,
     needsConfirmation,
@@ -28,7 +29,7 @@
     onpreview: (controls: Control[]) => Promise<Registration>;
     onregister: (controls: Control[], revision: string) => Promise<Registration>;
     crs: CrsApi;
-    onclear: () => void;
+    onclear: () => void | Promise<void>;
     onremove: () => void;
   };
   let { drawing, broken, reason, onvisible, onopacity, onlayer, onpreview, onregister, crs, onclear, onremove }: Props =
@@ -55,6 +56,14 @@
   let problem = $state<string | null>(null);
   let working = $state(false);
   let confirmRemove = $state(false);
+  /** One placement write at a time: control points, a known system and clearing share it. */
+  let mutating = $state(false);
+  const exclusive = exclusiveRunner((b) => (mutating = b));
+  const guardedCrs: CrsApi = {
+    list: () => crs.list(),
+    suggest: (region) => crs.suggest(region),
+    place: (code, c, revision) => exclusive(() => crs.place(code, c, revision)),
+  };
   // Open while unplaced; saving must not collapse it, or the result vanishes.
   let placementOpen = $state(untrack(() => !isPlaced(drawing)));
 
@@ -89,7 +98,9 @@
     const seq = ++runSeq;
     working = true;
     try {
-      const result = await (save ? onregister(controls, revision) : onpreview(controls));
+      const result = await (save
+        ? exclusive(() => onregister(controls, revision))
+        : onpreview(controls));
       if (seq !== runSeq) return;
       if (drawing.revision !== revision) {
         // The file was reloaded while this ran: the answer belongs to a drawing that is gone.
@@ -107,12 +118,18 @@
     }
   }
 
-  function clearPlacement() {
-    runSeq++;
-    local = null;
-    problem = null;
-    rows = [blank(), blank(), blank()];
-    onclear();
+  async function clearPlacement() {
+    try {
+      await exclusive(async () => {
+        runSeq++;
+        local = null;
+        problem = null;
+        rows = [blank(), blank(), blank()];
+        await onclear();
+      });
+    } catch (e) {
+      problem = typeof e === 'string' ? e : 'The drawing could not be taken off the map.';
+    }
   }
 
   const metres = (v: number) => (v < 10 ? v.toFixed(2) : v.toFixed(1)) + ' m';
@@ -198,7 +215,7 @@
 
   <details bind:open={placementOpen}>
     <summary>Placement</summary>
-    <KnownCrsPicker {drawing} {crs} />
+    <KnownCrsPicker {drawing} crs={guardedCrs} locked={mutating} />
     <h3>Control points</h3>
     <p class="muted">
       Give at least two points that are in the drawing and on the map, with a third to check them.
@@ -226,9 +243,9 @@
         Add a control
       </button>
       <button class="button" onclick={() => run(false)} disabled={working}>Check the fit</button>
-      <button class="button primary" onclick={() => run(true)} disabled={working}>Save placement</button>
+      <button class="button primary" onclick={() => run(true)} disabled={working || mutating}>Save placement</button>
       {#if placed}
-        <button class="button" onclick={clearPlacement} disabled={working}>Take off the map</button>
+        <button class="button" onclick={clearPlacement} disabled={working || mutating}>Take off the map</button>
       {/if}
     </div>
     {#if problem}
