@@ -3,6 +3,7 @@ import type { DrawingFeature, DrawingInfo, Registration } from './api';
 import {
   confirmationText,
   controlsSnapshot,
+  createLatestRun,
   createPlacementGuards,
   settleSuggestion,
   filterCrs,
@@ -433,5 +434,26 @@ describe('suggestions and the placement guard', () => {
     // A failing write frees the drawing too.
     await expect(guards.run(7, async () => { throw 'boom'; })).rejects.toBe('boom');
     await expect(guards.run(7, async () => 'third')).resolves.toBe('third');
+  });
+
+  it('a clear that abandons a running check cannot leave the controls disabled', () => {
+    const states: boolean[] = [];
+    const run = createLatestRun((w) => states.push(w));
+    const preview = run.begin();
+    expect(states).toEqual([true]);
+    // Clear finishes first and abandons the preview.
+    run.invalidate();
+    expect(states).toEqual([true, false]);
+    // The preview then finishes late: it must not apply, and must not flip anything back.
+    expect(run.isCurrent(preview)).toBe(false);
+    run.end(preview);
+    expect(states).toEqual([true, false]);
+    // A newer request is unaffected by an older one ending.
+    const a = run.begin();
+    const b = run.begin();
+    run.end(a);
+    expect(states).toEqual([true, false, true]);
+    run.end(b);
+    expect(states).toEqual([true, false, true, false]);
   });
 });

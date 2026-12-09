@@ -4,6 +4,7 @@
   import KnownCrsPicker, { type CrsApi } from './KnownCrsPicker.svelte';
   import {
     controlsSnapshot,
+    createLatestRun,
     isPlaced,
     fitSummary,
     needsConfirmation,
@@ -53,7 +54,7 @@
   /** The last check or save, tied to the exact control text it came from. */
   let local = $state<LocalFit | null>(null);
   // Only the newest request may apply its answer.
-  let runSeq = 0;
+  const latest = createLatestRun((w) => (working = w));
   let problem = $state<string | null>(null);
   let working = $state(false);
   let confirmRemove = $state(false);
@@ -89,11 +90,10 @@
     if (!controls) return;
     const snapshot = controlsSnapshot(rows);
     const revision = drawing.revision;
-    const seq = ++runSeq;
-    working = true;
+    const seq = latest.begin();
     try {
       const result = await (save ? onregister(controls, revision) : onpreview(controls));
-      if (seq !== runSeq) return;
+      if (!latest.isCurrent(seq)) return;
       if (drawing.revision !== revision) {
         // The file was reloaded while this ran: the answer belongs to a drawing that is gone.
         local = null;
@@ -102,11 +102,11 @@
       }
       local = { snapshot, revision, fit: result, saved: save };
     } catch (e) {
-      if (seq !== runSeq) return;
+      if (!latest.isCurrent(seq)) return;
       local = null;
       problem = typeof e === 'string' ? e : 'The controls could not be fitted.';
     } finally {
-      if (seq === runSeq) working = false;
+      latest.end(seq);
     }
   }
 
@@ -114,7 +114,7 @@
     try {
       // Refused while another placement write runs; the entries are reset only once it is done.
       await onclear();
-      runSeq++;
+      latest.invalidate();
       local = null;
       problem = null;
       rows = [blank(), blank(), blank()];
@@ -217,23 +217,23 @@
       <span class="head">Drawing X</span><span class="head">Drawing Y</span>
       <span class="head">Longitude</span><span class="head">Latitude</span><span></span>
       {#each rows as r, i}
-        <input aria-label={`Control ${i + 1} drawing X`} inputmode="decimal" bind:value={r.x} disabled={working} />
-        <input aria-label={`Control ${i + 1} drawing Y`} inputmode="decimal" bind:value={r.y} disabled={working} />
-        <input aria-label={`Control ${i + 1} longitude`} inputmode="decimal" bind:value={r.lon} disabled={working} />
-        <input aria-label={`Control ${i + 1} latitude`} inputmode="decimal" bind:value={r.lat} disabled={working} />
+        <input aria-label={`Control ${i + 1} drawing X`} inputmode="decimal" bind:value={r.x} disabled={working || mutating} />
+        <input aria-label={`Control ${i + 1} drawing Y`} inputmode="decimal" bind:value={r.y} disabled={working || mutating} />
+        <input aria-label={`Control ${i + 1} longitude`} inputmode="decimal" bind:value={r.lon} disabled={working || mutating} />
+        <input aria-label={`Control ${i + 1} latitude`} inputmode="decimal" bind:value={r.lat} disabled={working || mutating} />
         <button
           class="button"
           aria-label={`Clear control ${i + 1}`}
           onclick={() => (rows[i] = blank())}
-          disabled={working}>Clear</button
+          disabled={working || mutating}>Clear</button
         >
       {/each}
     </div>
     <div class="line">
-      <button class="button" onclick={() => rows.push(blank())} disabled={working || rows.length >= 12}>
+      <button class="button" onclick={() => rows.push(blank())} disabled={working || mutating || rows.length >= 12}>
         Add a control
       </button>
-      <button class="button" onclick={() => run(false)} disabled={working}>Check the fit</button>
+      <button class="button" onclick={() => run(false)} disabled={working || mutating}>Check the fit</button>
       <button class="button primary" onclick={() => run(true)} disabled={working || mutating}>Save placement</button>
       {#if placed}
         <button class="button" onclick={clearPlacement} disabled={working || mutating}>Take off the map</button>

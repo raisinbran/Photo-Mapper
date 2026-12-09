@@ -446,3 +446,35 @@ export function createPlacementGuards(onchange: (busy: number[]) => void = () =>
     },
   };
 }
+
+/**
+ * Tracks the newest of several overlapping requests so only it may apply its answer, and reports
+ * whether one is in flight. `invalidate` abandons the current request and clears the in-flight
+ * state at once, so the abandoned request's late finish cannot leave a control disabled.
+ */
+export function createLatestRun(onworking: (working: boolean) => void = () => {}) {
+  let current = 0;
+  let active = false;
+  const set = (v: boolean) => {
+    if (active !== v) {
+      active = v;
+      onworking(v);
+    }
+  };
+  return {
+    begin(): number {
+      current += 1;
+      set(true);
+      return current;
+    },
+    isCurrent: (token: number) => token === current,
+    /** Ends a request; has no effect if a newer one started or it was invalidated. */
+    end(token: number) {
+      if (token === current) set(false);
+    },
+    invalidate() {
+      current += 1;
+      set(false);
+    },
+  };
+}
