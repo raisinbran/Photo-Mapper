@@ -193,6 +193,15 @@ fn settle(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A backup carries the consent of the library it came from, perhaps another person's or machine's.
+/// The staged copy comes back with online maps off, so the person must opt in again here. Done on
+/// the copy, before it is published; the backup file itself is never modified.
+fn withdraw_consent(path: &Path) -> Result<(), String> {
+    Store::open(path)
+        .and_then(|store| store.set_online_maps(false))
+        .map_err(|_| "That backup could not be prepared for restore.".to_string())
+}
+
 /// The backup staged in `dir`, if any, with its photo count.
 pub fn staged(dir: &Path) -> Option<Staged> {
     let path = dir.join(PENDING);
@@ -255,6 +264,7 @@ fn stage_copy(
     }
     // Brought up to the current schema and read like the app reads a library, before publishing.
     let photos = validate(&temp.path)?;
+    withdraw_consent(&temp.path)?;
     settle(&temp.path)?;
     match place_with(&temp.path, &dir.join(PENDING), hard_link, remove) {
         Ok(removed) => {
@@ -885,6 +895,50 @@ mod tests {
             wal_bytes
         );
         assert_eq!(count(&held.join(LIBRARY)), 2);
+    }
+
+    /// A backup carries the setting of the library it came from. Restoring it must not turn online
+    /// maps on: the person never agreed to disclose this library's area from this profile.
+    #[test]
+    fn restoring_a_backup_with_online_maps_on_comes_back_with_them_off() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let src = Scratch::new("rs-bk-src");
+        let mut store = Store::open(&src.path().join(LIBRARY)).unwrap();
+        fill(&mut store, 2);
+        store.set_online_maps(true).unwrap();
+        let store = Mutex::new(store);
+        let file = bk
+            .path()
+            .join(backup::create(&store, bk.path()).unwrap().file_name);
+        assert!(
+            Store::open(&file).unwrap().online_maps().unwrap(),
+            "fixture must carry consent"
+        );
+        let before = std::fs::read(&file).unwrap();
+        // The restoring profile has its own library, with online maps on or off.
+        let live = Store::open(&lib.path().join(LIBRARY)).unwrap();
+        live.set_online_maps(true).unwrap();
+        drop(live);
+        stage(lib.path(), &file).unwrap();
+        assert!(!Store::open(&lib.path().join(PENDING))
+            .unwrap()
+            .online_maps()
+            .unwrap());
+        apply_pending(lib.path(), "20261209T000000Z")
+            .unwrap()
+            .unwrap();
+        let restored = Store::open(&lib.path().join(LIBRARY)).unwrap();
+        assert_eq!(restored.catalog_counts().unwrap().total, 2);
+        assert!(
+            !restored.online_maps().unwrap(),
+            "restored library kept consent"
+        );
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "the backup file must stay untouched"
+        );
     }
 
     #[test]

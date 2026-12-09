@@ -447,11 +447,22 @@ fn online_maps(state: tauri::State<'_, AppState>) -> CmdResult<bool> {
 fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResult<()> {
     lock(&state)?
         .set_online_maps(enabled)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if !enabled {
+        // Requests already waiting for a slot re-read the setting now and give up.
+        if let Ok(slot) = state.tiles.lock() {
+            if let Some(client) = slot.as_ref() {
+                client.wake();
+            }
+        }
+    }
+    Ok(())
 }
 
-/// PNG bytes of one OpenStreetMap tile. The setting is checked here on every call, so a renderer
-/// that never asked, or asked before the person said yes, cannot cause a request.
+/// PNG bytes of one OpenStreetMap tile. The setting is read again at the moment a request would
+/// leave the app, after any wait for a free slot, so a request queued before the person turned
+/// online maps off never reaches the service. The store lock is held only for that read, never
+/// across network traffic.
 #[tauri::command]
 async fn online_tile(
     app: tauri::AppHandle,
@@ -462,8 +473,16 @@ async fn online_tile(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let key = tiles::TileKey::new(z, x, y).map_err(|e| e.to_string())?;
-        if !lock(&state)?.online_maps().map_err(|e| e.to_string())? {
-            return Err("Online maps are off for this library.".to_string());
+        let allowed = || {
+            state
+                .store
+                .lock()
+                .ok()
+                .and_then(|s| s.online_maps().ok())
+                .unwrap_or(false)
+        };
+        if !allowed() {
+            return Err(tiles::TileError::NotPermitted.to_string());
         }
         let client = {
             let mut slot = state.tiles.lock().map_err(|_| "tile lock poisoned")?;
@@ -479,7 +498,7 @@ async fn online_tile(
             }
         };
         client
-            .tile(key)
+            .tile_if(key, &allowed)
             .map(tauri::ipc::Response::new)
             .map_err(|e| e.to_string())
     })
@@ -492,7 +511,17 @@ async fn online_tile(
 async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        tiles::clear_cache(&state.tiles_dir).map_err(|e| e.to_string())
+        // Through the client when one exists, so tiles still downloading are not saved afterwards.
+        let client = state
+            .tiles
+            .lock()
+            .map_err(|_| "tile lock poisoned")?
+            .clone();
+        match client {
+            Some(c) => c.clear(),
+            None => tiles::clear_cache(&state.tiles_dir),
+        }
+        .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
