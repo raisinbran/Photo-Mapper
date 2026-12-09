@@ -154,6 +154,53 @@ impl Meta {
     }
 }
 
+/// The person's consent to online maps as one synchronized record, so a request can be bound to
+/// it before it queues and checked against it at the moment it starts. It holds the setting and an
+/// epoch that grows each time consent is withdrawn; both are read together under one lock, so no
+/// off/on cycle can slip between "same epoch" and "still on". A request bound to an epoch before
+/// a withdrawal never starts after it, even if the person turned maps back on; the renderer asks
+/// again. The database stays the stored copy: `set` writes it while holding this lock, and the
+/// check path never touches the database.
+pub struct Consent {
+    state: Mutex<(bool, u64)>,
+}
+
+impl Consent {
+    pub fn new(enabled: bool) -> Self {
+        Consent {
+            state: Mutex::new((enabled, 0)),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, (bool, u64)> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Binds a new request to the current epoch; `None` when maps are off.
+    pub fn begin(&self) -> Option<u64> {
+        let state = self.lock();
+        state.0.then_some(state.1)
+    }
+
+    /// Whether a request bound to `epoch` may still start.
+    pub fn allows(&self, epoch: u64) -> bool {
+        let state = self.lock();
+        state.0 && state.1 == epoch
+    }
+
+    /// Runs `write` (the database update) and, if it succeeds, records the new setting, all under
+    /// the lock, so storage and admission can never disagree. Turning maps off starts a new epoch.
+    pub fn set<E>(&self, enabled: bool, write: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
+        let mut state = self.lock();
+        write()?;
+        if !enabled {
+            state.1 += 1;
+        }
+        state.0 = enabled;
+        Ok(())
+    }
+}
+
 pub struct TileClient {
     agent: ureq::Agent,
     base: String,
@@ -163,10 +210,6 @@ pub struct TileClient {
     /// Bumped, under the lock, whenever the cache is cleared. A download that began in an earlier
     /// generation must not put its tile back.
     generation: Mutex<u64>,
-    /// Consent epoch: bumped every time consent is withdrawn. A request is bound to the epoch it
-    /// began in, so one that queued before a withdrawal never starts after it, even if consent was
-    /// switched back on in between (the person must have asked again for it to go out).
-    epoch: AtomicU64,
     cooldown: Duration,
     paused_until: Mutex<Option<Instant>>,
 }
@@ -256,7 +299,6 @@ impl TileClient {
             },
             writes: Mutex::new(0),
             generation: Mutex::new(0),
-            epoch: AtomicU64::new(0),
             cooldown,
             paused_until: Mutex::new(None),
         })
@@ -341,8 +383,6 @@ impl TileClient {
     /// request whose connection is already open when consent is withdrawn is allowed to finish;
     /// one still waiting is dropped without touching the network.
     pub fn tile_if(&self, key: TileKey, permit: &dyn Fn() -> bool) -> Result<Vec<u8>, TileError> {
-        let epoch = self.epoch.load(Ordering::SeqCst);
-        let permit = || self.epoch.load(Ordering::SeqCst) == epoch && permit();
         if !permit() {
             return Err(TileError::NotPermitted);
         }
@@ -374,10 +414,8 @@ impl TileClient {
         self.tile_if(key, &|| true)
     }
 
-    /// Call after consent has been withdrawn (the setting already written). Requests that began
-    /// earlier and have not yet started are refused, and waiting ones are woken to notice now.
-    pub fn revoke(&self) {
-        self.epoch.fetch_add(1, Ordering::SeqCst);
+    /// Call after consent has been withdrawn: waiting requests ask again now, not at the timeout.
+    pub fn wake(&self) {
         self.gate.free.notify_all();
     }
 
@@ -690,7 +728,7 @@ mod tests {
         }
         std::thread::sleep(Duration::from_millis(150)); // the third is now queued
         consent.store(false, Ordering::SeqCst);
-        c.revoke();
+        c.wake();
         let results: Vec<_> = jobs.into_iter().map(|j| (j, ())).collect();
         // The queued one gives up at once, without waiting for a slot.
         std::thread::sleep(Duration::from_millis(100));
@@ -731,11 +769,13 @@ mod tests {
         let dir = Scratch::new("tiles-flip");
         let (base, arrived, release) = serve_held();
         let c = Arc::new(client(&base, &dir));
+        let consent = Arc::new(Consent::new(true));
         let mut jobs = Vec::new();
         for x in 0..3u32 {
-            let c = c.clone();
+            let (c, consent) = (c.clone(), consent.clone());
             jobs.push(std::thread::spawn(move || {
-                c.tile_if(TileKey::new(2, x, 0).unwrap(), &|| true)
+                let epoch = consent.begin().unwrap();
+                c.tile_if(TileKey::new(2, x, 0).unwrap(), &|| consent.allows(epoch))
             }));
             if x < 2 {
                 wait_until("slot taken", || {
@@ -744,7 +784,9 @@ mod tests {
             }
         }
         std::thread::sleep(Duration::from_millis(150)); // the third is queued
-        c.revoke(); // the person turned maps off; the setting is already "on" again below
+        consent.set(false, || Ok::<(), ()>(())).unwrap();
+        consent.set(true, || Ok::<(), ()>(())).unwrap();
+        c.wake();
         std::thread::sleep(Duration::from_millis(100));
         release.store(true, Ordering::SeqCst);
         let results: Vec<_> = jobs.into_iter().map(|j| j.join().unwrap()).collect();
@@ -752,7 +794,57 @@ mod tests {
         assert_eq!(results[2], Err(TileError::NotPermitted));
         assert_eq!(arrived.load(Ordering::SeqCst), 2);
         // A request that begins after the new opt-in goes out normally.
-        assert!(c.tile_if(TileKey::new(2, 2, 0).unwrap(), &|| true).is_ok());
+        let epoch = consent.begin().unwrap();
+        assert!(c
+            .tile_if(TileKey::new(2, 2, 0).unwrap(), &|| consent.allows(epoch))
+            .is_ok());
+    }
+
+    /// The exact interleaving that two separate reads could miss: an off/on cycle lands between a
+    /// request's epoch binding and any later check, at each of the check points in turn.
+    #[test]
+    fn an_off_on_cycle_at_every_check_point_still_refuses_the_old_request() {
+        for cycle_before_call in 1..=4usize {
+            let dir = Scratch::new("tiles-interleave");
+            let (base, hits, _) =
+                serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
+            let c = client(&base, &dir);
+            let consent = Consent::new(true);
+            let epoch = consent.begin().unwrap();
+            let calls = AtomicUsize::new(0);
+            let permit = || {
+                if calls.fetch_add(1, Ordering::SeqCst) + 1 == cycle_before_call {
+                    consent.set(false, || Ok::<(), ()>(())).unwrap();
+                    consent.set(true, || Ok::<(), ()>(())).unwrap();
+                }
+                consent.allows(epoch)
+            };
+            assert_eq!(
+                c.tile_if(TileKey::new(1, 0, 0).unwrap(), &permit),
+                Err(TileError::NotPermitted),
+                "cycle before check {cycle_before_call}"
+            );
+            assert_eq!(hits.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    #[test]
+    fn consent_set_stores_and_admits_together_and_a_failed_write_changes_nothing() {
+        let consent = Consent::new(false);
+        assert_eq!(consent.begin(), None);
+        consent.set(true, || Ok::<(), ()>(())).unwrap();
+        let first = consent.begin().unwrap();
+        assert!(consent.allows(first));
+        assert!(consent.set(false, || Err(())).is_err());
+        assert!(consent.allows(first), "a failed write must not withdraw");
+        consent.set(false, || Ok::<(), ()>(())).unwrap();
+        assert!(!consent.allows(first) && consent.begin().is_none());
+        consent.set(true, || Ok::<(), ()>(())).unwrap();
+        assert!(
+            !consent.allows(first),
+            "the old epoch stays dead after a new opt-in"
+        );
+        assert!(consent.allows(consent.begin().unwrap()));
     }
 
     /// Consent that is off at the start never reaches the network or the cache.

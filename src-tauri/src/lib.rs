@@ -55,6 +55,8 @@ struct AppState {
     file_ops: Mutex<()>,
     /// Built on the first online tile request, never before.
     tiles: Mutex<Option<Arc<tiles::TileClient>>>,
+    /// Whether online maps may be used, in sync with the library setting (see `tiles::Consent`).
+    consent: tiles::Consent,
     tiles_dir: std::path::PathBuf,
 }
 
@@ -443,26 +445,32 @@ fn online_maps(state: tauri::State<'_, AppState>) -> CmdResult<bool> {
     lock(&state)?.online_maps().map_err(|e| e.to_string())
 }
 
+/// Writes the setting and the in-memory consent together, under the consent lock (the store lock
+/// is taken inside it, never the other way round).
 #[tauri::command]
 fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResult<()> {
-    lock(&state)?
-        .set_online_maps(enabled)
-        .map_err(|e| e.to_string())?;
+    state.consent.set(enabled, || {
+        lock(&state)?
+            .set_online_maps(enabled)
+            .map_err(|e| e.to_string())
+    })?;
     if !enabled {
         // Requests that began before this are refused from here on; waiting ones give up now.
         if let Ok(slot) = state.tiles.lock() {
             if let Some(client) = slot.as_ref() {
-                client.revoke();
+                client.wake();
             }
         }
     }
     Ok(())
 }
 
-/// PNG bytes of one OpenStreetMap tile. The setting is read again at the moment a request would
-/// leave the app, after any wait for a free slot, so a request queued before the person turned
-/// online maps off never reaches the service. The store lock is held only for that read, never
-/// across network traffic.
+/// PNG bytes of one OpenStreetMap tile. The request is bound to the current consent epoch before
+/// it can queue and checked against it after any wait, after the cooldown, and again immediately
+/// before the send, so a request begun before the person turned online maps off never starts
+/// afterwards, even if they turned maps back on. A request whose connection is already open when
+/// consent is withdrawn finishes: the HTTP library cannot recall one. No lock is held across
+/// network traffic.
 #[tauri::command]
 async fn online_tile(
     app: tauri::AppHandle,
@@ -473,17 +481,11 @@ async fn online_tile(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let key = tiles::TileKey::new(z, x, y).map_err(|e| e.to_string())?;
-        let allowed = || {
-            state
-                .store
-                .lock()
-                .ok()
-                .and_then(|s| s.online_maps().ok())
-                .unwrap_or(false)
-        };
-        if !allowed() {
-            return Err(tiles::TileError::NotPermitted.to_string());
-        }
+        let epoch = state
+            .consent
+            .begin()
+            .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
+        let allowed = || state.consent.allows(epoch);
         let client = {
             let mut slot = state.tiles.lock().map_err(|_| "tile lock poisoned")?;
             match &*slot {
@@ -887,6 +889,8 @@ pub fn run() {
                     return Ok(());
                 }
             };
+            // An unreadable setting counts as off.
+            let consent = tiles::Consent::new(store.online_maps().unwrap_or(false));
             app.manage(AppState {
                 store: Mutex::new(store),
                 started,
@@ -902,6 +906,7 @@ pub fn run() {
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
                 tiles: Mutex::new(None),
+                consent,
                 tiles_dir: dir.join("tiles-osm"),
             });
             // The window is built here rather than from config so that an isolated profile also
