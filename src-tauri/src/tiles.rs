@@ -163,6 +163,10 @@ pub struct TileClient {
     /// Bumped, under the lock, whenever the cache is cleared. A download that began in an earlier
     /// generation must not put its tile back.
     generation: Mutex<u64>,
+    /// Consent epoch: bumped every time consent is withdrawn. A request is bound to the epoch it
+    /// began in, so one that queued before a withdrawal never starts after it, even if consent was
+    /// switched back on in between (the person must have asked again for it to go out).
+    epoch: AtomicU64,
     cooldown: Duration,
     paused_until: Mutex<Option<Instant>>,
 }
@@ -252,6 +256,7 @@ impl TileClient {
             },
             writes: Mutex::new(0),
             generation: Mutex::new(0),
+            epoch: AtomicU64::new(0),
             cooldown,
             paused_until: Mutex::new(None),
         })
@@ -336,6 +341,8 @@ impl TileClient {
     /// request whose connection is already open when consent is withdrawn is allowed to finish;
     /// one still waiting is dropped without touching the network.
     pub fn tile_if(&self, key: TileKey, permit: &dyn Fn() -> bool) -> Result<Vec<u8>, TileError> {
+        let epoch = self.epoch.load(Ordering::SeqCst);
+        let permit = || self.epoch.load(Ordering::SeqCst) == epoch && permit();
         if !permit() {
             return Err(TileError::NotPermitted);
         }
@@ -343,7 +350,7 @@ impl TileClient {
             Some((bytes, meta)) if meta.expires > now() => return Ok(bytes),
             other => other,
         };
-        let Some(_slot) = Slot::take(&self.gate, permit) else {
+        let Some(_slot) = Slot::take(&self.gate, &permit) else {
             return Err(TileError::NotPermitted);
         };
         // Checked with the slot in hand: another request may have started the pause while this one
@@ -354,7 +361,7 @@ impl TileClient {
             ));
         }
         let born = *self.generation.lock().unwrap_or_else(|e| e.into_inner());
-        let result = self.download(key, stale, born);
+        let result = self.download(key, stale, born, &permit);
         if matches!(result, Err(TileError::Network(_))) {
             self.pause();
         }
@@ -367,8 +374,10 @@ impl TileClient {
         self.tile_if(key, &|| true)
     }
 
-    /// Wakes queued requests so they notice a withdrawn permission now rather than at the timeout.
-    pub fn wake(&self) {
+    /// Call after consent has been withdrawn (the setting already written). Requests that began
+    /// earlier and have not yet started are refused, and waiting ones are woken to notice now.
+    pub fn revoke(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
         self.gate.free.notify_all();
     }
 
@@ -384,6 +393,7 @@ impl TileClient {
         key: TileKey,
         stale: Option<(Vec<u8>, Meta)>,
         born: u64,
+        permit: &dyn Fn() -> bool,
     ) -> Result<Vec<u8>, TileError> {
         let url = format!("{}/{}", self.base, key.path());
         let mut req = self.agent.get(&url);
@@ -394,6 +404,11 @@ impl TileClient {
             if let Some(modified) = &meta.modified {
                 req = req.header("If-Modified-Since", modified);
             }
+        }
+        // The request-start boundary: the last look at consent, with nothing but the send after it.
+        // Withdrawal after this point is "in flight"; the transport cannot recall an open request.
+        if !permit() {
+            return Err(TileError::NotPermitted);
         }
         let mut resp = req.call().map_err(|e| TileError::Network(e.to_string()))?;
         let status = resp.status().as_u16();
@@ -675,7 +690,7 @@ mod tests {
         }
         std::thread::sleep(Duration::from_millis(150)); // the third is now queued
         consent.store(false, Ordering::SeqCst);
-        c.wake();
+        c.revoke();
         let results: Vec<_> = jobs.into_iter().map(|j| (j, ())).collect();
         // The queued one gives up at once, without waiting for a slot.
         std::thread::sleep(Duration::from_millis(100));
@@ -688,6 +703,56 @@ mod tests {
         assert_eq!(results[2], Err(TileError::NotPermitted));
         assert_eq!(arrived.load(Ordering::SeqCst), 2);
         assert!(!c.file(TileKey::new(2, 2, 0).unwrap()).exists());
+    }
+
+    /// Consent withdrawn after the slot is won, in the last instant before the send, is honoured:
+    /// the final check sits at the request-start boundary, not earlier.
+    #[test]
+    fn consent_withdrawn_after_the_slot_is_won_stops_the_request() {
+        let dir = Scratch::new("tiles-boundary");
+        let (base, hits, _) =
+            serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
+        let c = client(&base, &dir);
+        let calls = AtomicUsize::new(0);
+        // Yes at entry, in the wait loop, with the slot in hand; no at the send itself.
+        let permit = || calls.fetch_add(1, Ordering::SeqCst) < 3;
+        assert_eq!(
+            c.tile_if(TileKey::new(1, 0, 0).unwrap(), &permit),
+            Err(TileError::NotPermitted)
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
+    /// Off then on again while a request waits: the setting reads "on" when it gets a slot, but
+    /// it began before the withdrawal, so it is dropped and the renderer must ask again.
+    #[test]
+    fn a_request_queued_across_an_off_on_flip_is_dropped() {
+        let dir = Scratch::new("tiles-flip");
+        let (base, arrived, release) = serve_held();
+        let c = Arc::new(client(&base, &dir));
+        let mut jobs = Vec::new();
+        for x in 0..3u32 {
+            let c = c.clone();
+            jobs.push(std::thread::spawn(move || {
+                c.tile_if(TileKey::new(2, x, 0).unwrap(), &|| true)
+            }));
+            if x < 2 {
+                wait_until("slot taken", || {
+                    arrived.load(Ordering::SeqCst) == x as usize + 1
+                });
+            }
+        }
+        std::thread::sleep(Duration::from_millis(150)); // the third is queued
+        c.revoke(); // the person turned maps off; the setting is already "on" again below
+        std::thread::sleep(Duration::from_millis(100));
+        release.store(true, Ordering::SeqCst);
+        let results: Vec<_> = jobs.into_iter().map(|j| j.join().unwrap()).collect();
+        assert!(results[0].is_ok() && results[1].is_ok());
+        assert_eq!(results[2], Err(TileError::NotPermitted));
+        assert_eq!(arrived.load(Ordering::SeqCst), 2);
+        // A request that begins after the new opt-in goes out normally.
+        assert!(c.tile_if(TileKey::new(2, 2, 0).unwrap(), &|| true).is_ok());
     }
 
     /// Consent that is off at the start never reaches the network or the cache.
@@ -1018,7 +1083,7 @@ mod tests {
         let threads: Vec<_> = (0..2)
             .map(|_| {
                 let c = c.clone();
-                std::thread::spawn(move || c.download(key, None, 0).unwrap().len())
+                std::thread::spawn(move || c.download(key, None, 0, &|| true).unwrap().len())
             })
             .collect();
         for t in threads {

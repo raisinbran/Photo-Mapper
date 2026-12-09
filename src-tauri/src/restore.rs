@@ -479,6 +479,9 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
             return Ok(None);
         }
         validate(&pending)?;
+        // A copy staged by an older version may still carry consent; reset it before the journal
+        // records the checksum, so a resume sees the same bytes.
+        withdraw_consent(&pending)?;
         settle(&pending)?;
         let mut originals = Vec::new();
         for name in FILES {
@@ -592,6 +595,18 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
         .map_err(|e| finish(format!("Could not finish the restore journal: {e}")))?;
     sync_dir(dir).map_err(finish)?;
     fault.step().map_err(finish)?;
+
+    // Consent never comes across a restore. New journals were written for an already-reset copy,
+    // so this changes nothing for them; it covers a swap journalled by an older version, whose
+    // staged file still said "on". It runs after the checksum checks and the journal's removal,
+    // which pin the library to the exact bytes that were staged.
+    let reset = |e: String| {
+        format!(
+            "The restore finished, but online maps could not be turned off in the restored library: {e}"
+        )
+    };
+    withdraw_consent(&library).map_err(reset)?;
+    settle(&library).map_err(reset)?;
 
     let photos = {
         let conn = Connection::open_with_flags(&library, OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -939,6 +954,71 @@ mod tests {
             before,
             "the backup file must stay untouched"
         );
+    }
+
+    /// A copy staged by an older version still says "on". Applying it must come up with maps off,
+    /// both on a fresh apply and when an interrupted apply is resumed.
+    #[test]
+    fn a_legacy_staged_copy_with_consent_on_is_applied_with_maps_off() {
+        for stop in [None, Some(1), Some(3)] {
+            let lib = Scratch::new("rs-lib");
+            let bk = Scratch::new("rs-bk");
+            let file = backup_of(2, bk.path());
+            crash_image(lib.path(), 1);
+            stage(lib.path(), &file).unwrap();
+            {
+                let legacy = Store::open(&lib.path().join(PENDING)).unwrap();
+                legacy.set_online_maps(true).unwrap();
+            }
+            settle(&lib.path().join(PENDING)).unwrap();
+            assert!(Store::open(&lib.path().join(PENDING))
+                .unwrap()
+                .online_maps()
+                .unwrap());
+            if let Some(n) = stop {
+                let mut fault = Fault::after(n);
+                assert!(apply_with(lib.path(), "20261209T000000Z", &mut fault).is_err());
+            }
+            apply_pending(lib.path(), "20261209T000000Z").unwrap();
+            let restored = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            assert_eq!(restored.catalog_counts().unwrap().total, 2, "stop {stop:?}");
+            assert!(
+                !restored.online_maps().unwrap(),
+                "consent survived, stop {stop:?}"
+            );
+        }
+    }
+
+    /// A swap journalled by an older version names a staged file that still says "on", and the
+    /// checksum must keep matching. Completing it must still leave maps off.
+    #[test]
+    fn a_legacy_journal_naming_a_consenting_copy_completes_with_maps_off() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(2, bk.path());
+        crash_image(lib.path(), 1);
+        stage(lib.path(), &file).unwrap();
+        let mut fault = Fault::after(2); // journal written, current library partly moved aside
+        assert!(apply_with(lib.path(), "20261209T000000Z", &mut fault).is_err());
+        // Rewrite history as the older version would have left it: consent on, checksum to match.
+        let pending = lib.path().join(PENDING);
+        Store::open(&pending)
+            .unwrap()
+            .set_online_maps(true)
+            .unwrap();
+        settle(&pending).unwrap();
+        let journal_path = lib.path().join(JOURNAL);
+        let mut journal = Journal::parse(&std::fs::read_to_string(&journal_path).unwrap()).unwrap();
+        journal.staged_sha256 = sha256_of(&pending).unwrap();
+        std::fs::remove_file(&journal_path).unwrap();
+        write_journal(lib.path(), &journal_path, &journal).unwrap();
+        apply_pending(lib.path(), "20261209T000001Z")
+            .unwrap()
+            .unwrap();
+        let restored = Store::open(&lib.path().join(LIBRARY)).unwrap();
+        assert_eq!(restored.catalog_counts().unwrap().total, 2);
+        assert!(!restored.online_maps().unwrap());
+        assert!(!lib.path().join(JOURNAL).exists());
     }
 
     #[test]

@@ -449,10 +449,10 @@ fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResul
         .set_online_maps(enabled)
         .map_err(|e| e.to_string())?;
     if !enabled {
-        // Requests already waiting for a slot re-read the setting now and give up.
+        // Requests that began before this are refused from here on; waiting ones give up now.
         if let Ok(slot) = state.tiles.lock() {
             if let Some(client) = slot.as_ref() {
-                client.wake();
+                client.revoke();
             }
         }
     }
