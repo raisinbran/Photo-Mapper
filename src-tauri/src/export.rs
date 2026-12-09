@@ -401,8 +401,9 @@ pub fn safe_name(raw: &str) -> String {
 
 /// Names that the destination may treat as one file: canonically equivalent spellings (NFC and
 /// NFD, as on macOS) and names differing only in case, including "ß" against "SS". Used on every
-/// platform, so a batch is numbered the same way wherever it runs; case-sensitive volumes may
-/// number a name that did not need it, which is harmless.
+/// platform, so a batch is numbered the same way wherever it runs. On a case-sensitive volume a
+/// name may therefore be numbered although it did not need to be; that is harmless, since no
+/// file is ever overwritten.
 fn collision_key(name: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     name.nfd()
@@ -1321,6 +1322,31 @@ mod tests {
         let pv = preview(std::slice::from_ref(&a), dst.path()).unwrap();
         assert_eq!(pv.conflicts[0].kind, ConflictKind::Unverifiable);
         assert!(pv.approved().is_empty());
+        let mut perm = std::fs::metadata(&target).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        std::fs::set_permissions(&target, perm).unwrap();
+    }
+
+    #[test]
+    fn replace_one_refuses_a_read_only_target_even_with_a_matching_stamp() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let a = item(1, src.path(), "a.jpg", b"new");
+        let target = dst.path().join("a.jpg");
+        std::fs::write(&target, b"old").unwrap();
+        let mut perm = std::fs::metadata(&target).unwrap().permissions();
+        perm.set_readonly(true);
+        std::fs::set_permissions(&target, perm).unwrap();
+        // Taken after the flag change (it alters the change time), so the stamp matches the
+        // target both times replace_one checks it: only the read-only guard stands in the way.
+        let stamp = stamp_of(&target).unwrap();
+        let source = a.source.clone().unwrap();
+        let r = replace_one(&a, &source, dst.path(), "a.jpg", &stamp);
+        assert_eq!(r.outcome, Outcome::WriteFailed);
+        assert!(!r.temp_left);
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert_eq!(files_in(dst.path()), ["a.jpg"]);
         let mut perm = std::fs::metadata(&target).unwrap().permissions();
         #[allow(clippy::permissions_set_readonly_false)]
         perm.set_readonly(false);

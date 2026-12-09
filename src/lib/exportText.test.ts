@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExportReport } from './api';
-import { exportLines } from './exportText';
+import { exportLines, leftoverNotice } from './exportText';
 
 const r = (over: Partial<ExportReport>, outcomes: ExportReport['results'][number]['outcome'][]): ExportReport => ({
   copied: 0,
@@ -10,6 +10,7 @@ const r = (over: Partial<ExportReport>, outcomes: ExportReport['results'][number
   notStarted: 0,
   cancelled: false,
   results: outcomes.map((outcome, id) => ({ id, outcome, savedAs: null, tempLeft: false })),
+  leftoverTemps: [],
   ...over,
 });
 
@@ -49,5 +50,25 @@ describe('export summary', () => {
       'Export cancelled. 1 original copied before it stopped.',
       '2 photos not started.',
     ]);
+  });
+});
+
+describe('leftover temporary files', () => {
+  it('shows nothing when none were found', () => {
+    expect(leftoverNotice(r({}, []))).toBeNull();
+  });
+
+  it('lists names and does not claim the app made them', () => {
+    const n = leftoverNotice(r({ leftoverTemps: ['.pm-export-1-2-3.part', '.pm-export-4-5-6.part'] }, []));
+    expect(n?.names).toEqual(['.pm-export-1-2-3.part', '.pm-export-4-5-6.part']);
+    expect(n?.text).toContain('2 files in this folder have names like');
+    expect(n?.text).toContain('does not prove this app made the file');
+    expect(n?.text).toContain('export-limits.md');
+  });
+
+  it('uses the singular for one file', () => {
+    expect(leftoverNotice(r({ leftoverTemps: ['.pm-export-1-2-3.part'] }, []))?.text).toContain(
+      '1 file in this folder has a name like',
+    );
   });
 });
