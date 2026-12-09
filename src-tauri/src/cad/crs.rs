@@ -201,7 +201,9 @@ pub fn to_lonlat(def: &CrsDef, drawing_unit: Units, pts: &[Pt]) -> Result<Projec
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Confirmation {
     /// "This drawing is somewhere in this box" (`[west, south, east, north]`, at most
-    /// `MAX_REGION_DEG` on a side so it cannot span two UTM zones).
+    /// `MAX_REGION_DEG` on a side). The size limit is a disambiguation aid: it keeps a box from
+    /// matching the same numbers in neighbouring zones, but a box that straddles a zone boundary
+    /// can still match two, so this is not proof of the zone.
     Region { region: [f64; 4] },
     /// Places the person knows, each given as a drawing point and where it is on Earth.
     Controls { controls: Vec<Control> },
@@ -264,7 +266,7 @@ fn haversine_m(a: Pt, b: Pt) -> f64 {
     let (p1, p2) = (a[1].to_radians(), b[1].to_radians());
     let dl = (b[0] - a[0]).to_radians();
     let h = ((p2 - p1) / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
-    2.0 * 6_371_008.8 * h.sqrt().asin()
+    2.0 * 6_371_008.8 * h.clamp(0.0, 1.0).sqrt().asin()
 }
 
 fn finite_lonlat(lon: f64, lat: f64) -> bool {
@@ -326,11 +328,16 @@ pub fn confirm(
             }
             let pts: Vec<Pt> = controls.iter().map(|c| c.drawing).collect();
             let at = to_lonlat(&def, unit, &pts).map_err(ConfirmError::Crs)?;
-            let worst = controls
+            let misses: Vec<f64> = controls
                 .iter()
                 .zip(&at.points)
                 .map(|(c, p)| haversine_m([c.lon, c.lat], *p))
-                .fold(0.0, f64::max);
+                .collect();
+            // `f64::max` skips NaN, so a non-finite miss must be refused before taking the maximum.
+            if misses.iter().any(|m| !m.is_finite()) {
+                return Err(ConfirmError::ControlMismatch);
+            }
+            let worst = misses.into_iter().fold(0.0, f64::max);
             if worst > MAX_CONTROL_ERROR_M {
                 return Err(ConfirmError::ControlMismatch);
             }
@@ -636,5 +643,21 @@ mod tests {
         );
         assert_eq!(g[1].layer, "B");
         assert!(g[0].points[1][0] > g[0].points[0][0]);
+    }
+
+    #[test]
+    fn a_non_finite_control_is_refused_not_skipped() {
+        let b = Some([585_000.0, 4_511_000.0, 586_000.0, 4_512_000.0]);
+        let c = Confirmation::Controls {
+            controls: vec![Control {
+                drawing: [f64::NAN, 1.0],
+                lon: -74.0,
+                lat: 40.7,
+            }],
+        };
+        assert_eq!(
+            confirm("EPSG:32618", Units::Meters, b, c).unwrap_err(),
+            ConfirmError::BadControls
+        );
     }
 }
