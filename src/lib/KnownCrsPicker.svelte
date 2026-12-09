@@ -57,6 +57,15 @@
     });
   });
 
+  // A refusal describes the previous input, so any change to the input clears it.
+  $effect(() => {
+    chosen;
+    how;
+    key;
+    JSON.stringify(rows);
+    untrack(() => (problem = null));
+  });
+
   async function suggest() {
     problem = null;
     const r = parseRegion(region);
@@ -320,9 +329,13 @@
   .button:hover:not(:disabled) {
     background: var(--color-surface-hover);
   }
-  .button.primary {
+  .button.primary,
+  .button.primary:hover:not(:disabled) {
     background: var(--color-accent);
     color: var(--color-on-accent);
+  }
+  .button.primary:hover:not(:disabled) {
+    filter: brightness(1.1);
   }
   .button:disabled {
     opacity: 0.6;
