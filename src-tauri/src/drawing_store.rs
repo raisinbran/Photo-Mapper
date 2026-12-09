@@ -93,6 +93,15 @@ pub const MAP_MAX_POINTS: usize = 1_500_000;
 
 /// Largest stored geometry read for the map: room for the feature and point caps plus layer names.
 const MAP_MAX_BLOB_BYTES: i64 = 32 * 1024 * 1024;
+/// Layer-name bytes the map copies for its features (one copy per feature). Ordinary drawings
+/// need well under a tenth of this; it is about 250,000 features on 255-byte names.
+const MAP_MAX_LAYER_BYTES: u64 = 64 * 1024 * 1024;
+
+fn long_layer_names() -> StoreError {
+    StoreError::InvalidValue(
+        "this drawing's layer names are too long to show on the map; shorten them in the file and import it again",
+    )
+}
 
 fn too_detailed() -> StoreError {
     StoreError::InvalidValue(
@@ -508,11 +517,14 @@ impl Store {
                 })?;
         // Counted from the bytes, without allocating, before anything is decoded or copied. A
         // part-drawn plan would mislead, so a bigger one is refused rather than clipped.
-        let (n, points) = codec::count(&blob).ok_or(StoreError::InvalidValue(
+        let c = codec::counts(&blob).ok_or(StoreError::InvalidValue(
             "stored drawing geometry is unreadable",
         ))?;
-        if n > MAP_MAX_FEATURES || points > MAP_MAX_POINTS {
+        if c.features > MAP_MAX_FEATURES || c.points > MAP_MAX_POINTS {
             return Err(too_detailed());
+        }
+        if c.layer_bytes > MAP_MAX_LAYER_BYTES {
+            return Err(long_layer_names());
         }
         let features = codec::decode(&blob)
             .ok_or(StoreError::InvalidValue(
@@ -1047,6 +1059,46 @@ mod tests {
                 other.map(|o| o.map(|v| v.len()))
             ),
         }
+    }
+
+    /// Stores `blob` as the geometry of a placed drawing, as a backup could.
+    fn with_blob(s: &mut Store, blob: Vec<u8>, features: i64) -> i64 {
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let id = placed(s, root, "amp.dxf", vec![line(2)]);
+        s.conn()
+            .execute(
+                "UPDATE drawing SET geometry = ?2, feature_count = ?3 WHERE id = ?1",
+                params![id, blob, features],
+            )
+            .unwrap();
+        id
+    }
+
+    #[test]
+    fn layer_names_that_would_expand_hugely_are_refused_before_anything_is_copied() {
+        let dir = Scratch::new("drw-amp");
+        let mut s = open(&dir);
+        // About 1.8 MB stored; copying the name per feature would take about 100 GB.
+        let id = with_blob(&mut s, codec::shared_layer_blob(1 << 20, 100_000), 100_000);
+        match s.drawing_map_geometry(id) {
+            Err(StoreError::InvalidValue(m)) => assert!(m.contains("layer names"), "{m}"),
+            other => panic!(
+                "expected a refusal, got {:?}",
+                other.map(|o| o.map(|v| v.len()))
+            ),
+        }
+        assert!(matches!(
+            s.drawing_geometry(id),
+            Err(StoreError::InvalidValue(m)) if m.contains("unreadable")
+        ));
+    }
+
+    #[test]
+    fn a_large_drawing_with_ordinary_layer_names_is_not_refused_for_them() {
+        let dir = Scratch::new("drw-amp-ok");
+        let mut s = open(&dir);
+        let id = with_blob(&mut s, codec::shared_layer_blob(200, 100_000), 100_000);
+        assert_eq!(s.drawing_map_geometry(id).unwrap().unwrap().len(), 100_000);
     }
 
     #[test]
