@@ -1447,6 +1447,30 @@ mod tests {
         };
         assert_eq!(outcome, Outcome::SourceChanged);
         assert!(temp_left.is_some());
+
+        // Residual risk, documented: a linked outside file that matches at the first read and is
+        // written in place before the second has its changed bytes in the temporary file until
+        // the second check rejects them. They are reported by name when removal is denied.
+        std::fs::remove_file(&source).unwrap();
+        std::fs::write(&sentinel, b"the real photo!").unwrap();
+        std::os::unix::fs::symlink(&sentinel, &source).unwrap();
+        let rewrite_outside = || std::fs::write(&sentinel, b"SECRET OUTSIDE!").unwrap();
+        let Copy::Failed { outcome, temp_left } = copy_verified_between(
+            &source,
+            dst.path(),
+            a.size,
+            &a.hash,
+            &deny,
+            &rewrite_outside,
+        ) else {
+            panic!("a changed file must be rejected")
+        };
+        assert_eq!(outcome, Outcome::SourceChanged);
+        let left = temp_left.expect("reported by name");
+        assert_eq!(
+            std::fs::read(dst.path().join(left)).unwrap(),
+            b"SECRET OUTSIDE!"
+        );
     }
 
     #[test]
