@@ -1,0 +1,321 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import type { Control, CrsConfirmation, CrsDef, DrawingInfo, KnownPlacement } from './api';
+  import {
+    confirmationText,
+    filterCrs,
+    MAX_REGION_DEG,
+    parseControl,
+    parseRegion,
+    unitsKnown,
+    unitName,
+    type ControlText,
+    type RegionText,
+  } from './drawings';
+
+  export type CrsApi = {
+    list: () => Promise<CrsDef[]>;
+    suggest: (region: [number, number, number, number]) => Promise<CrsDef[]>;
+    place: (code: string, confirmation: CrsConfirmation, revision: string) => Promise<KnownPlacement>;
+  };
+  type Props = { drawing: DrawingInfo; crs: CrsApi };
+  let { drawing, crs }: Props = $props();
+
+  const blankRow = (): ControlText => ({ x: '', y: '', lon: '', lat: '' });
+  let how = $state<'region' | 'controls'>('region');
+  let region = $state<RegionText>({ west: '', south: '', east: '', north: '' });
+  let rows = $state<ControlText[]>([blankRow(), blankRow()]);
+  let query = $state('');
+  let chosen = $state('');
+  let catalog = $state<CrsDef[]>([]);
+  let suggested = $state<CrsDef[] | null>(null);
+  let problem = $state<string | null>(null);
+  let working = $state(false);
+  let loadFailed = $state(false);
+  // Only the newest request may apply its answer.
+  let seq = 0;
+
+  const usable = $derived(unitsKnown(drawing.units));
+  const pool = $derived(suggested ?? catalog);
+  const matches = $derived(filterCrs(pool, query));
+  const picked = $derived(catalog.find((c) => c.code === chosen) ?? null);
+  const current = $derived(drawing.knownCrs);
+
+  $effect(() => {
+    untrack(() => {
+      crs.list().then(
+        (l) => (catalog = l),
+        () => (loadFailed = true),
+      );
+    });
+  });
+
+  // A suggestion belongs to the region it was made for; editing the box drops it.
+  $effect(() => {
+    void [region.west, region.south, region.east, region.north];
+    untrack(() => (suggested = null));
+  });
+
+  async function suggest() {
+    problem = null;
+    const r = parseRegion(region);
+    if (!r.ok) {
+      problem = r.reason;
+      return;
+    }
+    const mine = ++seq;
+    try {
+      const list = await crs.suggest(r.region);
+      if (mine !== seq) return;
+      suggested = list;
+      if (!list.some((c) => c.code === chosen)) chosen = '';
+    } catch (e) {
+      if (mine === seq) problem = typeof e === 'string' ? e : 'Could not look up systems for that region.';
+    }
+  }
+
+  function confirmation(): CrsConfirmation | null {
+    if (how === 'region') {
+      const r = parseRegion(region);
+      if (!r.ok) {
+        problem = r.reason;
+        return null;
+      }
+      return { kind: 'region', region: r.region };
+    }
+    const controls: Control[] = [];
+    for (const [i, r] of rows.entries()) {
+      if (!r.x.trim() && !r.y.trim() && !r.lon.trim() && !r.lat.trim()) continue;
+      const parsed = parseControl(r);
+      if (!parsed.ok) {
+        problem = `Place ${i + 1}: ${parsed.reason}`;
+        return null;
+      }
+      controls.push(parsed.control);
+    }
+    if (controls.length === 0) {
+      problem = 'Give at least one place you know: where it is in the drawing and on the map.';
+      return null;
+    }
+    return { kind: 'controls', controls };
+  }
+
+  async function place() {
+    problem = null;
+    if (!picked) {
+      problem = 'Choose a coordinate system first.';
+      return;
+    }
+    const c = confirmation();
+    if (!c) return;
+    const revision = drawing.revision;
+    const mine = ++seq;
+    working = true;
+    try {
+      await crs.place(picked.code, c, revision);
+    } catch (e) {
+      if (mine === seq) problem = typeof e === 'string' ? e : 'The drawing could not be placed with that system.';
+    } finally {
+      if (mine === seq) working = false;
+    }
+  }
+</script>
+
+<div class="picker">
+  <h3>A known coordinate system</h3>
+  {#if current}
+    <p>
+      Placed with <strong>{current.name}</strong> ({current.code}). {confirmationText(current)}
+    </p>
+    {#if current.datumNote}
+      <p class="warn" role="note">Datum shift not applied. {current.datumNote}</p>
+    {/if}
+  {/if}
+  <p class="muted">
+    Use this when the drawing says which system it is in. The same numbers are valid in every UTM
+    zone, so a wrong zone looks fine until it lands in the wrong place. To guard against that you
+    must also say where the drawing is: a small region, or places you know.
+  </p>
+  {#if !usable}
+    <p class="problem" role="status">
+      This drawing's unit is unknown, so a coordinate system cannot be applied. Place it with
+      control points instead.
+    </p>
+  {:else}
+    <p class="muted">The drawing's numbers are read as {unitName(drawing.units)}.</p>
+  {/if}
+
+  <fieldset disabled={working || !usable}>
+    <legend>Confirm it with</legend>
+    <label class="check">
+      <input type="radio" name={`how-${drawing.id}`} value="region" bind:group={how} /> A region
+    </label>
+    <label class="check">
+      <input type="radio" name={`how-${drawing.id}`} value="controls" bind:group={how} /> Places I know
+    </label>
+
+    {#if how === 'region'}
+      <p class="muted">
+        A box the drawing lies in, in decimal degrees (west and south are negative), at most
+        {MAX_REGION_DEG} degrees on each side.
+      </p>
+      <div class="grid4" role="group" aria-label="Region">
+        <span class="head">West</span><span class="head">South</span>
+        <span class="head">East</span><span class="head">North</span>
+        <input aria-label="Region west" inputmode="decimal" bind:value={region.west} />
+        <input aria-label="Region south" inputmode="decimal" bind:value={region.south} />
+        <input aria-label="Region east" inputmode="decimal" bind:value={region.east} />
+        <input aria-label="Region north" inputmode="decimal" bind:value={region.north} />
+      </div>
+      <div class="line">
+        <button class="button" onclick={suggest}>Suggest systems for this region</button>
+        {#if suggested}
+          <span class="muted">{suggested.length} match this region. You still choose.</span>
+        {/if}
+      </div>
+    {:else}
+      <p class="muted">
+        Places that are in the drawing and that you can find on a map, such as a corner of a
+        building. One is enough to catch a wrong zone; every one must land within 50 m.
+      </p>
+      <div class="grid4" role="group" aria-label="Places I know">
+        <span class="head">Drawing X</span><span class="head">Drawing Y</span>
+        <span class="head">Longitude</span><span class="head">Latitude</span>
+        {#each rows as r, i}
+          <input aria-label={`Place ${i + 1} drawing X`} inputmode="decimal" bind:value={r.x} />
+          <input aria-label={`Place ${i + 1} drawing Y`} inputmode="decimal" bind:value={r.y} />
+          <input aria-label={`Place ${i + 1} longitude`} inputmode="decimal" bind:value={r.lon} />
+          <input aria-label={`Place ${i + 1} latitude`} inputmode="decimal" bind:value={r.lat} />
+        {/each}
+      </div>
+      <div class="line">
+        <button class="button" onclick={() => rows.push(blankRow())} disabled={rows.length >= 8}>
+          Add a place
+        </button>
+      </div>
+    {/if}
+
+    <label class="field">
+      Coordinate system
+      <input
+        aria-label="Search coordinate systems"
+        placeholder="Search, such as UTM 18N or 26918"
+        bind:value={query}
+      />
+    </label>
+    {#if loadFailed}
+      <p class="problem" role="alert">The list of coordinate systems could not be loaded.</p>
+    {/if}
+    <select aria-label="Coordinate system" size="6" bind:value={chosen}>
+      {#each matches.slice(0, 200) as c (c.code)}
+        <option value={c.code}>{c.code} · {c.name}</option>
+      {/each}
+    </select>
+    {#if matches.length === 0 && !loadFailed}
+      <p class="muted">Nothing matches. This list is short on purpose; other systems are not available yet.</p>
+    {/if}
+    {#if picked?.datumNote}
+      <p class="warn" role="note">Datum shift not applied. {picked.datumNote}</p>
+    {/if}
+    <div class="line">
+      <button class="button primary" onclick={place}>Place with this system</button>
+    </div>
+  </fieldset>
+
+  {#if problem}
+    <p class="problem" role="alert">{problem}</p>
+  {/if}
+</div>
+
+<style>
+  .picker {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  h3 {
+    font-size: var(--text-md);
+    font-weight: 600;
+    margin: 0;
+  }
+  fieldset {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    min-width: 0;
+  }
+  p {
+    margin: 0;
+  }
+  .muted {
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+    max-width: 70ch;
+  }
+  .warn {
+    color: var(--color-warning);
+  }
+  .problem {
+    color: var(--color-danger);
+  }
+  .line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-right: var(--space-4);
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .grid4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+  .head {
+    font-size: var(--text-xs);
+    color: var(--color-text-muted);
+  }
+  input:not([type]),
+  select {
+    min-width: 0;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+  }
+  input:not([type]) {
+    height: var(--control-height);
+    font-family: var(--font-mono);
+  }
+  .button {
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+  }
+  .button:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+  }
+  .button.primary {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+  .button:disabled {
+    opacity: 0.6;
+  }
+</style>

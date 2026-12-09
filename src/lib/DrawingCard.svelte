@@ -1,8 +1,10 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { Control, DrawingInfo, Registration } from './api';
+  import type { Control, CrsConfirmation, DrawingInfo, KnownPlacement, Registration } from './api';
+  import KnownCrsPicker, { type CrsApi } from './KnownCrsPicker.svelte';
   import {
     controlsSnapshot,
+    isPlaced,
     fitSummary,
     needsConfirmation,
     parseControl,
@@ -25,10 +27,11 @@
     onlayer: (name: string, on: boolean) => void;
     onpreview: (controls: Control[]) => Promise<Registration>;
     onregister: (controls: Control[], revision: string) => Promise<Registration>;
+    crs: CrsApi;
     onclear: () => void;
     onremove: () => void;
   };
-  let { drawing, broken, reason, onvisible, onopacity, onlayer, onpreview, onregister, onclear, onremove }: Props =
+  let { drawing, broken, reason, onvisible, onopacity, onlayer, onpreview, onregister, crs, onclear, onremove }: Props =
     $props();
 
   const blank = (): ControlText => ({ x: '', y: '', lon: '', lat: '' });
@@ -53,9 +56,9 @@
   let working = $state(false);
   let confirmRemove = $state(false);
   // Open while unplaced; saving must not collapse it, or the result vanishes.
-  let placementOpen = $state(untrack(() => drawing.registration === null));
+  let placementOpen = $state(untrack(() => !isPlaced(drawing)));
 
-  const placed = $derived(drawing.registration !== null);
+  const placed = $derived(isPlaced(drawing));
   const view = $derived(shownPlacement(local, rows, drawing.registration, drawing.revision));
   const shownFit = $derived(view.fit);
   const reconfirm = $derived(needsConfirmation(drawing));
@@ -122,7 +125,7 @@
       {#if placed}
         Placed on the map.
       {:else}
-        Not on the map yet. Add control points below to place it.
+        Not on the map yet. Add control points or choose a coordinate system below to place it.
       {/if}
       {#if !drawing.filePresent}
         The file is missing, so it cannot be reloaded.
@@ -195,6 +198,8 @@
 
   <details bind:open={placementOpen}>
     <summary>Placement</summary>
+    <KnownCrsPicker {drawing} {crs} />
+    <h3>Control points</h3>
     <p class="muted">
       Give at least two points that are in the drawing and on the map, with a third to check them.
       Use decimal degrees: west and south are negative. Controls are only as good as where you
@@ -355,6 +360,11 @@
   }
   .button:disabled {
     opacity: 0.6;
+  }
+  h3 {
+    font-size: var(--text-md);
+    font-weight: 600;
+    margin: var(--space-3) 0 0;
   }
   summary {
     cursor: pointer;

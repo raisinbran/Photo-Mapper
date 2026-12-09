@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { DrawingFeature, DrawingInfo, Registration } from './api';
 import {
+  confirmationText,
   controlsSnapshot,
+  filterCrs,
+  isPlaced,
+  parseRegion,
+  unitsKnown,
   fitSummary,
   needsConfirmation,
   shownPlacement,
@@ -325,8 +330,54 @@ describe('placement view', () => {
 
   it('asks for confirmation when controls survive a file change that dropped the placement', () => {
     const c = [{ drawing: [0, 0], lon: 1, lat: 1 }] as DrawingInfo['controls'];
-    expect(needsConfirmation({ controls: c, registration: null })).toBe(true);
-    expect(needsConfirmation({ controls: c, registration: fit(1) })).toBe(false);
-    expect(needsConfirmation({ controls: [], registration: null })).toBe(false);
+    expect(needsConfirmation({ controls: c, registration: null, knownCrs: null })).toBe(true);
+    expect(needsConfirmation({ controls: c, registration: fit(1), knownCrs: null })).toBe(false);
+    expect(needsConfirmation({ controls: [], registration: null, knownCrs: null })).toBe(false);
+  });
+});
+
+describe('known coordinate systems', () => {
+  const crs = (code: string, name: string) =>
+    ({ code, name, unit: 'meters', area: [0, 0, 1, 1], datumNote: null }) as import('./api').CrsDef;
+
+  it('counts a known system as placed, and puts it in the placement key', () => {
+    const base = { id: 1, revision: 'r', visible: true, registration: null, knownCrs: null } as unknown as DrawingInfo;
+    const known = { ...base, knownCrs: { code: 'EPSG:32618' } } as unknown as DrawingInfo;
+    expect(isPlaced(base)).toBe(false);
+    expect(isPlaced(known)).toBe(true);
+    expect(plottable([base, known])).toEqual([known]);
+    expect(placementKey(base)).not.toBe(placementKey(known));
+    expect(needsConfirmation({ controls: [{ drawing: [0, 0], lon: 1, lat: 1 }], registration: null, knownCrs: known.knownCrs })).toBe(false);
+  });
+
+  it('parses a region and refuses one too wide, backwards or out of range', () => {
+    const t = (w: string, s: string, e: string, n: string) => parseRegion({ west: w, south: s, east: e, north: n });
+    expect(t('-74.1', '40.6', '-73.8', '40.9')).toEqual({ ok: true, region: [-74.1, 40.6, -73.8, 40.9] });
+    for (const bad of [
+      t('-76', '40', '-73', '41'),
+      t('-73.8', '40.6', '-74.1', '40.9'),
+      t('-74', '40.9', '-73', '40.6'),
+      t('-74', '40', '-73', '91'),
+      t('', '40', '-73', '41'),
+      t('x', '40', '-73', '41'),
+    ]) {
+      expect(bad.ok).toBe(false);
+    }
+  });
+
+  it('filters the catalog by code or name words', () => {
+    const list = [crs('EPSG:32618', 'WGS 84 / UTM zone 18N'), crs('EPSG:26918', 'NAD83 / UTM zone 18N'), crs('EPSG:2227', 'NAD83 / California zone 3')];
+    expect(filterCrs(list, '').length).toBe(3);
+    expect(filterCrs(list, 'nad83 utm').map((c) => c.code)).toEqual(['EPSG:26918']);
+    expect(filterCrs(list, '2227').map((c) => c.code)).toEqual(['EPSG:2227']);
+    expect(filterCrs(list, 'zzz')).toEqual([]);
+  });
+
+  it('knows whether a unit is usable and describes the confirmation', () => {
+    expect(unitsKnown('meters')).toBe(true);
+    expect(unitsKnown('unitless')).toBe(false);
+    expect(unitsKnown('other')).toBe(false);
+    expect(confirmationText({ confirmation: { kind: 'region' }, maxErrorM: null })).toMatch(/region/);
+    expect(confirmationText({ confirmation: { kind: 'controls' }, maxErrorM: 3.456 })).toMatch(/3\.46 m/);
   });
 });

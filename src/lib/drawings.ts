@@ -1,6 +1,6 @@
 // Pure helpers for showing CAD drawings on the map and entering control points. No DOM and no
 // MapLibre import, so they are tested directly.
-import type { Control, DrawingFeature, DrawingInfo, Registration } from './api';
+import type { Control, CrsDef, DrawingFeature, DrawingInfo, Registration } from './api';
 
 export type LineFeature = {
   type: 'Feature';
@@ -76,9 +76,14 @@ function isPlace(p: [number, number]): boolean {
   );
 }
 
-/** Drawings that should be on the map now: registered and switched on. */
+/** On the map, by control points or by a known coordinate system. */
+export function isPlaced(d: Pick<DrawingInfo, 'registration' | 'knownCrs'>): boolean {
+  return d.registration != null || d.knownCrs != null;
+}
+
+/** Drawings that should be on the map now: placed and switched on. */
 export function plottable(drawings: DrawingInfo[]): DrawingInfo[] {
-  return drawings.filter((d) => d.visible && d.registration !== null);
+  return drawings.filter((d) => d.visible && isPlaced(d));
 }
 
 export type ControlText = { x: string; y: string; lon: string; lat: string };
@@ -151,7 +156,7 @@ export type GeometryCache = ReadonlyMap<string, DrawingFeature[]>;
  * count still gets a new key.
  */
 export function placementKey(d: DrawingInfo): string {
-  return `${d.id}:${d.revision}:${JSON.stringify(d.registration)}`;
+  return `${d.id}:${d.revision}:${JSON.stringify(d.registration)}:${JSON.stringify(d.knownCrs)}`;
 }
 
 export type MapResult = {
@@ -326,6 +331,53 @@ export function shownPlacement(
 }
 
 /** The file was reloaded with different content: the controls remain, but must be confirmed. */
-export function needsConfirmation(d: Pick<DrawingInfo, 'controls' | 'registration'>): boolean {
-  return d.controls.length > 0 && d.registration === null;
+export function needsConfirmation(d: Pick<DrawingInfo, 'controls' | 'registration' | 'knownCrs'>): boolean {
+  return d.controls.length > 0 && !isPlaced(d);
+}
+
+export type RegionText = { west: string; south: string; east: string; north: string };
+export type RegionResult =
+  | { ok: true; region: [number, number, number, number] }
+  | { ok: false; reason: string };
+
+/** Longest side of a confirmation region, in degrees. A UTM zone is 6 wide, so 2 cannot span two. */
+export const MAX_REGION_DEG = 2;
+
+/** A region box from four text boxes, with the same limits the app enforces when it saves. */
+export function parseRegion(t: RegionText): RegionResult {
+  const [west, south, east, north] = [t.west, t.south, t.east, t.north].map(num);
+  if (west === null || south === null || east === null || north === null) {
+    return { ok: false, reason: 'Enter west, south, east and north as decimal degrees.' };
+  }
+  if (south < -90 || north > 90 || west < -180 || east > 180) {
+    return { ok: false, reason: 'Longitude runs from -180 to 180 and latitude from -90 to 90.' };
+  }
+  if (west >= east || south >= north) {
+    return { ok: false, reason: 'West must be less than east and south less than north.' };
+  }
+  if (east - west > MAX_REGION_DEG || north - south > MAX_REGION_DEG) {
+    return { ok: false, reason: `Use a box no more than ${MAX_REGION_DEG} degrees on each side.` };
+  }
+  return { ok: true, region: [west, south, east, north] };
+}
+
+/** Systems matching what was typed, by code or name. Empty text matches all. */
+export function filterCrs(list: CrsDef[], query: string): CrsDef[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return list.filter((c) => {
+    const hay = `${c.code} ${c.name}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+/** True when the drawing's unit is known, which a known system needs to convert its numbers. */
+export function unitsKnown(units: string): boolean {
+  return units !== 'unitless' && units !== 'other';
+}
+
+/** Words for the person about how a placement was confirmed. */
+export function confirmationText(c: { confirmation: { kind: string }; maxErrorM: number | null }): string {
+  if (c.confirmation.kind === 'region') return 'Checked against the region you gave.';
+  const m = c.maxErrorM ?? 0;
+  return `Checked against places you know; the largest miss is ${m < 10 ? m.toFixed(2) : m.toFixed(1)} m.`;
 }

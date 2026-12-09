@@ -6,6 +6,7 @@
     type AppInfo,
     type CatalogCounts,
     type Control,
+    type CrsConfirmation,
     type DrawingInfo,
     type ExportPreview,
     type ExportReport,
@@ -217,7 +218,7 @@
       if (r) {
         drawingNote = {
           text: r.created
-            ? 'Drawing added. Place it on the map with control points.'
+            ? 'Drawing added. Place it on the map with control points or a coordinate system.'
             : 'Drawing reloaded from its file.',
           error: false,
         };
@@ -239,6 +240,18 @@
       return fit;
     } catch (e) {
       // A refused save usually means the file was reloaded: show what is stored now.
+      await refreshDrawings();
+      throw e;
+    }
+  }
+
+  async function placeWithCrs(id: number, code: string, confirmation: CrsConfirmation, revision: string) {
+    try {
+      const placed = await api.placeDrawingWithCrs(id, code, confirmation, revision);
+      await refreshDrawings();
+      return placed;
+    } catch (e) {
+      // A refused placement usually means the file was reloaded: show what is stored now.
       await refreshDrawings();
       throw e;
     }
@@ -583,6 +596,7 @@
         onlayer={(id, name, on) => changeDrawing(() => api.setDrawingLayerVisible(id, name, on))}
         onpreview={(controls) => api.previewRegistration(controls)}
         onregister={registerDrawing}
+        crs={{ list: api.listKnownCrs, suggest: api.suggestKnownCrs, place: placeWithCrs }}
         onclear={(id) => changeDrawing(() => api.clearDrawingRegistration(id))}
         onremove={(id) => changeDrawing(() => api.removeDrawing(id))}
       />
