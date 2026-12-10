@@ -491,15 +491,25 @@ pub(crate) struct Temp {
 
 impl Temp {
     pub(crate) fn create(dest: &Path) -> std::io::Result<Temp> {
+        Self::create_mode(dest, false)
+    }
+
+    /// With `private`, the file is created readable and writable by its owner only (Unix mode
+    /// 0600, whatever the umask), so bytes written to it are never briefly visible to others.
+    pub(crate) fn create_mode(dest: &Path, private: bool) -> std::io::Result<Temp> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
             .unwrap_or(0);
-        Self::create_with(dest, |_| {
-            let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            format!(".pm-export-{}-{nanos}-{n}.part", std::process::id())
-        })
+        Self::create_with_mode(
+            dest,
+            |_| {
+                let n = NEXT.fetch_add(1, Ordering::Relaxed);
+                format!(".pm-export-{}-{nanos}-{n}.part", std::process::id())
+            },
+            private,
+        )
     }
 
     /// Closes the open handle, keeping the (still owned) file, so another writer can fill it.
@@ -531,10 +541,28 @@ impl Temp {
     }
 
     /// Tries names from `name_for(attempt)` until one can be created exclusively.
+    #[cfg(test)]
     fn create_with(dest: &Path, name_for: impl Fn(u32) -> String) -> std::io::Result<Temp> {
+        Self::create_with_mode(dest, name_for, false)
+    }
+
+    fn create_with_mode(
+        dest: &Path,
+        name_for: impl Fn(u32) -> String,
+        private: bool,
+    ) -> std::io::Result<Temp> {
         for attempt in 0..100 {
             let path = dest.join(name_for(attempt));
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            if private {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            #[cfg(not(unix))]
+            let _ = private;
+            match options.open(&path) {
                 Ok(file) => {
                     return Ok(Temp {
                         path,
@@ -618,8 +646,9 @@ fn copy_verified(
     size: u64,
     expected: &str,
     remove: &dyn Fn(&Path) -> std::io::Result<()>,
+    private: bool,
 ) -> Copy {
-    copy_verified_between(source, dest, size, expected, remove, &|| {})
+    copy_verified_between(source, dest, size, expected, remove, private, &|| {})
 }
 
 /// `copy_verified` with a hook that runs between the hashing pass and the copying pass, so a test
@@ -630,6 +659,7 @@ fn copy_verified_between(
     size: u64,
     expected: &str,
     remove: &dyn Fn(&Path) -> std::io::Result<()>,
+    private: bool,
     between_passes: &dyn Fn(),
 ) -> Copy {
     let Ok(input) = File::open(source) else {
@@ -660,7 +690,7 @@ fn copy_verified_between(
     }
     between_passes();
     let mut input = (&input).take(size + 1);
-    let Ok(mut temp) = Temp::create(dest) else {
+    let Ok(mut temp) = Temp::create_mode(dest, private) else {
         return failed(Outcome::WriteFailed);
     };
     let Some(mut out) = temp.file.take() else {
@@ -814,7 +844,7 @@ fn export_one_with(
     if policy == OnConflict::Skip && dest.join(&name).symlink_metadata().is_ok() {
         return fail(Outcome::SkippedExists);
     }
-    let temp = match copy_verified(source, dest, item.size, &item.hash, remove) {
+    let temp = match copy_verified(source, dest, item.size, &item.hash, remove, false) {
         Copy::Done(temp) => temp,
         Copy::Failed { outcome, temp_left } => {
             return FileResult {
@@ -856,7 +886,7 @@ fn replace_one(
     if stamp_of(&target).as_ref() != Some(stamp) {
         return result(Outcome::SkippedChanged, None, None);
     }
-    let mut temp = match copy_verified(source, dest, item.size, &item.hash, remove) {
+    let mut temp = match copy_verified(source, dest, item.size, &item.hash, remove, true) {
         Copy::Done(temp) => temp,
         Copy::Failed { outcome, temp_left } => return result(outcome, None, temp_left),
     };
@@ -867,11 +897,20 @@ fn replace_one(
     if is_read_only(&target) {
         return result(Outcome::WriteFailed, None, temp.discard(remove));
     }
-    // The copy is a new file, which would get the folder's default permissions. Carry over the old
-    // file's permission bits (Unix mode, read-only flag) so replacing never makes a private file
-    // more open. ACLs and extended attributes are not copied; see docs/export-limits.md.
-    let kept = std::fs::symlink_metadata(&target)
-        .and_then(|old| std::fs::set_permissions(&temp.path, old.permissions()));
+    // The copy was written private (owner only), because it is a new file that would otherwise get
+    // the folder's default permissions while holding the new bytes. Now that it is verified, give
+    // it the old file's ordinary permission bits (Unix mode without setuid, setgid and sticky; the
+    // read-only flag on Windows), so replacing does not leave a private file more open. Owner,
+    // group, ACLs and extended attributes are not copied; see docs/export-limits.md.
+    let kept = std::fs::symlink_metadata(&target).and_then(|old| {
+        let mut permissions = old.permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            permissions.set_mode(permissions.mode() & 0o777);
+        }
+        std::fs::set_permissions(&temp.path, permissions)
+    });
     if kept.is_err() {
         return result(Outcome::WriteFailed, None, temp.discard(remove));
     }
@@ -1102,7 +1141,7 @@ mod tests {
         let dst = Scratch::new("exp-dst");
         let a = item(1, src.path(), "a.jpg", b"new bytes");
         let source = a.source.clone().unwrap();
-        let temp = copy_verified(&source, dst.path(), a.size, &a.hash, &remove_file);
+        let temp = copy_verified(&source, dst.path(), a.size, &a.hash, &remove_file, false);
         let Copy::Done(temp) = temp else {
             panic!("copy should verify")
         };
@@ -1126,7 +1165,8 @@ mod tests {
         );
 
         // A file system without hard links: fail, do not fall back to a replacing rename.
-        let Copy::Done(temp) = copy_verified(&source, dst.path(), a.size, &a.hash, &remove_file)
+        let Copy::Done(temp) =
+            copy_verified(&source, dst.path(), a.size, &a.hash, &remove_file, false)
         else {
             panic!("copy should verify")
         };
@@ -1194,8 +1234,15 @@ mod tests {
         std::fs::write(a.source.as_ref().unwrap(), b"original").unwrap();
         let source = a.source.clone().unwrap();
         let rewrite = || std::fs::write(&source, b"EDITED!!").unwrap();
-        let removed =
-            copy_verified_between(&source, dst.path(), a.size, &a.hash, &remove_file, &rewrite);
+        let removed = copy_verified_between(
+            &source,
+            dst.path(),
+            a.size,
+            &a.hash,
+            &remove_file,
+            false,
+            &rewrite,
+        );
         assert!(matches!(
             removed,
             Copy::Failed {
@@ -1207,7 +1254,7 @@ mod tests {
         // Removal denied: the outcome is unchanged and the leftover's base name is reported.
         std::fs::write(&source, b"original").unwrap();
         let Copy::Failed { outcome, temp_left } =
-            copy_verified_between(&source, dst.path(), a.size, &a.hash, &deny, &rewrite)
+            copy_verified_between(&source, dst.path(), a.size, &a.hash, &deny, false, &rewrite)
         else {
             panic!("a changed original is rejected")
         };
@@ -1235,7 +1282,8 @@ mod tests {
         let a = item(1, src.path(), "a.jpg", b"new bytes");
         let source = a.source.clone().unwrap();
         let no_links = |_: &Path, _: &Path| Err(std::io::Error::from(ErrorKind::Unsupported));
-        let Copy::Done(temp) = copy_verified(&source, dst.path(), a.size, &a.hash, &remove_file)
+        let Copy::Done(temp) =
+            copy_verified(&source, dst.path(), a.size, &a.hash, &remove_file, false)
         else {
             panic!("copy should verify")
         };
@@ -1432,11 +1480,15 @@ mod tests {
         std::fs::remove_file(&source).unwrap();
         std::fs::write(&source, b"the real photo!").unwrap();
         std::fs::write(&sentinel, b"SECRET OUTSIDE!").unwrap();
-        let Copy::Done(mut temp) =
-            copy_verified_between(&source, dst.path(), a.size, &a.hash, &remove_file, &|| {
-                point_at_sentinel(&source)
-            })
-        else {
+        let Copy::Done(mut temp) = copy_verified_between(
+            &source,
+            dst.path(),
+            a.size,
+            &a.hash,
+            &remove_file,
+            false,
+            &|| point_at_sentinel(&source),
+        ) else {
             panic!("the handle opened before the swap is still the verified file")
         };
         assert_eq!(std::fs::read(&temp.path).unwrap(), b"the real photo!");
@@ -1449,7 +1501,7 @@ mod tests {
         std::fs::write(&source, b"the real photo!").unwrap();
         let rewrite = || std::fs::write(&source, b"REWRITTEN BYTES").unwrap();
         let Copy::Failed { outcome, temp_left } =
-            copy_verified_between(&source, dst.path(), a.size, &a.hash, &deny, &rewrite)
+            copy_verified_between(&source, dst.path(), a.size, &a.hash, &deny, false, &rewrite)
         else {
             panic!("a changed file must be rejected")
         };
@@ -1469,6 +1521,7 @@ mod tests {
             a.size,
             &a.hash,
             &deny,
+            false,
             &rewrite_outside,
         ) else {
             panic!("a changed file must be rejected")
@@ -1727,6 +1780,74 @@ mod tests {
             assert_eq!(got, mode, "mode {mode:o}");
             assert_eq!(files_in(dst.path()), ["a.jpg"]);
         }
+    }
+
+    /// The replacement is private from its creation until its permissions are set, so a private
+    /// file's new bytes are never readable by others, including in a temporary file that stays.
+    #[cfg(unix)]
+    #[test]
+    fn the_replacement_is_private_while_it_is_written_and_if_it_stays() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode_of = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        let dst = Scratch::new("exp-dst");
+        let temp = Temp::create_mode(dst.path(), true).unwrap();
+        assert_eq!(mode_of(&temp.path), 0o600, "private from creation");
+        drop(temp);
+
+        // A changed original is rejected after the copy was written: the temporary file that stays
+        // (removal denied) was never readable by others.
+        let src = Scratch::new("exp-src");
+        let a = item(1, src.path(), "a.jpg", b"new bytes");
+        let source = a.source.clone().unwrap();
+        let target = dst.path().join("a.jpg");
+        std::fs::write(&target, b"old").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let stamp = stamp_of(&target).unwrap();
+        let rewrite = || std::fs::write(&source, b"REWRITTEN").unwrap();
+        let Copy::Failed { temp_left, .. } =
+            copy_verified_between(&source, dst.path(), a.size, &a.hash, &deny, true, &rewrite)
+        else {
+            panic!("a changed original is rejected")
+        };
+        assert_eq!(mode_of(&dst.path().join(temp_left.unwrap())), 0o600);
+        std::fs::write(&source, b"new bytes").unwrap();
+
+        // Replace that fails after the copy (the swap is refused) with removal denied.
+        let r = replace_one(&a, &source, dst.path(), "a.jpg", &stamp, &deny, &no_rename);
+        assert_eq!(r.outcome, Outcome::WriteFailed);
+        let left = dst.path().join(r.temp_left.unwrap());
+        assert_eq!(
+            mode_of(&left),
+            0o644,
+            "set from the old file only once verified"
+        );
+    }
+
+    /// Setuid, setgid and sticky bits of the old file are not carried to the new one.
+    #[cfg(unix)]
+    #[test]
+    fn replace_does_not_carry_special_mode_bits() {
+        use std::os::unix::fs::PermissionsExt;
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let a = item(1, src.path(), "a.jpg", b"new bytes");
+        let target = dst.path().join("a.jpg");
+        std::fs::write(&target, b"old").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o4755)).unwrap();
+        let stamp = stamp_of(&target).unwrap();
+        let source = a.source.clone().unwrap();
+        let r = replace_one(
+            &a,
+            &source,
+            dst.path(),
+            "a.jpg",
+            &stamp,
+            &remove_file,
+            &rename_file,
+        );
+        assert_eq!(r.outcome, Outcome::Replaced);
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o755);
     }
 
     #[test]
