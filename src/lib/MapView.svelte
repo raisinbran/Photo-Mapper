@@ -19,7 +19,7 @@
   import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
   import { HoverTracker, worldShift } from './hover';
-  import { drawingBounds, type MapDrawing } from './drawings';
+  import { drawingBounds, drawingsKey, shouldFrameDrawings, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
   import { ATTRIBUTION, parseTileUrl, TILE_SCHEME, TILE_URL } from './online';
 
@@ -418,17 +418,18 @@
     if (loaded) applyOnline(on);
   });
 
-  // With no located photo there is nothing else to frame, so a newly placed drawing is framed.
-  // Layer, visibility and opacity changes keep the same ids and leave the camera alone.
-  let framedDrawings = untrack(() => drawings.map((d) => d.id).join());
+  // With no located photo there is nothing else to frame, so the drawings are framed when they
+  // appear, are re-placed, or become the only thing on the map. Layer, visibility and opacity
+  // changes keep the same keys and leave the camera alone.
+  let frameState: FrameState = untrack(() => ({ key: drawingsKey(drawings), hasPhotos: frame.length > 0 }));
   $effect(() => {
     const list = drawings;
+    const now: FrameState = { key: drawingsKey(list), hasPhotos: frame.length > 0 };
     if (!loaded) return;
     syncDrawings(list);
-    const ids = list.map((d) => d.id).join();
-    if (ids === framedDrawings) return;
-    framedDrawings = ids;
-    const box = untrack(() => (frame.length === 0 ? drawingBounds(list) : null));
+    const prev = frameState;
+    frameState = now;
+    const box = shouldFrameDrawings(prev, now) ? drawingBounds(list) : null;
     if (box && map) map.fitBounds(box, { padding: 48, maxZoom: 15 });
   });
 

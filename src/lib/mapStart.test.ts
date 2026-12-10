@@ -49,4 +49,18 @@ describe('createStartGuard', () => {
     expect(shown).toEqual([]);
     vi.useRealTimers();
   });
+
+  it('is not postponed by repeated errors', () => {
+    vi.useFakeTimers();
+    const shown: (string | null)[] = [];
+    const g = createStartGuard((m) => shown.push(m), 1000);
+    g.error('first');
+    for (let i = 0; i < 9; i++) {
+      vi.advanceTimersByTime(100);
+      g.error('again');
+    }
+    vi.advanceTimersByTime(100);
+    expect(shown).toEqual(['first']);
+    vi.useRealTimers();
+  });
 });

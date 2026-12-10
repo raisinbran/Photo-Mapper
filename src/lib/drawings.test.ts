@@ -18,6 +18,7 @@ import {
   hiddenLayers,
   mapDrawings,
   drawingBounds,
+  shouldFrameDrawings,
   parseControl,
   placementKey,
   plottable,
@@ -462,6 +463,7 @@ describe('suggestions and the placement guard', () => {
 describe('drawingBounds', () => {
   const layer = (id: number, pts: [number, number][]) => ({
     id,
+    key: `k${id}`,
     opacity: 1,
     lines: toLines([feat('A', pts)], new Set()),
   });
@@ -473,6 +475,22 @@ describe('drawingBounds', () => {
   });
   it('is null when nothing is drawn', () => {
     expect(drawingBounds([])).toBeNull();
-    expect(drawingBounds([{ id: 1, opacity: 1, lines: toLines([], new Set()) }])).toBeNull();
+    expect(drawingBounds([{ id: 1, key: 'k1', opacity: 1, lines: toLines([], new Set()) }])).toBeNull();
+  });
+});
+
+describe('shouldFrameDrawings', () => {
+  const st = (key: string, hasPhotos: boolean) => ({ key, hasPhotos });
+  it('frames a drawing that appears or is re-placed while no photo is framed', () => {
+    expect(shouldFrameDrawings(st('', false), st('a', false))).toBe(true);
+    expect(shouldFrameDrawings(st('a', false), st('a2', false))).toBe(true);
+  });
+  it('frames when the last located photo goes away and a drawing remains', () => {
+    expect(shouldFrameDrawings(st('a', true), st('a', false))).toBe(true);
+  });
+  it('leaves the camera alone for unchanged drawings, photos present or nothing drawn', () => {
+    expect(shouldFrameDrawings(st('a', false), st('a', false))).toBe(false);
+    expect(shouldFrameDrawings(st('', false), st('a', true))).toBe(false);
+    expect(shouldFrameDrawings(st('a', true), st('', false))).toBe(false);
   });
 });

@@ -22,22 +22,27 @@ export function createStartGuard(
 ): StartGuard {
   let pending: unknown = null;
   let done = false;
+  let shown = false;
   const cancel = () => {
     if (pending !== null) timers.clear(pending);
     pending = null;
   };
   return {
     error(message) {
-      if (done) return;
-      cancel();
+      // The grace period runs from the first error, so a stream of errors cannot postpone it.
+      if (done || pending !== null || shown) return;
       pending = timers.set(() => {
         pending = null;
-        if (!done) show(message);
+        if (!done) {
+          shown = true;
+          show(message);
+        }
       }, graceMs);
     },
     loaded() {
       done = true;
       cancel();
+      shown = false;
       show(null);
     },
     dispose() {

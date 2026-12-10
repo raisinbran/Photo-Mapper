@@ -144,6 +144,8 @@ export function fitSummary(fit: { maxM: number; redundant: number }): {
 
 export type MapDrawing = {
   id: number;
+  /** `placementKey` of the drawing: changes with its geometry or placement, not layers or opacity. */
+  key: string;
   opacity: number;
   lines: LineCollection;
 };
@@ -168,6 +170,21 @@ export function drawingBounds(list: MapDrawing[]): [[number, number], [number, n
   }
   return w === Infinity ? null : [[w, s], [e, n]];
 }
+
+export type FrameState = { key: string; hasPhotos: boolean };
+
+/**
+ * Whether the camera should move to the drawings: only when no photo is framed (photos win) and
+ * either a drawing was added or re-placed, or the last located photo just went away. Layer and
+ * opacity changes keep the same key and so leave the camera alone.
+ */
+export function shouldFrameDrawings(prev: FrameState, now: FrameState): boolean {
+  if (now.hasPhotos || now.key === '') return false;
+  return now.key !== prev.key || prev.hasPhotos;
+}
+
+/** One key for a set of map drawings. */
+export const drawingsKey = (list: MapDrawing[]): string => list.map((d) => d.key).join('|');
 
 /** Fetched `[lon, lat]` geometry by placement, so toggling a layer never refetches. */
 export type GeometryCache = ReadonlyMap<string, DrawingFeature[]>;
@@ -224,7 +241,7 @@ export async function mapDrawings(
     next.set(key, features);
     const lines = toLines(features, hiddenLayers(d));
     dropped += lines.dropped;
-    drawings.push({ id: d.id, opacity: d.opacity, lines });
+    drawings.push({ id: d.id, key, opacity: d.opacity, lines });
   }
   return { drawings, failed, reasons, dropped, cache: next };
 }
