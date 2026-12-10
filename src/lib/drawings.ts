@@ -86,6 +86,14 @@ export function plottable(drawings: DrawingInfo[]): DrawingInfo[] {
   return drawings.filter((d) => d.visible && isPlaced(d));
 }
 
+/**
+ * Whether the map stays mounted for these drawings. A placed drawing that is only switched off
+ * still counts, so hiding and showing the last one keeps the same map and its camera.
+ */
+export function holdsMap(drawings: DrawingInfo[]): boolean {
+  return drawings.some(isPlaced);
+}
+
 export type ControlText = { x: string; y: string; lon: string; lat: string };
 export type ControlResult = { ok: true; control: Control } | { ok: false; reason: string };
 

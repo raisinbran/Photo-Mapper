@@ -20,6 +20,7 @@ import {
   drawingBounds,
   shouldFrameDrawings,
   nextFrameState,
+  holdsMap,
   parseControl,
   placementKey,
   plottable,
@@ -509,5 +510,18 @@ describe('nextFrameState', () => {
   });
   it('adopts the new state when something is drawn', () => {
     expect(nextFrameState(st('a', true), st('b', false))).toEqual(st('b', false));
+  });
+});
+
+describe('holdsMap', () => {
+  const d = (visible: boolean, placed: boolean) =>
+    ({ visible, registration: placed ? {} : null, knownCrs: null }) as unknown as DrawingInfo;
+  it('keeps the map for a placed drawing even when it is switched off', () => {
+    expect(holdsMap([d(false, true)])).toBe(true);
+    expect(holdsMap([d(true, true)])).toBe(true);
+  });
+  it('lets go when nothing is placed', () => {
+    expect(holdsMap([])).toBe(false);
+    expect(holdsMap([d(true, false)])).toBe(false);
   });
 });
