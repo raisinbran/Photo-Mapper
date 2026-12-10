@@ -698,11 +698,18 @@ fn copy_verified_between(
     };
     let verdict = fill(&mut input, &mut out, size, expected)
         .and_then(|()| out.sync_all().map_err(|_| Outcome::WriteFailed));
-    // The handle must be closed before the file can be removed on Windows.
-    drop(out);
     match verdict {
-        Ok(()) => Copy::Done(temp),
+        Ok(()) => {
+            // A private copy keeps its handle so the caller can set its final permissions through
+            // it, never by path, which could have been substituted since.
+            if private {
+                temp.file = Some(out);
+            }
+            Copy::Done(temp)
+        }
         Err(outcome) => {
+            // The handle must be closed before the file can be removed on Windows.
+            drop(out);
             let temp_left = temp.discard(remove);
             Copy::Failed { outcome, temp_left }
         }
@@ -876,6 +883,22 @@ fn replace_one(
     remove: &dyn Fn(&Path) -> std::io::Result<()>,
     rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> FileResult {
+    replace_one_hooked(item, source, dest, name, stamp, remove, rename, &|_| {})
+}
+
+/// `replace_one` with a hook that runs on the temporary file's path once the copy is verified,
+/// so a test can substitute that path before the final permissions are set.
+#[allow(clippy::too_many_arguments)]
+fn replace_one_hooked(
+    item: &Item,
+    source: &Path,
+    dest: &Path,
+    name: &str,
+    stamp: &Stamp,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+    rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+    after_copy: &dyn Fn(&Path),
+) -> FileResult {
     let result = |outcome, saved_as: Option<String>, temp_left: Option<String>| FileResult {
         id: item.id,
         outcome,
@@ -902,6 +925,9 @@ fn replace_one(
     // it the old file's ordinary permission bits (Unix mode without setuid, setgid and sticky; the
     // read-only flag on Windows), so replacing does not leave a private file more open. Owner,
     // group, ACLs and extended attributes are not copied; see docs/export-limits.md.
+    after_copy(&temp.path);
+    // Set through the handle that wrote the copy, not by path: the folder is writable by others,
+    // and a path set_permissions follows a link put there since, changing an unrelated file.
     let kept = std::fs::symlink_metadata(&target).and_then(|old| {
         let mut permissions = old.permissions();
         #[cfg(unix)]
@@ -909,11 +935,16 @@ fn replace_one(
             use std::os::unix::fs::PermissionsExt;
             permissions.set_mode(permissions.mode() & 0o777);
         }
-        std::fs::set_permissions(&temp.path, permissions)
+        temp.file
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("the copy is no longer open"))?
+            .set_permissions(permissions)
     });
     if kept.is_err() {
         return result(Outcome::WriteFailed, None, temp.discard(remove));
     }
+    // Windows cannot rename a file that is still open.
+    temp.release();
     match rename(&temp.path, &target) {
         Ok(()) => {
             temp.armed = false;
@@ -1821,6 +1852,46 @@ mod tests {
             0o644,
             "set from the old file only once verified"
         );
+    }
+
+    /// The final permissions are set through the open handle, not by path: a link substituted at
+    /// the temporary name after the copy is verified must not lead to another file being changed.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_substituted_after_the_copy_never_changes_another_files_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode_of = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let outside = Scratch::new("exp-outside");
+        let sentinel = outside.path().join("sentinel.txt");
+        std::fs::write(&sentinel, b"not ours").unwrap();
+        std::fs::set_permissions(&sentinel, std::fs::Permissions::from_mode(0o666)).unwrap();
+        let a = item(1, src.path(), "a.jpg", b"new bytes");
+        let source = a.source.clone().unwrap();
+        let target = dst.path().join("a.jpg");
+        std::fs::write(&target, b"old").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let stamp = stamp_of(&target).unwrap();
+        let swap = |temp: &Path| {
+            std::fs::remove_file(temp).unwrap();
+            std::os::unix::fs::symlink(&sentinel, temp).unwrap();
+        };
+        // The rename is refused so the substituted name is not published; only the permission
+        // step is under test.
+        let r = replace_one_hooked(
+            &a,
+            &source,
+            dst.path(),
+            "a.jpg",
+            &stamp,
+            &remove_file,
+            &no_rename,
+            &swap,
+        );
+        assert_eq!(r.outcome, Outcome::WriteFailed);
+        assert_eq!(mode_of(&sentinel), 0o666, "another file's mode was changed");
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"not ours");
     }
 
     /// Setuid, setgid and sticky bits of the old file are not carried to the new one.
