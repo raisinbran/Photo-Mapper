@@ -225,11 +225,16 @@ fn finish_consent_reset(dir: &Path) -> Result<(), String> {
 }
 
 /// A backup carries the consent of the library it came from, perhaps another person's or machine's.
-/// The staged copy comes back with online maps off, so the person must opt in again here. Done on
-/// the copy, before it is published; the backup file itself is never modified.
+/// The staged copy comes back with online maps off, so the person must opt in again here. Its file
+/// stamps are cleared too: they describe the files of the profile that made the backup, and a
+/// restored library must re-read and re-hash each original rather than trust a stamp on trust.
+/// Done on the copy, before it is published; the backup file itself is never modified.
 fn withdraw_consent(path: &Path) -> Result<(), String> {
     Store::open(path)
-        .and_then(|store| store.set_online_maps(false))
+        .and_then(|store| {
+            store.set_online_maps(false)?;
+            store.clear_file_stamps()
+        })
         .map_err(|_| "That backup could not be prepared for restore.".to_string())
 }
 
@@ -987,6 +992,101 @@ mod tests {
             before,
             "the backup file must stay untouched"
         );
+    }
+
+    /// A library with one photo whose recorded stamp matches the file really at its path but whose
+    /// recorded content hash does not: an unchecked stamp makes the library trust that file.
+    fn stamped_library(lib: &Path, src: &Path) -> (Store, crate::catalog::PhotoFile) {
+        let file = src.join("x.jpg");
+        std::fs::write(&file, b"AAAA").unwrap();
+        let stamp = crate::import::file_stamp(&std::fs::File::open(&file).unwrap());
+        assert!(stamp.is_some());
+        let mut store = Store::open(&lib.join(LIBRARY)).unwrap();
+        let root = store
+            .add_root("src", std::fs::canonicalize(src).unwrap().to_str().unwrap())
+            .unwrap();
+        let mut p = photo(0);
+        p.rel_path = "x.jpg".into();
+        p.size_bytes = 4;
+        p.content_hash = crate::metadata::content_hash(&b"BBBB"[..]).unwrap().0;
+        p.stamp = stamp;
+        store.import_batch(root, &[p]).unwrap();
+        let f = store.photo_files().unwrap().remove(0);
+        assert_eq!(f.stamp, stamp);
+        (store, f)
+    }
+
+    /// Stamps in a backup describe the files of the profile that made it. A restored library must
+    /// re-read and re-hash each original, not trust a stamp that happens to match.
+    #[test]
+    fn a_restored_library_does_not_trust_recorded_file_stamps() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let src = Scratch::new("rs-bk-src");
+        let src_lib = Scratch::new("rs-bk-lib");
+        let (store, _) = stamped_library(src_lib.path(), src.path());
+        // The fixture is meaningful: the library it came from trusts the stamp.
+        let store = Mutex::new(store);
+        crate::import::check_files(&store).unwrap();
+        assert!(store.lock().unwrap().photo_files().unwrap()[0].present);
+        let file = bk
+            .path()
+            .join(backup::create(&store, bk.path()).unwrap().file_name);
+        let before = std::fs::read(&file).unwrap();
+        stage(lib.path(), &file).unwrap();
+        let staged = Store::open(&lib.path().join(PENDING)).unwrap();
+        assert_eq!(staged.photo_files().unwrap()[0].stamp, None);
+        drop(staged);
+        assert_eq!(std::fs::read(&file).unwrap(), before, "backup untouched");
+        apply_pending(lib.path(), "20261209T000000Z").unwrap();
+        let restored = Mutex::new(Store::open(&lib.path().join(LIBRARY)).unwrap());
+        assert_eq!(
+            restored.lock().unwrap().photo_files().unwrap()[0].stamp,
+            None
+        );
+        crate::import::check_files(&restored).unwrap();
+        assert!(
+            !restored.lock().unwrap().photo_files().unwrap()[0].present,
+            "the file at the path does not have the recorded content"
+        );
+    }
+
+    /// A copy staged by an older version, or a swap it journalled, still carries stamps. They are
+    /// cleared whichever way it is finished, at any interruption.
+    #[test]
+    fn legacy_staged_copies_and_journals_lose_their_stamps_too() {
+        for stop in (0..8).map(Some).chain([None]) {
+            let lib = Scratch::new("rs-lib");
+            let bk = Scratch::new("rs-bk");
+            let src = Scratch::new("rs-bk-src");
+            let src_lib = Scratch::new("rs-bk-lib");
+            let (store, _) = stamped_library(src_lib.path(), src.path());
+            let store = Mutex::new(store);
+            let file = bk
+                .path()
+                .join(backup::create(&store, bk.path()).unwrap().file_name);
+            crash_image(lib.path(), 1);
+            stage(lib.path(), &file).unwrap();
+            {
+                // As an older version left it: stamps still recorded.
+                let pending = lib.path().join(PENDING);
+                let conn = Connection::open(&pending).unwrap();
+                conn.execute("UPDATE photo SET file_stamp = 42", [])
+                    .unwrap();
+                drop(conn);
+                settle(&pending).unwrap();
+            }
+            if let Some(n) = stop {
+                let _ = apply_with(lib.path(), "20261209T000000Z", &mut Fault::after(n));
+            }
+            apply_pending(lib.path(), "20261209T000000Z").unwrap();
+            let restored = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            assert_eq!(
+                restored.photo_files().unwrap()[0].stamp,
+                None,
+                "stop {stop:?}"
+            );
+        }
     }
 
     /// A copy staged by an older version still says "on". Applying it must come up with maps off,
