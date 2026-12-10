@@ -450,6 +450,13 @@
     if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15) });
   }
 
+  /** Frames the camera on a box; resizes first because the map may have been hidden behind another screen. */
+  export function frameBox(box: [[number, number], [number, number]]) {
+    if (!map) return;
+    map.resize();
+    map.fitBounds(box, { padding: 48, maxZoom: 15 });
+  }
+
   /** True once the map has stayed settled for two frames (no motion, nothing loading); false on timeout. */
   export async function settled(timeoutMs = 5000): Promise<boolean> {
     if (!map) return false;
