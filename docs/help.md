@@ -20,7 +20,7 @@ The catalog references your files rather than copying them. Identical files unde
 - Select a photo and click **Flag** to mark it for later, or **Flagged** to unmark it. Flags are saved locally.
 - If originals are missing, **Show photos whose original is missing** controls whether their records are included in the map and list. A cached preview may still be available; that is not a copy of the full original.
 
-If the map has no points, check the import summary, the missing-original toggle and the filters. If no located photo records are included by the missing-original toggle, the map area has no map; photos without GPS still appear in **All**. If the filters alone hide the points, clear the filters. Drawings are not a way to add photo locations.
+If the map has no points, check the import summary, the missing-original toggle and the filters. If there are no located photos to show and no placed drawing, the map area has no map; a placed, visible drawing brings the map up and the view is framed on it; photos without GPS still appear in **All**. If the filters alone hide the points, clear the filters. Drawings are not a way to add photo locations.
 
 ## Filter photos
 
@@ -48,7 +48,7 @@ Go to **Settings > Library > Back up library…**, choose a folder and check the
 
 ### Restore
 
-1. In **Settings > Library > Restore**, click **Choose a backup…** and select a backup you made or fully trust. A restored catalog can name folders on this computer, and the app can read files there. It does not ask you to approve those source folders again.
+1. In **Settings > Library > Restore**, click **Choose a backup…** and select a backup you made or fully trust. A restored catalog can name folders on this computer, and the app can read files there. It does not ask you to approve those source folders again. A restore clears the stored file fingerprints, so after restarting the app re-reads and re-hashes every original before marking it present; this can take a while for a large library.
 2. The app checks the file and stages the restore. The current library is still in use; **Cancel the restore** is available until you restart.
 3. Quit and reopen Photo Mapper. The app checks the staged copy again and keeps the previous library and its database side files in a `previous-<UTC time>` folder. Read the restore result in Settings. It does not delete the previous library automatically.
 4. If original files are missing, make the files available and relink the folders as needed. Do not manually overwrite a live catalog with the backup. If startup reports that a restore cannot resume, keep the library and previous-library folders intact and investigate the message before making changes.
