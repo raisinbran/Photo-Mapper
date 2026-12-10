@@ -139,6 +139,9 @@ pub fn parse_with(bytes: &[u8], tolerance: f64, limits: &Limits) -> Result<LandX
     if !(tolerance.is_finite() && tolerance > 0.0) {
         return Err(LandXmlError::BadTolerance);
     }
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(LandXmlError::TooLarge);
+    }
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let mut reader = Reader::from_reader(bytes);
     let mut cx = Cx::new(tolerance, *limits);
@@ -159,11 +162,16 @@ pub fn parse_with(bytes: &[u8], tolerance: f64, limits: &Limits) -> Result<LandX
             Event::End(_) => cx.end()?,
             Event::Text(t) => cx.text(&t),
             Event::DocType(_) => return Err(LandXmlError::Dtd),
-            // An entity reference is only ever a predefined or numeric one in text we do not use;
-            // none is expanded here.
-            Event::GeneralRef(_) | Event::CData(_) | Event::Comment(_) | Event::Decl(_) => {}
-            Event::PI(_) => {}
-            Event::Eof => break,
+            // Inside a coordinate a reference or CDATA could splice text into another valid
+            // number, so the point is refused instead of decoded.
+            Event::GeneralRef(_) | Event::CData(_) => cx.poison(),
+            Event::Comment(_) | Event::Decl(_) | Event::PI(_) => {}
+            Event::Eof => {
+                if !cx.stack.is_empty() {
+                    return Err(LandXmlError::Syntax(bytes.len()));
+                }
+                break;
+            }
         }
         if cx.stopped {
             break;
@@ -219,6 +227,7 @@ struct Cx {
     stopped: bool,
     units: Units,
     units_seen: bool,
+    unit_chosen: bool,
     geometry_seen: bool,
     crs: Option<CrsHint>,
     alignments: usize,
@@ -271,6 +280,7 @@ impl Cx {
             stopped: false,
             units: Units::Unitless,
             units_seen: false,
+            unit_chosen: false,
             geometry_seen: false,
             crs: None,
             alignments: 0,
@@ -378,6 +388,10 @@ impl Cx {
             let unit = get("linearUnit").unwrap_or("").to_ascii_lowercase();
             let imperial = name == "Imperial";
             if name == "Metric" || imperial {
+                if self.unit_chosen {
+                    return Err(LandXmlError::Structure("more than one unit in Units"));
+                }
+                self.unit_chosen = true;
                 self.units = match (imperial, unit.as_str()) {
                     (false, "meter" | "metre") => Units::Meters,
                     (false, "millimeter" | "millimetre") => Units::Millimeters,
@@ -478,6 +492,15 @@ impl Cx {
         }
     }
 
+    fn poison(&mut self) {
+        if self.stack.len() == 6 {
+            if let Some((_, buf)) = self.child.as_mut() {
+                // Longer than any point, so the element ends as damaged.
+                buf.push_str(&"x".repeat(MAX_TEXT + 1));
+            }
+        }
+    }
+
     fn text(&mut self, t: &quick_xml::events::BytesText<'_>) {
         if self.stack.len() == 6 {
             if let Some((_, buf)) = self.child.as_mut() {
@@ -554,6 +577,12 @@ impl Cx {
     }
 
     fn add_points(&mut self, pts: Vec<Pt>) {
+        // The run is held in memory until it is flushed, so it counts against the budget now.
+        if self.points + self.run.len() + pts.len() > self.limits.points {
+            self.flush();
+            self.truncate();
+            return;
+        }
         if let Some(last) = self.run.last().copied() {
             let join = self.slack(0.0);
             if (last[0] - pts[0][0]).hypot(last[1] - pts[0][1]) <= join {
@@ -1118,5 +1147,62 @@ mod tests {
         assert_eq!(names, ["X", "Alignment 2"]);
         assert_eq!(r.drawing.features.len(), 3);
         assert_eq!(r.alignments, 3);
+    }
+
+    #[test]
+    fn one_long_connected_alignment_respects_the_point_budget() {
+        let segs: String = (0..200)
+            .map(|i| {
+                format!(
+                    r#"<Line><Start>0 {}</Start><End>0 {}</End></Line>"#,
+                    i,
+                    i + 1
+                )
+            })
+            .collect();
+        let lim = Limits {
+            points: 50,
+            ..Limits::DEFAULT
+        };
+        let r = parse_with(body(&segs).as_bytes(), 0.01, &lim).unwrap();
+        let kept: usize = r.drawing.features.iter().map(|f| f.points.len()).sum();
+        assert!(kept <= 50, "{kept}");
+        assert_eq!(warn_count(&r, WarningCode::Truncated), 1);
+    }
+
+    #[test]
+    fn size_limit_applies_to_bytes_given_directly() {
+        let big = vec![b' '; MAX_FILE_BYTES as usize + 1];
+        assert_eq!(parse_bytes(&big, 0.01), Err(LandXmlError::TooLarge));
+    }
+
+    #[test]
+    fn references_cdata_and_unclosed_documents_are_not_guessed() {
+        for g in [
+            r#"<Line><Start>0 0</Start><End>0 &#49;0</End></Line>"#,
+            r#"<Line><Start>0 0</Start><End>0 &amp;5</End></Line>"#,
+            r#"<Line><Start>0 0</Start><End>0 <![CDATA[10]]></End></Line>"#,
+        ] {
+            let r = parse(&body(g)).unwrap();
+            assert!(r.drawing.features.is_empty(), "{g}");
+            assert_eq!(warn_count(&r, WarningCode::Malformed), 1, "{g}");
+        }
+        for cut in [
+            r#"<LandXML version="1.2"><Alignments>"#,
+            r#"<LandXML version="1.2"><Alignments><Alignment><CoordGeom><Line><Start>0 0"#,
+        ] {
+            assert!(matches!(parse(cut), Err(LandXmlError::Syntax(_))), "{cut}");
+        }
+    }
+
+    #[test]
+    fn two_units_inside_one_units_element_are_ambiguous() {
+        for u in [
+            r#"<Metric linearUnit="meter"/><Imperial linearUnit="foot"/>"#,
+            r#"<Metric linearUnit="meter"/><Metric linearUnit="meter"/>"#,
+        ] {
+            let x = format!(r#"<LandXML version="1.2"><Units>{u}</Units></LandXML>"#);
+            assert!(matches!(parse(&x), Err(LandXmlError::Structure(_))), "{u}");
+        }
     }
 }
