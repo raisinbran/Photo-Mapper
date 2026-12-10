@@ -1,0 +1,129 @@
+# Internal beta release notes and limits
+
+Scope: implementation on main at `802221e5d6234ebf326e02239eada6ba343f48db` (2026-12-10).
+The app configuration reports version `0.1.0`; this is a feature summary, not a declaration that the beta acceptance gate has passed or that a public release exists. See [Help](help.md) for instructions. Code and earlier test records were inspected; no new native, build, performance or live-service tests were run for these notes. **Unverified** means the stated evidence does not establish the behavior on the relevant system or current revision.
+
+## Included in this beta
+
+- Local JPEG/PNG catalog with GPS, camera and capture metadata; duplicate detection, missing-original state, local previews and flags.
+- Interactive map with clustered markers, a photo list, All/In current view scopes, and shared camera/date filters including undated photos.
+- Export of unchanged originals from a fixed snapshot of the filtered list, with a name-conflict preview, skip, keep both, opt-in replace and cancellation.
+- Checked library backup, staged restore on restart, preservation of the previous library, and source-folder relinking for photos and drawings.
+- Read-only ASCII DXF linework overlays, placement by a limited coordinate-system list or matched control points, visibility, opacity and layer controls.
+- Optional OpenStreetMap street tiles, local tile cache and a clear-cache control. Local map display is the default.
+
+Not included: direct DWG/DGN or binary DXF import, full CAD drawing/editing, general coordinate-system support, satellite/terrain/other online providers, bulk offline tile downloads, and map printing or PDF export. The app is for internal use; no automatic updater or public distribution is claimed.
+
+## Photo and map limits
+
+Source: [import.rs](../src-tauri/src/import.rs), [decode.rs](../src-tauri/src/decode.rs), [thumbs.rs](../src-tauri/src/thumbs.rs), [filters.ts](../src/lib/filters.ts), [MapView.svelte](../src/lib/MapView.svelte).
+
+| Limit | Value or effect |
+| --- | --- |
+| Photo formats | `.jpg`, `.jpeg`, `.png` only. Invalid or unreadable images are refused. |
+| File size | 512 MB in the UI; exactly 512 * 1024 * 1024 bytes in code. Larger files are skipped. |
+| Decoder limits | 30,000 pixels per edge; 768 * 1024 * 1024 bytes for decoder allocation. A smaller file can still be too large to decode. |
+| Import problem report | Up to 200 problems listed by name; the rest are counted. |
+| Cached previews | Longest edge 320 pixels, not full-resolution originals. |
+| Marker clusters | Cluster maximum zoom 14. Identical coordinates may remain grouped for selection. |
+
+Photos without usable GPS can be listed but not mapped. Date filters compare camera calendar dates inclusively, without time-zone conversion. Original bytes are not stored in the catalog. Missing originals may have a cached preview but cannot be exported from the cache. Large real-world catalogs and responsiveness on the current native build are unverified; historical benchmark evidence is not an acceptance result for this revision.
+
+## Export limits
+
+Source: [Export: known limits](export-limits.md) and [export.rs](../src-tauri/src/export.rs). The constraints below apply to original-file export, not map printing.
+
+- Skip is the default. A final name is created by a hard link that fails if the name already exists; there is no check-then-rename fallback. The destination must support hard links. NTFS, APFS, HFS+ and common Linux file systems support them; FAT, exFAT (including many removable drives/SD cards) and some network shares do not. A failed file is reported as "could not be written" without a final name. A successful copy whose temporary name could not be removed is listed as copied, and the result immediately warns with that file name that it can hold private photo data and should be deleted by hand.
+- Nothing is written to final names until the folder preview has been reviewed and export started. The preview distinguishes identical files, different files, folders/links and other unverifiable names. Keep both tries the original name, then numbered alternatives such as `name (2).ext` if the file system reports it taken. Skip leaves conflicts alone.
+- Replace must be selected explicitly. It is limited to regular files listed as different that still match the preview exactly: size, modified time, change time, file identity (device/inode on Unix, volume serial/file index on Windows), and SHA-256 of contents. These are checked through one open handle, checked against the name afterwards, and checked again just before replacing. Files without reliable metadata or reads, files changed or swapped during those checks, links, folders, read-only files, identical files and files created after the preview are not replaced. The second photo with a shared name never replaces the first. The checked new copy replaces the old one by a single rename in the destination folder. The instant between the last check and rename is not race-free; privileged operations or unusual file systems can also affect the reliability of change time. A replaced file is not retained and cannot be recovered using the app.
+- Unicode NFC/NFD and case (including ß/SS) are treated as equivalent on every platform for the batch-name check. Later matching names cannot replace an earlier copy: under Skip they are skipped; under Keep both or Replace they use numbered alternatives when the file system reports a clash. Other file-system-specific folding rules are not covered by the batch check, but a clash there does not overwrite a file.
+- Before anything is written, each original is read and hashed through one open handle and must still match its recorded size and SHA-256; only then is the same handle read again into the temporary file and rechecked. A file whose content differs (for example a link swapped in at the path) is not written; a redirection to a file with the recorded content is not detected. This is partial protection, not confinement to the source folder: the first read still reads whatever the path leads to, and a file outside the folder with the recorded content could be rewritten between the two reads; a root-confined no-follow open is not built. Windows junctions and macOS are untested for this.
+- Names longer than **200 bytes** are shortened at the stem to retain the extension (up to **16 bytes**, including the dot in code). These are byte limits, not character counts.
+- A forced stop can leave `.pm-export-<pid>-<nanos>-<n>.part` in the destination. Later exports only report matching names **over an hour old** (`leftoverTemps` in the report, names only); the app never deletes those possible leftovers automatically or offers to delete them. A matching name and age do not prove ownership. Delete by hand only after confirming no export is running and the file is not needed.
+
+Verification: [export-limits.md](export-limits.md) records native Windows/macOS destination behavior and cancel/failure cleanup as unverified. A historical [Windows trial](windows-export-backup-restore-trial.md) on NTFS did verify skip/keep both, cancellation and normal cleanup; it did not cover FAT/exFAT, another drive, network/cloud-synced destinations, forced-stop leftovers or cleanup failure. Native Replace on real file systems is unverified for the current code. The earlier APFS trial found that a read-only file could be replaced and NFC/NFD or ß/SS names were not treated as one; the fixes are covered in code/unit tests but, per the limits document, have not been rerun there. Neither that older trial nor the unit tests establish the behavior of the current build.
+
+## Library backup, restore and relink limits
+
+Source: [Library backup](library-backup.md), [Relinking source folders](relink-source-folders.md), [relink.rs](../src-tauri/src/relink.rs), [Settings.svelte](../src/lib/Settings.svelte), and the [Windows trial](windows-export-backup-restore-trial.md).
+
+- One backup runs at a time; the library is locked while the consistent catalog copy is made. Large catalogs have not been timed. The destination must support hard links; an existing backup is never overwritten (a clash adds ` (2)` and so on). A temporary copy that cannot be removed is reported by name and contains private catalog data.
+- Backups include the catalog (including locations, local source-folder paths, flags, settings, and drawing geometry and placement). Original photos, source CAD files and preview cache are separate. Keep the backup private. Restore only trusted backups: source-folder paths in a restored catalog are not re-authorized, and the app can read files there. A restore clears every recorded file stamp, so the first check re-reads and re-hashes each original and marks it present only if its content matches; large libraries are untimed. It never writes to those source folders as part of restoration.
+- Only one app instance may use a library, and only one restore may be staged. Applying a restore requires a restart. The prior database and its side files are kept together in a previous-library folder. The interrupted swap is designed to resume or stop safely when its checks fail; do not manually replace the running library or delete the prior files to clear a startup error.
+- Relink checks both photo and drawing files by relative name, size and SHA-256. A matching name with different content, no matching files, or a location already used by another source folder prevents the change. Absent files stay missing. It cannot be cancelled or merge folders and it neither moves nor copies originals.
+- Unverified: native current-build backup/restore and relink behavior on Windows/macOS, cross-OS restore, large-catalog backup timing, hard-link failures on removable/network file systems, durability across power loss (directory flushing is Unix-only), and relink/file-job overlap in a native run. The older Windows trial covered normal backup, staged restore, forced process interruption, retained old files, and the second-instance startup dialog; this is not verification of the current head. The other startup-error dialog paths and macOS startup dialog remain unverified in the cited record.
+
+## CAD overlay limits
+
+Sources: [DXF reader](../src-tauri/src/cad/dxf.rs), [curve handling](../src-tauri/src/cad/mod.rs), [drawing import](../src-tauri/src/drawing_import.rs), [geometry codec](../src-tauri/src/cad/codec.rs), and [drawing store](../src-tauri/src/drawing_store.rs). Reader version **2** reduces expansion limits compared with earlier stored drawings. Import and map display have separate ceilings.
+
+| DXF reader limit | Value |
+| --- | --- |
+| File size | 64 MiB (64 * 1024 * 1024 bytes) |
+| Expanded features | 500,000 |
+| Generated points | 4,000,000 |
+| Layer-name bytes in reader | 32 * 1024 * 1024 bytes (32 MiB) |
+| Expanded block references | 1,000,000 |
+| Entities visited including block expansions | 20,000,000 |
+| Block nesting depth | 16 |
+| Cells per block array | 10,000 |
+| Model-space expansion batch | 4096 entities |
+| Curve segment cap | 4096 |
+| Curve approximation target | 0.01 m for known drawing units; 0.01 drawing units if unknown, subject to the segment cap |
+| Stored geometry decoder expanded layer names | 256 * 1024 * 1024 bytes (256 MiB) |
+| Map display features per drawing | 250,000 |
+| Map display points per drawing | 1,500,000 |
+| Map stored geometry bytes per drawing | 32 * 1024 * 1024 bytes (32 MiB) |
+| Map expanded layer-name bytes per drawing | 64 * 1024 * 1024 bytes (64 MiB) |
+
+Only ASCII DXF model-space linework is read: LINE, LWPOLYLINE, supported POLYLINE (including curved bulges), ARC, CIRCLE and supported nested INSERT block references. Geometry is flattened to 2D; it is not a full CAD renderer. Paper-space items, unsupported entities (including meshes, hatches/fills, text and splines), tilted-plane entities, bad block references and damaged items can be omitted. Oversized input files are refused; expanded drawings may be truncated or have block references omitted when limits are hit, with warnings. A successfully read drawing can still exceed a map-display ceiling and be refused for display. Reduce unneeded geometry or shorten layer names in a separate DXF, reimport and check the warnings. The app does not alter source drawings. Stored geometry is not automatically a fresh read of the source: add the file again to reload, and reconfirm placement if required.
+
+### Placement limits
+
+Sources: [register.rs](../src-tauri/src/cad/register.rs), [crs.rs](../src-tauri/src/cad/crs.rs), [DrawingCard.svelte](../src/lib/DrawingCard.svelte), [KnownCrsPicker.svelte](../src/lib/KnownCrsPicker.svelte), and [drawings.ts](../src/lib/drawings.ts).
+
+| Limit | Value or effect |
+| --- | --- |
+| Local control fit | At least 2 distinct controls, with a third recommended to check the fit; 12 rows maximum in the UI, 1000 controls maximum in the solver. |
+| Local fit radius | 50,000.0 m from the tangent point; local-plane error is about half a metre there. Not intended for drawings spanning regions. |
+| Local fit warning | More than 0.5 m largest control miss prompts checking; scale disagreement of more than 2% from a declared unit prompts a warning. These are not survey accuracy guarantees. |
+| Known coordinate systems | WGS84 UTM zones 1-60 north and south (EPSG:32601-32660 and EPSG:32701-32760); NAD83 UTM zones 1N to 23N (EPSG:26901 to 26923); NAD83 / California zones 2, 3, 4, 5 and 6 in US survey feet (EPSG:2226-2230), and zones 2, 4, 5 and 6 in metres (EPSG:26942, 26944, 26945, 26946); there is no zone 3 metre entry, and zone 1 is absent. Unknown units prevent known-system placement. |
+| Known-system region confirmation | At most 2 degrees on each side; checks the drawing's center against the box. |
+| Known-system control confirmation | At least 1 place; UI maximum 8 rows, backend maximum 20 controls; every control must land within 50 m. |
+| Datum approximation | NAD83 is treated as identical to WGS84; they differ by about one to two metres in North America, and no datum grid is applied. |
+| Drawing opacity | 10% to 100%, in 5% steps in the UI. |
+
+Region confirmation and a successful mathematical fit are not proof that a coordinate system or controls are correct. Local fitting is translation, rotation and uniform scale, not rubber-sheeting. Check known independent locations. No survey-grade accuracy is claimed. Real project drawing compatibility, large-overlay performance and native display/reload/placement at the current head are unverified.
+
+## Online maps and privacy
+
+Sources: [provider evidence](b3-provider-evidence.md), [tiles.rs](../src-tauri/src/tiles.rs) and [Settings.svelte](../src/lib/Settings.svelte).
+
+- Only OpenStreetMap standard street tiles from `https://tile.openstreetmap.org` are enabled; no key, no charge, best effort, no SLA. The provider may refuse access. No prefetch, pre-seeding, `.mbtiles` creation or offline download; print rights are unverified (display only).
+- Opt-in is off by default and per library. Only tile coordinates are passed to the fixed native request route; the provider can see the network address and viewed area. No photo files, photo details or local paths are sent in tile requests. Turn the option off to stop new requests. A request admitted before opt-out may still open its connection afterwards (the accepted boundary is logical admission, not transport-level cancellation), and data already sent cannot be recalled. Restoring a backup resets online maps to off. Cached tiles remain until cleared and are not shown while disabled. Attribution is displayed; opening the credit link intentionally opens the provider's copyright page.
+
+| Tile handling limit | Value |
+| --- | --- |
+| Maximum tile zoom | 19 |
+| Largest tile accepted | 512 * 1024 bytes (512 KiB) |
+| Simultaneous requests | 2 (app limit, not a provider quota) |
+| Default cache lifetime without usable response directives | 7 days (7 * 24 * 3600 seconds) |
+| Maximum cache lifetime | 30 days (30 * 24 * 3600 seconds) |
+| Disk cache budget | 256 * 1024 * 1024 bytes (256 MiB); oldest tiles pruned |
+| Cooldown after service refusal/failure | 5 * 60 seconds (5 minutes) |
+
+The cache honors cache-control and revalidates stale tiles; redirects are refused. Historical [macOS](b3-macos-results.md) and [Windows](b3-windows-results.md) tests report cache clearing and online-map behavior. Live provider behavior and policy compliance on this exact build are unverified. No other provider is enabled; USGS imagery terms/quota and print rights are unverified, and Google Map Tiles, Azure Maps and MapTiler remain excluded under the no-cost gate.
+
+## Distribution and third-party notices
+
+The app is for trusted internal testing, not an approved public release. Use the [local build procedure](b4-build-procedure.md); do not disable system security. macOS builds are ad-hoc signed, not notarized, and Windows builds are unsigned. The [real-download trial](b4-real-download-results.md) observed first-open security blocks/prompts on the tested Mac and Windows executable. Other OS versions, reputation/security policies, actual installer install/uninstall and current exact-head packages are unverified. A cross-built Intel Mac executable was not run. Older than macOS 14, an isolated test profile uses the shared WebKit store; full UI-preference isolation is unverified there.
+
+See [Third-party notices](../THIRD_PARTY_NOTICES.md), [generated licence review copy](../THIRD_PARTY_LICENSES.txt), [dependency inventory](b4-dependency-inventory.md), and [build procedure](b4-build-procedure.md). The following records describe notice coverage, not a licensing clearance:
+
+- The Rust lockfile has 472 entries: the app's own crate plus **471 registry packages**, of which **453 are normal or build dependencies and 18 test-only** (the generated, CI-checked inventory). The notices file previously said 468; it now says 471. **Five MPL-2.0 packages** (`cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, `selectors`) are used unmodified. npm has **128 packages: 26 runtime and 102 dev**. Lockfile classification does not establish what ships; the actual shipped set is unverified.
+- The notices list **7 packages** still without a licence text: `libappindicator-sys` (Linux only, declared Apache-2.0 OR MIT, no repository in its metadata), plus six npm packages: `is-reference`, `locate-character` and the four Linux `@rolldown` / `@tauri-apps/cli` binaries. Do not infer that dev-only or optional packages are not shipped without bundle inspection.
+- Some missing licence files were supplemented from upstream at the exact pinned version. Packages offering a licence choice use MIT. `selectors` has a generic MPL-2.0 text, not its upstream notice. `proj4rs` and `proj4rs-geodesic` have generic MIT texts without copyright lines, not the authors' own notices; their licence file or copyright line must be obtained before distribution. The review copy omits email addresses and is not an unmodified notice set.
+- The bundled `THIRD_PARTY_LICENSES.txt` is the partial, redacted review copy, not the generated per-platform candidate. Its appended notices cover the Rust standard library (Rust **1.97** toolchain), `ring`'s `third_party/fiat/LICENSE`, `regex-syntax`'s `LICENSE-UNICODE` and where MPL-2.0 source can be obtained. NSIS and WiX installer tooling are not covered. The full file is generated/checked on Linux x64 only; without `--platform` the generator exits **2** on Windows/macOS, as the notices state. Candidate notices produced with `--platform` are not verified distribution notices.
+- The handwritten notices record the resource in a Linux deb only. Later [macOS](b4-macos-results.md) and [Windows installer](b4-windows-installer-results.md) evidence at main `fa50fff` found the resource in the macOS `.app`/`.dmg` and extracted Windows MSI; NSIS lists the file in its installer script, but the setup executable was not extracted. The packaging check at the current revision remains unverified. The build procedure's binary scan saw **74 of the roughly 300 crates** in the Linux build, **65** on Windows x64, and **73** each on macOS arm64 and x86_64, none missing from their candidate sets. Only crates with embedded paths were visible; this is partial evidence, not proof of complete notices. Scan exit status **0** means none missing among the visible crates, **1** means a missing crate, and **2** means a usage/read error or no embedded crate paths (inconclusive).
+
+Complete unmodified upstream notices, actual packaged dependency coverage, installer-tool notices, current native package inspection and build-tool provenance remain open. These notes do not certify that any distribution is compliant.

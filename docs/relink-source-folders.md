@@ -5,8 +5,8 @@ When a library is moved to another computer, or a drive letter or mount point ch
 What the backend does (`relink.rs`, commands `list_roots` and `relink_root`):
 
 - The person chooses the new folder with the native folder picker, opened by Rust. The renderer gets no dialog permission.
-- Every photo of that source folder is looked up by its recorded relative path in the chosen folder, through the same link-refusing resolver the app uses for originals, and accepted only if its size and SHA-256 equal what was imported.
-- A file with the same name but different content refuses the whole relink and changes nothing. A folder where none of the photos is found also changes nothing.
+- Every photo and every CAD drawing file of that source folder is looked up by its recorded relative path in the chosen folder, through the same link-refusing resolver the app uses for originals, and accepted only if its size and SHA-256 equal what was imported or last read.
+- A file with the same name but different content refuses the whole relink and changes nothing. A folder where none of the photos or drawings is found also changes nothing.
 - Otherwise the new path and the verified present/missing state of every photo of that folder are committed in one transaction (no second whole-library hash pass); if the commit fails, the old path and states stay. Photos not found at the new location stay missing. Choosing the folder's current location rechecks it the same way without redirecting, which is how to pick up files copied there later.
 - A location already used by another source folder is refused. Merging two source folders is not done.
 - Nothing is copied, moved or deleted.
