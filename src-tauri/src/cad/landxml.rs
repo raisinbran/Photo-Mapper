@@ -495,8 +495,10 @@ impl Cx {
     fn poison(&mut self) {
         if self.stack.len() == 6 {
             if let Some((_, buf)) = self.child.as_mut() {
-                // Longer than any point, so the element ends as damaged.
-                buf.push_str(&"x".repeat(MAX_TEXT + 1));
+                // Once over the limit the point is damaged and nothing more is added.
+                if buf.len() <= MAX_TEXT {
+                    *buf = "x".repeat(MAX_TEXT + 1);
+                }
             }
         }
     }
@@ -505,7 +507,8 @@ impl Cx {
         if self.stack.len() == 6 {
             if let Some((_, buf)) = self.child.as_mut() {
                 if buf.len() <= MAX_TEXT {
-                    buf.push_str(t.as_ref());
+                    // At most one limit's worth per event, so text cannot grow past twice the cap.
+                    buf.extend(t.as_ref().chars().take(MAX_TEXT + 1));
                 }
             }
         }
@@ -1203,6 +1206,19 @@ mod tests {
         ] {
             let x = format!(r#"<LandXML version="1.2"><Units>{u}</Units></LandXML>"#);
             assert!(matches!(parse(&x), Err(LandXmlError::Structure(_))), "{u}");
+        }
+    }
+
+    #[test]
+    fn repeated_references_and_cdata_stay_bounded_and_malformed() {
+        let junk = "&amp;".repeat(50_000);
+        let cd = "<![CDATA[1]]>".repeat(50_000);
+        let long = "1".repeat(100_000);
+        for pt in [junk, cd, long] {
+            let g = format!("<Line><Start>0 0</Start><End>0 {pt}</End></Line>");
+            let r = parse(&body(&g)).unwrap();
+            assert!(r.drawing.features.is_empty());
+            assert_eq!(warn_count(&r, WarningCode::Malformed), 1);
         }
     }
 }
