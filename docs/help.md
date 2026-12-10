@@ -1,0 +1,81 @@
+# Photo Mapper help
+
+Photo Mapper is an internal, local-first photo map. It reads locations and other details stored inside your photos, keeps a catalog on your computer, and leaves the original files where they are. It does not upload your photos. Online street maps are optional and off by default.
+
+For exact limits and outstanding checks, see [Release notes and limits](release-notes-and-limits.md).
+
+## Import photos
+
+1. Keep your originals in a folder you intend to keep. Choose **Import** in the sidebar and select JPEG (`.jpg` or `.jpeg`) or PNG files in the file picker.
+2. Wait for the import result. It reports new, updated, unchanged, duplicate and failed files. If you cancel, completed work is kept.
+3. Open **Map**. Photos with usable GPS coordinates appear on the map; photos without a location remain in the **All** list. The app does not guess missing coordinates or add GPS data to an original.
+
+The catalog references your files rather than copying them. Identical files under different names are detected as duplicates. If an original is moved, changed or unavailable, the catalog can retain its location but mark the original missing. Reimport an intentionally changed photo to update its record. For moved folders, use the relink steps below. Keep separate copies of the originals if they matter to you.
+
+## Explore the map and photo list
+
+- Drag to pan and scroll to zoom. The plain background works without internet access. There is no satellite or terrain layer.
+- Click a cluster to zoom in. Photos at the same location can be chosen from a group without moving their coordinates. Hover over a photo marker for a small preview; click a marker or list row to select a photo. The selected preview appears above the list. With the list focused, use the arrow keys to select and Enter to go to a located photo.
+- Use **All** for matching photos anywhere, including photos with no location. **In current view** limits the list to matching photos whose coordinates are within the visible map. Pan or zoom to change that list; the scope does not filter the map itself.
+- Select a photo and click **Flag** to mark it for later, or **Flagged** to unmark it. Flags are saved locally.
+- If originals are missing, **Show photos whose original is missing** controls whether their records are included in the map and list. A cached preview may still be available; that is not a copy of the full original.
+
+If the map has no points, check the import summary, the missing-original toggle and the filters. If no located photo records are included by the missing-original toggle, the map area has no map; photos without GPS still appear in **All**. If the filters alone hide the points, clear the filters. Drawings are not a way to add photo locations.
+
+## Filter photos
+
+The filters above the list apply to both the map and the photo list. Export uses the resulting list, including its selected scope.
+
+- **Camera:** select a camera from the catalog, or **Any**.
+- **From** and **To:** set either or both calendar dates. Both endpoints are included. Dates are the camera's recorded calendar dates; no time-zone conversion is applied to this filter.
+- **No date:** **Hide when dated** includes undated photos when no date range is set, and hides them when a date bound is set. **Include** keeps undated photos alongside matching dated photos. **Only these** shows only undated photos and ignores From/To.
+- **Clear:** remove the camera and date filters. It does not change the list scope or missing-original toggle.
+
+## Export original photos
+
+1. Choose **All** or **In current view**, set the filters, and check the list and count. Click **Export originals (N)…**. Known missing originals are excluded; the selection is fixed when the export panel opens.
+2. Choose **Choose folder…**. Use a destination on a file system that supports hard links (see [export limits](export-limits.md)). Review the name-conflict summary before exporting.
+3. If there are conflicts, choose **Keep what is in the folder and skip those photos** (default), **Keep both** (uses numbered alternatives such as `name (2).ext` when necessary), or, if offered, **Replace**. Replace is irreversible and is restricted to eligible, different regular files listed in the preview that have not changed. It never replaces identical files, folders, links or read-only files.
+4. Click **Export** (or **Replace N and export**). Review the result for each file. Cancel stops further copies; the current file may finish. Completed copies stay in the destination.
+
+The app copies the original bytes, including GPS metadata and camera details. It does not export edited images or a map. Treat the exported photos as privately as the originals. If a source cannot be read or has changed since import, it may not be copied. An interrupted export can leave temporary files; see [Release notes and limits](release-notes-and-limits.md#export-limits) before deleting any.
+
+## Back up, restore and relink
+
+### Back up
+
+Go to **Settings > Library > Back up library…**, choose a folder and check the result. The app makes a checked SQLite catalog copy without overwriting an existing backup. The backup contains photo records, GPS data, capture details, flags, settings, source-folder paths and stored drawing data. It does not include the original photos, original CAD files or preview cache. Keep a separate backup of those original files. Protect the catalog as private data, including when you transfer it.
+
+### Restore
+
+1. In **Settings > Library > Restore**, click **Choose a backup…** and select a backup you made or fully trust. A restored catalog can name folders on this computer, and the app can read files there. It does not ask you to approve those source folders again.
+2. The app checks the file and stages the restore. The current library is still in use; **Cancel the restore** is available until you restart.
+3. Quit and reopen Photo Mapper. The app checks the staged copy again and keeps the previous library and its database side files in a `previous-<UTC time>` folder. Read the restore result in Settings. It does not delete the previous library automatically.
+4. If original files are missing, make the files available and relink the folders as needed. Do not manually overwrite a live catalog with the backup. If startup reports that a restore cannot resume, keep the library and previous-library folders intact and investigate the message before making changes.
+
+Only one app instance can open a given library at a time. Moving a library between operating systems and recovery after power loss remain unverified. See [Library backup](library-backup.md) for technical details.
+
+### Relink moved source folders
+
+Go to **Settings > Library > Source folders**. For the relevant folder, click **Choose new folder…** and select its new location. Keep the same relative file names and contents. The app checks the original bytes against its catalog for both photos and CAD drawings. If any matching-name file differs, or none matches, nothing is changed. Files absent from the new location remain missing. You can choose the same folder again to check files copied there later. A location already used by a different source folder is refused. Relinking neither moves nor copies originals and cannot merge folders. It can take time and cannot be cancelled.
+
+The current native relinking workflow is unverified on macOS and Windows. See [Relinking source folders](relink-source-folders.md) for technical details.
+
+## Add a CAD overlay
+
+1. In your CAD program, save a copy as an ASCII DXF. Choose **Drawings > Add a drawing…** and select it. Photo Mapper reads 2D linework only, including supported polylines, arcs, circles and block references. DWG, DGN, binary DXF, fills and full CAD rendering are not supported. Read any warnings about omitted geometry.
+2. Expand **Placement**. A new drawing stays off the map until placed. Choose one of the following methods:
+   - **A known coordinate system:** use this when you know the drawing's system and its units. Search the limited list of supported systems by name or EPSG code. Confirm with **A region** (a small longitude/latitude box) or **Places I know** (matching drawing X/Y and map longitude/latitude). A region only checks the drawing's middle, not its entire shape. Suggestions narrow the list; you must still choose the system. Click **Place with this system**. Unknown drawing units prevent this method. NAD83 is approximated, not precisely transformed.
+   - **Control points:** enter at least two distinct corresponding points in the drawing and on the map. Use decimal-degree longitude and latitude (west and south are negative). Add a third or more to check the placement. Click **Check the fit**, inspect the control misses and scale warning, then **Save placement**. This is a local fit, not survey-grade georeferencing.
+3. On the drawing's card in **Drawings**, use **Show on the map**, **Opacity** and the individual **Layers** checkboxes to control appearance. Then return to **Map**: a placed drawing is drawn underneath the photo markers when the map is available.
+4. To reread a drawing, add the same file again. If the geometry has changed, review and save its placement again as prompted. A failed reread can leave the last good read marked out of date. **Take off the map** clears placement; **Remove from library…** removes the catalog drawing, not the file on disk.
+
+Large or complex drawings can be incomplete or refused on the map even if import succeeds. Read the separate [DXF limits](release-notes-and-limits.md#cad-overlay-limits). Reduce unneeded layers in a separate DXF and import it again if necessary. Real project drawings and survey accuracy are unverified; always compare against known independent locations.
+
+## Opt in to online street maps
+
+In **Settings > Online map**, tick **Show the OpenStreetMap street map under my photos**. The setting is off by default and stored per library. The only online basemap implemented is OpenStreetMap's public street tiles; they are best effort, not a guaranteed service. When enabled, the map requests tiles for the area you view. The service can see your network address and the viewed map area, which can reveal the general area of your photos even though the app does not send photo files or photo details. For confidential work, leave the option off unless use of the service is permitted.
+
+Turn the setting off to return to the local background and stop new tile requests. Previously cached tiles remain on disk but are not shown while disabled. Use **Clear cached map tiles** to remove the local tile cache. A tile request already in progress when consent is withdrawn may finish; turning the setting off cannot recall data already sent. If the provider is unavailable, photos remain visible on the local map. The OpenStreetMap credit links to its copyright information in the browser when you choose it.
+
+There is no offline tile download, map-print/PDF export, satellite or terrain basemap in this beta. See [provider evidence](b3-provider-evidence.md) for the source and service constraints.
