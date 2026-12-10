@@ -183,6 +183,15 @@ export function shouldFrameDrawings(prev: FrameState, now: FrameState): boolean 
   return now.key !== prev.key || prev.hasPhotos;
 }
 
+/**
+ * The state to compare the next change against. While nothing is drawn (the only drawing is
+ * hidden) the last drawn key is kept, so showing it again is not mistaken for a new drawing and
+ * does not move the camera.
+ */
+export function nextFrameState(prev: FrameState, now: FrameState): FrameState {
+  return now.key === '' ? { key: prev.key, hasPhotos: now.hasPhotos } : now;
+}
+
 /** One key for a set of map drawings. */
 export const drawingsKey = (list: MapDrawing[]): string => list.map((d) => d.key).join('|');
 
