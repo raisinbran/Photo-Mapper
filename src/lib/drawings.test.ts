@@ -17,6 +17,7 @@ import {
   shownPlacement,
   hiddenLayers,
   mapDrawings,
+  drawingBounds,
   parseControl,
   placementKey,
   plottable,
@@ -455,5 +456,23 @@ describe('suggestions and the placement guard', () => {
     expect(states).toEqual([true, false, true]);
     run.end(b);
     expect(states).toEqual([true, false, true, false]);
+  });
+});
+
+describe('drawingBounds', () => {
+  const layer = (id: number, pts: [number, number][]) => ({
+    id,
+    opacity: 1,
+    lines: toLines([feat('A', pts)], new Set()),
+  });
+  it('covers every line of every drawing', () => {
+    expect(drawingBounds([layer(1, [[10, 20], [11, 21]]), layer(2, [[9, 22], [10, 19]])])).toEqual([
+      [9, 19],
+      [11, 22],
+    ]);
+  });
+  it('is null when nothing is drawn', () => {
+    expect(drawingBounds([])).toBeNull();
+    expect(drawingBounds([{ id: 1, opacity: 1, lines: toLines([], new Set()) }])).toBeNull();
   });
 });

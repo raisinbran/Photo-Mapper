@@ -458,7 +458,7 @@
   <main class="workspace">
     <div class="map-screen" class:hidden={screen !== 'map'}>
       <section class="card map-card" aria-label="Map">
-        {#if framed.length > 0}
+        {#if framed.length > 0 || mapLayers.length > 0}
           {#key source}
             <MapView
               bind:this={mapView}
@@ -474,7 +474,7 @@
             />
           {/key}
         {/if}
-        {#if info && framed.length === 0 && !error}
+        {#if info && framed.length === 0 && mapLayers.length === 0 && !error}
           <p class="empty map-empty">
             {#if counts && counts.total > 0 && points.some(isLocated)}
               The photos with a location all have a missing original, and those are hidden.

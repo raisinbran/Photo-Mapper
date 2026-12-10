@@ -147,6 +147,28 @@ export type MapDrawing = {
   opacity: number;
   lines: LineCollection;
 };
+/**
+ * The box around every line of the given drawings, as `[[west, south], [east, north]]`, or null
+ * when they hold no points. The map frames on this when no photo has a location.
+ */
+export function drawingBounds(list: MapDrawing[]): [[number, number], [number, number]] | null {
+  let w = Infinity;
+  let s = Infinity;
+  let e = -Infinity;
+  let n = -Infinity;
+  for (const d of list) {
+    for (const f of d.lines.features) {
+      for (const [lon, lat] of f.geometry.coordinates) {
+        if (lon < w) w = lon;
+        if (lon > e) e = lon;
+        if (lat < s) s = lat;
+        if (lat > n) n = lat;
+      }
+    }
+  }
+  return w === Infinity ? null : [[w, s], [e, n]];
+}
+
 /** Fetched `[lon, lat]` geometry by placement, so toggling a layer never refetches. */
 export type GeometryCache = ReadonlyMap<string, DrawingFeature[]>;
 
