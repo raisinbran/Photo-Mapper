@@ -38,7 +38,7 @@
   import { idleRelink, refreshRoots, relinkRoot } from './lib/relinkJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
-  import { createPlacementGuards, drawingFrame, mapDrawings, type GeometryCache, type MapDrawing } from './lib/drawings';
+  import { createPlacementGuards, drawingFrame, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
@@ -617,7 +617,7 @@
         onregister={registerDrawing}
         crs={{ list: api.listKnownCrs, suggest: api.suggestKnownCrs, place: placeWithCrs }}
         {placing}
-        drawn={mapLayers.map((d) => d.id)}
+        drawn={zoomableIds(mapLayers)}
         onzoom={zoomToDrawing}
         onclear={(id) =>
           placementGuards.run(id, () => changeDrawing(() => api.clearDrawingRegistration(id)))}

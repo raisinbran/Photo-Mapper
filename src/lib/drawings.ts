@@ -176,6 +176,11 @@ export function drawingFrame(list: MapDrawing[], id: number): [[number, number],
   return drawingBounds(list.filter((d) => d.id === id));
 }
 
+/** Ids of the drawings that have something to frame: an empty one (every layer hidden) has no box. */
+export function zoomableIds(list: MapDrawing[]): number[] {
+  return list.filter((d) => drawingFrame(list, d.id) !== null).map((d) => d.id);
+}
+
 export type FrameState = { key: string; hasPhotos: boolean };
 
 /**

@@ -19,6 +19,7 @@ import {
   mapDrawings,
   drawingBounds,
   drawingFrame,
+  zoomableIds,
   shouldFrameDrawings,
   parseControl,
   placementKey,
@@ -510,5 +511,17 @@ describe('drawingFrame', () => {
   it('is null for a drawing that is not drawn', () => {
     expect(drawingFrame(list, 3)).toBeNull();
     expect(drawingFrame([], 1)).toBeNull();
+  });
+});
+
+describe('zoomableIds', () => {
+  it('leaves out drawings whose layers are all hidden', () => {
+    const mk = (id: number, hide: boolean) => ({
+      id,
+      key: `k${id}`,
+      opacity: 1,
+      lines: toLines([feat('A', [[1, 2], [3, 4]])], new Set(hide ? ['A'] : [])),
+    });
+    expect(zoomableIds([mk(1, false), mk(2, true)])).toEqual([1]);
   });
 });

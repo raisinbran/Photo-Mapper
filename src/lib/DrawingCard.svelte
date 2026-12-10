@@ -181,7 +181,7 @@
       class="button"
       onclick={onzoom}
       disabled={!zoomable}
-      title={zoomable ? 'Show this drawing on the map' : 'Place it and switch it on to zoom to it'}
+      title={zoomable ? 'Show this drawing on the map' : 'Needs a placed, visible drawing with at least one layer shown'}
       >Zoom to drawing</button
     >
   </div>
