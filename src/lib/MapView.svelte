@@ -19,7 +19,8 @@
   import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
   import { HoverTracker, worldShift } from './hover';
-  import type { MapDrawing } from './drawings';
+  import { drawingBounds, drawingsKey, shouldFrameDrawings, type FrameState, type MapDrawing } from './drawings';
+  import { createStartGuard } from './mapStart';
   import { ATTRIBUTION, parseTileUrl, TILE_SCHEME, TILE_URL } from './online';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
@@ -55,6 +56,7 @@
   let container: HTMLDivElement;
   let map: MapLibreMap | undefined;
   let loaded = $state(false);
+  const startGuard = createStartGuard((m) => (failure = m));
   let failure = $state<string | null>(null);
   /** The online layer could not load tiles; the blank map stays usable underneath. */
   let onlineProblem = $state<string | null>(null);
@@ -251,7 +253,7 @@
     try {
       map = new MapLibreMap({
         container,
-        bounds: dataBounds(frame),
+        bounds: frame.length > 0 ? dataBounds(frame) : (drawingBounds(drawings) ?? undefined),
         fitBoundsOptions: { padding: 48, maxZoom: 15 },
         attributionControl: false,
         // North-up and flat, so the list's bounding-box In view check matches what is visible.
@@ -311,7 +313,7 @@
     m.addControl(new NavigationControl({ showCompass: false }), 'top-left');
     m.on('error', (e: { error?: { message?: string }; sourceId?: string }) => {
       if (e.sourceId === 'osm') onlineProblem = e.error?.message ?? 'Online map tiles are unavailable.';
-      else if (!loaded) failure = e.error?.message ?? 'The map failed to load.';
+      else if (!loaded) startGuard.error(e.error?.message ?? 'The map failed to load.');
     });
     m.on('sourcedata', (e: { sourceId?: string; isSourceLoaded?: boolean; tile?: unknown }) => {
       if (e.sourceId === 'osm' && e.tile) onlineProblem = null;
@@ -321,6 +323,7 @@
       applyOnline(online);
       syncDrawings(drawings);
       loaded = true;
+      startGuard.loaded();
       emitBounds();
       m.once('idle', () =>
         onready(performance.now(), m.queryRenderedFeatures({ layers: ['clusters', 'points'] }).length),
@@ -388,6 +391,7 @@
     const themeWatch = new MutationObserver(applyPalette);
     themeWatch.observe(document.documentElement, { attributeFilter: ['data-theme'] });
     return () => {
+      startGuard.dispose();
       themeWatch.disconnect();
       tracker.leave();
       thumbs.clear();
@@ -414,9 +418,19 @@
     if (loaded) applyOnline(on);
   });
 
+  // With no located photo there is nothing else to frame, so the drawings are framed when they
+  // appear, are re-placed, or become the only thing on the map. Layer, visibility and opacity
+  // changes keep the same keys and leave the camera alone.
+  let frameState: FrameState = untrack(() => ({ key: drawingsKey(drawings), hasPhotos: frame.length > 0 }));
   $effect(() => {
     const list = drawings;
-    if (loaded) syncDrawings(list);
+    const now: FrameState = { key: drawingsKey(list), hasPhotos: frame.length > 0 };
+    if (!loaded) return;
+    syncDrawings(list);
+    const prev = frameState;
+    frameState = now;
+    const box = shouldFrameDrawings(prev, now) ? drawingBounds(list) : null;
+    if (box && map) map.fitBounds(box, { padding: 48, maxZoom: 15 });
   });
 
   // A selection made elsewhere (the list) leaves the popover describing stale content.
