@@ -557,51 +557,72 @@ mod tests {
         assert_eq!(lookup("EPSG:26918").unwrap().area[1], 28.28);
     }
 
+    /// Projects `en` with `code` and returns the distance in metres to `lonlat`.
+    fn state_plane_error_m(code: &str, unit: Units, en: Pt, lonlat: Pt) -> f64 {
+        let def = lookup(code).unwrap();
+        assert_eq!(def.unit, unit, "{code}");
+        assert_eq!(def.datum_note, Some(NAD83_NOTE), "{code}");
+        let result = to_lonlat(&def, unit, &[en]).unwrap();
+        assert_eq!(result.outside_area, 0, "{code}");
+        haversine_m(result.points[0], lonlat)
+    }
+
     #[test]
-    fn expanded_state_plane_matches_published_controls() {
-        // Inverse projection only: compare the numerical NAD83 latitude/longitude
-        // to the same published NAD83 coordinates, not a shifted WGS84 position.
-        // 0.01 m allows for rounding of the published values (to 0.01 ft) and nothing more.
+    fn california_zone_6_matches_a_published_control() {
+        // NGS PID DW1253, NAD83(2011) position and SPC CA 6 values, from the USGS Southwest
+        // Arizona ground control report (datasheet printout). The published values are rounded
+        // to 0.01 ft and 0.001 m, so 0.01 m allows rounding and nothing more.
+        let lonlat = [-114.722_715_663_889, 33.609_574_652_778];
+        let ft = state_plane_error_m(
+            "EPSG:2230",
+            Units::UsSurveyFeet,
+            [7_026_659.65, 2_168_833.61],
+            lonlat,
+        );
+        let m = state_plane_error_m(
+            "EPSG:26946",
+            Units::Meters,
+            [2_141_730.146, 661_061.806],
+            lonlat,
+        );
+        assert!(ft < 0.01 && m < 0.01, "{ft} m, {m} m");
+    }
+
+    #[test]
+    fn california_zones_2_4_5_match_a_proj_cross_check() {
+        // Not published controls. Each easting/northing is PROJ 9.8.1 (pyproj) projecting the
+        // NAD83 latitude/longitude beside it, so this checks the catalog parameters and units
+        // against an independent engine, not against survey data.
         let cases = [
             (
-                "NGS Datasheet Changes, p. 317, PID KT1859, NAD83(1992)",
-                ["EPSG:2226", "EPSG:26942"],
-                [[6_496_654.58, 2_181_672.28], [1_980_184.276, 664_975.040]],
-                [-122.229_262_205_556, 39.152_629_447_222],
+                "EPSG:2226",
+                "EPSG:26942",
+                [-122.2293, 39.1526],
+                [6_496_643.836, 2_181_661.581],
+                [1_980_181.002, 664_971.780],
             ),
             (
-                "USGS San Jose Phase 3 LiDAR report, PDF p. 32, NGS PID DH7211, NAD83(CORS)",
-                ["EPSG:2228", "EPSG:26944"],
-                [[5_842_017.87, 2_239_622.92], [1_780_650.607, 682_638.432]],
-                [-121.463_167_275, 36.953_926_813_889],
+                "EPSG:2228",
+                "EPSG:26944",
+                [-121.4632, 36.9539],
+                [5_842_008.057, 2_239_613.410],
+                [1_780_647.617, 682_635.533],
             ),
             (
-                "NGS Datasheet Changes, pp. 109-110, PID AI4494, NAD83(2011)",
-                ["EPSG:2229", "EPSG:26945"],
-                [[6_560_638.42, 1_863_103.54], [1_999_686.590, 567_875.095]],
-                [-118.003_396_958_333, 34.111_896_683_333],
-            ),
-            (
-                "USGS Southwest Arizona Ground Control Survey Report, PDF pp. 96-97, NGS PID DW1253, NAD83(2011)",
-                ["EPSG:2230", "EPSG:26946"],
-                [[7_026_659.65, 2_168_833.61], [2_141_730.146, 661_061.806]],
-                [-114.722_715_663_889, 33.609_574_652_778],
+                "EPSG:2229",
+                "EPSG:26945",
+                [-118.0034, 34.1119],
+                [6_560_637.500, 1_863_104.748],
+                [1_999_686.309, 567_875.463],
             ),
         ];
-        for (source, codes, points, lonlat) in cases {
-            for ((code, en), unit) in codes
-                .into_iter()
-                .zip(points)
-                .zip([Units::UsSurveyFeet, Units::Meters])
-            {
-                let def = lookup(code).unwrap();
-                assert_eq!(def.unit, unit, "{code}");
-                assert_eq!(def.datum_note, Some(NAD83_NOTE), "{code}");
-                let result = to_lonlat(&def, unit, &[en]).unwrap();
-                assert_eq!(result.outside_area, 0, "{source}: {code}");
-                let error_m = haversine_m(result.points[0], lonlat);
-                assert!(error_m < 0.01, "{source}: {code}: {error_m} m");
-            }
+        for (ft_code, m_code, lonlat, ft, m) in cases {
+            let ft_err = state_plane_error_m(ft_code, Units::UsSurveyFeet, ft, lonlat);
+            let m_err = state_plane_error_m(m_code, Units::Meters, m, lonlat);
+            assert!(
+                ft_err < 0.01 && m_err < 0.01,
+                "{ft_code}: {ft_err} m, {m_err} m"
+            );
         }
     }
 
