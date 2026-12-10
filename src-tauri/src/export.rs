@@ -867,6 +867,14 @@ fn replace_one(
     if is_read_only(&target) {
         return result(Outcome::WriteFailed, None, temp.discard(remove));
     }
+    // The copy is a new file, which would get the folder's default permissions. Carry over the old
+    // file's permission bits (Unix mode, read-only flag) so replacing never makes a private file
+    // more open. ACLs and extended attributes are not copied; see docs/export-limits.md.
+    let kept = std::fs::symlink_metadata(&target)
+        .and_then(|old| std::fs::set_permissions(&temp.path, old.permissions()));
+    if kept.is_err() {
+        return result(Outcome::WriteFailed, None, temp.discard(remove));
+    }
     match rename(&temp.path, &target) {
         Ok(()) => {
             temp.armed = false;
@@ -1687,6 +1695,38 @@ mod tests {
         #[allow(clippy::permissions_set_readonly_false)]
         perm.set_readonly(false);
         std::fs::set_permissions(&target, perm).unwrap();
+    }
+
+    /// Replacing keeps the old file's permission bits instead of giving the copy the folder's
+    /// defaults, so a private file never becomes more open.
+    #[cfg(unix)]
+    #[test]
+    fn replace_keeps_the_old_files_permission_bits() {
+        use std::os::unix::fs::PermissionsExt;
+        for mode in [0o600, 0o640, 0o664] {
+            let src = Scratch::new("exp-src");
+            let dst = Scratch::new("exp-dst");
+            let a = item(1, src.path(), "a.jpg", b"new bytes");
+            let target = dst.path().join("a.jpg");
+            std::fs::write(&target, b"old").unwrap();
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode)).unwrap();
+            let stamp = stamp_of(&target).unwrap();
+            let source = a.source.clone().unwrap();
+            let r = replace_one(
+                &a,
+                &source,
+                dst.path(),
+                "a.jpg",
+                &stamp,
+                &remove_file,
+                &rename_file,
+            );
+            assert_eq!(r.outcome, Outcome::Replaced);
+            assert_eq!(std::fs::read(&target).unwrap(), b"new bytes");
+            let got = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+            assert_eq!(got, mode, "mode {mode:o}");
+            assert_eq!(files_in(dst.path()), ["a.jpg"]);
+        }
     }
 
     #[test]
