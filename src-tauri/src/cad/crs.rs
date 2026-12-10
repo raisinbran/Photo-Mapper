@@ -124,6 +124,70 @@ pub fn all() -> Vec<CrsDef> {
         area: [-123.02, 36.73, -117.83, 38.71],
         datum_note: Some(NAD83_NOTE),
     });
+    v.push(CrsDef {
+        code: "EPSG:2226".into(),
+        name: "NAD83 / California zone 2 (US survey feet)".into(),
+        proj: "+proj=lcc +lat_0=37.6666666666667 +lon_0=-122 +lat_1=39.8333333333333 +lat_2=38.3333333333333 +x_0=2000000.0001016 +y_0=500000.0001016 +datum=NAD83 +units=us-ft +no_defs".into(),
+        unit: Units::UsSurveyFeet,
+        area: [-124.06, 38.02, -119.54, 40.16],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:26942".into(),
+        name: "NAD83 / California zone 2 (metres)".into(),
+        proj: "+proj=lcc +lat_0=37.6666666666667 +lon_0=-122 +lat_1=39.8333333333333 +lat_2=38.3333333333333 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs".into(),
+        unit: Units::Meters,
+        area: [-124.06, 38.02, -119.54, 40.16],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:2228".into(),
+        name: "NAD83 / California zone 4 (US survey feet)".into(),
+        proj: "+proj=lcc +lat_0=35.3333333333333 +lon_0=-119 +lat_1=37.25 +lat_2=36 +x_0=2000000.0001016 +y_0=500000.0001016 +datum=NAD83 +units=us-ft +no_defs".into(),
+        unit: Units::UsSurveyFeet,
+        area: [-122.01, 35.78, -115.62, 37.58],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:26944".into(),
+        name: "NAD83 / California zone 4 (metres)".into(),
+        proj: "+proj=lcc +lat_0=35.3333333333333 +lon_0=-119 +lat_1=37.25 +lat_2=36 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs".into(),
+        unit: Units::Meters,
+        area: [-122.01, 35.78, -115.62, 37.58],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:2229".into(),
+        name: "NAD83 / California zone 5 (US survey feet)".into(),
+        proj: "+proj=lcc +lat_0=33.5 +lon_0=-118 +lat_1=35.4666666666667 +lat_2=34.0333333333333 +x_0=2000000.0001016 +y_0=500000.0001016 +datum=NAD83 +units=us-ft +no_defs".into(),
+        unit: Units::UsSurveyFeet,
+        area: [-121.42, 32.76, -114.12, 35.81],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:26945".into(),
+        name: "NAD83 / California zone 5 (metres)".into(),
+        proj: "+proj=lcc +lat_0=33.5 +lon_0=-118 +lat_1=35.4666666666667 +lat_2=34.0333333333333 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs".into(),
+        unit: Units::Meters,
+        area: [-121.42, 32.76, -114.12, 35.81],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:2230".into(),
+        name: "NAD83 / California zone 6 (US survey feet)".into(),
+        proj: "+proj=lcc +lat_0=32.1666666666667 +lon_0=-116.25 +lat_1=33.8833333333333 +lat_2=32.7833333333333 +x_0=2000000.0001016 +y_0=500000.0001016 +datum=NAD83 +units=us-ft +no_defs".into(),
+        unit: Units::UsSurveyFeet,
+        area: [-118.15, 32.53, -114.42, 34.08],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:26946".into(),
+        name: "NAD83 / California zone 6 (metres)".into(),
+        proj: "+proj=lcc +lat_0=32.1666666666667 +lon_0=-116.25 +lat_1=33.8833333333333 +lat_2=32.7833333333333 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs".into(),
+        unit: Units::Meters,
+        area: [-118.15, 32.53, -114.42, 34.08],
+        datum_note: Some(NAD83_NOTE),
+    });
     v
 }
 
@@ -494,6 +558,54 @@ mod tests {
     }
 
     #[test]
+    fn expanded_state_plane_matches_published_controls() {
+        // Inverse projection only: compare the numerical NAD83 latitude/longitude
+        // to the same published NAD83 coordinates, not a shifted WGS84 position.
+        // 0.01 m allows for rounding of the published values (to 0.01 ft) and nothing more.
+        let cases = [
+            (
+                "NGS Datasheet Changes, p. 317, PID KT1859, NAD83(1992)",
+                ["EPSG:2226", "EPSG:26942"],
+                [[6_496_654.58, 2_181_672.28], [1_980_184.276, 664_975.040]],
+                [-122.229_262_205_556, 39.152_629_447_222],
+            ),
+            (
+                "USGS San Jose Phase 3 LiDAR report, PDF p. 32, NGS PID DH7211, NAD83(CORS)",
+                ["EPSG:2228", "EPSG:26944"],
+                [[5_842_017.87, 2_239_622.92], [1_780_650.607, 682_638.432]],
+                [-121.463_167_275, 36.953_926_813_889],
+            ),
+            (
+                "NGS Datasheet Changes, pp. 109-110, PID AI4494, NAD83(2011)",
+                ["EPSG:2229", "EPSG:26945"],
+                [[6_560_638.42, 1_863_103.54], [1_999_686.590, 567_875.095]],
+                [-118.003_396_958_333, 34.111_896_683_333],
+            ),
+            (
+                "USGS Southwest Arizona Ground Control Survey Report, PDF pp. 96-97, NGS PID DW1253, NAD83(2011)",
+                ["EPSG:2230", "EPSG:26946"],
+                [[7_026_659.65, 2_168_833.61], [2_141_730.146, 661_061.806]],
+                [-114.722_715_663_889, 33.609_574_652_778],
+            ),
+        ];
+        for (source, codes, points, lonlat) in cases {
+            for ((code, en), unit) in codes
+                .into_iter()
+                .zip(points)
+                .zip([Units::UsSurveyFeet, Units::Meters])
+            {
+                let def = lookup(code).unwrap();
+                assert_eq!(def.unit, unit, "{code}");
+                assert_eq!(def.datum_note, Some(NAD83_NOTE), "{code}");
+                let result = to_lonlat(&def, unit, &[en]).unwrap();
+                assert_eq!(result.outside_area, 0, "{source}: {code}");
+                let error_m = haversine_m(result.points[0], lonlat);
+                assert!(error_m < 0.01, "{source}: {code}: {error_m} m");
+            }
+        }
+    }
+
+    #[test]
     fn unknown_drawing_units_are_refused() {
         let def = lookup("EPSG:32633").unwrap();
         assert_eq!(
@@ -532,7 +644,7 @@ mod tests {
                 && !codes.contains(&"EPSG:32718".to_string())
         );
         let all = all();
-        assert_eq!(all.len(), 60 + 60 + 23 + 1);
+        assert_eq!(all.len(), 60 + 60 + 23 + 9);
         let mut seen: Vec<_> = all.iter().map(|d| d.code.clone()).collect();
         seen.sort();
         seen.dedup();
