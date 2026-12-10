@@ -25,9 +25,12 @@
     /** Ids with a placement write in flight. */
     placing: number[];
     onclear: (id: number) => void | Promise<void>;
+    /** Ids of drawings that are drawn on the map now. */
+    drawn: number[];
+    onzoom: (id: number) => void;
     onremove: (id: number) => void;
   };
-  let { drawings, broken, reasons, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onregister, crs, placing, onclear, onremove }: Props =
+  let { drawings, broken, reasons, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onregister, crs, placing, onclear, drawn, onzoom, onremove }: Props =
     $props();
 </script>
 
@@ -65,6 +68,8 @@
       crs={{ ...crs, place: (code, c, revision) => crs.place(d.id, code, c, revision) }}
       locked={placing.includes(d.id)}
       onclear={() => onclear(d.id)}
+      zoomable={drawn.includes(d.id)}
+      onzoom={() => onzoom(d.id)}
       onremove={() => onremove(d.id)}
     />
   {:else}

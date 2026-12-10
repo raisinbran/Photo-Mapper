@@ -171,6 +171,11 @@ export function drawingBounds(list: MapDrawing[]): [[number, number], [number, n
   return w === Infinity ? null : [[w, s], [e, n]];
 }
 
+/** The box around one drawing on the map, or null when it is not drawn (unplaced, hidden or failed). */
+export function drawingFrame(list: MapDrawing[], id: number): [[number, number], [number, number]] | null {
+  return drawingBounds(list.filter((d) => d.id === id));
+}
+
 export type FrameState = { key: string; hasPhotos: boolean };
 
 /**
