@@ -34,10 +34,12 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   does not override: a task-specific instruction not to merge, draft status, branch protection, or
   the publication privacy checks. Update the branch first when it is behind, and merge only at the
   approved head. The owner can confirm or withdraw this delegation on this PR or in the project chat.
-- Agent selection: before planning or delegating, read `agents/agent_task_allocation.md`. Claude is
-  the default implementer, including complex work. ChatGPT does all independent PR and plan reviews
-  and larger cloud-safe planning, research and documentation. Codex is a fallback only, when the
-  owner asks or Claude is unavailable. Do not overlap native or backend edits between agents.
+- Agent selection: before planning or delegating, read `agents/agent_task_allocation.md`. Claude writes
+  all production code, runs native checks and publishes PRs. ChatGPT does all independent PR and
+  plan reviews, research, eligibility checks, specs and docs drafts, but cannot publish (issue #112)
+  and its code needs extra QA; hand it only tasks judged safe for it. Codex is a fallback only, when
+  the owner asks or Claude is unavailable. Do not overlap native or backend edits between agents.
+- Reviews state `APPROVED` or `REJECTED` at the exact head reviewed.
 - Model choice: follow `agents/claude_model_split.md`. Opus only for critical backend or
   infrastructure work; other new tasks run in their own Sonnet 5.5 Medium-effort thread. Several
   threads in parallel are fine; do not limit them without evidence of higher cost.

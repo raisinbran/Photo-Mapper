@@ -11,20 +11,23 @@ Maximize useful, independently verified progress per scarce credit, not the numb
 ### ChatGPT Chat: cloud-safe work and all independent reviews
 
 - Does every independent PR and plan review (it has read/write access to the GitHub repository and unlimited usage).
-- Review verdicts must be exactly `APPROVED` or `REJECTED` (capitals, as the first word of the review comment), stated for a named head commit. Anything else ("looks good", "approved with notes") is not a verdict and does not authorise a merge. Non-blocking notes go after the verdict.
-- Takes planning, research, documentation and cloud-buildable code that is larger than a small job.
-- Its code is preliminary: it cannot run the Rust or npm checks, so a Claude or Codex session runs the checks on the branch before review. It does not edit CI, workflows, the privacy gate or controlling plans without review by another agent, and never adds a per-PR exception to a check.
+- Review verdicts must be exactly `APPROVED` or `REJECTED` (capitals, as the first word of the review comment), stated for the exact head commit reviewed. Anything else ("looks good", "approved with notes") is not a verdict and does not authorise a merge. Non-blocking notes go after the verdict.
+- Best at: independent PR reviews, research and eligibility checks, design docs, specs, audits and documentation drafts. Assessment (2026-12-10): its #100 network-privacy and #101 temp-file audit findings were reproduced as real, and its reviews rejected PRs 97, 98, 104, 105, 107 and 110 at exact heads, each time with a checked defect. Most were fixed; for #105 and #110 the owner explicitly accepted residual limitations instead.
+- Cannot publish PRs: the privacy gate blocks cloud pushes (issue #112). Its deliverables need a Claude or local agent to apply, re-verify and publish.
+- Not for production code. Owner's judgement: its code is weaker than Claude's, and it cannot run the Rust or npm checks. If it must write code, treat that code as unrun and give it QA beyond a normal review: a Claude or Codex session runs all checks and re-derives every claim in its status before review. It does not edit CI, workflows, the privacy gate or controlling plans without review by another agent, and never adds a per-PR exception to a check.
+- Hand it only tasks judged safe for it; if none is, write no brief for it. Small jobs stay with Claude.
 - Chat cannot replace real Windows or Mac hardware. Stay in Chat; never autonomously switch to ChatGPT Work.
 
-### Claude (Code or this project's threads): default for implementation, including complex work
+### Claude (Code or this project's threads): all production code, native checks and publishing
 
 - Sonnet and Opus are stronger than Codex on complex work in this project, so Claude is the default implementer: small jobs, complex Rust and backend work (Opus for critical backend), native-device runs, checks, CI repair, stacked PRs and, under the standing delegation in `AGENTS.md`, merges.
-- Runs native work on the owner's Mac or Windows machine through Remote Control, including Windows setup and runs, so the owner does not do them by hand.
+- Runs native work on the owner's Mac or Windows machine through Remote Control, including Windows setup and runs, so the owner does not do them by hand. Steps that run on the owner's device start immediately, without waiting for a prompt.
+- Publishes every PR, including ones whose content ChatGPT drafted, after re-verifying it.
 - Model and effort: follow [claude_model_split.md](claude_model_split.md).
 
 ### Codex: fallback and second opinion
 
-- Not the default for complex work. Use it only when the owner asks, when Claude's allowance is exhausted, or for work that needs local tooling on a device Claude cannot reach. State the device: Windows Codex on Windows, Mac Codex on Mac.
+- Does not take complex native or backend work by default in this repo (owner override of the Scribe doc; reasons in [scribe-alignment.md](scribe-alignment.md)). Like ChatGPT, its code needs QA beyond a normal review. Use it only when the owner asks, when Claude's allowance is exhausted, or for work that needs local tooling on a device Claude cannot reach. State the device: Windows Codex on Windows, Mac Codex on Mac.
 - Its credit use is reported at roughly 2 to 4 times Claude's per task.
 - One implementing agent per task, no internal subagents unless parallel work clearly helps, no status polling loops.
 - One bounded attempt: on a sandbox or permission failure, record the exact error once and hand off. Do not retry the same method or build workarounds around its own limits.
@@ -32,7 +35,7 @@ Maximize useful, independently verified progress per scarce credit, not the numb
 
 ## Decision order
 
-1. Which agent fits best? Small jobs, complex implementation and native-device runs: Claude. Larger cloud-safe planning, research and documentation: ChatGPT. Codex only as the fallback above.
+1. Which agent fits best? Small jobs, complex implementation and native-device runs: Claude. Larger cloud-safe planning, research, specs and documentation drafts: ChatGPT, if judged safe for it. Codex only as the fallback above.
 2. Is physical access required? Pick the agent on the required operating system. For discretionary re-verification, use one machine (prefer the Mac) and keep it short. When acceptance or platform-specific risk requires it (for example native replace or packaging), verify on both Windows and macOS, unless the owner directs otherwise.
 3. Who independently verifies the result? ChatGPT, never the author. Run the checks first, then review at the current head, then merge. A model switch by the author is not independent review, and work authored in a chat session must be reviewed by a different session or reviewer, not the same author on another model. If no reviewer is available, report review as pending.
 4. Is another agent already working in this area? Preserve that assignment; parallelize only independent tasks.

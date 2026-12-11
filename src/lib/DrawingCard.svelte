@@ -32,9 +32,12 @@
     /** Another placement write on this drawing is running (kept above this screen). */
     locked: boolean;
     onclear: () => void | Promise<void>;
+    /** Frames the map on this drawing; only offered while it is drawn. */
+    onzoom: () => void;
+    zoomable: boolean;
     onremove: () => void;
   };
-  let { drawing, broken, reason, onvisible, onopacity, onlayer, onpreview, onregister, crs, locked, onclear, onremove }: Props =
+  let { drawing, broken, reason, onvisible, onopacity, onlayer, onpreview, onregister, crs, locked, onclear, onzoom, zoomable, onremove }: Props =
     $props();
 
   const blank = (): ControlText => ({ x: '', y: '', lon: '', lat: '' });
@@ -174,6 +177,13 @@
       />
       {Math.round(drawing.opacity * 100)}%
     </label>
+    <button
+      class="button"
+      onclick={onzoom}
+      disabled={!zoomable}
+      title={zoomable ? 'Show this drawing on the map' : 'Needs a placed, visible drawing with at least one layer shown'}
+      >Zoom to drawing</button
+    >
   </div>
 
   <p class="muted">
