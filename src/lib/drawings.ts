@@ -179,6 +179,16 @@ export function drawingBounds(list: MapDrawing[]): [[number, number], [number, n
   return w === Infinity ? null : [[w, s], [e, n]];
 }
 
+/** The box around one drawing on the map, or null when it is not drawn (unplaced, hidden or failed). */
+export function drawingFrame(list: MapDrawing[], id: number): [[number, number], [number, number]] | null {
+  return drawingBounds(list.filter((d) => d.id === id));
+}
+
+/** Ids of the drawings that have something to frame: an empty one (every layer hidden) has no box. */
+export function zoomableIds(list: MapDrawing[]): number[] {
+  return list.filter((d) => drawingFrame(list, d.id) !== null).map((d) => d.id);
+}
+
 export type FrameState = { key: string; hasPhotos: boolean };
 
 /**

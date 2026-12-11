@@ -18,6 +18,8 @@ import {
   hiddenLayers,
   mapDrawings,
   drawingBounds,
+  drawingFrame,
+  zoomableIds,
   shouldFrameDrawings,
   nextFrameState,
   holdsMap,
@@ -523,5 +525,34 @@ describe('holdsMap', () => {
   it('lets go when nothing is placed', () => {
     expect(holdsMap([])).toBe(false);
     expect(holdsMap([d(true, false)])).toBe(false);
+  });
+});
+
+describe('drawingFrame', () => {
+  const layer = (id: number, pts: [number, number][]) => ({
+    id,
+    key: `k${id}`,
+    opacity: 1,
+    lines: toLines([feat('A', pts)], new Set()),
+  });
+  const list = [layer(1, [[10, 20], [11, 21]]), layer(2, [[-5, 40], [-4, 41]])];
+  it('frames only the chosen drawing', () => {
+    expect(drawingFrame(list, 2)).toEqual([[-5, 40], [-4, 41]]);
+  });
+  it('is null for a drawing that is not drawn', () => {
+    expect(drawingFrame(list, 3)).toBeNull();
+    expect(drawingFrame([], 1)).toBeNull();
+  });
+});
+
+describe('zoomableIds', () => {
+  it('leaves out drawings whose layers are all hidden', () => {
+    const mk = (id: number, hide: boolean) => ({
+      id,
+      key: `k${id}`,
+      opacity: 1,
+      lines: toLines([feat('A', [[1, 2], [3, 4]])], new Set(hide ? ['A'] : [])),
+    });
+    expect(zoomableIds([mk(1, false), mk(2, true)])).toEqual([1]);
   });
 });
