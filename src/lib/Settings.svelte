@@ -218,9 +218,9 @@
     <p>{versionLine(info?.appVersion)}</p>
     <p class="note">{COPYRIGHT}.</p>
     <p class="note">
-      Your library, photo details and drawings are kept on this computer, and no photos or photo
-      details are sent anywhere. Street tiles are requested from OpenStreetMap when you turn on the
-      online map; the Online map card above and Help explain what that shares and its limits.
+      Your library, photo details and drawings are kept on this computer. The app does not send your
+      photos or photo details; it requests OpenStreetMap street tiles when you turn on the online
+      map. The Online map card above and Help explain what that shares and its limits.
     </p>
     <p class="note">
       Built with open-source components, including MapLibre, Tauri, Svelte and SQLite. Their
