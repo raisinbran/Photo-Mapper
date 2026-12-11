@@ -5,9 +5,10 @@
 //! opened. Coordinate systems are not decided here; a declared one is only returned as a hint.
 //!
 //! LandXML writes a point as `northing easting [elevation]`, so the first number is y and the
-//! second is x. Elevation, stations, station equations, profiles and cant are not read. Spirals
-//! (clothoids), chains, irregular lines and point references are reported, never guessed, and a
-//! gap between two segments starts a new feature instead of being bridged.
+//! second is x. Elevation, stations, station equations, profiles and cant are not read. Clothoid
+//! spirals are drawn from their start, PI and end points and curvature law; other spiral types,
+//! chains, irregular lines and point references are reported, never guessed, and a gap between two
+//! segments starts a new feature instead of being bridged.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -20,7 +21,7 @@ use quick_xml::Reader;
 use super::{arc_points, Drawing, Feature, Layer, Pt, Units, Warning, WarningCode};
 
 /// Bump when the reader's output for the same file can change.
-pub const READER_VERSION: i64 = 1;
+pub const READER_VERSION: i64 = 2;
 /// Largest file read. The whole file is held in memory while it is parsed.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
@@ -32,6 +33,11 @@ const MAX_COORD: f64 = 1e12;
 /// Slack when comparing a declared length, radius or endpoint with the geometry: 1 mm, or a
 /// millionth of the radius, whichever is larger. Exports round coordinates to a few decimals.
 const MATCH_METERS: f64 = 0.001;
+/// Largest turn a spiral may make, in radians. More would loop back on itself, which no alignment
+/// transition does, and it bounds the work spent integrating one spiral.
+const MAX_SPIRAL_TURN: f64 = std::f64::consts::TAU;
+/// Heading change covered by one integration step along a spiral, in radians.
+const SPIRAL_STEP_TURN: f64 = 0.05;
 
 /// Ceilings on what one file may produce, enforced while it is read. Reading stops with a
 /// `Truncated` warning, as the DXF reader does.
@@ -187,6 +193,7 @@ pub fn parse_with(bytes: &[u8], tolerance: f64, limits: &Limits) -> Result<LandX
 enum Kind {
     Line,
     Curve,
+    Spiral,
     Other,
 }
 
@@ -204,6 +211,7 @@ enum Child {
     Start,
     End,
     Center,
+    Pi,
     Other,
 }
 
@@ -213,12 +221,18 @@ struct Seg {
     counterclockwise: Option<bool>,
     radius: Option<f64>,
     length: Option<f64>,
+    /// Spiral end radii; infinite for `INF`, a straight end.
+    radius_start: Option<f64>,
+    radius_end: Option<f64>,
+    /// Spiral `spiType`, lower case and clipped.
+    spi_type: Option<String>,
     bad_attr: bool,
     /// A coordinate held nested markup or appeared twice; a later valid one cannot clear this.
     bad_coordinate: bool,
     start: Pending,
     end: Pending,
     center: Pending,
+    pi: Pending,
 }
 
 struct Cx {
@@ -439,6 +453,7 @@ impl Cx {
             let kind = match name.as_str() {
                 "Line" => Kind::Line,
                 "Curve" => Kind::Curve,
+                "Spiral" => Kind::Spiral,
                 _ => Kind::Other,
             };
             let num = |k: &str| match get(k) {
@@ -450,6 +465,13 @@ impl Cx {
             };
             let (radius, bad_r) = num("radius");
             let (length, bad_l) = num("length");
+            let end_radius = |k: &str| match get(k) {
+                Some(v) if v.trim().eq_ignore_ascii_case("inf") => (Some(f64::INFINITY), false),
+                _ => num(k),
+            };
+            let (radius_start, bad_rs) = end_radius("radiusStart");
+            let (radius_end, bad_re) = end_radius("radiusEnd");
+            let spi_type = get("spiType").map(|t| clip(t.trim()).to_ascii_lowercase());
             let counterclockwise = match get("rot").map(|r| r.to_ascii_lowercase()) {
                 Some(r) if r == "ccw" => Some(true),
                 Some(r) if r == "cw" => Some(false),
@@ -461,17 +483,22 @@ impl Cx {
                 counterclockwise,
                 radius,
                 length,
-                bad_attr: bad_r || bad_l,
+                radius_start,
+                radius_end,
+                spi_type,
+                bad_attr: bad_r || bad_l || bad_rs || bad_re,
                 bad_coordinate: false,
                 start: Pending::Missing,
                 end: Pending::Missing,
                 center: Pending::Missing,
+                pi: Pending::Missing,
             });
         } else if depth == 5 && self.in_geom() && self.seg.is_some() {
             let which = match name.as_str() {
                 "Start" => Child::Start,
                 "End" => Child::End,
                 "Center" => Child::Center,
+                "PI" => Child::Pi,
                 _ => Child::Other,
             };
             if which != Child::Other {
@@ -497,6 +524,7 @@ impl Cx {
                 Child::Start => &mut seg.start,
                 Child::End => &mut seg.end,
                 Child::Center => &mut seg.center,
+                Child::Pi => &mut seg.pi,
                 Child::Other => return,
             };
             // A reference stands unless the element also carries text.
@@ -624,13 +652,27 @@ impl Cx {
                 self.skip(WarningCode::Unsupported, &seg.name);
                 return;
             }
+            Kind::Spiral => match seg.spi_type.as_deref() {
+                Some("clothoid") => {}
+                other => {
+                    let what = format!("Spiral ({})", other.unwrap_or("no type"));
+                    self.skip(WarningCode::Unsupported, &what);
+                    return;
+                }
+            },
             Kind::Line | Kind::Curve => {}
         }
         if seg.bad_coordinate {
             self.skip(WarningCode::Malformed, &seg.name);
             return;
         }
-        let refs = [seg.start, seg.end, seg.center]
+        // A curve's PI is not used, so only a spiral's PI can be an unresolved reference.
+        let pi = if seg.kind == Kind::Spiral {
+            seg.pi
+        } else {
+            Pending::Missing
+        };
+        let refs = [seg.start, seg.end, seg.center, pi]
             .iter()
             .any(|p| matches!(p, Pending::Reference));
         if refs {
@@ -639,6 +681,7 @@ impl Cx {
         }
         let pts = match seg.kind {
             Kind::Line => self.line(&seg),
+            Kind::Spiral => self.spiral(&seg),
             _ => self.curve(&seg),
         };
         match pts {
@@ -719,6 +762,103 @@ impl Cx {
         Some(pts)
     }
 
+    /// A clothoid: curvature changes linearly with distance from `1/radiusStart` to `1/radiusEnd`,
+    /// on the side `rot` names. The start heading points at the PI, and the PI must also lie on the
+    /// tangent at the end. A spiral whose curvature changes sign cannot be written with one `rot`.
+    fn spiral(&self, seg: &Seg) -> Option<Vec<Pt>> {
+        let (Pending::Ok(s), Pending::Ok(pi), Pending::Ok(e)) = (seg.start, seg.pi, seg.end) else {
+            return None;
+        };
+        let ccw = seg.counterclockwise?;
+        if seg.bad_attr {
+            return None;
+        }
+        let (len, r0, r1) = (seg.length?, seg.radius_start?, seg.radius_end?);
+        if len <= self.slack(0.0) {
+            return None;
+        }
+        let curvature = |r: f64| {
+            if r.is_infinite() {
+                Some(0.0)
+            } else if r > self.slack(r) {
+                Some(if ccw { 1.0 / r } else { -1.0 / r })
+            } else {
+                None
+            }
+        };
+        let (k0, k1) = (curvature(r0)?, curvature(r1)?);
+        // Both ends straight is a line; equal radii is a circular curve, not a transition.
+        if r0.is_infinite() && r1.is_infinite() {
+            return None;
+        }
+        if r0.is_finite() && r1.is_finite() && (r0 - r1).abs() <= self.slack(r0.max(r1)) {
+            return None;
+        }
+        let turn = 0.5 * (k0 + k1) * len;
+        if !turn.is_finite() || turn.abs() > MAX_SPIRAL_TURN {
+            return None;
+        }
+        let tangent = (pi[0] - s[0]).hypot(pi[1] - s[1]);
+        if tangent <= self.slack(0.0) {
+            return None;
+        }
+        let theta0 = (pi[1] - s[1]).atan2(pi[0] - s[0]);
+        let heading = |d: f64| theta0 + k0 * d + (k1 - k0) * d * d / (2.0 * len);
+
+        // Chord deviation over a step d on a curve of curvature k is about k * d * d / 8.
+        let kmax = k0.abs().max(k1.abs());
+        let by_tolerance = (len * (kmax / (8.0 * self.tol())).sqrt()).ceil();
+        let steps = if by_tolerance.is_finite() {
+            (by_tolerance as usize).clamp(1, super::MAX_CURVE_SEGMENTS)
+        } else {
+            super::MAX_CURVE_SEGMENTS
+        };
+        let ds = len / steps as f64;
+        // Integration steps within one drawn step, so each covers at most SPIRAL_STEP_TURN.
+        let sub = ((kmax * ds / SPIRAL_STEP_TURN).ceil() as usize).max(1);
+        let h = ds / sub as f64;
+        // Five-point Gauss-Legendre nodes and weights on [-1, 1].
+        const GL: [(f64, f64); 5] = [
+            (0.0, 0.568_888_888_888_888_9),
+            (-0.538_469_310_105_683_1, 0.478_628_670_499_366_5),
+            (0.538_469_310_105_683_1, 0.478_628_670_499_366_5),
+            (-0.906_179_845_938_664, 0.236_926_885_056_189_1),
+            (0.906_179_845_938_664, 0.236_926_885_056_189_1),
+        ];
+        let mut pts = Vec::with_capacity(steps + 1);
+        let (mut x, mut y) = (s[0], s[1]);
+        pts.push(s);
+        for i in 0..steps * sub {
+            let mid = (i as f64 + 0.5) * h;
+            for (node, weight) in GL {
+                let t = heading(mid + 0.5 * h * node);
+                x += 0.5 * h * weight * t.cos();
+                y += 0.5 * h * weight * t.sin();
+            }
+            if (i + 1) % sub == 0 {
+                pts.push([x, y]);
+            }
+        }
+        if pts.iter().any(|p| !p[0].is_finite() || !p[1].is_finite()) {
+            return None;
+        }
+        let eps = 2.0 * self.slack(len);
+        if (x - e[0]).hypot(y - e[1]) > eps {
+            return None;
+        }
+        // The PI lies on the end tangent, before the end.
+        let theta1 = heading(len);
+        let (ux, uy) = (theta1.cos(), theta1.sin());
+        let (vx, vy) = (e[0] - pi[0], e[1] - pi[1]);
+        if (ux * vy - uy * vx).abs() > eps || ux * vx + uy * vy <= 0.0 {
+            return None;
+        }
+        // The file's own endpoints, so neighbouring segments join exactly.
+        let last = pts.len() - 1;
+        pts[last] = e;
+        Some(pts)
+    }
+
     fn finish(mut self) -> Result<LandXml, LandXmlError> {
         self.flush();
         let mut bounds: Option<[f64; 4]> = None;
@@ -759,6 +899,7 @@ fn slot(seg: &Seg, which: Child) -> Pending {
         Child::Start => seg.start,
         Child::End => seg.end,
         Child::Center => seg.center,
+        Child::Pi => seg.pi,
         Child::Other => Pending::Missing,
     }
 }
@@ -974,7 +1115,7 @@ mod tests {
     fn unsupported_segments_are_counted_and_break_the_run() {
         let r = parse(&body(
             r#"<Line><Start>0 0</Start><End>0 10</End></Line>
-               <Spiral rot="ccw" spiType="clothoid" length="20" radiusStart="INF" radiusEnd="20"><Start>0 10</Start><End>1 30</End></Spiral>
+               <Spiral rot="ccw" spiType="bloss" length="20" radiusStart="INF" radiusEnd="20"><Start>0 10</Start><PI>0 20</PI><End>1 30</End></Spiral>
                <Chain><Start>0 0</Start></Chain>
                <IrregularLine><Start>0 0</Start></IrregularLine>
                <Line><Start>1 30</Start><End>1 40</End></Line>"#,
@@ -988,10 +1129,256 @@ mod tests {
                 .find(|w| w.code == WarningCode::Unsupported && w.subject == s)
                 .map(|w| w.count)
         };
-        assert_eq!(w("Spiral"), Some(1));
+        assert_eq!(w("Spiral (bloss)"), Some(1));
         assert_eq!(w("Chain"), Some(1));
         assert_eq!(w("IrregularLine"), Some(1));
         assert_eq!(warn_count(&r, WarningCode::Discontinuous), 0);
+    }
+
+    /// Independent reference: composite Simpson integration of the clothoid heading law, far finer
+    /// than the reader's steps. Returns the offset from the start after distance `d`.
+    fn simpson(theta0: f64, k0: f64, k1: f64, len: f64, d: f64) -> Pt {
+        let n = 20_000;
+        let h = d / n as f64;
+        let th = |u: f64| theta0 + k0 * u + (k1 - k0) * u * u / (2.0 * len);
+        let (mut x, mut y) = (0.0, 0.0);
+        for i in 0..=n {
+            let w = if i == 0 || i == n {
+                1.0
+            } else if i % 2 == 1 {
+                4.0
+            } else {
+                2.0
+            };
+            let t = th(i as f64 * h);
+            x += w * t.cos();
+            y += w * t.sin();
+        }
+        [x * h / 3.0, y * h / 3.0]
+    }
+
+    /// PI where the start tangent meets the end tangent.
+    fn pi_of(s: Pt, theta0: f64, e: Pt, theta1: f64) -> Pt {
+        let (u, w) = ([theta0.cos(), theta0.sin()], [theta1.cos(), theta1.sin()]);
+        let det = u[0] * w[1] - u[1] * w[0];
+        let t = ((e[0] - s[0]) * w[1] - (e[1] - s[1]) * w[0]) / det;
+        [s[0] + t * u[0], s[1] + t * u[1]]
+    }
+
+    /// `<Spiral>` with the given attributes and `x y` points written north first.
+    fn spiral_xml(attrs: &str, s: Pt, pi: Pt, e: Pt) -> String {
+        format!(
+            r#"<Spiral {attrs}><Start>{:.10} {:.10}</Start><PI>{:.10} {:.10}</PI><End>{:.10} {:.10}</End></Spiral>"#,
+            s[1], s[0], pi[1], pi[0], e[1], e[0]
+        )
+    }
+
+    // Endpoints relative to the start, from the independent reference in issue #102 (adaptive
+    // quadrature, L = 20 m): (rot, radiusStart, radiusEnd, theta0, signed k0, k1, offset).
+    const REFERENCE: [(&str, &str, &str, f64, f64, f64, Pt); 3] = [
+        (
+            "ccw",
+            "INF",
+            "20",
+            0.0,
+            0.0,
+            0.05,
+            [19.50575376, 3.27428095],
+        ),
+        (
+            "cw",
+            "INF",
+            "20",
+            0.0,
+            0.0,
+            -0.05,
+            [19.50575376, -3.27428095],
+        ),
+        (
+            "ccw",
+            "20",
+            "INF",
+            0.5,
+            0.05,
+            0.0,
+            [13.29421615, 14.64442428],
+        ),
+    ];
+
+    #[test]
+    fn clothoids_match_the_independent_reference() {
+        let s = [500_000.0, 4_000_000.0];
+        for (rot, r0, r1, theta0, k0, k1, off) in REFERENCE {
+            let e = [s[0] + off[0], s[1] + off[1]];
+            let theta1 = theta0 + 0.5 * (k0 + k1) * 20.0;
+            let pi = pi_of(s, theta0, e, theta1);
+            let attrs = format!(
+                r#"rot="{rot}" spiType="clothoid" length="20" radiusStart="{r0}" radiusEnd="{r1}""#
+            );
+            let r = parse(&body(&spiral_xml(&attrs, s, pi, e))).unwrap();
+            assert_eq!(r.drawing.features.len(), 1, "{rot} {r0} {r1}");
+            assert!(r.drawing.warnings.is_empty(), "{rot} {r0} {r1}");
+            let pts = &r.drawing.features[0].points;
+            assert_eq!(pts[0], s);
+            assert_eq!(*pts.last().unwrap(), e);
+            assert!(pts.len() > 3 && pts.len() < 200);
+            // Every vertex is on the curve, and every chord stays within the 0.01 m tolerance.
+            let n = pts.len() - 1;
+            for (i, p) in pts.iter().enumerate().take(n) {
+                let d = 20.0 * i as f64 / n as f64;
+                let q = simpson(theta0, k0, k1, 20.0, d);
+                assert!((p[0] - s[0] - q[0]).hypot(p[1] - s[1] - q[1]) < 1e-6);
+                let m = simpson(theta0, k0, k1, 20.0, d + 10.0 / n as f64);
+                let next = pts[i + 1];
+                let chord = [(p[0] + next[0]) / 2.0 - s[0], (p[1] + next[1]) / 2.0 - s[1]];
+                assert!((chord[0] - m[0]).hypot(chord[1] - m[1]) <= 0.01);
+            }
+            // An end 5 mm away from the reference is refused, so the check is tight.
+            let moved = [e[0], e[1] + 0.005];
+            let r = parse(&body(&spiral_xml(&attrs, s, pi, moved))).unwrap();
+            assert!(r.drawing.features.is_empty(), "{rot} {r0} {r1}");
+            assert_eq!(warn_count(&r, WarningCode::Malformed), 1);
+        }
+    }
+
+    #[test]
+    fn compound_spiral_between_two_radii() {
+        let (s, theta0, k0, k1, len) = ([10.0, 20.0], 1.0, -0.01, -0.025, 30.0);
+        let q = simpson(theta0, k0, k1, len, len);
+        let e = [s[0] + q[0], s[1] + q[1]];
+        let pi = pi_of(s, theta0, e, theta0 + 0.5 * (k0 + k1) * len);
+        let attrs = r#"rot="cw" spiType="Clothoid" length="30" radiusStart="100" radiusEnd="40""#;
+        let r = parse(&body(&spiral_xml(attrs, s, pi, e))).unwrap();
+        assert_eq!(r.drawing.features.len(), 1);
+        assert!(r.drawing.warnings.is_empty());
+    }
+
+    #[test]
+    fn line_spiral_curve_spiral_line_is_one_feature() {
+        let rot = |v: Pt, a: f64| {
+            [
+                v[0] * a.cos() - v[1] * a.sin(),
+                v[0] * a.sin() + v[1] * a.cos(),
+            ]
+        };
+        let p0 = [0.0, 0.0];
+        let p1 = [20.0, 0.0];
+        let entry = REFERENCE[0].6;
+        let p2 = [p1[0] + entry[0], p1[1] + entry[1]];
+        let pi1 = pi_of(p1, 0.0, p2, 0.5);
+        // A 20 m radius curve turning 0.2 rad to the left.
+        let c = [p2[0] - 20.0 * 0.5f64.sin(), p2[1] + 20.0 * 0.5f64.cos()];
+        let a0 = 0.5 - std::f64::consts::FRAC_PI_2;
+        let p3 = [
+            c[0] + 20.0 * (a0 + 0.2).cos(),
+            c[1] + 20.0 * (a0 + 0.2).sin(),
+        ];
+        // The exit reference starts at heading 0.5; here it starts at 0.7.
+        let exit = rot(REFERENCE[2].6, 0.2);
+        let p4 = [p3[0] + exit[0], p3[1] + exit[1]];
+        let pi2 = pi_of(p3, 0.7, p4, 1.2);
+        let p5 = [p4[0] + 10.0 * 1.2f64.cos(), p4[1] + 10.0 * 1.2f64.sin()];
+        let n = |p: Pt| format!("{:.10} {:.10}", p[1], p[0]);
+        let geom = format!(
+            r#"<Line><Start>{}</Start><End>{}</End></Line>{}<Curve rot="ccw" radius="20" length="4"><Start>{}</Start><Center>{}</Center><End>{}</End><PI>{}</PI></Curve>{}<Line><Start>{}</Start><End>{}</End></Line>"#,
+            n(p0),
+            n(p1),
+            spiral_xml(
+                r#"rot="ccw" spiType="clothoid" length="20" radiusStart="INF" radiusEnd="20""#,
+                p1,
+                pi1,
+                p2
+            ),
+            n(p2),
+            n(c),
+            n(p3),
+            n(pi_of(p2, 0.5, p3, 0.7)),
+            spiral_xml(
+                r#"rot="ccw" spiType="clothoid" length="20" radiusStart="20" radiusEnd="INF""#,
+                p3,
+                pi2,
+                p4
+            ),
+            n(p4),
+            n(p5),
+        );
+        let r = parse(&body(&geom)).unwrap();
+        assert!(r.drawing.warnings.is_empty(), "{:?}", r.drawing.warnings);
+        assert_eq!(r.drawing.features.len(), 1);
+    }
+
+    #[test]
+    fn spirals_that_contradict_themselves_are_malformed() {
+        let (s, e) = ([0.0, 0.0], REFERENCE[0].6);
+        let pi = pi_of(s, 0.0, e, 0.5);
+        let ok = r#"rot="ccw" spiType="clothoid" length="20" radiusStart="INF" radiusEnd="20""#;
+        let good = spiral_xml(ok, s, pi, e);
+        assert_eq!(parse(&body(&good)).unwrap().drawing.features.len(), 1);
+        let bad = [
+            // PI moved along the start tangent, so it is off the end tangent.
+            spiral_xml(ok, s, [pi[0] + 1.0, pi[1]], e),
+            // PI on the start point, so there is no start heading.
+            spiral_xml(ok, s, s, e),
+            // PI beyond the end on the end tangent's line.
+            spiral_xml(ok, s, [2.0 * e[0] - pi[0], 2.0 * e[1] - pi[1]], e),
+            // Missing PI.
+            good.replace(&format!("<PI>{:.10} {:.10}</PI>", pi[1], pi[0]), ""),
+            good.replace(r#"rot="ccw" "#, ""),
+            good.replace(r#"rot="ccw""#, r#"rot="cw""#),
+            good.replace(r#"radiusStart="INF""#, ""),
+            good.replace(r#"radiusEnd="20""#, r#"radiusEnd="INF""#),
+            good.replace(r#"radiusStart="INF""#, r#"radiusStart="20""#),
+            good.replace(r#"radiusEnd="20""#, r#"radiusEnd="abc""#),
+            good.replace(r#"radiusEnd="20""#, r#"radiusEnd="-20""#),
+            good.replace(r#"length="20""#, r#"length="20.5""#),
+            good.replace(r#"length="20""#, ""),
+            // Turns 50 rad: a loop, not a transition.
+            good.replace(r#"length="20""#, r#"length="1000""#)
+                .replace(r#"radiusEnd="20""#, r#"radiusEnd="10""#),
+        ];
+        for g in bad {
+            let r = parse(&body(&g)).unwrap();
+            assert!(r.drawing.features.is_empty(), "{g}");
+            assert_eq!(warn_count(&r, WarningCode::Malformed), 1, "{g}");
+        }
+        let untyped = parse(&body(&good.replace(r#"spiType="clothoid" "#, ""))).unwrap();
+        assert_eq!(untyped.drawing.warnings[0].subject, "Spiral (no type)");
+        let pi_text = format!("<PI>{:.10} {:.10}</PI>", pi[1], pi[0]);
+        let referenced = parse(&body(&good.replace(&pi_text, r#"<PI pntRef="7"/>"#))).unwrap();
+        assert_eq!(untyped.drawing.warnings[0].code, WarningCode::Unsupported);
+        assert_eq!(referenced.drawing.warnings[0].subject, "point reference");
+        assert_eq!(
+            referenced.drawing.warnings[0].code,
+            WarningCode::Unsupported
+        );
+    }
+
+    #[test]
+    fn a_curve_pi_is_not_needed_or_resolved() {
+        let r = parse(&body(
+            r#"<Curve rot="ccw" radius="10"><Start>0 0</Start><Center>10 0</Center><End>10 10</End><PI pntRef="3"/></Curve>"#,
+        ))
+        .unwrap();
+        assert_eq!(r.drawing.features.len(), 1);
+        assert!(r.drawing.warnings.is_empty());
+    }
+
+    #[test]
+    fn spiral_points_count_against_the_budget() {
+        let (s, e) = ([0.0, 0.0], REFERENCE[0].6);
+        let g = spiral_xml(
+            r#"rot="ccw" spiType="clothoid" length="20" radiusStart="INF" radiusEnd="20""#,
+            s,
+            pi_of(s, 0.0, e, 0.5),
+            e,
+        );
+        let limits = Limits {
+            points: 10,
+            ..Limits::DEFAULT
+        };
+        let r = parse_with(body(&g).as_bytes(), 0.0001, &limits).unwrap();
+        assert!(r.drawing.features.is_empty());
+        assert_eq!(warn_count(&r, WarningCode::Truncated), 1);
     }
 
     #[test]
