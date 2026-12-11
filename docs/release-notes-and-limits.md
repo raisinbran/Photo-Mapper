@@ -93,7 +93,7 @@ LandXML 1.x files are read for the straight lines, circular curves and clothoid 
 | Curve and spiral segment cap | 4096 |
 | Curve approximation target | 0.01 m for known units; 0.01 file units if unknown, subject to the segment cap |
 
-The map display ceilings in the table above apply to LandXML drawings too. When a reader limit is hit, reading stops and a truncation warning is shown. The segment cap can leave a very long, gently curving curve or spiral coarser than the approximation target; no warning is given for that.
+The map display ceilings in the table above apply to LandXML drawings too. File size, XML nesting depth and XML event count are hard limits: a file over one is refused and nothing is stored. Features, points, name bytes and spiral work are budgets: when one is spent, reading stops, what was read so far is kept, and a truncation warning is shown. The segment cap can leave a very long, gently curving curve or spiral coarser than the approximation target; no warning is given for that.
 
 Two kinds of content are left out in different ways:
 - **Reported with a warning:** spiral types other than clothoid, chains, irregular lines, segments given by point references, and segments that contradict themselves (for example an end point that does not match the curve). A gap between segments starts a new line instead of being bridged.
