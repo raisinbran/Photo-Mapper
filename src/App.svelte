@@ -38,7 +38,7 @@
   import { idleRelink, refreshRoots, relinkRoot } from './lib/relinkJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
-  import { createPlacementGuards, mapDrawings, type GeometryCache, type MapDrawing } from './lib/drawings';
+  import { createPlacementGuards, drawingFrame, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
@@ -207,6 +207,15 @@
       drawingNote = { text: `${e}`, error: true };
     }
     await refreshDrawings();
+  }
+
+  /** Switches to the map and frames the drawing; nothing happens when it is not drawn. */
+  async function zoomToDrawing(id: number) {
+    const box = drawingFrame(mapLayers, id);
+    if (!box) return;
+    screen = 'map';
+    await tick();
+    mapView?.frameBox(box);
   }
 
   async function importDrawing() {
@@ -458,7 +467,7 @@
   <main class="workspace">
     <div class="map-screen" class:hidden={screen !== 'map'}>
       <section class="card map-card" aria-label="Map">
-        {#if framed.length > 0}
+        {#if framed.length > 0 || mapLayers.length > 0}
           {#key source}
             <MapView
               bind:this={mapView}
@@ -474,7 +483,7 @@
             />
           {/key}
         {/if}
-        {#if info && framed.length === 0 && !error}
+        {#if info && framed.length === 0 && mapLayers.length === 0 && !error}
           <p class="empty map-empty">
             {#if counts && counts.total > 0 && points.some(isLocated)}
               The photos with a location all have a missing original, and those are hidden.
@@ -608,6 +617,8 @@
         onregister={registerDrawing}
         crs={{ list: api.listKnownCrs, suggest: api.suggestKnownCrs, place: placeWithCrs }}
         {placing}
+        drawn={zoomableIds(mapLayers)}
+        onzoom={zoomToDrawing}
         onclear={(id) =>
           placementGuards.run(id, () => changeDrawing(() => api.clearDrawingRegistration(id)))}
         onremove={(id) => changeDrawing(() => api.removeDrawing(id))}

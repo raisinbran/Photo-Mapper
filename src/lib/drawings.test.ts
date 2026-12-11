@@ -17,6 +17,10 @@ import {
   shownPlacement,
   hiddenLayers,
   mapDrawings,
+  drawingBounds,
+  drawingFrame,
+  zoomableIds,
+  shouldFrameDrawings,
   parseControl,
   placementKey,
   plottable,
@@ -455,5 +459,69 @@ describe('suggestions and the placement guard', () => {
     expect(states).toEqual([true, false, true]);
     run.end(b);
     expect(states).toEqual([true, false, true, false]);
+  });
+});
+
+describe('drawingBounds', () => {
+  const layer = (id: number, pts: [number, number][]) => ({
+    id,
+    key: `k${id}`,
+    opacity: 1,
+    lines: toLines([feat('A', pts)], new Set()),
+  });
+  it('covers every line of every drawing', () => {
+    expect(drawingBounds([layer(1, [[10, 20], [11, 21]]), layer(2, [[9, 22], [10, 19]])])).toEqual([
+      [9, 19],
+      [11, 22],
+    ]);
+  });
+  it('is null when nothing is drawn', () => {
+    expect(drawingBounds([])).toBeNull();
+    expect(drawingBounds([{ id: 1, key: 'k1', opacity: 1, lines: toLines([], new Set()) }])).toBeNull();
+  });
+});
+
+describe('shouldFrameDrawings', () => {
+  const st = (key: string, hasPhotos: boolean) => ({ key, hasPhotos });
+  it('frames a drawing that appears or is re-placed while no photo is framed', () => {
+    expect(shouldFrameDrawings(st('', false), st('a', false))).toBe(true);
+    expect(shouldFrameDrawings(st('a', false), st('a2', false))).toBe(true);
+  });
+  it('frames when the last located photo goes away and a drawing remains', () => {
+    expect(shouldFrameDrawings(st('a', true), st('a', false))).toBe(true);
+  });
+  it('leaves the camera alone for unchanged drawings, photos present or nothing drawn', () => {
+    expect(shouldFrameDrawings(st('a', false), st('a', false))).toBe(false);
+    expect(shouldFrameDrawings(st('', false), st('a', true))).toBe(false);
+    expect(shouldFrameDrawings(st('a', true), st('', false))).toBe(false);
+  });
+});
+
+describe('drawingFrame', () => {
+  const layer = (id: number, pts: [number, number][]) => ({
+    id,
+    key: `k${id}`,
+    opacity: 1,
+    lines: toLines([feat('A', pts)], new Set()),
+  });
+  const list = [layer(1, [[10, 20], [11, 21]]), layer(2, [[-5, 40], [-4, 41]])];
+  it('frames only the chosen drawing', () => {
+    expect(drawingFrame(list, 2)).toEqual([[-5, 40], [-4, 41]]);
+  });
+  it('is null for a drawing that is not drawn', () => {
+    expect(drawingFrame(list, 3)).toBeNull();
+    expect(drawingFrame([], 1)).toBeNull();
+  });
+});
+
+describe('zoomableIds', () => {
+  it('leaves out drawings whose layers are all hidden', () => {
+    const mk = (id: number, hide: boolean) => ({
+      id,
+      key: `k${id}`,
+      opacity: 1,
+      lines: toLines([feat('A', [[1, 2], [3, 4]])], new Set(hide ? ['A'] : [])),
+    });
+    expect(zoomableIds([mk(1, false), mk(2, true)])).toEqual([1]);
   });
 });
