@@ -54,6 +54,9 @@
   };
   let { points, frame, selectedId, onselect, onbounds, onready, online, drawings, label }: Props = $props();
 
+  /** Share of a drawing's opacity used for its filled areas. */
+  const FILL_OPACITY = 0.25;
+
   let container: HTMLDivElement;
   let map: MapLibreMap | undefined;
   let loaded = $state(false);
@@ -147,17 +150,42 @@
     map.setPaintProperty('selected', 'circle-stroke-color', cssVar('--color-text'));
     for (const l of map.getStyle().layers) {
       if (l.id.startsWith('drawing-')) map.setPaintProperty(l.id, 'line-color', cssVar('--color-drawing'));
+      if (l.id.startsWith('drawingfill-')) map.setPaintProperty(l.id, 'fill-color', cssVar('--color-drawing'));
     }
   }
 
-  /** Adds, updates and removes one line layer per drawing, below the photo clusters and points. */
+  /**
+   * Adds, updates and removes one line layer and one fill layer per drawing, below the photo
+   * clusters and points. Each layer has its own source of the same id.
+   */
   function syncDrawings(list: MapDrawing[]) {
     if (!map) return;
-    const wanted = new Set(list.map((d) => `drawing-${d.id}`));
+    const wanted = new Set(list.flatMap((d) => [`drawing-${d.id}`, `drawingfill-${d.id}`]));
     for (const l of map.getStyle().layers) {
-      if (l.id.startsWith('drawing-') && !wanted.has(l.id)) {
+      if ((l.id.startsWith('drawing-') || l.id.startsWith('drawingfill-')) && !wanted.has(l.id)) {
         map.removeLayer(l.id);
         map.removeSource(l.id);
+      }
+    }
+    for (const d of list) {
+      const fillId = `drawingfill-${d.id}`;
+      const fills = map.getSource(fillId) as GeoJSONSource | undefined;
+      // Light enough that photos and lines under it stay readable.
+      const fillOpacity = d.opacity * FILL_OPACITY;
+      if (fills) {
+        fills.setData(d.lines.areas as GeoJSON.FeatureCollection);
+        map.setPaintProperty(fillId, 'fill-opacity', fillOpacity);
+      } else {
+        map.addSource(fillId, { type: 'geojson', data: d.lines.areas as GeoJSON.FeatureCollection });
+        map.addLayer(
+          {
+            id: fillId,
+            type: 'fill',
+            source: fillId,
+            paint: { 'fill-color': cssVar('--color-drawing'), 'fill-opacity': fillOpacity },
+          },
+          'clusters',
+        );
       }
     }
     for (const d of list) {

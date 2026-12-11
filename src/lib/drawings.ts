@@ -7,9 +7,17 @@ export type LineFeature = {
   properties: { layer: string };
   geometry: { type: 'LineString'; coordinates: [number, number][] };
 };
+export type AreaFeature = {
+  type: 'Feature';
+  properties: { layer: string };
+  /** The outer ring first, then its holes; each ring repeats its first point at the end. */
+  geometry: { type: 'Polygon'; coordinates: [number, number][][] };
+};
 export type LineCollection = {
   type: 'FeatureCollection';
   features: LineFeature[];
+  /** Filled areas, drawn under the lines. Their edges are also in `features`. */
+  areas: { type: 'FeatureCollection'; features: AreaFeature[] };
   /** Features left off the map because their points were not usable (not hidden layers). */
   dropped: number;
 };
@@ -62,7 +70,48 @@ export function toLines(features: DrawingFeature[], hidden: ReadonlySet<string>)
       geometry: { type: 'LineString', coordinates },
     });
   }
-  return { type: 'FeatureCollection', features: out, dropped };
+  return { type: 'FeatureCollection', features: out, areas: toAreas(features, hidden), dropped };
+}
+
+/**
+ * Filled areas: each `outer` ring with the `hole` rings that follow it. An area with any unusable
+ * ring is left out whole, because filling it without a hole would cover what the hole leaves
+ * open; that ring's edge is already counted as dropped by `toLines`.
+ */
+function toAreas(features: DrawingFeature[], hidden: ReadonlySet<string>): LineCollection['areas'] {
+  const out: AreaFeature[] = [];
+  for (let i = 0; i < features.length; i++) {
+    const outer = features[i];
+    if (outer.fill !== 'outer') continue;
+    const rings = [outer.points];
+    while (features[i + 1]?.fill === 'hole') rings.push(features[++i].points);
+    if (hidden.has(outer.layer)) continue;
+    if (rings.some((r) => r.length < 3 || !r.every(isPlace))) continue;
+    // Unwrap all rings as one run, so every ring shifts the same way at the antimeridian.
+    const flat = unwrap(rings.flat());
+    let at = 0;
+    const coordinates = rings.map((r, k) => {
+      const ring = flat.slice(at, at + r.length);
+      at += r.length;
+      // MapLibre takes a ring as a hole only when it winds the other way from its outer ring, so
+      // set the GeoJSON order: outer counter-clockwise, holes clockwise.
+      if (signedArea(ring) > 0 !== (k === 0)) ring.reverse();
+      return [...ring, ring[0]];
+    });
+    out.push({ type: 'Feature', properties: { layer: outer.layer }, geometry: { type: 'Polygon', coordinates } });
+  }
+  return { type: 'FeatureCollection', features: out };
+}
+
+/** Twice the signed area: positive for a counter-clockwise ring. */
+function signedArea(ring: [number, number][]): number {
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x0, y0] = ring[i];
+    const [x1, y1] = ring[(i + 1) % ring.length];
+    sum += x0 * y1 - x1 * y0;
+  }
+  return sum;
 }
 
 function isPlace(p: [number, number]): boolean {
@@ -316,7 +365,8 @@ export function warningText(w: { code: string; subject: string; count: number })
     case 'bad_block_reference':
       return `${things('block reference', 'block references')} could not be followed.`;
     case 'malformed':
-      return `${things('damaged item', 'damaged items')} skipped.`;
+      // The subject names what was skipped, such as `HATCH with an unclear boundary`.
+      return `${things('damaged item', 'damaged items')} skipped${w.subject ? ` (${w.subject})` : ''}.`;
     case 'discontinuous':
       return `${things('gap', 'gaps')} between segments of one ${w.subject}; the pieces are drawn separately, not joined.`;
     case 'truncated':

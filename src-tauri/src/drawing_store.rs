@@ -685,6 +685,7 @@ mod tests {
                 layer: "ROAD".into(),
                 points: vec![[x, 0.0], [x + 10.0, 5.0]],
                 closed: false,
+                fill: crate::cad::Fill::None,
             }],
             warnings: vec![Warning {
                 code: WarningCode::Unsupported,
@@ -1045,6 +1046,41 @@ mod tests {
     }
 
     #[test]
+    fn a_filled_area_and_its_hole_survive_storage_and_placement_in_order() {
+        use crate::cad::Fill;
+        let dir = Scratch::new("drw-fill");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let ring = |size: f64, fill: Fill| Feature {
+            layer: "ROAD".into(),
+            points: vec![[0.0, 0.0], [size, 0.0], [size, size], [0.0, size]],
+            closed: true,
+            fill,
+        };
+        let mut d = drawing(&[("ROAD", true)], 0.0);
+        d.features = vec![ring(10.0, Fill::Outer), ring(2.0, Fill::Hole)];
+        let id = add(&mut s, root, "a.dxf", &d).id;
+        let controls = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: -73.9,
+                lat: 40.7,
+            },
+            Control {
+                drawing: [1000.0, 0.0],
+                lon: -73.9 + 0.0118,
+                lat: 40.7,
+            },
+        ];
+        s.set_drawing_registration(id, &controls, &rev(&s, id))
+            .unwrap();
+        let g = s.drawing_map_geometry(id).unwrap().unwrap();
+        let fills: Vec<(Fill, usize)> = g.iter().map(|f| (f.fill, f.points.len())).collect();
+        assert_eq!(fills, [(Fill::Outer, 4), (Fill::Hole, 4)]);
+        assert!(g.iter().all(|f| f.closed));
+    }
+
+    #[test]
     fn registration_is_stored_survives_restart_and_refresh_and_gates_map_geometry() {
         let dir = Scratch::new("drw-reg");
         let id;
@@ -1227,6 +1263,7 @@ mod tests {
             layer: "ROAD".into(),
             points: (0..points).map(|i| [i as f64 * 1e-6, 0.0]).collect(),
             closed: false,
+            fill: crate::cad::Fill::None,
         }
     }
 

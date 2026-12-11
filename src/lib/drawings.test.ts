@@ -71,6 +71,56 @@ describe('toLines', () => {
     toLines([ring], new Set());
     expect(ring.points).toHaveLength(3);
   });
+
+  it('fills each outer ring with its own holes cut out, and keeps the edges as lines', () => {
+    const ring = (layer: string, x: number, size: number, fill: 'outer' | 'hole'): DrawingFeature => ({
+      ...feat(layer, [[x, x], [x + size, x], [x + size, x + size], [x, x + size]], true),
+      fill,
+    });
+    const out = toLines(
+      [ring('A', 0, 10, 'outer'), ring('A', 2, 1, 'hole'), ring('A', 5, 1, 'hole'), ring('B', 20, 1, 'outer')],
+      new Set(),
+    );
+    expect(out.features).toHaveLength(4);
+    const areas = out.areas.features.map((f) => f.geometry.coordinates);
+    expect(areas).toHaveLength(2);
+    expect(areas[0]).toHaveLength(3);
+    // The outer ring stays counter-clockwise and each hole is turned clockwise.
+    expect(areas[0][0]).toEqual([[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]);
+    expect(areas[0][1]).toEqual([[2, 3], [3, 3], [3, 2], [2, 2], [2, 3]]);
+    expect(areas[1]).toHaveLength(1);
+    expect(out.areas.features[1].properties.layer).toBe('B');
+  });
+
+  it('turns a clockwise outer ring counter-clockwise', () => {
+    const outer: DrawingFeature = { ...feat('A', [[0, 0], [0, 1], [1, 1], [1, 0]], true), fill: 'outer' };
+    const [area] = toLines([outer], new Set()).areas.features;
+    expect(area.geometry.coordinates[0]).toEqual([[1, 0], [1, 1], [0, 1], [0, 0], [1, 0]]);
+  });
+
+  it('leaves out a whole area when one of its rings is unusable or its layer is hidden', () => {
+    const outer: DrawingFeature = { ...feat('A', [[0, 0], [10, 0], [10, 10]], true), fill: 'outer' };
+    const badHole: DrawingFeature = { ...feat('A', [[1, 1], [NaN, 1], [2, 2]], true), fill: 'hole' };
+    const broken = toLines([outer, badHole], new Set());
+    expect(broken.areas.features).toHaveLength(0);
+    expect(broken.dropped).toBe(1);
+    expect(toLines([outer], new Set(['A'])).areas.features).toHaveLength(0);
+  });
+
+  it('shifts every ring of an area the same way across the antimeridian', () => {
+    const outer: DrawingFeature = {
+      ...feat('A', [[179.9, 0], [-179.9, 0], [-179.9, 1], [179.9, 1]], true),
+      fill: 'outer',
+    };
+    const hole: DrawingFeature = {
+      ...feat('A', [[-179.99, 0.4], [-179.95, 0.4], [-179.95, 0.6]], true),
+      fill: 'hole',
+    };
+    const [area] = toLines([outer, hole], new Set()).areas.features;
+    expect(area.geometry.coordinates[0][1]).toEqual([180.1, 0]);
+    expect(area.geometry.coordinates[1]).toContainEqual([180.01, 0.4]);
+    expect(area.geometry.coordinates[1].every(([lon]) => lon > 180)).toBe(true);
+  });
 });
 
 describe('drawing lists', () => {
@@ -255,6 +305,10 @@ describe('warning and scale text', () => {
   it('words every warning code and pluralises', () => {
     expect(warningText({ code: 'unsupported', subject: 'SPLINE', count: 1 })).toBe('1 item of type SPLINE not drawn.');
     expect(warningText({ code: 'unsupported', subject: 'HATCH', count: 3 })).toBe('3 items of type HATCH not drawn.');
+    expect(warningText({ code: 'malformed', subject: 'HATCH with an unclear boundary', count: 1 })).toBe(
+      '1 damaged item skipped (HATCH with an unclear boundary).',
+    );
+    expect(warningText({ code: 'malformed', subject: '', count: 2 })).toBe('2 damaged items skipped.');
     expect(warningText({ code: 'discontinuous', subject: 'alignment', count: 2 })).toBe(
       '2 gaps between segments of one alignment; the pieces are drawn separately, not joined.',
     );

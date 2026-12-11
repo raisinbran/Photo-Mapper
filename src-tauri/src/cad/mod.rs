@@ -5,6 +5,7 @@
 pub mod codec;
 pub mod crs;
 pub mod dxf;
+pub(crate) mod fill;
 pub mod landxml;
 pub mod register;
 
@@ -59,6 +60,22 @@ pub struct Feature {
     pub points: Vec<Pt>,
     /// True when the last point connects back to the first (the points do not repeat it).
     pub closed: bool,
+    /// Whether the ring is the edge of a filled area. Filled rings are always closed.
+    pub fill: Fill,
+}
+
+/// How a closed ring takes part in a filled area. A filled area is one `Outer` ring followed
+/// directly by the `Hole` rings cut out of it, so the order of features matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fill {
+    /// A plain line or outline.
+    #[default]
+    None,
+    /// The outer edge of a filled area.
+    Outer,
+    /// A hole (island) in the filled area started by the nearest `Outer` before it.
+    Hole,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
