@@ -79,3 +79,7 @@ In **Settings > Online map**, tick **Show the OpenStreetMap street map under my 
 Turn the setting off to return to the local background and stop new tile requests. Previously cached tiles remain on disk but are not shown while disabled. Use **Clear cached map tiles** to remove the local tile cache. Turning the setting off stops new requests, but it cannot recall data already sent. A request the app had already admitted before you turned it off may still open its connection and finish afterwards; there is no way to cancel it at the network level. Restoring a backup always turns online maps off, whatever the backup held, so turn it on again in Settings if you want it. If the provider is unavailable, photos remain visible on the local map. The OpenStreetMap credit links to its copyright information in the browser when you choose it.
 
 There is no offline tile download, map-print/PDF export, satellite or terrain basemap in this beta. See [provider evidence](b3-provider-evidence.md) for the source and service constraints.
+
+## Check the version
+
+**Settings > About** shows the app's version, the date of the last update it was built from, the author and where the third-party licences are listed. Quote the version when you report a problem.
