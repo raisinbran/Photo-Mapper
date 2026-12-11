@@ -56,6 +56,8 @@ class PublishHandoffTest(unittest.TestCase):
             self.env.pop(name, None)
         self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env.get('PATH', '')}"
         self.env["FAKE_GH_LOG"] = str(self.log)
+        # Lets a local remote stand in for GitHub; the PR request then goes to the fake.
+        self.env["PM_HANDOFF_TEST_GH"] = str(fake)
         self.git("init", "-b", "main")
         self.git("config", "user.name", "Synthetic Tester")
         self.git("config", "user.email", SAFE)
@@ -283,6 +285,52 @@ class PublishHandoffTest(unittest.TestCase):
         self.refused(self.publish(stray, "handoff/a", ok=False), "not built on origin/main")
         self.assertIsNone(self.remote_ref("handoff/a"))
         self.assertFalse(self.log.exists())
+
+    def test_publish_needs_one_remote_url_for_fetch_and_push(self):
+        oid = self.candidate("docs/new.md", "Safe\n")
+        self.env["FAKE_GH_SHA"] = oid
+        # A second repository whose path also ends in owner/name.git.
+        mirror = self.root / "mirror" / "owner" / "name.git"
+        mirror.parent.mkdir(parents=True)
+        self.git("init", "--bare", str(mirror))
+        self.git("remote", "set-url", "--add", "--push", "origin", str(self.remote))
+        self.git("remote", "set-url", "--add", "--push", "origin", str(mirror))
+        self.refused(self.publish(oid, "handoff/two", ok=False), "exactly one URL")
+        self.git("config", "--unset-all", "remote.origin.pushurl")
+        self.git("remote", "set-url", "--push", "origin", str(mirror))
+        self.refused(self.publish(oid, "handoff/two", ok=False), "exactly one URL")
+        self.assertIsNone(self.remote_ref("handoff/two"))
+        moved = subprocess.run(["git", "--git-dir", str(mirror), "rev-parse", "--verify", "-q",
+                                "refs/heads/handoff/two"], capture_output=True, text=True)
+        self.assertEqual(moved.stdout.strip(), "")
+        self.assertFalse(self.log.exists())
+
+    def test_publish_reads_the_target_from_the_remote(self):
+        oid = self.candidate("docs/new.md", "Safe\n")
+        self.env["FAKE_GH_SHA"] = oid
+        bare = ["git", "--git-dir", str(self.remote)]
+        tree = subprocess.run(bare + ["rev-parse", "main^{tree}"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+        newer = subprocess.run(bare + ["commit-tree", tree, "-p", "main", "-m", "newer main"],
+                               capture_output=True, text=True, check=True,
+                               env=dict(self.env, GIT_AUTHOR_NAME="Synthetic Tester",
+                                        GIT_AUTHOR_EMAIL=SAFE,
+                                        GIT_COMMITTER_NAME="Synthetic Tester",
+                                        GIT_COMMITTER_EMAIL=SAFE)).stdout
+        subprocess.run(bare + ["update-ref", "refs/heads/main", newer.strip()], check=True)
+        # The local tracking ref still names the old main, which the commit is built on.
+        self.refused(self.publish(oid, "handoff/stale", ok=False), "has moved; fetch")
+        self.git("fetch", "-q", "origin")
+        self.refused(self.publish(oid, "handoff/stale", ok=False), "not built on origin/main")
+        self.assertIsNone(self.remote_ref("handoff/stale"))
+        self.assertFalse(self.log.exists())
+
+    def test_a_local_remote_needs_the_offline_stand_in(self):
+        oid = self.candidate("docs/new.md", "Safe\n")
+        del self.env["PM_HANDOFF_TEST_GH"]
+        self.refused(self.publish(oid, "handoff/real", ok=False),
+                     "push remote is not the repository")
+        self.assertIsNone(self.remote_ref("handoff/real"))
 
     def test_a_branch_created_after_the_check_is_not_moved(self):
         oid = self.candidate("docs/new.md", "Safe\n")

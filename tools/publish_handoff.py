@@ -19,8 +19,10 @@ installed (tools/install_privacy_hook.py) and the public-safe Git identity confi
 
 Nothing is pushed by extract or build. publish does not trust that its commit came from build:
 it scans the commit's entire history itself. It never moves an existing branch, pushes no
-tags or other refs, and never merges. The push remote must be the repository the PR is opened
-in. Fetch complete history first (git fetch --unshallow): the gate refuses shallow history.
+tags or other refs, and never merges. The remote must have exactly one URL, the same for fetch
+and push, and it must be the repository the PR is opened in. The target branch is read from the
+remote itself, not from a local tracking ref. Fetch complete history first
+(git fetch --unshallow): the gate refuses shallow history.
 """
 import argparse
 import hashlib
@@ -204,24 +206,48 @@ def build(text, allow, base, onto, message, title, body):
     return head
 
 
-def check_destination(remote, repo):
-    """The push remote must be the GitHub repository the PR is opened in. A local folder whose
-    path ends in the same owner/name.git is accepted so the tool can be tested offline; GitHub
-    then refuses the PR or its head check fails, because nothing reached GitHub."""
+TEST_GH = "PM_HANDOFF_TEST_GH"
+
+
+def destination(remote, repo):
+    """Return the program that opens the PR, once the remote is bound to exactly one URL, the
+    same for fetch and push, and that URL is the GitHub repository the PR is opened in.
+
+    A local folder whose path ends in owner/name.git is accepted only for offline tests: when the
+    environment names a stand-in program in PM_HANDOFF_TEST_GH, which is then called instead of
+    gh, so a local remote never leads to a real PR."""
     if not REPO.match(repo):
         raise Refused("the repository must be given as owner/name")
-    url = git("remote", "get-url", "--push", remote).decode().strip()
+    # --all lists every URL a push or fetch would use, after insteadOf and pushInsteadOf.
+    fetch = git("remote", "get-url", "--all", remote).decode().splitlines()
+    push = git("remote", "get-url", "--push", "--all", remote).decode().splitlines()
+    if len(push) != 1 or fetch != push:
+        raise Refused("the remote must have exactly one URL, the same for fetch and push")
+    url = push[0]
     tail = repo.lower() + ".git"
     ssh = "git" + "@" + "github.com"  # Split so the privacy gate does not read it as an address.
     allowed = {f"https://github.com/{repo.lower()}", f"https://github.com/{tail}",
                f"{ssh}:{tail}", f"ssh://{ssh}/{tail}"}
+    if url.lower().rstrip("/") in allowed:
+        return "gh"
     local = "://" not in url and not re.match(r"[^/]*@[^/]*:", url)
-    if url.lower().rstrip("/") not in allowed and not (local and url.lower().endswith("/" + tail)):
-        raise Refused("the push remote is not the repository the PR would be opened in")
+    stand_in = os.environ.get(TEST_GH)
+    if local and stand_in and url.lower().endswith("/" + tail):
+        return stand_in
+    raise Refused("the push remote is not the repository the PR would be opened in")
+
+
+def remote_tip(remote, ref):
+    """The commit the remote holds at exactly `ref`, or None."""
+    for line in git("ls-remote", remote, ref).decode().splitlines():
+        oid, _, name = line.partition("\t")
+        if name == ref:
+            return oid
+    return None
 
 
 def remote_absent(remote, ref):
-    return not git("ls-remote", remote, ref).strip()
+    return remote_tip(remote, ref) is None
 
 
 def publish(head, branch, base_branch, title, body, repo, remote="origin"):
@@ -230,10 +256,16 @@ def publish(head, branch, base_branch, title, body, repo, remote="origin"):
         raise Refused("choose a new, non-main branch name")
     if not BRANCH.match(base_branch):
         raise Refused("unexpected target branch name")
-    check_destination(remote, repo)
+    gh = destination(remote, repo)
     ref = f"refs/heads/{branch}"
     title = pr_title(title)
-    target = commit_oid(f"refs/remotes/{remote}/{base_branch}")
+    # The target as the remote holds it now, not a possibly stale tracking ref: its hook and
+    # scanner are the reviewed copies, and the commit must be built on it.
+    target = remote_tip(remote, f"refs/heads/{base_branch}")
+    if target is None:
+        raise Refused(f"{remote} has no {base_branch} branch")
+    if subprocess.run(["git", "cat-file", "-e", f"{target}^{{commit}}"]).returncode:
+        raise Refused(f"{remote}/{base_branch} has moved; fetch and build again")
     hooks = installed_hook(target)
     if subprocess.run(["git", "merge-base", "--is-ancestor", target, head]).returncode:
         raise Refused(f"the commit is not built on {remote}/{base_branch}; fetch and build again")
@@ -245,15 +277,15 @@ def publish(head, branch, base_branch, title, body, repo, remote="origin"):
     if not remote_absent(remote, ref):
         raise Refused("that branch already exists on the remote; it is never moved")
     # Create only: the lease's empty expected value fails the push if the branch appeared since
-    # the check above. One refspec, no tags.
+    # the check above. One refspec, no tags, to the one URL checked above.
     git("push", "--porcelain", "--no-follow-tags", f"--force-with-lease={ref}:", remote,
         f"{head}:{ref}")
-    if git("ls-remote", remote, ref).split()[:1] != [head.encode()]:
+    if remote_tip(remote, ref) != head:
         raise Refused("the remote branch does not point at the checked commit")
     # The same bytes that were scanned, read once and not edited.
     request = json.dumps({"title": utf8(title, "PR title"), "head": branch,
                           "base": base_branch, "body": utf8(body, "PR body")}).encode()
-    reply = json.loads(run("gh", "api", "--hostname", "github.com", f"repos/{repo}/pulls",
+    reply = json.loads(run(gh, "api", "--hostname", "github.com", f"repos/{repo}/pulls",
                            "--input", "-", data=request))
     if reply.get("head", {}).get("sha") != head:
         raise Refused(f"PR {reply.get('number')} head is not the checked commit; inspect it")
