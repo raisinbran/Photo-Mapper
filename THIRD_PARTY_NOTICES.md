@@ -20,7 +20,7 @@ and `src-tauri/Cargo.lock`.
 | [webpki-roots](https://github.com/rustls/webpki-roots) | CDLA-Permissive-2.0 | Bundled Mozilla root certificates for those requests |
 | [windows-sys](https://github.com/microsoft/windows-rs) (Windows only) | MIT or Apache-2.0 | Reading a file's change time for the startup file check |
 
-The Rust dependency tree (468 packages, test-only ones included) is permissively licensed (MIT, Apache-2.0, BSD, ISC,
+The Rust dependency tree (471 registry packages, test-only ones included; the lockfile has 472 entries with the app's own crate) is permissively licensed (MIT, Apache-2.0, BSD, ISC,
 Zlib, Unicode-3.0, Unlicense, CC0, CDLA-Permissive-2.0) apart from five MPL-2.0 packages, which are file-level copyleft
 and used unmodified. A complete generated notice file is a packaging (B4) task.
 

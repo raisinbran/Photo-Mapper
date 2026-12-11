@@ -25,3 +25,36 @@ export function exportLines(r: ExportReport): string[] {
   if (r.notStarted) lines.push(`${plural(r.notStarted, 'photo')} not started.`);
   return lines;
 }
+
+/**
+ * Old temporary-looking files found in the export folder, or null when there are none.
+ * A matching name and age do not prove that this app made a file, so the wording only
+ * says the names look like leftovers; the app never deletes them.
+ */
+export function leftoverNotice(r: ExportReport): { text: string; names: string[] } | null {
+  const names = r.leftoverTemps ?? [];
+  if (!names.length) return null;
+  const count = plural(names.length, 'file');
+  return {
+    text:
+      `${count} in this folder ${names.length === 1 ? 'has a name' : 'have names'} like the temporary copies an interrupted export leaves behind. ` +
+      'A matching name does not prove this app made the file, so the app has not touched it. ' +
+      'If you are sure it is not needed and no export is running, delete it yourself. See export-limits.md in the documentation.',
+    names,
+  };
+}
+
+/**
+ * Temporary files this export created and could not remove, by file name. They can hold the same
+ * private data as the photos, so this is shown at once, not inside the per-photo details.
+ */
+export function tempLeftNotice(r: ExportReport): { text: string; names: string[] } | null {
+  const names = r.results.flatMap((x) => (x.tempLeft ? [x.tempLeft] : []));
+  if (!names.length) return null;
+  return {
+    text:
+      `${plural(names.length, 'temporary file')} from this export could not be removed from the folder. ` +
+      `${names.length === 1 ? 'It can hold' : 'They can hold'} the same private data as your photos, so delete ${names.length === 1 ? 'it' : 'them'} yourself.`,
+    names,
+  };
+}

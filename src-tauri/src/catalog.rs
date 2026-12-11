@@ -392,6 +392,15 @@ impl Store {
 
     /// Sets present/missing for many photos in one transaction, recording the modification time
     /// of re-verified originals where one is given.
+    /// Forgets every recorded file stamp, so the next check re-reads and re-hashes each original
+    /// instead of trusting a stamp. Used on a restored backup, whose stamps describe another
+    /// profile's files.
+    pub fn clear_file_stamps(&self) -> Result<()> {
+        self.conn()
+            .execute("UPDATE photo SET file_stamp = NULL", [])?;
+        Ok(())
+    }
+
     pub fn set_file_states(&mut self, states: &[(i64, bool, Option<i64>)]) -> Result<()> {
         let tx = self.conn_mut().transaction()?;
         {

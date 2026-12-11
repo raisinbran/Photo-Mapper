@@ -7,6 +7,10 @@ use super::{Feature, Pt};
 /// Bump the last byte when the layout changes; old blobs are then re-read from the source file.
 const MAGIC: &[u8; 4] = b"PMG1";
 
+/// Most layer-name bytes `decode` will copy in total (one copy per feature). Ordinary drawings use
+/// a small fraction: even 500,000 features on 255-byte names need about 128 MiB.
+pub const MAX_EXPANDED_LAYER_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Layers named by a stored geometry, in the order features refer to them.
 pub struct Geometry {
     pub layers: Vec<String>,
@@ -64,6 +68,11 @@ impl<'a> Reader<'a> {
 
 /// `None` for anything that is not exactly what `encode` writes, including non-finite numbers.
 pub fn decode(bytes: &[u8]) -> Option<Geometry> {
+    // Each feature owns a copy of its layer name, so a few long names can expand far beyond the
+    // stored size. Refuse from the allocation-free walk, before anything is copied.
+    if counts(bytes)?.layer_bytes > MAX_EXPANDED_LAYER_BYTES {
+        return None;
+    }
     let mut r = Reader(bytes);
     if r.take(4)? != MAGIC {
         return None;
@@ -111,6 +120,85 @@ pub fn decode(bytes: &[u8]) -> Option<Geometry> {
     r.0.is_empty().then_some(Geometry { layers, features })
 }
 
+/// Feature and point counts of a stored geometry, found by walking the structure without
+/// copying any geometry (it keeps one length per layer, at most twice the blob size). `None` under
+/// the conditions `decode` refuses, except decode's `MAX_EXPANDED_LAYER_BYTES` budget (a test keeps
+/// the two in step), so it validates a blob of any size without the allocation `decode` makes: `decode`
+/// copies a layer name for every feature, so a small blob can expand enormously there.
+pub fn count(bytes: &[u8]) -> Option<(usize, usize)> {
+    let c = counts(bytes)?;
+    Some((c.features, c.points))
+}
+
+/// What a stored geometry holds, from the same allocation-free walk as `count`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Counts {
+    pub features: usize,
+    pub points: usize,
+    /// Layer-name bytes `decode` would copy: one copy of the name per feature.
+    pub layer_bytes: u64,
+}
+
+pub fn counts(bytes: &[u8]) -> Option<Counts> {
+    let mut r = Reader(bytes);
+    if r.take(4)? != MAGIC {
+        return None;
+    }
+    let n_layers = r.u32()? as usize;
+    if n_layers > r.0.len() / 4 {
+        return None;
+    }
+    let mut layer_len = Vec::with_capacity(n_layers.min(1 << 16));
+    for _ in 0..n_layers {
+        let len = r.u32()? as usize;
+        std::str::from_utf8(r.take(len)?).ok()?;
+        layer_len.push(len as u64);
+    }
+    let n_features = r.u32()? as usize;
+    if n_features > r.0.len() / 9 {
+        return None;
+    }
+    let mut points = 0usize;
+    let mut layer_bytes = 0u64;
+    for _ in 0..n_features {
+        layer_bytes += *layer_len.get(r.u32()? as usize)?;
+        if r.take(1)?[0] > 1 {
+            return None;
+        }
+        let n = r.u32()? as usize;
+        if n > r.0.len() / 16 {
+            return None;
+        }
+        for _ in 0..n {
+            if !(r.f64()?.is_finite() && r.f64()?.is_finite()) {
+                return None;
+            }
+        }
+        points += n;
+    }
+    r.0.is_empty().then_some(Counts {
+        features: n_features,
+        points,
+        layer_bytes,
+    })
+}
+
+#[cfg(test)]
+/// `features` empty features that all name one layer of `name_len` bytes.
+pub(crate) fn shared_layer_blob(name_len: usize, features: u32) -> Vec<u8> {
+    let mut b = MAGIC.to_vec();
+    b.extend_from_slice(&1u32.to_le_bytes());
+    b.extend_from_slice(&(name_len as u32).to_le_bytes());
+    b.resize(b.len() + name_len, b'L');
+    b.extend_from_slice(&features.to_le_bytes());
+    for _ in 0..features {
+        b.extend_from_slice(&[0; 4]);
+        b.push(0);
+        b.extend_from_slice(&[0; 4]);
+    }
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +221,16 @@ mod tests {
                 closed: false,
             },
         ]
+    }
+
+    #[test]
+    fn count_matches_decode_and_rejects_the_same_damage() {
+        let bytes = encode(&sample());
+        let g = decode(&bytes).unwrap();
+        let points: usize = g.features.iter().map(|f| f.points.len()).sum();
+        assert_eq!(count(&bytes), Some((g.features.len(), points)));
+        assert_eq!(count(&bytes[..bytes.len() - 1]), None);
+        assert_eq!(count(b"nope"), None);
     }
 
     #[test]
@@ -181,5 +279,37 @@ mod tests {
         b[34..42].copy_from_slice(&f64::NAN.to_le_bytes());
         assert!(decode(&b).is_none());
         assert!(decode(b"XXXX").is_none());
+    }
+
+    #[test]
+    fn count_and_decode_agree_on_every_single_byte_change() {
+        let bytes = encode(&sample());
+        for i in 0..bytes.len() {
+            for v in [0u8, 1, 2, 0x7f, 0x80, 0xff] {
+                let mut b = bytes.clone();
+                b[i] = v;
+                assert_eq!(count(&b).is_some(), decode(&b).is_some(), "byte {i} = {v}");
+            }
+        }
+        // The NaN and infinity patterns, which no single byte value above produces.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut b = bytes.clone();
+            b[34..42].copy_from_slice(&bad.to_le_bytes());
+            assert!(count(&b).is_none() && decode(&b).is_none());
+        }
+    }
+
+    #[test]
+    fn decode_refuses_a_blob_whose_layer_names_would_expand_past_the_budget() {
+        // About 1.8 MB stored; decoding would copy 100 GB.
+        let blob = shared_layer_blob(1 << 20, 100_000);
+        let c = counts(&blob).unwrap();
+        assert_eq!((c.features, c.points), (100_000, 0));
+        assert_eq!(c.layer_bytes, 100_000 << 20);
+        assert!(decode(&blob).is_none());
+        // Just inside the budget is still decoded.
+        let ok = shared_layer_blob(1024, 1000);
+        assert_eq!(decode(&ok).unwrap().features.len(), 1000);
+        assert_eq!(counts(&ok).unwrap().layer_bytes, 1000 * 1024);
     }
 }

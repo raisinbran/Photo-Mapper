@@ -126,6 +126,9 @@ fn validate(path: &Path) -> Result<i64, String> {
     let photos = store.all_photos().map_err(bad)?;
     let files = store.photo_files().map_err(bad)?;
     store.online_maps().map_err(bad)?;
+    store
+        .check_drawings()
+        .map_err(|_| "That backup's drawings are unreadable and it was not used.".to_string())?;
     // Every table the app needs, and no photo pointing at a source folder that is not there.
     let bad_sql =
         |_: rusqlite::Error| "That backup is not a usable Photo Mapper library.".to_string();
@@ -193,6 +196,48 @@ fn settle(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Present from just before a restore's journal is removed until online maps have been turned off
+/// in the restored library.
+const CONSENT_MARKER: &str = "restore-consent-reset";
+
+fn write_consent_marker(dir: &Path) -> Result<(), String> {
+    let path = dir.join(CONSENT_MARKER);
+    if present(&path)? {
+        return Ok(());
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| format!("Could not write the restore marker: {e}"))?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    sync_dir(dir)
+}
+
+/// Turns online maps off in the restored library, then removes the marker. Safe to repeat.
+fn finish_consent_reset(dir: &Path) -> Result<(), String> {
+    let library = dir.join(LIBRARY);
+    withdraw_consent(&library)?;
+    settle(&library)?;
+    std::fs::remove_file(dir.join(CONSENT_MARKER))
+        .map_err(|e| format!("Could not remove the restore marker: {e}"))?;
+    sync_dir(dir)
+}
+
+/// A backup carries the consent of the library it came from, perhaps another person's or machine's.
+/// The staged copy comes back with online maps off, so the person must opt in again here. Its file
+/// stamps are cleared too: they describe the files of the profile that made the backup, and a
+/// restored library must re-read and re-hash each original rather than trust a stamp on trust.
+/// Done on the copy, before it is published; the backup file itself is never modified.
+fn withdraw_consent(path: &Path) -> Result<(), String> {
+    Store::open(path)
+        .and_then(|store| {
+            store.set_online_maps(false)?;
+            store.clear_file_stamps()
+        })
+        .map_err(|_| "That backup could not be prepared for restore.".to_string())
+}
+
 /// The backup staged in `dir`, if any, with its photo count.
 pub fn staged(dir: &Path) -> Option<Staged> {
     let path = dir.join(PENDING);
@@ -255,6 +300,7 @@ fn stage_copy(
     }
     // Brought up to the current schema and read like the app reads a library, before publishing.
     let photos = validate(&temp.path)?;
+    withdraw_consent(&temp.path)?;
     settle(&temp.path)?;
     match place_with(&temp.path, &dir.join(PENDING), hard_link, remove) {
         Ok(removed) => {
@@ -459,6 +505,10 @@ pub fn apply_pending(dir: &Path, stamp: &str) -> Result<Option<Applied>, String>
 fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Applied>, String> {
     let journal_path = dir.join(JOURNAL);
     let pending = dir.join(PENDING);
+    if !present(&journal_path)? && present(&dir.join(CONSENT_MARKER))? {
+        // A restore finished its swap but stopped before turning online maps off.
+        finish_consent_reset(dir)?;
+    }
     let journal = if present(&journal_path)? {
         let text = std::fs::read_to_string(&journal_path)
             .map_err(|e| format!("Could not read the restore journal: {e}"))?;
@@ -469,6 +519,9 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
             return Ok(None);
         }
         validate(&pending)?;
+        // A copy staged by an older version may still carry consent; reset it before the journal
+        // records the checksum, so a resume sees the same bytes.
+        withdraw_consent(&pending)?;
         settle(&pending)?;
         let mut originals = Vec::new();
         for name in FILES {
@@ -578,10 +631,20 @@ fn apply_with(dir: &Path, stamp: &str, fault: &mut Fault) -> Result<Option<Appli
     sync_dir(dir)
         .and_then(|_| sync_dir(&holder))
         .map_err(finish)?;
+    // Consent never comes across a restore. The staged copy was reset before it was journalled,
+    // but one journalled by an older version still says "on", and the checks above pin the
+    // library to those exact bytes. So the reset follows them, and this marker, synced before the
+    // journal goes, makes it a recoverable step: whatever happens next, a later start sees either
+    // the journal or the marker, and the reset is repeated until it has been done.
+    write_consent_marker(dir).map_err(finish)?;
     std::fs::remove_file(&journal_path)
         .map_err(|e| finish(format!("Could not finish the restore journal: {e}")))?;
     sync_dir(dir).map_err(finish)?;
     fault.step().map_err(finish)?;
+
+    finish_consent_reset(dir).map_err(|e| {
+        format!("The restore finished, but online maps could not be turned off in the restored library: {e}")
+    })?;
 
     let photos = {
         let conn = Connection::open_with_flags(&library, OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -887,6 +950,328 @@ mod tests {
         assert_eq!(count(&held.join(LIBRARY)), 2);
     }
 
+    /// A backup carries the setting of the library it came from. Restoring it must not turn online
+    /// maps on: the person never agreed to disclose this library's area from this profile.
+    #[test]
+    fn restoring_a_backup_with_online_maps_on_comes_back_with_them_off() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let src = Scratch::new("rs-bk-src");
+        let mut store = Store::open(&src.path().join(LIBRARY)).unwrap();
+        fill(&mut store, 2);
+        store.set_online_maps(true).unwrap();
+        let store = Mutex::new(store);
+        let file = bk
+            .path()
+            .join(backup::create(&store, bk.path()).unwrap().file_name);
+        assert!(
+            Store::open(&file).unwrap().online_maps().unwrap(),
+            "fixture must carry consent"
+        );
+        let before = std::fs::read(&file).unwrap();
+        // The restoring profile has its own library, with online maps on or off.
+        let live = Store::open(&lib.path().join(LIBRARY)).unwrap();
+        live.set_online_maps(true).unwrap();
+        drop(live);
+        stage(lib.path(), &file).unwrap();
+        assert!(!Store::open(&lib.path().join(PENDING))
+            .unwrap()
+            .online_maps()
+            .unwrap());
+        apply_pending(lib.path(), "20261209T000000Z")
+            .unwrap()
+            .unwrap();
+        let restored = Store::open(&lib.path().join(LIBRARY)).unwrap();
+        assert_eq!(restored.catalog_counts().unwrap().total, 2);
+        assert!(
+            !restored.online_maps().unwrap(),
+            "restored library kept consent"
+        );
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "the backup file must stay untouched"
+        );
+    }
+
+    /// A library with one photo whose recorded stamp matches the file really at its path but whose
+    /// recorded content hash does not: an unchecked stamp makes the library trust that file.
+    fn stamped_library(lib: &Path, src: &Path) -> (Store, crate::catalog::PhotoFile) {
+        let file = src.join("x.jpg");
+        std::fs::write(&file, b"AAAA").unwrap();
+        let stamp = crate::import::file_stamp(&std::fs::File::open(&file).unwrap());
+        assert!(stamp.is_some());
+        let mut store = Store::open(&lib.join(LIBRARY)).unwrap();
+        let root = store
+            .add_root("src", std::fs::canonicalize(src).unwrap().to_str().unwrap())
+            .unwrap();
+        let mut p = photo(0);
+        p.rel_path = "x.jpg".into();
+        p.size_bytes = 4;
+        p.content_hash = crate::metadata::content_hash(&b"BBBB"[..]).unwrap().0;
+        p.stamp = stamp;
+        store.import_batch(root, &[p]).unwrap();
+        let f = store.photo_files().unwrap().remove(0);
+        assert_eq!(f.stamp, stamp);
+        (store, f)
+    }
+
+    /// Stamps in a backup describe the files of the profile that made it. A restored library must
+    /// re-read and re-hash each original, not trust a stamp that happens to match.
+    #[test]
+    fn a_restored_library_does_not_trust_recorded_file_stamps() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let src = Scratch::new("rs-bk-src");
+        let src_lib = Scratch::new("rs-bk-lib");
+        let (store, _) = stamped_library(src_lib.path(), src.path());
+        // The fixture is meaningful: the library it came from trusts the stamp.
+        let store = Mutex::new(store);
+        crate::import::check_files(&store).unwrap();
+        assert!(store.lock().unwrap().photo_files().unwrap()[0].present);
+        let file = bk
+            .path()
+            .join(backup::create(&store, bk.path()).unwrap().file_name);
+        let before = std::fs::read(&file).unwrap();
+        stage(lib.path(), &file).unwrap();
+        let staged = Store::open(&lib.path().join(PENDING)).unwrap();
+        assert_eq!(staged.photo_files().unwrap()[0].stamp, None);
+        drop(staged);
+        assert_eq!(std::fs::read(&file).unwrap(), before, "backup untouched");
+        apply_pending(lib.path(), "20261209T000000Z").unwrap();
+        let restored = Mutex::new(Store::open(&lib.path().join(LIBRARY)).unwrap());
+        assert_eq!(
+            restored.lock().unwrap().photo_files().unwrap()[0].stamp,
+            None
+        );
+        crate::import::check_files(&restored).unwrap();
+        assert!(
+            !restored.lock().unwrap().photo_files().unwrap()[0].present,
+            "the file at the path does not have the recorded content"
+        );
+    }
+
+    /// A copy staged by an older version, or a swap it journalled, still carries stamps. They are
+    /// cleared whichever way it is finished, at any interruption.
+    #[test]
+    fn legacy_staged_copies_and_journals_lose_their_stamps_too() {
+        for stop in (0..8).map(Some).chain([None]) {
+            let lib = Scratch::new("rs-lib");
+            let bk = Scratch::new("rs-bk");
+            let src = Scratch::new("rs-bk-src");
+            let src_lib = Scratch::new("rs-bk-lib");
+            let (store, _) = stamped_library(src_lib.path(), src.path());
+            let store = Mutex::new(store);
+            let file = bk
+                .path()
+                .join(backup::create(&store, bk.path()).unwrap().file_name);
+            crash_image(lib.path(), 1);
+            stage(lib.path(), &file).unwrap();
+            {
+                // As an older version left it: stamps still recorded.
+                let pending = lib.path().join(PENDING);
+                let conn = Connection::open(&pending).unwrap();
+                conn.execute("UPDATE photo SET file_stamp = 42", [])
+                    .unwrap();
+                drop(conn);
+                settle(&pending).unwrap();
+            }
+            if let Some(n) = stop {
+                let _ = apply_with(lib.path(), "20261209T000000Z", &mut Fault::after(n));
+            }
+            apply_pending(lib.path(), "20261209T000000Z").unwrap();
+            let restored = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            assert_eq!(
+                restored.photo_files().unwrap()[0].stamp,
+                None,
+                "stop {stop:?}"
+            );
+        }
+    }
+
+    /// A copy staged by an older version still says "on". Applying it must come up with maps off,
+    /// both on a fresh apply and when an interrupted apply is resumed.
+    #[test]
+    fn a_legacy_staged_copy_with_consent_on_is_applied_with_maps_off() {
+        for stop in (0..8).map(Some).chain([None]) {
+            let lib = Scratch::new("rs-lib");
+            let bk = Scratch::new("rs-bk");
+            let file = backup_of(2, bk.path());
+            crash_image(lib.path(), 1);
+            stage(lib.path(), &file).unwrap();
+            {
+                let legacy = Store::open(&lib.path().join(PENDING)).unwrap();
+                legacy.set_online_maps(true).unwrap();
+            }
+            settle(&lib.path().join(PENDING)).unwrap();
+            assert!(Store::open(&lib.path().join(PENDING))
+                .unwrap()
+                .online_maps()
+                .unwrap());
+            if let Some(n) = stop {
+                let mut fault = Fault::after(n);
+                // Later stops are past the last step and simply complete.
+                let _ = apply_with(lib.path(), "20261209T000000Z", &mut fault);
+            }
+            apply_pending(lib.path(), "20261209T000000Z").unwrap();
+            let restored = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            assert_eq!(restored.catalog_counts().unwrap().total, 2, "stop {stop:?}");
+            assert!(
+                !restored.online_maps().unwrap(),
+                "consent survived, stop {stop:?}"
+            );
+        }
+    }
+
+    /// A swap journalled by an older version names a staged file that still says "on", and the
+    /// checksum must keep matching. Whatever step the completion is interrupted at, including the
+    /// instant after the journal is removed, the library ends with maps off once a later start
+    /// finishes the job, and a failed reset blocks rather than letting the library open with it on.
+    #[test]
+    fn a_legacy_journal_naming_a_consenting_copy_completes_with_maps_off_after_any_interruption() {
+        for stop in 0..9usize {
+            let lib = Scratch::new("rs-lib");
+            let bk = Scratch::new("rs-bk");
+            let file = backup_of(2, bk.path());
+            crash_image(lib.path(), 1);
+            stage(lib.path(), &file).unwrap();
+            let mut fault = Fault::after(2); // journal written, current library partly moved aside
+            assert!(apply_with(lib.path(), "20261209T000000Z", &mut fault).is_err());
+            // Rewrite history as the older version would have left it: consent on, checksum to match.
+            let pending = lib.path().join(PENDING);
+            Store::open(&pending)
+                .unwrap()
+                .set_online_maps(true)
+                .unwrap();
+            settle(&pending).unwrap();
+            let journal_path = lib.path().join(JOURNAL);
+            let mut journal =
+                Journal::parse(&std::fs::read_to_string(&journal_path).unwrap()).unwrap();
+            journal.staged_sha256 = sha256_of(&pending).unwrap();
+            std::fs::remove_file(&journal_path).unwrap();
+            write_journal(lib.path(), &journal_path, &journal).unwrap();
+            // Interrupted at `stop`, then the app is started again, as often as it takes.
+            let mut fault = Fault::after(stop);
+            let _ = apply_with(lib.path(), "20261209T000001Z", &mut fault);
+            let mut starts = 0;
+            while lib.path().join(JOURNAL).exists() || lib.path().join(CONSENT_MARKER).exists() {
+                apply_pending(lib.path(), "20261209T000002Z").unwrap();
+                starts += 1;
+                assert!(starts < 3, "stop {stop}: restore never settled");
+            }
+            let restored = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            assert_eq!(restored.catalog_counts().unwrap().total, 2, "stop {stop}");
+            assert!(
+                !restored.online_maps().unwrap(),
+                "consent survived, stop {stop}"
+            );
+        }
+    }
+
+    /// A swap journalled by an older version names a staged copy that still carries stamps. Whatever
+    /// step the completion is interrupted at, the library ends with no stamps.
+    #[test]
+    fn a_legacy_journal_naming_a_stamped_copy_completes_with_no_stamps_after_any_interruption() {
+        for stop in 0..9usize {
+            let lib = Scratch::new("rs-lib");
+            let bk = Scratch::new("rs-bk");
+            let src = Scratch::new("rs-bk-src");
+            let src_lib = Scratch::new("rs-bk-lib");
+            let (store, _) = stamped_library(src_lib.path(), src.path());
+            let store = Mutex::new(store);
+            let file = bk
+                .path()
+                .join(backup::create(&store, bk.path()).unwrap().file_name);
+            crash_image(lib.path(), 1);
+            stage(lib.path(), &file).unwrap();
+            let mut fault = Fault::after(2);
+            assert!(apply_with(lib.path(), "20261209T000000Z", &mut fault).is_err());
+            // As the older version left it: stamps recorded, journal checksum to match.
+            let pending = lib.path().join(PENDING);
+            Connection::open(&pending)
+                .unwrap()
+                .execute("UPDATE photo SET file_stamp = 42", [])
+                .unwrap();
+            settle(&pending).unwrap();
+            let journal_path = lib.path().join(JOURNAL);
+            let mut journal =
+                Journal::parse(&std::fs::read_to_string(&journal_path).unwrap()).unwrap();
+            journal.staged_sha256 = sha256_of(&pending).unwrap();
+            std::fs::remove_file(&journal_path).unwrap();
+            write_journal(lib.path(), &journal_path, &journal).unwrap();
+            let _ = apply_with(lib.path(), "20261209T000001Z", &mut Fault::after(stop));
+            let mut starts = 0;
+            while lib.path().join(JOURNAL).exists() || lib.path().join(CONSENT_MARKER).exists() {
+                apply_pending(lib.path(), "20261209T000002Z").unwrap();
+                starts += 1;
+                assert!(starts < 3, "stop {stop}: restore never settled");
+            }
+            let restored = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            assert_eq!(
+                restored.photo_files().unwrap()[0].stamp,
+                None,
+                "stop {stop}"
+            );
+        }
+    }
+
+    /// A reset that fails after the journal is gone is reported, keeps the marker, and is retried
+    /// at the next start; nothing quietly drops the obligation.
+    #[test]
+    fn a_failed_consent_reset_is_retried_at_the_next_start() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(2, bk.path());
+        stage(lib.path(), &file).unwrap();
+        // A finished swap, then the state a crash right after the journal's removal leaves: the
+        // marker, no journal, and a library that says "on".
+        apply_pending(lib.path(), "20261209T000000Z").unwrap();
+        std::fs::write(lib.path().join(CONSENT_MARKER), b"").unwrap();
+        let _ = std::fs::remove_file(lib.path().join(JOURNAL));
+        {
+            let on = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            on.set_online_maps(true).unwrap();
+        }
+        settle(&lib.path().join(LIBRARY)).unwrap();
+        apply_pending(lib.path(), "20261209T000001Z").unwrap();
+        assert!(!lib.path().join(CONSENT_MARKER).exists());
+        assert!(!Store::open(&lib.path().join(LIBRARY))
+            .unwrap()
+            .online_maps()
+            .unwrap());
+    }
+
+    /// An actual reset failure: the marker is there, the library cannot be opened. The start stops
+    /// with a clear message, the marker stays, and once the library is readable the next start
+    /// finishes the reset.
+    #[test]
+    fn a_reset_that_really_fails_keeps_the_marker_and_blocks_until_it_works() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_of(2, bk.path());
+        stage(lib.path(), &file).unwrap();
+        apply_pending(lib.path(), "20261209T000000Z").unwrap();
+        let library = lib.path().join(LIBRARY);
+        let good = std::fs::read(&library).unwrap();
+        std::fs::write(&library, b"not a database at all").unwrap();
+        std::fs::write(lib.path().join(CONSENT_MARKER), b"").unwrap();
+        let err = apply_pending(lib.path(), "20261209T000001Z").unwrap_err();
+        assert!(!err.is_empty());
+        assert!(
+            lib.path().join(CONSENT_MARKER).exists(),
+            "the obligation must survive"
+        );
+        std::fs::write(&library, good).unwrap();
+        {
+            let on = Store::open(&library).unwrap();
+            on.set_online_maps(true).unwrap();
+        }
+        settle(&library).unwrap();
+        apply_pending(lib.path(), "20261209T000002Z").unwrap();
+        assert!(!lib.path().join(CONSENT_MARKER).exists());
+        assert!(!Store::open(&library).unwrap().online_maps().unwrap());
+    }
+
     #[test]
     fn nothing_staged_means_nothing_happens_and_a_missing_library_is_fine() {
         let lib = Scratch::new("rs-lib");
@@ -1170,6 +1555,191 @@ mod tests {
             .contains("integrity"));
         assert!(!lib.path().join(JOURNAL).exists() && holders(lib.path()).is_empty());
         assert!(lib.path().join("library.sqlite3-wal").exists());
+    }
+
+    /// A backup of a library with two drawings: `d.dxf` (opacity changed, layer hidden, placed
+    /// with control points) and `e.dxf` (placed with a known coordinate system).
+    fn backup_with_drawing(into: &Path) -> PathBuf {
+        use crate::cad::crs::Confirmation;
+        use crate::cad::register::Control;
+        let lib = Scratch::new("rs-dw-src");
+        let mut store = Store::open(&lib.path().join(LIBRARY)).unwrap();
+        fill(&mut store, 2);
+        let text = "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nA\n10\n583960\n20\n4507500\n11\n584960\n21\n4508500\n0\nENDSEC\n0\nEOF\n";
+        let drawing = crate::cad::dxf::parse(text, 0.01).unwrap();
+        let mut add = |name: &str, n: u64| {
+            store
+                .add_drawing(&crate::drawing_store::NewDrawing {
+                    root_id: 1,
+                    rel_path: name,
+                    size_bytes: text.len() as u64,
+                    content_hash: &format!("{n:064x}"),
+                    drawing: &drawing,
+                })
+                .unwrap()
+                .id
+        };
+        let (d, e) = (add("d.dxf", 7), add("e.dxf", 8));
+        let rev = |s: &Store, id: i64| {
+            s.drawings()
+                .unwrap()
+                .into_iter()
+                .find(|x| x.id == id)
+                .unwrap()
+                .revision
+        };
+        store.set_drawing_opacity(d, 0.5).unwrap();
+        store.set_drawing_layer_visible(d, "A", false).unwrap();
+        let controls = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: -73.9,
+                lat: 40.7,
+            },
+            Control {
+                drawing: [1000.0, 0.0],
+                lon: -73.8882,
+                lat: 40.7,
+            },
+        ];
+        store
+            .set_drawing_registration(d, &controls, &rev(&store, d))
+            .unwrap();
+        let region = Confirmation::Region {
+            region: [-74.1, 40.6, -73.8, 40.9],
+        };
+        store
+            .set_drawing_known_crs(e, "EPSG:32618", region, &rev(&store, e))
+            .unwrap();
+        let store = Mutex::new(store);
+        let info = backup::create(&store, into).unwrap();
+        into.join(info.file_name)
+    }
+
+    fn damage(file: &Path, sql: &str) {
+        let c = Connection::open(file).unwrap();
+        c.execute(sql, []).unwrap();
+    }
+
+    /// Changes bytes of the first drawing's geometry without changing its length. `f` gets the
+    /// blob and the offset of its first feature record (layer index u32, closed u8, count u32,
+    /// then 16 bytes per point).
+    fn damage_blob(file: &Path, f: impl Fn(&mut Vec<u8>, usize)) {
+        let c = Connection::open(file).unwrap();
+        let mut blob: Vec<u8> = c
+            .query_row(
+                "SELECT geometry FROM drawing ORDER BY id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let n_layers = u32::from_le_bytes(blob[4..8].try_into().unwrap()) as usize;
+        let mut at = 8;
+        for _ in 0..n_layers {
+            let len = u32::from_le_bytes(blob[at..at + 4].try_into().unwrap()) as usize;
+            at += 4 + len;
+        }
+        f(&mut blob, at + 4);
+        c.execute("UPDATE drawing SET geometry = ?1 WHERE id = 1", [blob])
+            .unwrap();
+    }
+
+    #[test]
+    fn a_backup_with_a_drawing_restores_its_state() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_with_drawing(bk.path());
+        stage(lib.path(), &file).unwrap();
+        let staged = Store::open(&lib.path().join(PENDING)).unwrap();
+        let d = staged.drawings().unwrap();
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0].opacity, 0.5);
+        assert!(!d[0].layers[0].visible);
+        assert!(d[0].registration.is_some() && d[0].known_crs.is_none());
+        assert!(d[1].registration.is_none() && d[1].known_crs.is_some());
+        for x in &d {
+            assert_eq!(staged.drawing_geometry(x.id).unwrap().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_backup_with_an_unreadable_drawing_is_refused_and_nothing_is_staged() {
+        type Damage = Box<dyn Fn(&Path)>;
+        let sql = |s: &'static str| -> Damage { Box::new(move |f| damage(f, s)) };
+        let blob = |f: fn(&mut Vec<u8>, usize)| -> Damage { Box::new(move |p| damage_blob(p, f)) };
+        let cases: Vec<(&str, Damage)> = vec![
+            ("blob too short", sql("UPDATE drawing SET geometry = x'0102'")),
+            (
+                "blob truncated",
+                sql("UPDATE drawing SET geometry = substr(geometry, 1, length(geometry) - 3)"),
+            ),
+            ("wrong count", sql("UPDATE drawing SET feature_count = 9")),
+            ("units", sql("UPDATE drawing SET units = 'not json'")),
+            ("warnings", sql("UPDATE drawing SET warnings = '{'")),
+            ("bounds", sql("UPDATE drawing SET bounds = '[1]'")),
+            (
+                "registration",
+                sql("UPDATE drawing SET registration = '{\"bad\":1}' WHERE id = 1"),
+            ),
+            (
+                "well-formed unknown CRS code",
+                sql("UPDATE drawing SET known_crs = replace(known_crs, 'EPSG:32618', 'EPSG:99999') WHERE id = 2"),
+            ),
+            // Same length as a good blob, so only a full validation can tell.
+            ("layer name not UTF-8", blob(|b, _| b[12] = 0xFF)),
+            (
+                "layer index out of range",
+                blob(|b, f| b[f..f + 4].copy_from_slice(&99u32.to_le_bytes())),
+            ),
+            ("closed flag not 0 or 1", blob(|b, f| b[f + 4] = 2)),
+            (
+                "non-finite coordinate",
+                blob(|b, f| b[f + 9..f + 17].copy_from_slice(&f64::NAN.to_le_bytes())),
+            ),
+        ];
+        for (name, damage) in cases {
+            let lib = Scratch::new("rs-lib");
+            let bk = Scratch::new("rs-bk");
+            let file = backup_with_drawing(bk.path());
+            damage(&file);
+            let mut live = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            fill(&mut live, 1);
+            let err = stage(lib.path(), &file).unwrap_err();
+            assert!(err.contains("drawings"), "{name}: {err}");
+            assert!(staged(lib.path()).is_none(), "{name}");
+            assert_eq!(live.catalog_counts().unwrap().total, 1);
+        }
+    }
+
+    /// 100,000 features that all name the same 1 MiB layer: about 1.8 MB stored, but decoding
+    /// would copy the name per feature (about 100 GB).
+    #[test]
+    fn a_compact_backup_that_would_explode_when_decoded_is_judged_without_decoding() {
+        let name = vec![b'L'; 1 << 20];
+        let n = 100_000u32;
+        let mut blob = b"PMG1".to_vec();
+        blob.extend_from_slice(&1u32.to_le_bytes());
+        blob.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        blob.extend_from_slice(&name);
+        blob.extend_from_slice(&n.to_le_bytes());
+        for _ in 0..n {
+            blob.extend_from_slice(&0u32.to_le_bytes());
+            blob.push(0);
+            blob.extend_from_slice(&0u32.to_le_bytes());
+        }
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_with_drawing(bk.path());
+        let c = Connection::open(&file).unwrap();
+        c.execute(
+            "UPDATE drawing SET geometry = ?1, feature_count = ?2 WHERE id = 1",
+            rusqlite::params![blob, n],
+        )
+        .unwrap();
+        drop(c);
+        // Legitimate large drawings are not refused for size, so this is accepted; the point is
+        // that it is judged without allocating anything near what decoding would.
+        stage(lib.path(), &file).unwrap();
     }
 
     fn drop_source_roots(path: &Path) {

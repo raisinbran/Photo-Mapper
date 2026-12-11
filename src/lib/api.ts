@@ -115,7 +115,9 @@ export type ExportReport = {
   failed: number;
   notStarted: number;
   cancelled: boolean;
-  results: { id: number; outcome: ExportOutcome; savedAs: string | null; tempLeft: boolean }[];
+  results: { id: number; outcome: ExportOutcome; savedAs: string | null; tempLeft: string | null }[];
+  /** Names only: old files in the folder shaped like this app's temporary copies. Never deleted by the app. */
+  leftoverTemps: string[];
 };
 
 export type BackupInfo = { fileName: string; photos: number; bytes: number; tempLeft: string | null };
@@ -161,8 +163,29 @@ export type DrawingInfo = {
   controls: Control[];
   /** null means unregistered: listed, but never placed on the map. */
   registration: Registration | null;
+  /** Set when a catalog coordinate system places the drawing instead. Never both. */
+  knownCrs: KnownCrs | null;
   /** Changes whenever the stored geometry could have changed (content hash and reader version). */
   revision: string;
+};
+/** What the person gave to back a choice of system: a box they know it is in, or places they know. */
+export type CrsConfirmation =
+  | { kind: 'region'; region: [number, number, number, number] }
+  | { kind: 'controls'; controls: Control[] };
+/** A coordinate system from the catalog. `area` is `[west, south, east, north]` in degrees. */
+export type CrsDef = {
+  code: string;
+  name: string;
+  unit: DrawingUnits;
+  area: [number, number, number, number];
+  datumNote: string | null;
+};
+export type KnownPlacement = { code: string; confirmation: CrsConfirmation; maxErrorM: number | null };
+export type KnownCrs = KnownPlacement & {
+  name: string;
+  datumNote: string | null;
+  /** Always false: datum-grid shifts are not available, so a datum difference is not corrected. */
+  datumShiftApplied: boolean;
 };
 /** A drawing point paired with where it really is. */
 export type Control = { drawing: [number, number]; lon: number; lat: number };
@@ -243,6 +266,13 @@ export const api = {
   /** `expectedRevision` is the drawing's revision when the person placed it; a reload since is refused. */
   registerDrawing: (id: number, controls: Control[], expectedRevision: string) =>
     invoke<Registration>('register_drawing', { id, controls, expectedRevision }),
+  listKnownCrs: () => invoke<CrsDef[]>('list_known_crs'),
+  /** Systems whose area overlaps a `[west, south, east, north]` box. A suggestion, not a check. */
+  suggestKnownCrs: (region: [number, number, number, number]) =>
+    invoke<CrsDef[]>('suggest_known_crs', { region }),
+  /** Refused unless the confirmation agrees with where the system puts the drawing. */
+  placeDrawingWithCrs: (id: number, code: string, confirmation: CrsConfirmation, expectedRevision: string) =>
+    invoke<KnownPlacement>('place_drawing_with_crs', { id, code, confirmation, expectedRevision }),
   clearDrawingRegistration: (id: number) => invoke<void>('clear_drawing_registration', { id }),
   /** [longitude, latitude] points; rejects for an unregistered drawing. */
   drawingMapGeometry: (id: number) => invoke<DrawingFeature[]>('drawing_map_geometry', { id }),

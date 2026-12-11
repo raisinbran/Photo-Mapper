@@ -43,6 +43,14 @@ describe('tokens', () => {
     expect(contrast(t['--color-on-accent'], t['--color-accent'])).toBeGreaterThanOrEqual(4.5);
   });
 
+  it('keeps drawing lines visible on the dark app background and on light map tiles', () => {
+    // Online tiles are light in both themes, so the line colour is the same in both.
+    expect(light['--color-drawing']).toBe(dark['--color-drawing']);
+    for (const bg of ['#f2efe9', '#ffffff', dark['--color-card-inset'], light['--color-card-inset']]) {
+      expect(contrast(light['--color-drawing'], bg), bg).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   it('keeps raw colours out of every other source file', () => {
     const files: string[] = [];
     const walk = (dir: string) => {

@@ -15,7 +15,7 @@ are inspected, so every package here should be treated as a possible notice obli
 - npm: the lockfile's `dev` flag. A dev dependency can still be bundled into the frontend (Svelte's
   runtime is), so "dev dependency" is not "does not ship".
 
-- Rust: 470 registry packages, 452 normal or build and 18 test-only.
+- Rust: 471 registry packages, 453 normal or build and 18 test-only.
 - npm: 128 packages, 26 runtime and 102 dev.
 
 ## Rust packages
@@ -398,6 +398,7 @@ are inspected, so every package here should be treated as a possible notice obli
 | typeid | 1.0.3 | MIT OR Apache-2.0 | normal or build dependency |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | normal or build dependency |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | normal or build dependency |
+| unicode-normalization | 0.1.25 | MIT OR Apache-2.0 | normal or build dependency |
 | unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 | normal or build dependency |
 | untrusted | 0.9.0 | ISC | normal or build dependency |
 | ureq | 3.6.0 | MIT OR Apache-2.0 | normal or build dependency |
