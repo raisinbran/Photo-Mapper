@@ -6,6 +6,7 @@
     type AppInfo,
     type CatalogCounts,
     type Control,
+    type CrsConfirmation,
     type DrawingInfo,
     type ExportPreview,
     type ExportReport,
@@ -37,7 +38,7 @@
   import { idleRelink, refreshRoots, relinkRoot } from './lib/relinkJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
-  import { mapDrawings, type GeometryCache, type MapDrawing } from './lib/drawings';
+  import { createPlacementGuards, drawingFrame, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
@@ -92,6 +93,7 @@
   let drawings = $state.raw<DrawingInfo[]>([]);
   let mapLayers = $state.raw<MapDrawing[]>([]);
   let brokenDrawings = $state.raw<number[]>([]);
+  let brokenReasons = $state.raw<Record<number, string>>({});
   let droppedFeatures = $state(0);
   let drawingBusy = $state(false);
   let drawingNote = $state<{ text: string; error: boolean } | null>(null);
@@ -190,6 +192,7 @@
       droppedFeatures = result.dropped;
       mapLayers = result.drawings;
       brokenDrawings = result.failed;
+      brokenReasons = result.reasons;
     } catch (e) {
       if (seq === drawingSeq) drawingNote = { text: `Drawings could not be loaded: ${e}`, error: true };
     }
@@ -206,6 +209,15 @@
     await refreshDrawings();
   }
 
+  /** Switches to the map and frames the drawing; nothing happens when it is not drawn. */
+  async function zoomToDrawing(id: number) {
+    const box = drawingFrame(mapLayers, id);
+    if (!box) return;
+    screen = 'map';
+    await tick();
+    mapView?.frameBox(box);
+  }
+
   async function importDrawing() {
     if (drawingBusy || !canStartImport(jobs)) return;
     drawingBusy = true;
@@ -215,7 +227,7 @@
       if (r) {
         drawingNote = {
           text: r.created
-            ? 'Drawing added. Place it on the map with control points.'
+            ? 'Drawing added. Place it on the map with control points or a coordinate system.'
             : 'Drawing reloaded from its file.',
           error: false,
         };
@@ -230,16 +242,38 @@
     }
   }
 
+  // Control-point save, known-system save and taking a drawing off the map replace the same
+  // stored placement, so they run one at a time per drawing. Kept here so it survives leaving
+  // the Drawings screen and coming back.
+  let placing = $state.raw<number[]>([]);
+  const placementGuards = createPlacementGuards((ids) => (placing = ids));
+
   async function registerDrawing(id: number, controls: Control[], revision: string) {
-    try {
-      const fit = await api.registerDrawing(id, controls, revision);
-      await refreshDrawings();
-      return fit;
-    } catch (e) {
-      // A refused save usually means the file was reloaded: show what is stored now.
-      await refreshDrawings();
-      throw e;
-    }
+    return placementGuards.run(id, async () => {
+      try {
+        const fit = await api.registerDrawing(id, controls, revision);
+        await refreshDrawings();
+        return fit;
+      } catch (e) {
+        // A refused save usually means the file was reloaded: show what is stored now.
+        await refreshDrawings();
+        throw e;
+      }
+    });
+  }
+
+  async function placeWithCrs(id: number, code: string, confirmation: CrsConfirmation, revision: string) {
+    return placementGuards.run(id, async () => {
+      try {
+        const placed = await api.placeDrawingWithCrs(id, code, confirmation, revision);
+        await refreshDrawings();
+        return placed;
+      } catch (e) {
+        // A refused placement usually means the file was reloaded: show what is stored now.
+        await refreshDrawings();
+        throw e;
+      }
+    });
   }
 
   async function importPhotos() {
@@ -433,7 +467,7 @@
   <main class="workspace">
     <div class="map-screen" class:hidden={screen !== 'map'}>
       <section class="card map-card" aria-label="Map">
-        {#if framed.length > 0}
+        {#if framed.length > 0 || mapLayers.length > 0}
           {#key source}
             <MapView
               bind:this={mapView}
@@ -449,7 +483,7 @@
             />
           {/key}
         {/if}
-        {#if info && framed.length === 0 && !error}
+        {#if info && framed.length === 0 && mapLayers.length === 0 && !error}
           <p class="empty map-empty">
             {#if counts && counts.total > 0 && points.some(isLocated)}
               The photos with a location all have a missing original, and those are hidden.
@@ -571,6 +605,7 @@
       <DrawingsScreen
         {drawings}
         broken={brokenDrawings}
+        reasons={brokenReasons}
         dropped={droppedFeatures}
         busy={drawingBusy || !canStartImport(jobs)}
         note={drawingNote}
@@ -580,7 +615,12 @@
         onlayer={(id, name, on) => changeDrawing(() => api.setDrawingLayerVisible(id, name, on))}
         onpreview={(controls) => api.previewRegistration(controls)}
         onregister={registerDrawing}
-        onclear={(id) => changeDrawing(() => api.clearDrawingRegistration(id))}
+        crs={{ list: api.listKnownCrs, suggest: api.suggestKnownCrs, place: placeWithCrs }}
+        {placing}
+        drawn={zoomableIds(mapLayers)}
+        onzoom={zoomToDrawing}
+        onclear={(id) =>
+          placementGuards.run(id, () => changeDrawing(() => api.clearDrawingRegistration(id)))}
         onremove={(id) => changeDrawing(() => api.removeDrawing(id))}
       />
     {/if}

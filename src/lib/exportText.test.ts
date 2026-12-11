@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExportReport } from './api';
-import { exportLines } from './exportText';
+import { exportLines, leftoverNotice, tempLeftNotice } from './exportText';
 
 const r = (over: Partial<ExportReport>, outcomes: ExportReport['results'][number]['outcome'][]): ExportReport => ({
   copied: 0,
@@ -9,7 +9,8 @@ const r = (over: Partial<ExportReport>, outcomes: ExportReport['results'][number
   failed: 0,
   notStarted: 0,
   cancelled: false,
-  results: outcomes.map((outcome, id) => ({ id, outcome, savedAs: null, tempLeft: false })),
+  results: outcomes.map((outcome, id) => ({ id, outcome, savedAs: null, tempLeft: null })),
+  leftoverTemps: [],
   ...over,
 });
 
@@ -49,5 +50,47 @@ describe('export summary', () => {
       'Export cancelled. 1 original copied before it stopped.',
       '2 photos not started.',
     ]);
+  });
+});
+
+describe('leftover temporary files', () => {
+  it('shows nothing when none were found', () => {
+    expect(leftoverNotice(r({}, []))).toBeNull();
+  });
+
+  it('lists names and does not claim the app made them', () => {
+    const n = leftoverNotice(r({ leftoverTemps: ['.pm-export-1-2-3.part', '.pm-export-4-5-6.part'] }, []));
+    expect(n?.names).toEqual(['.pm-export-1-2-3.part', '.pm-export-4-5-6.part']);
+    expect(n?.text).toContain('2 files in this folder have names like');
+    expect(n?.text).toContain('does not prove this app made the file');
+    expect(n?.text).toContain('export-limits.md');
+  });
+
+  it('uses the singular for one file', () => {
+    expect(leftoverNotice(r({ leftoverTemps: ['.pm-export-1-2-3.part'] }, []))?.text).toContain(
+      '1 file in this folder has a name like',
+    );
+  });
+});
+
+describe('temporary files this export could not remove', () => {
+  const withLeft = (...names: (string | null)[]): ExportReport => ({
+    ...r({}, []),
+    results: names.map((tempLeft, id) => ({ id, outcome: 'copied' as const, savedAs: 'a.jpg', tempLeft })),
+  });
+
+  it('shows nothing when every temporary file was removed', () => {
+    expect(tempLeftNotice(withLeft(null, null))).toBeNull();
+  });
+
+  it('names each file and says it can hold private data', () => {
+    const n = tempLeftNotice(withLeft(null, '.pm-export-1-2-3.part', '.pm-export-4-5-6.part'));
+    expect(n?.names).toEqual(['.pm-export-1-2-3.part', '.pm-export-4-5-6.part']);
+    expect(n?.text).toContain('2 temporary files');
+    expect(n?.text).toContain('same private data');
+  });
+
+  it('uses the singular for one file', () => {
+    expect(tempLeftNotice(withLeft('.pm-export-1-2-3.part'))?.text).toContain('It can hold');
   });
 });

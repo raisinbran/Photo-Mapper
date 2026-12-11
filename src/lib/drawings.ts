@@ -1,6 +1,6 @@
 // Pure helpers for showing CAD drawings on the map and entering control points. No DOM and no
 // MapLibre import, so they are tested directly.
-import type { Control, DrawingFeature, DrawingInfo, Registration } from './api';
+import type { Control, CrsDef, DrawingFeature, DrawingInfo, Registration } from './api';
 
 export type LineFeature = {
   type: 'Feature';
@@ -76,9 +76,14 @@ function isPlace(p: [number, number]): boolean {
   );
 }
 
-/** Drawings that should be on the map now: registered and switched on. */
+/** On the map, by control points or by a known coordinate system. */
+export function isPlaced(d: Pick<DrawingInfo, 'registration' | 'knownCrs'>): boolean {
+  return d.registration != null || d.knownCrs != null;
+}
+
+/** Drawings that should be on the map now: placed and switched on. */
 export function plottable(drawings: DrawingInfo[]): DrawingInfo[] {
-  return drawings.filter((d) => d.visible && d.registration !== null);
+  return drawings.filter((d) => d.visible && isPlaced(d));
 }
 
 export type ControlText = { x: string; y: string; lon: string; lat: string };
@@ -139,9 +144,58 @@ export function fitSummary(fit: { maxM: number; redundant: number }): {
 
 export type MapDrawing = {
   id: number;
+  /** `placementKey` of the drawing: changes with its geometry or placement, not layers or opacity. */
+  key: string;
   opacity: number;
   lines: LineCollection;
 };
+/**
+ * The box around every line of the given drawings, as `[[west, south], [east, north]]`, or null
+ * when they hold no points. The map frames on this when no photo has a location.
+ */
+export function drawingBounds(list: MapDrawing[]): [[number, number], [number, number]] | null {
+  let w = Infinity;
+  let s = Infinity;
+  let e = -Infinity;
+  let n = -Infinity;
+  for (const d of list) {
+    for (const f of d.lines.features) {
+      for (const [lon, lat] of f.geometry.coordinates) {
+        if (lon < w) w = lon;
+        if (lon > e) e = lon;
+        if (lat < s) s = lat;
+        if (lat > n) n = lat;
+      }
+    }
+  }
+  return w === Infinity ? null : [[w, s], [e, n]];
+}
+
+/** The box around one drawing on the map, or null when it is not drawn (unplaced, hidden or failed). */
+export function drawingFrame(list: MapDrawing[], id: number): [[number, number], [number, number]] | null {
+  return drawingBounds(list.filter((d) => d.id === id));
+}
+
+/** Ids of the drawings that have something to frame: an empty one (every layer hidden) has no box. */
+export function zoomableIds(list: MapDrawing[]): number[] {
+  return list.filter((d) => drawingFrame(list, d.id) !== null).map((d) => d.id);
+}
+
+export type FrameState = { key: string; hasPhotos: boolean };
+
+/**
+ * Whether the camera should move to the drawings: only when no photo is framed (photos win) and
+ * either a drawing was added or re-placed, or the last located photo just went away. Layer and
+ * opacity changes keep the same key and so leave the camera alone.
+ */
+export function shouldFrameDrawings(prev: FrameState, now: FrameState): boolean {
+  if (now.hasPhotos || now.key === '') return false;
+  return now.key !== prev.key || prev.hasPhotos;
+}
+
+/** One key for a set of map drawings. */
+export const drawingsKey = (list: MapDrawing[]): string => list.map((d) => d.key).join('|');
+
 /** Fetched `[lon, lat]` geometry by placement, so toggling a layer never refetches. */
 export type GeometryCache = ReadonlyMap<string, DrawingFeature[]>;
 
@@ -151,13 +205,15 @@ export type GeometryCache = ReadonlyMap<string, DrawingFeature[]>;
  * count still gets a new key.
  */
 export function placementKey(d: DrawingInfo): string {
-  return `${d.id}:${d.revision}:${JSON.stringify(d.registration)}`;
+  return `${d.id}:${d.revision}:${JSON.stringify(d.registration)}:${JSON.stringify(d.knownCrs)}`;
 }
 
 export type MapResult = {
   drawings: MapDrawing[];
   /** Drawings whose geometry could not be loaded. */
   failed: number[];
+  /** Why each failed drawing could not load, by drawing id. */
+  reasons: Record<number, string>;
   /** Features left off the map because their points were unusable, over all drawings. */
   dropped: number;
   /** The cache to use next time. The caller keeps it only if this result is still the newest. */
@@ -178,6 +234,7 @@ export async function mapDrawings(
   const next = new Map<string, DrawingFeature[]>();
   const drawings: MapDrawing[] = [];
   const failed: number[] = [];
+  const reasons: Record<number, string> = {};
   let dropped = 0;
   for (const d of plottable(list)) {
     const key = placementKey(d);
@@ -185,17 +242,18 @@ export async function mapDrawings(
     if (!features) {
       try {
         features = await fetchGeometry(d.id);
-      } catch {
+      } catch (e) {
         failed.push(d.id);
+        reasons[d.id] = `${e}`;
         continue;
       }
     }
     next.set(key, features);
     const lines = toLines(features, hiddenLayers(d));
     dropped += lines.dropped;
-    drawings.push({ id: d.id, opacity: d.opacity, lines });
+    drawings.push({ id: d.id, key, opacity: d.opacity, lines });
   }
-  return { drawings, failed, dropped, cache: next };
+  return { drawings, failed, reasons, dropped, cache: next };
 }
 
 const UNIT_NAMES: Record<string, string> = {
@@ -243,7 +301,7 @@ export function warningText(w: { code: string; subject: string; count: number })
     case 'malformed':
       return `${things('damaged item', 'damaged items')} skipped.`;
     case 'truncated':
-      return 'The drawing is too large and was cut short.';
+      return 'The drawing is over the size limit, so only part of it was read and it is incomplete. Remove unneeded layers from the file and import it again.';
     default:
       return `${things('item', 'items')} skipped.`;
   }
@@ -322,6 +380,150 @@ export function shownPlacement(
 }
 
 /** The file was reloaded with different content: the controls remain, but must be confirmed. */
-export function needsConfirmation(d: Pick<DrawingInfo, 'controls' | 'registration'>): boolean {
-  return d.controls.length > 0 && d.registration === null;
+export function needsConfirmation(d: Pick<DrawingInfo, 'controls' | 'registration' | 'knownCrs'>): boolean {
+  return d.controls.length > 0 && !isPlaced(d);
+}
+
+export type RegionText = { west: string; south: string; east: string; north: string };
+export type RegionResult =
+  | { ok: true; region: [number, number, number, number] }
+  | { ok: false; reason: string };
+
+/** Longest side of a confirmation region, in degrees. A disambiguation aid: it keeps a box from matching the same numbers in far-apart zones, but a box on a zone boundary can still match two. */
+export const MAX_REGION_DEG = 2;
+
+/** A region box from four text boxes, with the same limits the app enforces when it saves. */
+export function parseRegion(t: RegionText): RegionResult {
+  const [west, south, east, north] = [t.west, t.south, t.east, t.north].map(num);
+  if (west === null || south === null || east === null || north === null) {
+    return { ok: false, reason: 'Enter west, south, east and north as decimal degrees.' };
+  }
+  if (south < -90 || north > 90 || west < -180 || east > 180) {
+    return { ok: false, reason: 'Longitude runs from -180 to 180 and latitude from -90 to 90.' };
+  }
+  if (west >= east || south >= north) {
+    return { ok: false, reason: 'West must be less than east and south less than north.' };
+  }
+  if (east - west > MAX_REGION_DEG || north - south > MAX_REGION_DEG) {
+    return { ok: false, reason: `Use a box no more than ${MAX_REGION_DEG} degrees on each side.` };
+  }
+  return { ok: true, region: [west, south, east, north] };
+}
+
+/** Systems matching what was typed, by code or name. Empty text matches all. */
+export function filterCrs(list: CrsDef[], query: string): CrsDef[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return list.filter((c) => {
+    const hay = `${c.code} ${c.name}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+/** True when the drawing's unit is known, which a known system needs to convert its numbers. */
+export function unitsKnown(units: string): boolean {
+  return units !== 'unitless' && units !== 'other';
+}
+
+/** Words for the person about how a placement was confirmed. */
+export function confirmationText(c: { confirmation: { kind: string }; maxErrorM: number | null }): string {
+  if (c.confirmation.kind === 'region') return 'Checked against the region you gave.';
+  const m = c.maxErrorM ?? 0;
+  return `Checked against places you know; the largest miss is ${m < 10 ? m.toFixed(2) : m.toFixed(1)} m.`;
+}
+
+/** The text of a region box with stray spaces ignored, so a suggestion can be tied to it exactly. */
+export function regionKey(t: RegionText): string {
+  return JSON.stringify([t.west, t.south, t.east, t.north].map((v) => v.trim()));
+}
+
+/** Suggested systems for exactly one region. */
+export type Suggestion = { key: string; list: CrsDef[] };
+
+/**
+ * The systems to offer. A suggestion applies only in region mode and only to the region it was
+ * made for; any other time the whole catalog is offered, so valid choices are never hidden.
+ */
+export function offeredSystems(
+  catalog: CrsDef[],
+  suggestion: Suggestion | null,
+  how: 'region' | 'controls',
+  key: string,
+): CrsDef[] {
+  return suggestion && how === 'region' && suggestion.key === key ? suggestion.list : catalog;
+}
+
+export type SuggestionContext = { key: string; how: 'region' | 'controls' };
+
+/**
+ * What to do with a suggestion answer that arrives later. It is used only if the person is still
+ * in region mode on the same region it was asked for; otherwise it is dropped and neither the
+ * suggestion nor the chosen system changes. Otherwise returns the new suggestion and the chosen
+ * system, which is cleared when it is not among the suggestions.
+ */
+export function settleSuggestion(
+  asked: SuggestionContext,
+  now: SuggestionContext,
+  list: CrsDef[],
+  chosen: string,
+): { suggestion: Suggestion; chosen: string } | null {
+  if (asked.how !== now.how || now.how !== 'region' || asked.key !== now.key) return null;
+  return {
+    suggestion: { key: asked.key, list },
+    chosen: list.some((c) => c.code === chosen) ? chosen : '',
+  };
+}
+
+/**
+ * One placement write at a time per drawing, kept outside any screen so it survives leaving the
+ * Drawings screen and coming back. `busy` lists the drawings with a write in flight.
+ */
+export function createPlacementGuards(onchange: (busy: number[]) => void = () => {}) {
+  const running = new Set<number>();
+  const report = () => onchange([...running]);
+  return {
+    isBusy: (id: number) => running.has(id),
+    async run<T>(id: number, fn: () => Promise<T>): Promise<T> {
+      if (running.has(id)) throw 'Another placement change is still running. Wait for it to finish.';
+      running.add(id);
+      report();
+      try {
+        return await fn();
+      } finally {
+        running.delete(id);
+        report();
+      }
+    },
+  };
+}
+
+/**
+ * Tracks the newest of several overlapping requests so only it may apply its answer, and reports
+ * whether one is in flight. `invalidate` abandons the current request and clears the in-flight
+ * state at once, so the abandoned request's late finish cannot leave a control disabled.
+ */
+export function createLatestRun(onworking: (working: boolean) => void = () => {}) {
+  let current = 0;
+  let active = false;
+  const set = (v: boolean) => {
+    if (active !== v) {
+      active = v;
+      onworking(v);
+    }
+  };
+  return {
+    begin(): number {
+      current += 1;
+      set(true);
+      return current;
+    },
+    isCurrent: (token: number) => token === current,
+    /** Ends a request; has no effect if a newer one started or it was invalidated. */
+    end(token: number) {
+      if (token === current) set(false);
+    },
+    invalidate() {
+      current += 1;
+      set(false);
+    },
+  };
 }

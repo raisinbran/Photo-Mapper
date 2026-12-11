@@ -19,7 +19,7 @@ const OUTCOME_TEXT: Record<ExportOutcome, string> = {
   copied: 'Copied',
   replaced: 'Replaced the file that was there',
   skippedChanged: 'Skipped: the file in the folder changed after the preview',
-  skippedExists: 'Skipped: a file with this name was already there',
+  skippedExists: 'Skipped: a file with this name, or one this folder treats as the same name, was already there',
   sourceUnavailable: 'Not copied: the original could not be read',
   sourceChanged: 'Not copied: the original changed since import',
   writeFailed: 'Not copied: could not be written to the folder',
@@ -34,7 +34,7 @@ export function resultRows(report: ExportReport, snapshot: ExportSnapshot): Resu
   return report.results.map((r) => {
     const label = labels.get(r.id) ?? `Photo ${r.id}`;
     const saved = r.outcome === 'copied' && r.savedAs && r.savedAs !== label ? ` as ${r.savedAs}` : '';
-    const note = r.tempLeft ? ' (a temporary file could not be removed from the folder)' : '';
+    const note = r.tempLeft ? ` (temporary file ${r.tempLeft} could not be removed from the folder)` : '';
     return { id: r.id, label, text: `${OUTCOME_TEXT[r.outcome]}${saved}${note}` };
   });
 }
@@ -128,8 +128,8 @@ export function policyNotes(s: PreviewSummary, policy: ConflictPolicy): string[]
   if (s.blocked > 0) {
     notes.push(
       keepBoth
-        ? `${num(s.blocked, 'photo', 'photos')} matching a folder, link or unreadable file saved as “name (2)”.`
-        : `${s.blocked} match a folder, link or unreadable file; skipped and never replaced.`,
+        ? `${num(s.blocked, 'photo', 'photos')} matching a folder, link, read-only or unreadable file saved as “name (2)”.`
+        : `${s.blocked} match a folder, link, read-only or unreadable file; skipped and never replaced.`,
     );
   }
   if (s.sharedNames > 0) {

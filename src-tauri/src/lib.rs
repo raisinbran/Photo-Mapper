@@ -55,6 +55,8 @@ struct AppState {
     file_ops: Mutex<()>,
     /// Built on the first online tile request, never before.
     tiles: Mutex<Option<Arc<tiles::TileClient>>>,
+    /// Whether online maps may be used, in sync with the library setting (see `tiles::Consent`).
+    consent: tiles::Consent,
     tiles_dir: std::path::PathBuf,
 }
 
@@ -443,15 +445,32 @@ fn online_maps(state: tauri::State<'_, AppState>) -> CmdResult<bool> {
     lock(&state)?.online_maps().map_err(|e| e.to_string())
 }
 
+/// Writes the setting and the in-memory consent together, under the consent lock (the store lock
+/// is taken inside it, never the other way round).
 #[tauri::command]
 fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResult<()> {
-    lock(&state)?
-        .set_online_maps(enabled)
-        .map_err(|e| e.to_string())
+    state.consent.set(enabled, || {
+        lock(&state)?
+            .set_online_maps(enabled)
+            .map_err(|e| e.to_string())
+    })?;
+    if !enabled {
+        // Requests that began before this are refused from here on; waiting ones give up now.
+        if let Ok(slot) = state.tiles.lock() {
+            if let Some(client) = slot.as_ref() {
+                client.wake();
+            }
+        }
+    }
+    Ok(())
 }
 
-/// PNG bytes of one OpenStreetMap tile. The setting is checked here on every call, so a renderer
-/// that never asked, or asked before the person said yes, cannot cause a request.
+/// PNG bytes of one OpenStreetMap tile. The request is bound to the current consent epoch on entry,
+/// before it can wait anywhere, and checked against it after any wait for a slot, after the
+/// cooldown, and once more immediately before it is handed to the HTTP library. That last check is
+/// the logical admission point. Revocation that lands after it cannot recall the request: the
+/// library may still open the connection, and one already open finishes. No lock is held across
+/// network traffic.
 #[tauri::command]
 async fn online_tile(
     app: tauri::AppHandle,
@@ -459,12 +478,19 @@ async fn online_tile(
     x: u32,
     y: u32,
 ) -> CmdResult<tauri::ipc::Response> {
+    // Bound here, before the work is handed to the blocking pool, so time spent waiting for a
+    // pool thread cannot move the request into a later epoch.
+    let epoch = {
+        let state = app.state::<AppState>();
+        state
+            .consent
+            .begin()
+            .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let key = tiles::TileKey::new(z, x, y).map_err(|e| e.to_string())?;
-        if !lock(&state)?.online_maps().map_err(|e| e.to_string())? {
-            return Err("Online maps are off for this library.".to_string());
-        }
+        let allowed = || state.consent.allows(epoch);
         let client = {
             let mut slot = state.tiles.lock().map_err(|_| "tile lock poisoned")?;
             match &*slot {
@@ -479,7 +505,7 @@ async fn online_tile(
             }
         };
         client
-            .tile(key)
+            .tile_if(key, &allowed)
             .map(tauri::ipc::Response::new)
             .map_err(|e| e.to_string())
     })
@@ -492,7 +518,17 @@ async fn online_tile(
 async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        tiles::clear_cache(&state.tiles_dir).map_err(|e| e.to_string())
+        // Through the client when one exists, so tiles still downloading are not saved afterwards.
+        let client = state
+            .tiles
+            .lock()
+            .map_err(|_| "tile lock poisoned")?
+            .clone();
+        match client {
+            Some(c) => c.clear(),
+            None => tiles::clear_cache(&state.tiles_dir),
+        }
+        .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -688,6 +724,33 @@ fn register_drawing(
         .map_err(|e| e.to_string())
 }
 
+/// The coordinate systems a drawing can be placed with, for the picker.
+#[tauri::command]
+fn list_known_crs() -> Vec<cad::crs::CrsDef> {
+    cad::crs::all()
+}
+
+/// Catalog systems whose area overlaps a region `[west, south, east, north]`. A suggestion only.
+#[tauri::command]
+fn suggest_known_crs(region: [f64; 4]) -> Vec<cad::crs::CrsDef> {
+    cad::crs::candidates(region)
+}
+
+/// Places a drawing with a catalog coordinate system. Refused unless the person's region or known
+/// places agree with where the system puts the drawing.
+#[tauri::command]
+fn place_drawing_with_crs(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    code: String,
+    confirmation: cad::crs::Confirmation,
+    expected_revision: String,
+) -> CmdResult<cad::crs::KnownPlacement> {
+    lock(&state)?
+        .set_drawing_known_crs(id, &code, confirmation, &expected_revision)
+        .map_err(|e| e.to_string())
+}
+
 /// Takes a drawing off the map. Its controls are forgotten; the drawing stays in the library.
 #[tauri::command]
 fn clear_drawing_registration(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
@@ -831,6 +894,8 @@ pub fn run() {
                     return Ok(());
                 }
             };
+            // An unreadable setting counts as off.
+            let consent = tiles::Consent::new(store.online_maps().unwrap_or(false));
             app.manage(AppState {
                 store: Mutex::new(store),
                 started,
@@ -846,6 +911,7 @@ pub fn run() {
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
                 tiles: Mutex::new(None),
+                consent,
                 tiles_dir: dir.join("tiles-osm"),
             });
             // The window is built here rather than from config so that an isolated profile also
@@ -902,6 +968,9 @@ pub fn run() {
             remove_drawing,
             preview_registration,
             register_drawing,
+            list_known_crs,
+            suggest_known_crs,
+            place_drawing_with_crs,
             clear_drawing_registration,
             drawing_map_geometry
         ])

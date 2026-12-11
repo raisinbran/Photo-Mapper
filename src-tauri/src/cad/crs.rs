@@ -8,9 +8,10 @@
 //! Datum-grid shifts are not available: where that matters the entry says so.
 
 use proj4rs::proj::Proj;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use super::{Pt, Units};
+use super::register::Control;
+use super::{Feature, Pt, Units};
 
 const WGS84_LONLAT: &str = "+proj=longlat +datum=WGS84 +no_defs";
 const NAD83_NOTE: &str = "NAD83 is treated as identical to WGS84. The two differ by about one to two metres in North America, and no datum grid is applied.";
@@ -123,6 +124,70 @@ pub fn all() -> Vec<CrsDef> {
         area: [-123.02, 36.73, -117.83, 38.71],
         datum_note: Some(NAD83_NOTE),
     });
+    v.push(CrsDef {
+        code: "EPSG:2226".into(),
+        name: "NAD83 / California zone 2 (US survey feet)".into(),
+        proj: "+proj=lcc +lat_0=37.6666666666667 +lon_0=-122 +lat_1=39.8333333333333 +lat_2=38.3333333333333 +x_0=2000000.0001016 +y_0=500000.0001016 +datum=NAD83 +units=us-ft +no_defs".into(),
+        unit: Units::UsSurveyFeet,
+        area: [-124.06, 38.02, -119.54, 40.16],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:26942".into(),
+        name: "NAD83 / California zone 2 (metres)".into(),
+        proj: "+proj=lcc +lat_0=37.6666666666667 +lon_0=-122 +lat_1=39.8333333333333 +lat_2=38.3333333333333 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs".into(),
+        unit: Units::Meters,
+        area: [-124.06, 38.02, -119.54, 40.16],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:2228".into(),
+        name: "NAD83 / California zone 4 (US survey feet)".into(),
+        proj: "+proj=lcc +lat_0=35.3333333333333 +lon_0=-119 +lat_1=37.25 +lat_2=36 +x_0=2000000.0001016 +y_0=500000.0001016 +datum=NAD83 +units=us-ft +no_defs".into(),
+        unit: Units::UsSurveyFeet,
+        area: [-122.01, 35.78, -115.62, 37.58],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:26944".into(),
+        name: "NAD83 / California zone 4 (metres)".into(),
+        proj: "+proj=lcc +lat_0=35.3333333333333 +lon_0=-119 +lat_1=37.25 +lat_2=36 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs".into(),
+        unit: Units::Meters,
+        area: [-122.01, 35.78, -115.62, 37.58],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:2229".into(),
+        name: "NAD83 / California zone 5 (US survey feet)".into(),
+        proj: "+proj=lcc +lat_0=33.5 +lon_0=-118 +lat_1=35.4666666666667 +lat_2=34.0333333333333 +x_0=2000000.0001016 +y_0=500000.0001016 +datum=NAD83 +units=us-ft +no_defs".into(),
+        unit: Units::UsSurveyFeet,
+        area: [-121.42, 32.76, -114.12, 35.81],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:26945".into(),
+        name: "NAD83 / California zone 5 (metres)".into(),
+        proj: "+proj=lcc +lat_0=33.5 +lon_0=-118 +lat_1=35.4666666666667 +lat_2=34.0333333333333 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs".into(),
+        unit: Units::Meters,
+        area: [-121.42, 32.76, -114.12, 35.81],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:2230".into(),
+        name: "NAD83 / California zone 6 (US survey feet)".into(),
+        proj: "+proj=lcc +lat_0=32.1666666666667 +lon_0=-116.25 +lat_1=33.8833333333333 +lat_2=32.7833333333333 +x_0=2000000.0001016 +y_0=500000.0001016 +datum=NAD83 +units=us-ft +no_defs".into(),
+        unit: Units::UsSurveyFeet,
+        area: [-118.15, 32.53, -114.42, 34.08],
+        datum_note: Some(NAD83_NOTE),
+    });
+    v.push(CrsDef {
+        code: "EPSG:26946".into(),
+        name: "NAD83 / California zone 6 (metres)".into(),
+        proj: "+proj=lcc +lat_0=32.1666666666667 +lon_0=-116.25 +lat_1=33.8833333333333 +lat_2=32.7833333333333 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs".into(),
+        unit: Units::Meters,
+        area: [-118.15, 32.53, -114.42, 34.08],
+        datum_note: Some(NAD83_NOTE),
+    });
     v
 }
 
@@ -192,6 +257,183 @@ pub fn to_lonlat(def: &CrsDef, drawing_unit: Units, pts: &[Pt]) -> Result<Projec
         points,
         outside_area: outside,
     })
+}
+
+/// What the person told us to back the choice of system. A system alone is never enough: the same
+/// UTM numbers are valid in every zone, so the choice must be checked against a known place.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Confirmation {
+    /// "This drawing is somewhere in this box" (`[west, south, east, north]`, at most
+    /// `MAX_REGION_DEG` on a side). The size limit is a disambiguation aid: it keeps a box from
+    /// matching the same numbers in neighbouring zones, but a box that straddles a zone boundary
+    /// can still match two, so this is not proof of the zone.
+    Region { region: [f64; 4] },
+    /// Places the person knows, each given as a drawing point and where it is on Earth.
+    Controls { controls: Vec<Control> },
+}
+
+/// A confirmed placement by catalog code. Stored as JSON on the drawing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownPlacement {
+    pub code: String,
+    pub confirmation: Confirmation,
+    /// Farthest a stated control lies from where the system puts it, in metres. `None` for a region.
+    pub max_error_m: Option<f64>,
+}
+
+pub const MAX_REGION_DEG: f64 = 2.0;
+pub const MAX_CONFIRM_CONTROLS: usize = 20;
+/// A control further than this from the system's answer means the system, zone or unit is wrong.
+pub const MAX_CONTROL_ERROR_M: f64 = 50.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmError {
+    UnknownSystem,
+    NoBounds,
+    BadRegion,
+    BadControls,
+    /// A corner or the centre of the drawing falls outside the system's area of use.
+    OutsideArea,
+    /// The drawing's centre is not inside the region the person gave.
+    NotInRegion,
+    /// A control is too far from where the system puts it.
+    ControlMismatch,
+    Crs(CrsError),
+}
+
+impl ConfirmError {
+    pub fn message(self) -> &'static str {
+        match self {
+            ConfirmError::UnknownSystem => "That coordinate system is not in the list.",
+            ConfirmError::NoBounds => "The drawing is empty, so there is nothing to place.",
+            ConfirmError::BadRegion => {
+                "Give a region of at most 2 degrees on each side, west to east and south to north."
+            }
+            ConfirmError::BadControls => "Give between one and twenty places you know.",
+            ConfirmError::OutsideArea => {
+                "The drawing falls outside the area this system covers. Check the system and the drawing's units."
+            }
+            ConfirmError::NotInRegion => {
+                "With that system the drawing lands outside the region you gave. The zone or the system is probably wrong."
+            }
+            ConfirmError::ControlMismatch => {
+                "A place you gave is more than 50 metres from where this system puts it. The zone, the system or the units is probably wrong."
+            }
+            ConfirmError::Crs(e) => e.message(),
+        }
+    }
+}
+
+fn haversine_m(a: Pt, b: Pt) -> f64 {
+    let (p1, p2) = (a[1].to_radians(), b[1].to_radians());
+    let dl = (b[0] - a[0]).to_radians();
+    let h = ((p2 - p1) / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
+    2.0 * 6_371_008.8 * h.clamp(0.0, 1.0).sqrt().asin()
+}
+
+fn finite_lonlat(lon: f64, lat: f64) -> bool {
+    lon.is_finite()
+        && lat.is_finite()
+        && (-180.0..=180.0).contains(&lon)
+        && (-90.0..=90.0).contains(&lat)
+}
+
+/// Checks `code` against `confirmation` for a drawing with `bounds` (`[min_x, min_y, max_x, max_y]`)
+/// in `unit`. Returns what to store. The area-of-use box is checked on the corners and centre, but
+/// passing it proves nothing about the zone: only the confirmation does.
+pub fn confirm(
+    code: &str,
+    unit: Units,
+    bounds: Option<[f64; 4]>,
+    confirmation: Confirmation,
+) -> Result<KnownPlacement, ConfirmError> {
+    let def = lookup(code).ok_or(ConfirmError::UnknownSystem)?;
+    let b = bounds.ok_or(ConfirmError::NoBounds)?;
+    let sample = [
+        [b[0], b[1]],
+        [b[2], b[1]],
+        [b[2], b[3]],
+        [b[0], b[3]],
+        [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0],
+    ];
+    let placed = to_lonlat(&def, unit, &sample).map_err(ConfirmError::Crs)?;
+    if placed.outside_area > 0 {
+        return Err(ConfirmError::OutsideArea);
+    }
+    let centre = placed.points[4];
+    let mut max_error = None;
+    match &confirmation {
+        Confirmation::Region { region: r } => {
+            let ok = r.iter().all(|v| v.is_finite())
+                && finite_lonlat(r[0], r[1])
+                && finite_lonlat(r[2], r[3])
+                && r[0] < r[2]
+                && r[1] < r[3]
+                && r[2] - r[0] <= MAX_REGION_DEG
+                && r[3] - r[1] <= MAX_REGION_DEG;
+            if !ok {
+                return Err(ConfirmError::BadRegion);
+            }
+            if centre[0] < r[0] || centre[0] > r[2] || centre[1] < r[1] || centre[1] > r[3] {
+                return Err(ConfirmError::NotInRegion);
+            }
+        }
+        Confirmation::Controls { controls } => {
+            if controls.is_empty()
+                || controls.len() > MAX_CONFIRM_CONTROLS
+                || controls.iter().any(|c| {
+                    !(c.drawing[0].is_finite() && c.drawing[1].is_finite())
+                        || !finite_lonlat(c.lon, c.lat)
+                })
+            {
+                return Err(ConfirmError::BadControls);
+            }
+            let pts: Vec<Pt> = controls.iter().map(|c| c.drawing).collect();
+            let at = to_lonlat(&def, unit, &pts).map_err(ConfirmError::Crs)?;
+            let misses: Vec<f64> = controls
+                .iter()
+                .zip(&at.points)
+                .map(|(c, p)| haversine_m([c.lon, c.lat], *p))
+                .collect();
+            // `f64::max` skips NaN, so a non-finite miss must be refused before taking the maximum.
+            if misses.iter().any(|m| !m.is_finite()) {
+                return Err(ConfirmError::ControlMismatch);
+            }
+            let worst = misses.into_iter().fold(0.0, f64::max);
+            if worst > MAX_CONTROL_ERROR_M {
+                return Err(ConfirmError::ControlMismatch);
+            }
+            max_error = Some(worst);
+        }
+    }
+    Ok(KnownPlacement {
+        code: def.code,
+        confirmation,
+        max_error_m: max_error,
+    })
+}
+
+/// Projects every feature with one projection setup. Fails as a whole if any point cannot convert.
+pub fn project_features(
+    def: &CrsDef,
+    unit: Units,
+    features: Vec<Feature>,
+) -> Result<Vec<Feature>, CrsError> {
+    let all: Vec<Pt> = features
+        .iter()
+        .flat_map(|f| f.points.iter().copied())
+        .collect();
+    let out = to_lonlat(def, unit, &all)?.points;
+    let mut it = out.into_iter();
+    Ok(features
+        .into_iter()
+        .map(|f| {
+            let points = it.by_ref().take(f.points.len()).collect();
+            Feature { points, ..f }
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -315,6 +557,75 @@ mod tests {
         assert_eq!(lookup("EPSG:26918").unwrap().area[1], 28.28);
     }
 
+    /// Projects `en` with `code` and returns the distance in metres to `lonlat`.
+    fn state_plane_error_m(code: &str, unit: Units, en: Pt, lonlat: Pt) -> f64 {
+        let def = lookup(code).unwrap();
+        assert_eq!(def.unit, unit, "{code}");
+        assert_eq!(def.datum_note, Some(NAD83_NOTE), "{code}");
+        let result = to_lonlat(&def, unit, &[en]).unwrap();
+        assert_eq!(result.outside_area, 0, "{code}");
+        haversine_m(result.points[0], lonlat)
+    }
+
+    #[test]
+    fn california_zone_6_matches_a_published_control() {
+        // NGS PID DW1253, NAD83(2011) position and SPC CA 6 values, from the USGS Southwest
+        // Arizona ground control report (datasheet printout). The published values are rounded
+        // to 0.01 ft and 0.001 m, so 0.01 m allows rounding and nothing more.
+        let lonlat = [-114.722_715_663_889, 33.609_574_652_778];
+        let ft = state_plane_error_m(
+            "EPSG:2230",
+            Units::UsSurveyFeet,
+            [7_026_659.65, 2_168_833.61],
+            lonlat,
+        );
+        let m = state_plane_error_m(
+            "EPSG:26946",
+            Units::Meters,
+            [2_141_730.146, 661_061.806],
+            lonlat,
+        );
+        assert!(ft < 0.01 && m < 0.01, "{ft} m, {m} m");
+    }
+
+    #[test]
+    fn california_zones_2_4_5_match_a_proj_cross_check() {
+        // Not published controls. Each easting/northing is PROJ 9.8.1 (pyproj) projecting the
+        // NAD83 latitude/longitude beside it, so this checks the catalog parameters and units
+        // against an independent engine, not against survey data.
+        let cases = [
+            (
+                "EPSG:2226",
+                "EPSG:26942",
+                [-122.2293, 39.1526],
+                [6_496_643.836, 2_181_661.581],
+                [1_980_181.002, 664_971.780],
+            ),
+            (
+                "EPSG:2228",
+                "EPSG:26944",
+                [-121.4632, 36.9539],
+                [5_842_008.057, 2_239_613.410],
+                [1_780_647.617, 682_635.533],
+            ),
+            (
+                "EPSG:2229",
+                "EPSG:26945",
+                [-118.0034, 34.1119],
+                [6_560_637.500, 1_863_104.748],
+                [1_999_686.309, 567_875.463],
+            ),
+        ];
+        for (ft_code, m_code, lonlat, ft, m) in cases {
+            let ft_err = state_plane_error_m(ft_code, Units::UsSurveyFeet, ft, lonlat);
+            let m_err = state_plane_error_m(m_code, Units::Meters, m, lonlat);
+            assert!(
+                ft_err < 0.01 && m_err < 0.01,
+                "{ft_code}: {ft_err} m, {m_err} m"
+            );
+        }
+    }
+
     #[test]
     fn unknown_drawing_units_are_refused() {
         let def = lookup("EPSG:32633").unwrap();
@@ -354,12 +665,132 @@ mod tests {
                 && !codes.contains(&"EPSG:32718".to_string())
         );
         let all = all();
-        assert_eq!(all.len(), 60 + 60 + 23 + 1);
+        assert_eq!(all.len(), 60 + 60 + 23 + 9);
         let mut seen: Vec<_> = all.iter().map(|d| d.code.clone()).collect();
         seen.sort();
         seen.dedup();
         assert_eq!(seen.len(), all.len());
         assert!(lookup("EPSG:26918").unwrap().datum_note.is_some());
         assert!(lookup("EPSG:32618").unwrap().datum_note.is_none());
+    }
+
+    fn region(w: f64, s: f64, e: f64, n: f64) -> Confirmation {
+        Confirmation::Region {
+            region: [w, s, e, n],
+        }
+    }
+
+    #[test]
+    fn region_confirmation_separates_utm_zones() {
+        let b = Some([585_000.0, 4_511_000.0, 586_000.0, 4_512_000.0]);
+        // Zone 18N puts this in New York; zone 17N puts it 6 degrees west.
+        let ny = region(-74.1, 40.6, -73.8, 40.9);
+        assert!(confirm("EPSG:32618", Units::Meters, b, ny.clone()).is_ok());
+        assert_eq!(
+            confirm("EPSG:32617", Units::Meters, b, ny).unwrap_err(),
+            ConfirmError::NotInRegion
+        );
+    }
+
+    #[test]
+    fn a_region_wider_than_two_degrees_or_backwards_is_refused() {
+        let b = Some([585_000.0, 4_511_000.0, 586_000.0, 4_512_000.0]);
+        for r in [
+            region(-76.0, 40.0, -73.0, 41.0),
+            region(-73.8, 40.6, -74.1, 40.9),
+            region(f64::NAN, 40.6, -73.8, 40.9),
+        ] {
+            assert_eq!(
+                confirm("EPSG:32618", Units::Meters, b, r).unwrap_err(),
+                ConfirmError::BadRegion
+            );
+        }
+    }
+
+    #[test]
+    fn control_confirmation_checks_distance_and_catches_the_wrong_zone() {
+        let b = Some([585_000.0, 4_511_000.0, 586_000.0, 4_512_000.0]);
+        let good = Confirmation::Controls {
+            controls: vec![Control {
+                drawing: [585_650.836_909, 4_511_369.002_883],
+                lon: -73.985_428,
+                lat: 40.748_817,
+            }],
+        };
+        let k = confirm("EPSG:32618", Units::Meters, b, good.clone()).unwrap();
+        assert!(k.max_error_m.unwrap() < 1.0);
+        assert_eq!(
+            confirm("EPSG:32617", Units::Meters, b, good).unwrap_err(),
+            ConfirmError::ControlMismatch
+        );
+        let none = Confirmation::Controls { controls: vec![] };
+        assert_eq!(
+            confirm("EPSG:32618", Units::Meters, b, none).unwrap_err(),
+            ConfirmError::BadControls
+        );
+    }
+
+    #[test]
+    fn confirm_refuses_unknown_system_no_bounds_unknown_units_and_out_of_area() {
+        let r = region(-74.1, 40.6, -73.8, 40.9);
+        let b = Some([585_000.0, 4_511_000.0, 586_000.0, 4_512_000.0]);
+        assert_eq!(
+            confirm("EPSG:1", Units::Meters, b, r.clone()).unwrap_err(),
+            ConfirmError::UnknownSystem
+        );
+        assert_eq!(
+            confirm("EPSG:32618", Units::Meters, None, r.clone()).unwrap_err(),
+            ConfirmError::NoBounds
+        );
+        assert_eq!(
+            confirm("EPSG:32618", Units::Unitless, b, r.clone()).unwrap_err(),
+            ConfirmError::Crs(CrsError::UnknownUnits)
+        );
+        // Zone 33N numbers far east of the zone are outside its area of use.
+        let far = Some([1_500_000.0, 1000.0, 1_501_000.0, 2000.0]);
+        assert_eq!(
+            confirm("EPSG:32633", Units::Meters, far, r).unwrap_err(),
+            ConfirmError::OutsideArea
+        );
+    }
+
+    #[test]
+    fn project_features_keeps_shape_and_order() {
+        let def = lookup("EPSG:32618").unwrap();
+        let f = vec![
+            Feature {
+                layer: "A".into(),
+                points: vec![[585_000.0, 4_511_000.0], [585_100.0, 4_511_000.0]],
+                closed: false,
+            },
+            Feature {
+                layer: "B".into(),
+                points: vec![[585_000.0, 4_511_100.0]],
+                closed: true,
+            },
+        ];
+        let g = project_features(&def, Units::Meters, f).unwrap();
+        assert_eq!(
+            (g[0].points.len(), g[1].points.len(), g[1].closed),
+            (2, 1, true)
+        );
+        assert_eq!(g[1].layer, "B");
+        assert!(g[0].points[1][0] > g[0].points[0][0]);
+    }
+
+    #[test]
+    fn a_non_finite_control_is_refused_not_skipped() {
+        let b = Some([585_000.0, 4_511_000.0, 586_000.0, 4_512_000.0]);
+        let c = Confirmation::Controls {
+            controls: vec![Control {
+                drawing: [f64::NAN, 1.0],
+                lon: -74.0,
+                lat: 40.7,
+            }],
+        };
+        assert_eq!(
+            confirm("EPSG:32618", Units::Meters, b, c).unwrap_err(),
+            ConfirmError::BadControls
+        );
     }
 }
