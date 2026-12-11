@@ -97,7 +97,7 @@ fn identity_of(_: &File) -> Option<(u64, u64)> {
 /// one byte, and returns its stamp. `None` for a missing path, a link, a folder, an unreadable
 /// file, a missing modified time or identity, a file whose handle metadata changed while it was
 /// read, or a path that no longer names the file that was read.
-fn stamp_of(path: &Path) -> Option<Stamp> {
+pub(crate) fn stamp_of(path: &Path) -> Option<Stamp> {
     stamp_of_with(path, || {})
 }
 
@@ -512,6 +512,17 @@ impl Temp {
         )
     }
 
+    /// Writes `bytes` through the handle this file was created with and flushes them to disk, so
+    /// nothing reaches a path another program may have put at the name since.
+    pub(crate) fn write_synced(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        let file = self
+            .file
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("the temporary file is no longer open"))?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    }
+
     /// Closes the open handle, keeping the (still owned) file, so another writer can fill it.
     pub(crate) fn release(&mut self) {
         self.file = None;
@@ -863,7 +874,7 @@ fn export_one_with(
     publish(item, dest, &name, policy, temp, hard_link, remove)
 }
 
-fn is_read_only(path: &Path) -> bool {
+pub(crate) fn is_read_only(path: &Path) -> bool {
     path.symlink_metadata()
         .map(|m| m.permissions().readonly())
         .unwrap_or(true)
