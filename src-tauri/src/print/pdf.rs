@@ -78,9 +78,13 @@ impl Canvas {
     pub(crate) fn stroke(&mut self) {
         self.op("S");
     }
-    /// Fills with the even-odd rule, so holes in a filled area stay empty, then strokes.
-    pub(crate) fn fill_even_odd(&mut self, and_stroke: bool) {
-        self.op(if and_stroke { "B*" } else { "f*" });
+    /// Fills with the even-odd rule, so holes in a filled area stay empty.
+    pub(crate) fn fill_even_odd(&mut self) {
+        self.op("f*");
+    }
+    /// Fills with the nonzero rule, so shapes that overlap stay filled, optionally stroking too.
+    pub(crate) fn fill_nonzero(&mut self, and_stroke: bool) {
+        self.op(if and_stroke { "B" } else { "f" });
     }
     /// Clips everything after this to the current path.
     pub(crate) fn clip(&mut self) {
@@ -135,14 +139,14 @@ const HELVETICA: [u16; 95] = [
     556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, // p..~
 ];
 
-/// Width of `s` in points at `size`. Characters outside ASCII count as a digit's width, which is
-/// close for Latin-1 letters and exact for the '?' that replaces anything else.
+/// Width of `s` in points at `size`. Characters outside ASCII count as a full em, wider than any
+/// Helvetica Latin-1 glyph, so a measured line never overflows the space it was given.
 pub(crate) fn text_width(s: &str, size: f64) -> f64 {
     let units: u32 = win_ansi(s)
         .iter()
         .map(|&b| match b {
             0x20..=0x7e => u32::from(HELVETICA[usize::from(b - 0x20)]),
-            _ => 556,
+            _ => 1000,
         })
         .sum();
     f64::from(units) * size / 1000.0
@@ -158,6 +162,31 @@ pub(crate) fn fit_text(s: &str, size: f64, max: f64) -> String {
         out.pop();
     }
     format!("{}...", out.trim_end())
+}
+
+/// True when every character of `s` prints as itself in the standard Helvetica font.
+pub(crate) fn encodable(s: &str) -> bool {
+    s.chars()
+        .all(|c| matches!(u32::from(c), 0x20..=0x7e | 0xa0..=0xff))
+}
+
+/// `s` broken at spaces into lines no wider than `max` points at `size`, or `None` when a single
+/// word is wider than that. Nothing is dropped: the lines joined by spaces give back the words.
+pub(crate) fn wrap(s: &str, size: f64, max: f64) -> Option<Vec<String>> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in s.split_whitespace() {
+        if text_width(word, size) > max {
+            return None;
+        }
+        match lines.last_mut() {
+            Some(line) if text_width(&format!("{line} {word}"), size) <= max => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    Some(lines)
 }
 
 /// The finished file: catalog, page tree, one page, the Helvetica resource and the content.
@@ -233,6 +262,19 @@ mod tests {
         assert!(cut.ends_with("..."));
         assert!(text_width(&cut, 12.0) <= 100.0);
         assert_eq!(fit_text("Short", 12.0, 100.0), "Short");
+    }
+
+    #[test]
+    fn wrapping_keeps_every_word_and_fits_the_width() {
+        let s = "Map data from a synthetic survey, licensed for this test only";
+        let lines = wrap(s, 7.0, 80.0).unwrap();
+        assert!(lines.len() > 1);
+        assert!(lines.iter().all(|l| text_width(l, 7.0) <= 80.0));
+        assert_eq!(lines.join(" "), s);
+        assert_eq!(wrap("Unbreakablewordthatistoowide", 7.0, 20.0), None);
+        assert!(encodable("© Café"));
+        assert!(!encodable("東京"));
+        assert!(!encodable("a\tb"));
     }
 
     #[test]
