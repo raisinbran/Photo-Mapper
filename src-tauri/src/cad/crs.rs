@@ -762,11 +762,13 @@ mod tests {
                 layer: "A".into(),
                 points: vec![[585_000.0, 4_511_000.0], [585_100.0, 4_511_000.0]],
                 closed: false,
+                fill: crate::cad::Fill::None,
             },
             Feature {
                 layer: "B".into(),
                 points: vec![[585_000.0, 4_511_100.0]],
                 closed: true,
+                fill: crate::cad::Fill::None,
             },
         ];
         let g = project_features(&def, Units::Meters, f).unwrap();

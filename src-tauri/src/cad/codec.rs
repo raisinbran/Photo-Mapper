@@ -2,10 +2,67 @@
 //! versioned by its magic bytes. Decoding treats the bytes as untrusted: every count is checked
 //! against the bytes that remain before anything is allocated.
 
-use super::{Feature, Pt};
+use super::{Feature, Fill, Pt};
 
 /// Bump the last byte when the layout changes; old blobs are then re-read from the source file.
-const MAGIC: &[u8; 4] = b"PMG1";
+/// `PMG2` added filled rings to the flag byte. `PMG1` blobs, which have no fills, are still read.
+const MAGIC: &[u8; 4] = b"PMG2";
+const MAGIC_V1: &[u8; 4] = b"PMG1";
+
+/// Flag byte bits: closed, outer edge of a filled area, hole in a filled area.
+const CLOSED: u8 = 1;
+const OUTER: u8 = 2;
+const HOLE: u8 = 4;
+
+fn flag_byte(f: &Feature) -> u8 {
+    let fill = match f.fill {
+        Fill::None => 0,
+        Fill::Outer => OUTER,
+        Fill::Hole => HOLE,
+    };
+    f.closed as u8 | fill
+}
+
+/// The layout version from the magic bytes: `Some(true)` for the current one.
+fn version(magic: &[u8]) -> Option<bool> {
+    match magic {
+        m if m == MAGIC => Some(true),
+        m if m == MAGIC_V1 => Some(false),
+        _ => None,
+    }
+}
+
+/// Checks each feature's flag in order, the same way for `decode` and `counts`: a fill is a
+/// closed ring of at least three points, and a hole only follows its area's outer ring or another
+/// hole of the same area.
+#[derive(Default)]
+struct Order {
+    in_area: bool,
+}
+
+impl Order {
+    fn flag(&mut self, current: bool, byte: u8, points: usize) -> Option<(bool, Fill)> {
+        const CLOSED_OUTER: u8 = CLOSED | OUTER;
+        const CLOSED_HOLE: u8 = CLOSED | HOLE;
+        let (closed, fill) = match (current, byte) {
+            (_, 0) => (false, Fill::None),
+            (_, CLOSED) => (true, Fill::None),
+            (true, CLOSED_OUTER) => (true, Fill::Outer),
+            (true, CLOSED_HOLE) => (true, Fill::Hole),
+            _ => return None,
+        };
+        if fill != Fill::None && points < 3 {
+            return None;
+        }
+        match fill {
+            Fill::Hole if !self.in_area => return None,
+            Fill::Hole => {}
+            Fill::Outer => self.in_area = true,
+            Fill::None => self.in_area = false,
+        }
+        Some((closed, fill))
+    }
+}
 
 /// Most layer-name bytes `decode` will copy in total (one copy per feature). Ordinary drawings use
 /// a small fraction: even 500,000 features on 255-byte names need about 128 MiB.
@@ -37,7 +94,7 @@ pub fn encode(features: &[Feature]) -> Vec<u8> {
     out.extend_from_slice(&(features.len() as u32).to_le_bytes());
     for f in features {
         out.extend_from_slice(&(index[f.layer.as_str()] as u32).to_le_bytes());
-        out.push(f.closed as u8);
+        out.push(flag_byte(f));
         out.extend_from_slice(&(f.points.len() as u32).to_le_bytes());
         for p in &f.points {
             out.extend_from_slice(&p[0].to_le_bytes());
@@ -74,9 +131,8 @@ pub fn decode(bytes: &[u8]) -> Option<Geometry> {
         return None;
     }
     let mut r = Reader(bytes);
-    if r.take(4)? != MAGIC {
-        return None;
-    }
+    let current = version(r.take(4)?)?;
+    let mut order = Order::default();
     let n_layers = r.u32()? as usize;
     // A layer needs at least its 4-byte length, so the count cannot exceed what is left.
     if n_layers > r.0.len() / 4 {
@@ -94,15 +150,12 @@ pub fn decode(bytes: &[u8]) -> Option<Geometry> {
     let mut features = Vec::with_capacity(n_features);
     for _ in 0..n_features {
         let layer = layers.get(r.u32()? as usize)?.clone();
-        let closed = match r.take(1)?[0] {
-            0 => false,
-            1 => true,
-            _ => return None,
-        };
+        let byte = r.take(1)?[0];
         let n = r.u32()? as usize;
         if n > r.0.len() / 16 {
             return None;
         }
+        let (closed, fill) = order.flag(current, byte, n)?;
         let mut points: Vec<Pt> = Vec::with_capacity(n);
         for _ in 0..n {
             let (x, y) = (r.f64()?, r.f64()?);
@@ -115,6 +168,7 @@ pub fn decode(bytes: &[u8]) -> Option<Geometry> {
             layer,
             points,
             closed,
+            fill,
         });
     }
     r.0.is_empty().then_some(Geometry { layers, features })
@@ -141,9 +195,8 @@ pub struct Counts {
 
 pub fn counts(bytes: &[u8]) -> Option<Counts> {
     let mut r = Reader(bytes);
-    if r.take(4)? != MAGIC {
-        return None;
-    }
+    let current = version(r.take(4)?)?;
+    let mut order = Order::default();
     let n_layers = r.u32()? as usize;
     if n_layers > r.0.len() / 4 {
         return None;
@@ -162,13 +215,12 @@ pub fn counts(bytes: &[u8]) -> Option<Counts> {
     let mut layer_bytes = 0u64;
     for _ in 0..n_features {
         layer_bytes += *layer_len.get(r.u32()? as usize)?;
-        if r.take(1)?[0] > 1 {
-            return None;
-        }
+        let byte = r.take(1)?[0];
         let n = r.u32()? as usize;
         if n > r.0.len() / 16 {
             return None;
         }
+        order.flag(current, byte, n)?;
         for _ in 0..n {
             if !(r.f64()?.is_finite() && r.f64()?.is_finite()) {
                 return None;
@@ -209,18 +261,73 @@ mod tests {
                 layer: "A".into(),
                 points: vec![[0.0, 0.5], [1e9, -2.25]],
                 closed: false,
+                fill: Fill::None,
             },
             Feature {
                 layer: "B é".into(),
                 points: vec![[1.0, 1.0], [2.0, 1.0], [2.0, 2.0]],
                 closed: true,
+                fill: Fill::None,
             },
             Feature {
                 layer: "A".into(),
                 points: vec![],
                 closed: false,
+                fill: Fill::None,
             },
+            ring(Fill::Outer, 10.0),
+            ring(Fill::Hole, 2.0),
+            ring(Fill::Hole, 1.0),
         ]
+    }
+
+    fn ring(fill: Fill, size: f64) -> Feature {
+        Feature {
+            layer: "FILL".into(),
+            points: vec![[0.0, 0.0], [size, 0.0], [size, size]],
+            closed: true,
+            fill,
+        }
+    }
+
+    #[test]
+    fn filled_areas_keep_their_holes_in_order() {
+        let g = decode(&encode(&sample())).unwrap();
+        let fills: Vec<Fill> = g.features.iter().map(|f| f.fill).collect();
+        assert_eq!(&fills[3..], [Fill::Outer, Fill::Hole, Fill::Hole]);
+        // A hole with no area before it, a fill of two points, and an open fill are refused.
+        for bad in [
+            vec![ring(Fill::Hole, 1.0)],
+            vec![
+                ring(Fill::Outer, 1.0),
+                sample()[0].clone(),
+                ring(Fill::Hole, 1.0),
+            ],
+            vec![Feature {
+                points: vec![[0.0, 0.0], [1.0, 1.0]],
+                ..ring(Fill::Outer, 1.0)
+            }],
+            vec![Feature {
+                closed: false,
+                ..ring(Fill::Outer, 1.0)
+            }],
+        ] {
+            let b = encode(&bad);
+            assert!(decode(&b).is_none() && count(&b).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn old_blobs_without_fills_are_still_read() {
+        let lines = &sample()[..3];
+        let mut old = encode(lines);
+        old[..4].copy_from_slice(MAGIC_V1);
+        assert_eq!(decode(&old).unwrap().features, lines);
+        assert_eq!(count(&old), Some((3, 5)));
+        // The old layout had no fills, so a fill flag in it is damage.
+        let mut old = encode(&sample());
+        old[..4].copy_from_slice(MAGIC_V1);
+        assert!(decode(&old).is_none() && count(&old).is_none());
     }
 
     #[test]
@@ -237,7 +344,7 @@ mod tests {
     fn round_trips_exactly() {
         let g = decode(&encode(&sample())).unwrap();
         assert_eq!(g.features, sample());
-        assert_eq!(g.layers, ["A", "B é"]);
+        assert_eq!(g.layers, ["A", "B é", "FILL"]);
         assert!(decode(&encode(&[])).unwrap().features.is_empty());
     }
 
@@ -265,7 +372,7 @@ mod tests {
 
     #[test]
     fn bad_flag_layer_index_and_non_finite_are_refused() {
-        let good = encode(&sample());
+        let good = encode(&sample()[..3]);
         // First feature: layer count(4)+magic(4) + two layers (4+1)+(4+4) + feature count(4) = 25,
         // then its layer index at 25..29, the closed flag at 29, the point count at 30..34 and
         // the first x at 34..42.
@@ -291,10 +398,11 @@ mod tests {
                 assert_eq!(count(&b).is_some(), decode(&b).is_some(), "byte {i} = {v}");
             }
         }
-        // The NaN and infinity patterns, which no single byte value above produces.
+        // The NaN and infinity patterns, which no single byte value above produces. With the
+        // third layer name, the first x is at 42..50.
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut b = bytes.clone();
-            b[34..42].copy_from_slice(&bad.to_le_bytes());
+            b[42..50].copy_from_slice(&bad.to_le_bytes());
             assert!(count(&b).is_none() && decode(&b).is_none());
         }
     }
