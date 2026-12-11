@@ -336,6 +336,8 @@ mod tests {
                 size_bytes: size,
                 content_hash: &hash,
                 drawing: &drawing,
+                format: crate::drawing_store::DrawingFormat::Dxf,
+                crs_hint: None,
             })
             .unwrap()
             .id
@@ -395,5 +397,39 @@ mod tests {
         fs::copy(old.path().join("keep.dxf"), new.path().join("keep.dxf")).unwrap();
         let r = relink(&store, 1, new.path()).unwrap();
         assert!(r.applied && r.matched == 1);
+    }
+
+    #[test]
+    fn landxml_drawings_are_relinked_by_content_like_dxf() {
+        let xml = r#"<LandXML version="1.2"><Alignments><Alignment><CoordGeom><Line><Start>0 0</Start><End>1 1</End></Line></CoordGeom></Alignment></Alignments></LandXML>"#;
+        let old = Scratch::new("rl-old");
+        let (_dir, store) = library(old.path(), &[]);
+        fs::write(old.path().join("route.xml"), xml).unwrap();
+        let (hash, size) = metadata::content_hash(xml.as_bytes()).unwrap();
+        let read = crate::cad::landxml::parse_bytes(xml.as_bytes(), 0.01).unwrap();
+        store
+            .lock()
+            .unwrap()
+            .add_drawing(&crate::drawing_store::NewDrawing {
+                root_id: 1,
+                rel_path: "route.xml",
+                size_bytes: size,
+                content_hash: &hash,
+                format: crate::drawing_store::DrawingFormat::LandXml,
+                drawing: &read.drawing,
+                crs_hint: None,
+            })
+            .unwrap();
+        add_drawing(&store, old.path(), "plan.dxf", DXF);
+
+        // A changed LandXML file refuses the relink, even though the DXF matches.
+        let new = Scratch::new("rl-new");
+        fs::copy(old.path().join("plan.dxf"), new.path().join("plan.dxf")).unwrap();
+        fs::write(new.path().join("route.xml"), xml.replace("1 1", "2 2")).unwrap();
+        assert!(!relink(&store, 1, new.path()).unwrap().applied);
+
+        fs::write(new.path().join("route.xml"), xml).unwrap();
+        let r = relink(&store, 1, new.path()).unwrap();
+        assert!(r.applied && r.matched == 2);
     }
 }

@@ -1558,28 +1558,55 @@ mod tests {
     }
 
     /// A backup of a library with two drawings: `d.dxf` (opacity changed, layer hidden, placed
-    /// with control points) and `e.dxf` (placed with a known coordinate system).
+    /// with control points) and `e.xml`, a LandXML file with a coordinate-system hint, placed
+    /// with a known coordinate system.
     fn backup_with_drawing(into: &Path) -> PathBuf {
+        backup_with_drawings(into, true)
+    }
+
+    /// As `backup_with_drawing`, but with `landxml` false the second drawing is `e.dxf`, a DXF,
+    /// as in a library from before LandXML import.
+    fn backup_with_drawings(into: &Path, landxml: bool) -> PathBuf {
         use crate::cad::crs::Confirmation;
         use crate::cad::register::Control;
         let lib = Scratch::new("rs-dw-src");
         let mut store = Store::open(&lib.path().join(LIBRARY)).unwrap();
         fill(&mut store, 2);
         let text = "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nA\n10\n583960\n20\n4507500\n11\n584960\n21\n4508500\n0\nENDSEC\n0\nEOF\n";
-        let drawing = crate::cad::dxf::parse(text, 0.01).unwrap();
-        let mut add = |name: &str, n: u64| {
+        let xml = r#"<LandXML version="1.2"><Units><Metric linearUnit="meter"/></Units><CoordinateSystem name="Synthetic grid" epsgCode="32618"/><Alignments><Alignment name="A"><CoordGeom><Line><Start>4507500 583960</Start><End>4508500 584960</End></Line></CoordGeom></Alignment></Alignments></LandXML>"#;
+        let dxf = crate::cad::dxf::parse(text, 0.01).unwrap();
+        let lx = crate::cad::landxml::parse_bytes(xml.as_bytes(), 0.01).unwrap();
+        let hint = lx
+            .crs_hint
+            .as_ref()
+            .map(crate::drawing_store::CrsHint::from);
+        use crate::drawing_store::DrawingFormat;
+        let mut add = |name: &str, n: u64, format, drawing, crs_hint| {
             store
                 .add_drawing(&crate::drawing_store::NewDrawing {
                     root_id: 1,
                     rel_path: name,
-                    size_bytes: text.len() as u64,
+                    size_bytes: 100,
                     content_hash: &format!("{n:064x}"),
-                    drawing: &drawing,
+                    format,
+                    drawing,
+                    crs_hint,
                 })
                 .unwrap()
                 .id
         };
-        let (d, e) = (add("d.dxf", 7), add("e.dxf", 8));
+        let d = add("d.dxf", 7, DrawingFormat::Dxf, &dxf, None);
+        let e = if landxml {
+            add(
+                "e.xml",
+                8,
+                DrawingFormat::LandXml,
+                &lx.drawing,
+                hint.as_ref(),
+            )
+        } else {
+            add("e.dxf", 8, DrawingFormat::Dxf, &dxf, None)
+        };
         let rev = |s: &Store, id: i64| {
             s.drawings()
                 .unwrap()
@@ -1657,9 +1684,90 @@ mod tests {
         assert!(!d[0].layers[0].visible);
         assert!(d[0].registration.is_some() && d[0].known_crs.is_none());
         assert!(d[1].registration.is_none() && d[1].known_crs.is_some());
+        assert!(d[0].crs_hint.is_none());
+        let hint = d[1].crs_hint.as_ref().unwrap();
+        assert_eq!(
+            (hint.name.as_deref(), hint.epsg),
+            (Some("Synthetic grid"), Some(32618))
+        );
+        let formats: Vec<String> = staged
+            .conn()
+            .prepare("SELECT format FROM drawing ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(formats, ["dxf", "landxml"]);
         for x in &d {
             assert_eq!(staged.drawing_geometry(x.id).unwrap().unwrap().len(), 1);
         }
+    }
+
+    #[test]
+    fn a_v7_backup_with_placed_drawings_restores_into_v8() {
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let file = backup_with_drawings(bk.path(), false);
+        // Turn the backup back into a v7 library: the drawing table as v7 defined it (DXF only,
+        // no hint column), with the same rows. Foreign keys are turned off first, so replacing
+        // the table leaves the layer rows alone.
+        {
+            let v8 = crate::db::MIGRATIONS[7];
+            let start = v8.find("CREATE TABLE drawing_v8 (").unwrap();
+            let len = v8[start..].find(");").unwrap() + 2;
+            let v7_table = v8[start..start + len]
+                .replace("drawing_v8", "drawing_v7")
+                .replace("IN ('dxf', 'landxml')", "IN ('dxf')")
+                .replace("crs_hint TEXT,", "");
+            assert!(!v7_table.contains("crs_hint") && !v7_table.contains("landxml"));
+            let c = Connection::open(&file).unwrap();
+            c.pragma_update(None, "foreign_keys", false).unwrap();
+            let layers: i64 = c
+                .query_row("SELECT count(*) FROM drawing_layer", [], |r| r.get(0))
+                .unwrap();
+            c.execute_batch(&format!(
+                "{v7_table}
+                 INSERT INTO drawing_v7 SELECT id, root_id, rel_path, format, size_bytes,
+                     content_hash, file_state, stale, units, reader_version, feature_count, bounds,
+                     warnings, geometry, visible, opacity, imported_at, controls, registration,
+                     known_crs
+                 FROM drawing;
+                 DROP TABLE drawing;
+                 ALTER TABLE drawing_v7 RENAME TO drawing;
+                 PRAGMA user_version = 7;"
+            ))
+            .unwrap();
+            let fk: Vec<String> = c
+                .prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert!(fk.is_empty(), "{fk:?}");
+            let kept: i64 = c
+                .query_row("SELECT count(*) FROM drawing_layer", [], |r| r.get(0))
+                .unwrap();
+            assert!(layers > 0 && kept == layers);
+        }
+
+        stage(lib.path(), &file).unwrap();
+        let staged = Store::open(&lib.path().join(PENDING)).unwrap();
+        assert_eq!(staged.schema_version().unwrap(), crate::db::SCHEMA_VERSION);
+        let d = staged.drawings().unwrap();
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0].opacity, 0.5);
+        assert!(!d[0].layers[0].visible);
+        assert!(d[0].registration.is_some() && d[0].known_crs.is_none());
+        assert!(d[1].registration.is_none() && d[1].known_crs.is_some());
+        assert!(d.iter().all(|x| x.crs_hint.is_none()));
+        // The known-system placement still holds for the stored geometry, so the map shows it.
+        // (The control-point fixture is placed far from its geometry, so it is not mapped.)
+        assert_eq!(
+            staged.drawing_map_geometry(d[1].id).unwrap().unwrap().len(),
+            1
+        );
     }
 
     #[test]
@@ -1684,6 +1792,10 @@ mod tests {
             (
                 "well-formed unknown CRS code",
                 sql("UPDATE drawing SET known_crs = replace(known_crs, 'EPSG:32618', 'EPSG:99999') WHERE id = 2"),
+            ),
+            (
+                "crs hint",
+                sql("UPDATE drawing SET crs_hint = '{\"name\":1}' WHERE id = 2"),
             ),
             // Same length as a good blob, so only a full validation can tell.
             ("layer name not UTF-8", blob(|b, _| b[12] = 0xFF)),

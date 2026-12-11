@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -151,6 +151,55 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     // v7: 4A. A drawing placed by a known coordinate system (catalog code plus the confirmation the
     // person gave) instead of control points. NULL means not placed this way.
     "ALTER TABLE drawing ADD COLUMN known_crs TEXT;",
+    // v8: #102. LandXML drawings, and the coordinate system a file declares (`crs_hint`). The hint
+    // is only what the file says; a confirmed placement is still `known_crs`. SQLite cannot change
+    // a CHECK in place, so the table is rebuilt with the same ids. Foreign keys are on during
+    // migration and dropping `drawing` would cascade to its layers, so those are set aside first.
+    "CREATE TEMP TABLE drawing_layer_keep AS SELECT drawing_id, name, visible FROM drawing_layer;
+     DROP TABLE drawing_layer;
+     CREATE TABLE drawing_v8 (
+         id INTEGER PRIMARY KEY,
+         root_id INTEGER NOT NULL REFERENCES source_root(id),
+         rel_path TEXT NOT NULL
+             CHECK (rel_path <> '' AND substr(rel_path, 1, 1) <> '/' AND instr(rel_path, ':') = 0),
+         format TEXT NOT NULL CHECK (format IN ('dxf', 'landxml')),
+         size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+         content_hash TEXT NOT NULL,
+         file_state TEXT NOT NULL DEFAULT 'present' CHECK (file_state IN ('present', 'missing')),
+         stale INTEGER NOT NULL DEFAULT 0 CHECK (stale IN (0, 1)),
+         units TEXT NOT NULL,
+         reader_version INTEGER NOT NULL,
+         feature_count INTEGER NOT NULL CHECK (feature_count >= 0),
+         bounds TEXT,
+         warnings TEXT NOT NULL,
+         geometry BLOB NOT NULL,
+         visible INTEGER NOT NULL DEFAULT 1 CHECK (visible IN (0, 1)),
+         opacity REAL NOT NULL DEFAULT 1 CHECK (opacity BETWEEN 0 AND 1),
+         imported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+         controls TEXT,
+         registration TEXT,
+         known_crs TEXT,
+         crs_hint TEXT,
+         UNIQUE (root_id, rel_path)
+     );
+     INSERT INTO drawing_v8 (id, root_id, rel_path, format, size_bytes, content_hash, file_state,
+         stale, units, reader_version, feature_count, bounds, warnings, geometry, visible, opacity,
+         imported_at, controls, registration, known_crs)
+     SELECT id, root_id, rel_path, format, size_bytes, content_hash, file_state, stale, units,
+         reader_version, feature_count, bounds, warnings, geometry, visible, opacity, imported_at,
+         controls, registration, known_crs
+     FROM drawing;
+     DROP TABLE drawing;
+     ALTER TABLE drawing_v8 RENAME TO drawing;
+     CREATE TABLE drawing_layer (
+         drawing_id INTEGER NOT NULL REFERENCES drawing(id) ON DELETE CASCADE,
+         name TEXT NOT NULL,
+         visible INTEGER NOT NULL CHECK (visible IN (0, 1)),
+         PRIMARY KEY (drawing_id, name)
+     );
+     INSERT INTO drawing_layer (drawing_id, name, visible)
+         SELECT drawing_id, name, visible FROM drawing_layer_keep;
+     DROP TABLE drawing_layer_keep;",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.
@@ -409,6 +458,147 @@ mod tests {
         assert_eq!(anchors.len(), 2);
         assert!(anchors[0].flagged && !anchors[1].flagged);
         assert_eq!(store.catalog_counts().unwrap().total, 0);
+    }
+
+    #[test]
+    fn v7_library_upgrades_to_v8_keeping_drawings_layers_and_placements() {
+        let dir = Scratch::new("v7-to-v8");
+        let path = dir.path().join("library.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "foreign_keys", true).unwrap();
+            for step in &MIGRATIONS[..7] {
+                conn.execute_batch(step).unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO source_root (id, label, path) VALUES (1, 'r', '/r');
+                 INSERT INTO drawing (id, root_id, rel_path, format, size_bytes, content_hash,
+                     stale, units, reader_version, feature_count, warnings, geometry, visible,
+                     opacity, controls, registration, known_crs)
+                 VALUES (3, 1, 'a.dxf', 'dxf', 10, 'h3', 1, '\"meters\"', 1, 0, '[]', x'00',
+                         0, 0.25, '[1]', '{\"r\":1}', NULL),
+                        (9, 1, 'b.dxf', 'dxf', 20, 'h9', 0, '\"feet\"', 1, 0, '[]', x'01',
+                         1, 1, NULL, NULL, '{\"k\":2}');
+                 INSERT INTO drawing_layer (drawing_id, name, visible)
+                 VALUES (3, 'ROAD', 0), (3, 'TREE', 1), (9, 'ROAD', 1);
+                 PRAGMA user_version = 7;",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        type Row = (
+            i64,
+            String,
+            String,
+            bool,
+            f64,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
+        let rows: Vec<Row> = store
+            .conn()
+            .prepare(
+                "SELECT id, rel_path, format, stale, opacity, registration, known_crs, crs_hint
+                 FROM drawing ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            })
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                (
+                    3,
+                    "a.dxf".into(),
+                    "dxf".into(),
+                    true,
+                    0.25,
+                    Some("{\"r\":1}".into()),
+                    None,
+                    None
+                ),
+                (
+                    9,
+                    "b.dxf".into(),
+                    "dxf".into(),
+                    false,
+                    1.0,
+                    None,
+                    Some("{\"k\":2}".into()),
+                    None
+                ),
+            ]
+        );
+        let layers: Vec<(i64, String, bool)> = store
+            .conn()
+            .prepare(
+                "SELECT drawing_id, name, visible FROM drawing_layer ORDER BY drawing_id, name",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            layers,
+            [
+                (3, "ROAD".into(), false),
+                (3, "TREE".into(), true),
+                (9, "ROAD".into(), true)
+            ]
+        );
+        let c = store.conn();
+        let none: i64 = c
+            .query_row(
+                "SELECT count(*) FROM sqlite_temp_master WHERE name = 'drawing_layer_keep'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(none, 0, "the set-aside copy is gone");
+        // LandXML is now a format, other values are still refused, and layers still follow
+        // their drawing.
+        c.execute(
+            "INSERT INTO drawing (root_id, rel_path, format, size_bytes, content_hash, units,
+                 reader_version, feature_count, warnings, geometry, crs_hint)
+             VALUES (1, 'c.xml', 'landxml', 1, 'h', '\"meters\"', 1, 0, '[]', x'00', '{}')",
+            [],
+        )
+        .unwrap();
+        assert!(c
+            .execute(
+                "INSERT INTO drawing (root_id, rel_path, format, size_bytes, content_hash, units,
+                     reader_version, feature_count, warnings, geometry)
+                 VALUES (1, 'd.dwg', 'dwg', 1, 'h', '\"meters\"', 1, 0, '[]', x'00')",
+                [],
+            )
+            .is_err());
+        assert!(c
+            .execute(
+                "INSERT INTO drawing_layer (drawing_id, name, visible) VALUES (999, 'X', 1)",
+                []
+            )
+            .is_err());
+        c.execute("DELETE FROM drawing WHERE id = 3", []).unwrap();
+        let left: i64 = c
+            .query_row("SELECT count(*) FROM drawing_layer", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 1);
     }
 
     #[test]

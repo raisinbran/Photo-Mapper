@@ -9,7 +9,7 @@ The app configuration reports version `0.1.0`; this is a feature summary, not a 
 - Interactive map with clustered markers, a photo list, All/In current view scopes, and shared camera/date filters including undated photos.
 - Export of unchanged originals from a fixed snapshot of the filtered list, with a name-conflict preview, skip, keep both, opt-in replace and cancellation.
 - Checked library backup, staged restore on restart, preservation of the previous library, and source-folder relinking for photos and drawings.
-- Read-only ASCII DXF linework overlays, placement by a limited coordinate-system list or matched control points, visibility, opacity and layer controls.
+- Read-only ASCII DXF and LandXML alignment linework overlays, placement by a limited coordinate-system list or matched control points, visibility, opacity and layer controls.
 - Optional OpenStreetMap street tiles, local tile cache and a clear-cache control. Local map display is the default.
 
 Not included: direct DWG/DGN or binary DXF import, full CAD drawing/editing, general coordinate-system support, satellite/terrain/other online providers, bulk offline tile downloads, and map printing or PDF export. The app is for internal use; no automatic updater or public distribution is claimed.
@@ -77,6 +77,29 @@ Sources: [DXF reader](../src-tauri/src/cad/dxf.rs), [curve handling](../src-taur
 | Map expanded layer-name bytes per drawing | 64 * 1024 * 1024 bytes (64 MiB) |
 
 Only ASCII DXF model-space linework is read: LINE, LWPOLYLINE, supported POLYLINE (including curved bulges), ARC, CIRCLE and supported nested INSERT block references. Geometry is flattened to 2D; it is not a full CAD renderer. Paper-space items, unsupported entities (including meshes, hatches/fills, text and splines), tilted-plane entities, bad block references and damaged items can be omitted. Oversized input files are refused; expanded drawings may be truncated or have block references omitted when limits are hit, with warnings. A successfully read drawing can still exceed a map-display ceiling and be refused for display. Reduce unneeded geometry or shorten layer names in a separate DXF, reimport and check the warnings. The app does not alter source drawings. Stored geometry is not automatically a fresh read of the source: add the file again to reload, and reconfirm placement if required.
+
+LandXML 1.x files are read for the straight lines, circular curves and clothoid spirals of horizontal alignments, in the file's own coordinates (northing and easting are swapped into x and y). Sources: [LandXML reader](../src-tauri/src/cad/landxml.rs) (reader version **2**).
+
+| LandXML reader limit | Value |
+| --- | --- |
+| File size | 64 MiB (64 * 1024 * 1024 bytes) |
+| Features (one per unbroken run of segments) | 500,000 |
+| Generated points | 4,000,000 |
+| Alignment-name bytes in reader | 32 * 1024 * 1024 bytes (32 MiB) |
+| XML events read | 20,000,000 |
+| XML nesting depth | 64 |
+| Spiral heading evaluations per file, refused spirals included | 50,000,000 |
+| Spiral turn | at most one full turn |
+| Curve and spiral segment cap | 4096 |
+| Curve approximation target | 0.01 m for known units; 0.01 file units if unknown, subject to the segment cap |
+
+The map display ceilings in the table above apply to LandXML drawings too. File size, XML nesting depth and XML event count are hard limits: a file over one is refused and nothing is stored. Features, points, name bytes and spiral work are budgets: when one is spent, reading stops, what was read so far is kept, and a truncation warning is shown. The segment cap can leave a very long, gently curving curve or spiral coarser than the approximation target; no warning is given for that.
+
+Two kinds of content are left out in different ways:
+- **Reported with a warning:** spiral types other than clothoid, chains, irregular lines, segments given by point references, and segments that contradict themselves (for example an end point that does not match the curve). A gap between segments starts a new line instead of being bridged.
+- **Not read, with no warning:** elevations, stations and station equations, profiles, cant, and anything outside the horizontal alignments, such as surfaces and parcels.
+
+A file with a DTD is refused. A coordinate system named in the file is kept only as a hint and shown beside the placement controls; it never places the drawing by itself.
 
 ### Placement limits
 

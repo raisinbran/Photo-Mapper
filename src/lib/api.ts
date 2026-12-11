@@ -143,6 +143,8 @@ export type DrawingUnits =
   | 'kilometers'
   | 'yards'
   | 'other';
+/** A coordinate system named inside a drawing file, as written there. Not checked or applied. */
+export type CrsHint = { name: string | null; epsg: number | null };
 /** A CAD drawing in the library. Coordinates are the drawing's own until it is registered. */
 export type DrawingInfo = {
   id: number;
@@ -165,6 +167,8 @@ export type DrawingInfo = {
   registration: Registration | null;
   /** Set when a catalog coordinate system places the drawing instead. Never both. */
   knownCrs: KnownCrs | null;
+  /** What the file itself says about its coordinate system. Only a hint: it never places the drawing. */
+  crsHint: CrsHint | null;
   /** Changes whenever the stored geometry could have changed (content hash and reader version). */
   revision: string;
 };
