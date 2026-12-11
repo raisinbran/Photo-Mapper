@@ -90,14 +90,28 @@ function toAreas(features: DrawingFeature[], hidden: ReadonlySet<string>): LineC
     // Unwrap all rings as one run, so every ring shifts the same way at the antimeridian.
     const flat = unwrap(rings.flat());
     let at = 0;
-    const coordinates = rings.map((r) => {
+    const coordinates = rings.map((r, k) => {
       const ring = flat.slice(at, at + r.length);
       at += r.length;
+      // MapLibre takes a ring as a hole only when it winds the other way from its outer ring, so
+      // set the GeoJSON order: outer counter-clockwise, holes clockwise.
+      if (signedArea(ring) > 0 !== (k === 0)) ring.reverse();
       return [...ring, ring[0]];
     });
     out.push({ type: 'Feature', properties: { layer: outer.layer }, geometry: { type: 'Polygon', coordinates } });
   }
   return { type: 'FeatureCollection', features: out };
+}
+
+/** Twice the signed area: positive for a counter-clockwise ring. */
+function signedArea(ring: [number, number][]): number {
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x0, y0] = ring[i];
+    const [x1, y1] = ring[(i + 1) % ring.length];
+    sum += x0 * y1 - x1 * y0;
+  }
+  return sum;
 }
 
 function isPlace(p: [number, number]): boolean {

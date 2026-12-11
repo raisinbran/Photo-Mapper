@@ -85,9 +85,17 @@ describe('toLines', () => {
     const areas = out.areas.features.map((f) => f.geometry.coordinates);
     expect(areas).toHaveLength(2);
     expect(areas[0]).toHaveLength(3);
-    expect(areas[0][1]).toEqual([[2, 2], [3, 2], [3, 3], [2, 3], [2, 2]]);
+    // The outer ring stays counter-clockwise and each hole is turned clockwise.
+    expect(areas[0][0]).toEqual([[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]);
+    expect(areas[0][1]).toEqual([[2, 3], [3, 3], [3, 2], [2, 2], [2, 3]]);
     expect(areas[1]).toHaveLength(1);
     expect(out.areas.features[1].properties.layer).toBe('B');
+  });
+
+  it('turns a clockwise outer ring counter-clockwise', () => {
+    const outer: DrawingFeature = { ...feat('A', [[0, 0], [0, 1], [1, 1], [1, 0]], true), fill: 'outer' };
+    const [area] = toLines([outer], new Set()).areas.features;
+    expect(area.geometry.coordinates[0]).toEqual([[1, 0], [1, 1], [0, 1], [0, 0], [1, 0]]);
   });
 
   it('leaves out a whole area when one of its rings is unusable or its layer is hidden', () => {
@@ -110,7 +118,8 @@ describe('toLines', () => {
     };
     const [area] = toLines([outer, hole], new Set()).areas.features;
     expect(area.geometry.coordinates[0][1]).toEqual([180.1, 0]);
-    expect(area.geometry.coordinates[1][0]).toEqual([180.01, 0.4]);
+    expect(area.geometry.coordinates[1]).toContainEqual([180.01, 0.4]);
+    expect(area.geometry.coordinates[1].every(([lon]) => lon > 180)).toBe(true);
   });
 });
 
