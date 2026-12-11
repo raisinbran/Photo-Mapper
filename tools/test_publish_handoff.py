@@ -1,5 +1,7 @@
 """Exercise the handoff publisher against a disposable repository and local remote."""
+import contextlib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -8,6 +10,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
+import publish_handoff
 
 SOURCE = Path(__file__).resolve().parents[1]
 TOOL = SOURCE / "tools/publish_handoff.py"
@@ -37,7 +42,8 @@ class PublishHandoffTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.repo = self.root / "repo"
-        self.remote = self.root / "remote.git"
+        # The publisher only pushes to the repository it opens the PR in: owner/name.
+        self.remote = self.root / "owner" / "name.git"
         self.repo.mkdir()
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
@@ -54,6 +60,7 @@ class PublishHandoffTest(unittest.TestCase):
         self.git("config", "user.name", "Synthetic Tester")
         self.git("config", "user.email", SAFE)
         self.git("config", "commit.gpgsign", "false")
+        self.remote.parent.mkdir()
         self.git("init", "--bare", str(self.remote))
         self.git("remote", "add", "origin", str(self.remote))
         for path in (".githooks/pre-push", "tools/privacy_gate.py", "tools/install_privacy_hook.py"):
@@ -176,16 +183,49 @@ class PublishHandoffTest(unittest.TestCase):
         result = self.build(block("docs/new.md", "Safe\n"), "docs/new.md", ok=False)
         self.assertIn("Privacy gate blocked", result.stderr)
 
-    def test_build_needs_the_installed_hook(self):
+    def hooks(self):
         hooks = Path(self.git("rev-parse", "--git-common-dir"))
-        hooks = (hooks if hooks.is_absolute() else self.repo / hooks) / "hooks"
-        self.git("config", "--unset", "core.hooksPath")
-        self.refused(self.build(block("docs/new.md", "Safe\n"), "docs/new.md", ok=False),
-                     "privacy hook is not installed")
-        self.git("config", "core.hooksPath", str(hooks.resolve()))
-        (hooks / "pm_privacy_gate.py").unlink()
-        self.refused(self.build(block("docs/new.md", "Safe\n"), "docs/new.md", ok=False),
-                     "privacy hook is not installed")
+        return ((hooks if hooks.is_absolute() else self.repo / hooks) / "hooks").resolve()
+
+    def test_build_needs_the_reviewed_hook_installed_and_executable(self):
+        hooks = self.hooks()
+        text = block("docs/new.md", "Safe\n")
+        self.build(text, "docs/new.md")
+        scanner = (hooks / "pm_privacy_gate.py").read_bytes()
+        breakages = (
+            lambda: self.git("config", "--unset", "core.hooksPath"),
+            lambda: (hooks / "pre-push").chmod(0o644),
+            lambda: (hooks / "pm_privacy_gate.py").write_bytes(scanner + b"\n# edited\n"),
+            lambda: (hooks / "pm_privacy_gate.py").unlink(),
+        )
+        for breakage in breakages:
+            with self.subTest():
+                breakage()
+                self.refused(self.build(text, "docs/new.md", ok=False),
+                             "reviewed privacy hook is not installed")
+                self.run_cmd(sys.executable, "tools/install_privacy_hook.py")
+
+    def test_build_compares_modes_and_keeps_an_executable_file_executable(self):
+        self.write("tools/run.sh", "echo old\n")
+        (self.repo / "tools/run.sh").chmod(0o755)
+        self.commit("add a script")
+        base = self.git("rev-parse", "HEAD")
+        head = self.build(block("tools/run.sh", "echo new\n"), "tools/run.sh",
+                          base=base).stdout.strip()
+        self.assertTrue(self.git("ls-tree", head, "--", "tools/run.sh").startswith("100755 "))
+        # Only the mode changes on main: the handoff is stale all the same.
+        (self.repo / "tools/run.sh").chmod(0o644)
+        self.commit("script no longer executable")
+        self.refused(self.build(block("tools/run.sh", "echo new\n"), "tools/run.sh", base=base,
+                                ok=False), "changed on the target")
+
+    def test_extract_refuses_two_blocks_that_become_one_file(self):
+        text = block("Proposed PR", "a\n") + block("Proposed  PR", "b\n")
+        self.refused(self.tool("extract", self.handoff(text), "--out", str(self.root / "o"),
+                               ok=False), "would both be written")
+        text = block("docs/A.md", "a\n") + block("docs/a.md", "b\n")
+        self.refused(self.tool("extract", self.handoff(text), "--out", str(self.root / "p"),
+                               ok=False), "would both be written")
 
     def publish(self, head, branch, ok=True):
         return self.tool("publish", head, "--branch", branch, "--repo", "owner/name",
@@ -206,6 +246,60 @@ class PublishHandoffTest(unittest.TestCase):
         self.log.unlink()
         self.refused(self.publish(head, "handoff/guide", ok=False), "already exists")
         self.refused(self.publish(head, "main", ok=False), "non-main branch")
+        self.assertFalse(self.log.exists())
+
+    def remote_ref(self, branch):
+        result = subprocess.run(["git", "--git-dir", str(self.remote), "rev-parse", "--verify",
+                                 "-q", "refs/heads/" + branch], capture_output=True, text=True)
+        return result.stdout.strip() or None
+
+    def candidate(self, path, content):
+        """A commit on main made without the publisher, as a caller could pass to publish."""
+        self.write(path, content)
+        self.commit("candidate")
+        oid = self.git("rev-parse", "HEAD")
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        return oid
+
+    def test_publish_scans_a_commit_it_did_not_build_before_any_ref_moves(self):
+        oid = self.candidate("docs/new.md", f"Contact {UNSAFE}\n")
+        self.env["FAKE_GH_SHA"] = oid
+        result = self.publish(oid, "handoff/unsafe", ok=False)
+        self.assertIn("Privacy gate blocked", result.stderr)
+        self.assertNotIn(UNSAFE, result.stdout + result.stderr)
+        self.assertIsNone(self.remote_ref("handoff/unsafe"))
+        self.assertFalse(self.log.exists())
+
+    def test_publish_refuses_without_a_usable_hook_or_the_right_remote(self):
+        oid = self.candidate("docs/new.md", "Safe\n")
+        self.env["FAKE_GH_SHA"] = oid
+        (self.hooks() / "pre-push").chmod(0o644)
+        self.refused(self.publish(oid, "handoff/a", ok=False), "not installed and executable")
+        self.run_cmd(sys.executable, "tools/install_privacy_hook.py")
+        self.git("remote", "set-url", "origin", str(self.root / "other" / "name.git"))
+        self.refused(self.publish(oid, "handoff/a", ok=False), "push remote is not the repository")
+        self.git("remote", "set-url", "origin", str(self.remote))
+        stray = self.git("commit-tree", self.git("rev-parse", "main^{tree}"), "-m", "no parent")
+        self.refused(self.publish(stray, "handoff/a", ok=False), "not built on origin/main")
+        self.assertIsNone(self.remote_ref("handoff/a"))
+        self.assertFalse(self.log.exists())
+
+    def test_a_branch_created_after_the_check_is_not_moved(self):
+        oid = self.candidate("docs/new.md", "Safe\n")
+        other = self.candidate("docs/other.md", "Someone else's work\n")
+        self.git("push", "origin", f"{other}:refs/heads/handoff/race")
+        # The absence check runs, then the branch appears before the push: the lease refuses.
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, SOURCE)
+        env = dict(self.env, FAKE_GH_SHA=oid)
+        title, body = (self.root / "title").read_bytes(), (self.root / "body").read_bytes()
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(publish_handoff, "remote_absent", return_value=True), \
+                contextlib.redirect_stderr(io.StringIO()):
+            # Refused by the push itself (the lease), not by an earlier check.
+            with self.assertRaisesRegex(publish_handoff.Refused, "git push failed"):
+                publish_handoff.publish(oid, "handoff/race", "main", title, body, "owner/name")
+        self.assertEqual(self.remote_ref("handoff/race"), other)
         self.assertFalse(self.log.exists())
 
     def test_publish_reports_a_pr_head_that_is_not_the_commit(self):
