@@ -27,4 +27,4 @@ its version and the date of the commit it was built from in **Settings > About**
 | Version | Date | Change |
 | --- | --- | --- |
 | 0.2.0 | 2026-12-11 | About section in Settings; version numbering starts. |
-| 0.1.0 | 2026-12-11 | Everything up to and including PR #123 (LandXML import, schema 8). The version was not bumped before this. |
+| 0.1.0 | 2026-12-11 | Everything up to and including PR #125 (LandXML import, schema 8, solid DXF fills, the issue handoff publisher). The version was not bumped before this. |
