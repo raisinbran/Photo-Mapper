@@ -27,6 +27,8 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg", "p
 ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 proj4rs = { version = "=0.3.1", default-features = false }
+# LandXML reader: pull parser over bytes already in memory. It never resolves entities or opens files.
+quick-xml = { version = "=0.42.0", default-features = false }
 # Name comparison only: NFC and NFD spellings are one name on macOS file systems.
 unicode-normalization = { version = "=0.1.25", default-features = false, features = ["std"] }
 

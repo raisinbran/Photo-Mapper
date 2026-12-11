@@ -5,6 +5,7 @@
 pub mod codec;
 pub mod crs;
 pub mod dxf;
+pub mod landxml;
 pub mod register;
 
 use serde::{Deserialize, Serialize};
@@ -91,6 +92,8 @@ pub enum WarningCode {
     Malformed,
     /// Reading stopped at the feature limit; the drawing is incomplete.
     Truncated,
+    /// Two neighbouring segments of one alignment do not meet, so it is drawn as separate pieces.
+    Discontinuous,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

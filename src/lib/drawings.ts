@@ -317,6 +317,8 @@ export function warningText(w: { code: string; subject: string; count: number })
       return `${things('block reference', 'block references')} could not be followed.`;
     case 'malformed':
       return `${things('damaged item', 'damaged items')} skipped.`;
+    case 'discontinuous':
+      return `${things('gap', 'gaps')} between segments of one ${w.subject}; the pieces are drawn separately, not joined.`;
     case 'truncated':
       return 'The drawing is over the size limit, so only part of it was read and it is incomplete. Remove unneeded layers from the file and import it again.';
     default:

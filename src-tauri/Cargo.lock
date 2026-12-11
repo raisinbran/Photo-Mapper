@@ -2504,6 +2504,7 @@ dependencies = [
  "imagesize",
  "kamadak-exif",
  "proj4rs",
+ "quick-xml",
  "rcgen",
  "rusqlite",
  "rustls",

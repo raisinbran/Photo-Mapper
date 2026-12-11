@@ -254,6 +254,9 @@ describe('warning and scale text', () => {
   it('words every warning code and pluralises', () => {
     expect(warningText({ code: 'unsupported', subject: 'SPLINE', count: 1 })).toBe('1 item of type SPLINE not drawn.');
     expect(warningText({ code: 'unsupported', subject: 'HATCH', count: 3 })).toBe('3 items of type HATCH not drawn.');
+    expect(warningText({ code: 'discontinuous', subject: 'alignment', count: 2 })).toBe(
+      '2 gaps between segments of one alignment; the pieces are drawn separately, not joined.',
+    );
     for (const code of ['paper_space', 'tilted_plane', 'bad_block_reference', 'malformed', 'truncated', 'new_code']) {
       expect(warningText({ code, subject: 'X', count: 2 }).length).toBeGreaterThan(10);
     }
