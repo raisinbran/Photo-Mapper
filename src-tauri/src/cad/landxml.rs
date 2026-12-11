@@ -51,6 +51,9 @@ pub struct Limits {
     pub layer_bytes: usize,
     /// XML events read, whatever they contain.
     pub events: usize,
+    /// Heading evaluations spent integrating spirals, summed over the file, rejected spirals
+    /// included, so many short contradictory spirals cannot cost unbounded time.
+    pub spiral_evals: usize,
 }
 
 impl Limits {
@@ -59,6 +62,7 @@ impl Limits {
         points: 4_000_000,
         layer_bytes: 32 * 1024 * 1024,
         events: 20_000_000,
+        spiral_evals: 50_000_000,
     };
 }
 
@@ -253,6 +257,7 @@ struct Cx {
     layer_bytes: usize,
     features: Vec<Feature>,
     points: usize,
+    spiral_evals: usize,
     warns: BTreeMap<(WarningCode, String), usize>,
     run: Vec<Pt>,
     /// The last segment was reported already, so the gap after it is not reported again.
@@ -306,6 +311,7 @@ impl Cx {
             layer_bytes: 0,
             features: Vec::new(),
             points: 0,
+            spiral_evals: 0,
             warns: BTreeMap::new(),
             run: Vec::new(),
             gap_known: false,
@@ -686,6 +692,8 @@ impl Cx {
         };
         match pts {
             Some(p) => self.add_points(p),
+            // The spiral work budget ran out; that is reported once as truncation.
+            None if self.stopped => {}
             None => self.skip(WarningCode::Malformed, &seg.name),
         }
     }
@@ -765,7 +773,7 @@ impl Cx {
     /// A clothoid: curvature changes linearly with distance from `1/radiusStart` to `1/radiusEnd`,
     /// on the side `rot` names. The start heading points at the PI, and the PI must also lie on the
     /// tangent at the end. A spiral whose curvature changes sign cannot be written with one `rot`.
-    fn spiral(&self, seg: &Seg) -> Option<Vec<Pt>> {
+    fn spiral(&mut self, seg: &Seg) -> Option<Vec<Pt>> {
         let (Pending::Ok(s), Pending::Ok(pi), Pending::Ok(e)) = (seg.start, seg.pi, seg.end) else {
             return None;
         };
@@ -805,45 +813,18 @@ impl Cx {
         let theta0 = (pi[1] - s[1]).atan2(pi[0] - s[0]);
         let heading = |d: f64| theta0 + k0 * d + (k1 - k0) * d * d / (2.0 * len);
 
-        // Chord deviation over a step d on a curve of curvature k is about k * d * d / 8.
         let kmax = k0.abs().max(k1.abs());
-        let by_tolerance = (len * (kmax / (8.0 * self.tol())).sqrt()).ceil();
-        let steps = if by_tolerance.is_finite() {
-            (by_tolerance as usize).clamp(1, super::MAX_CURVE_SEGMENTS)
-        } else {
-            super::MAX_CURVE_SEGMENTS
-        };
-        let ds = len / steps as f64;
-        // Integration steps within one drawn step, so each covers at most SPIRAL_STEP_TURN.
-        let sub = ((kmax * ds / SPIRAL_STEP_TURN).ceil() as usize).max(1);
-        let h = ds / sub as f64;
-        // Five-point Gauss-Legendre nodes and weights on [-1, 1].
-        const GL: [(f64, f64); 5] = [
-            (0.0, 0.568_888_888_888_888_9),
-            (-0.538_469_310_105_683_1, 0.478_628_670_499_366_5),
-            (0.538_469_310_105_683_1, 0.478_628_670_499_366_5),
-            (-0.906_179_845_938_664, 0.236_926_885_056_189_1),
-            (0.906_179_845_938_664, 0.236_926_885_056_189_1),
-        ];
-        let mut pts = Vec::with_capacity(steps + 1);
-        let (mut x, mut y) = (s[0], s[1]);
-        pts.push(s);
-        for i in 0..steps * sub {
-            let mid = (i as f64 + 0.5) * h;
-            for (node, weight) in GL {
-                let t = heading(mid + 0.5 * h * node);
-                x += 0.5 * h * weight * t.cos();
-                y += 0.5 * h * weight * t.sin();
-            }
-            if (i + 1) % sub == 0 {
-                pts.push([x, y]);
-            }
-        }
-        if pts.iter().any(|p| !p[0].is_finite() || !p[1].is_finite()) {
+        // Check the end and the end tangent first, with a short integration (at most about
+        // 4 pi / SPIRAL_STEP_TURN steps, since the turn is bounded), so a contradictory spiral
+        // costs little and is never tessellated.
+        let pieces = ((kmax * len / SPIRAL_STEP_TURN).ceil() as usize).max(1);
+        if !self.charge_spiral(pieces) {
             return None;
         }
+        let end = travel(s, 0.0, len, pieces, heading);
         let eps = 2.0 * self.slack(len);
-        if (x - e[0]).hypot(y - e[1]) > eps {
+        if !(end[0].is_finite() && end[1].is_finite()) || (end[0] - e[0]).hypot(end[1] - e[1]) > eps
+        {
             return None;
         }
         // The PI lies on the end tangent, before the end.
@@ -853,10 +834,48 @@ impl Cx {
         if (ux * vy - uy * vx).abs() > eps || ux * vx + uy * vy <= 0.0 {
             return None;
         }
+
+        // Chord deviation over a step d on a curve of curvature k is about k * d * d / 8. The
+        // segment cap can leave a very long, gently curving spiral coarser than the tolerance.
+        let by_tolerance = (len * (kmax / (8.0 * self.tol())).sqrt()).ceil();
+        let steps = if by_tolerance.is_finite() {
+            (by_tolerance as usize).clamp(1, super::MAX_CURVE_SEGMENTS)
+        } else {
+            super::MAX_CURVE_SEGMENTS
+        };
+        let ds = len / steps as f64;
+        // Integration steps within one drawn step, so each covers at most SPIRAL_STEP_TURN.
+        let sub = ((kmax * ds / SPIRAL_STEP_TURN).ceil() as usize).max(1);
+        if !self.charge_spiral(steps * sub) {
+            return None;
+        }
+        let mut pts = Vec::with_capacity(steps + 1);
+        pts.push(s);
+        let mut p = s;
+        for i in 0..steps {
+            p = travel(p, i as f64 * ds, (i + 1) as f64 * ds, sub, heading);
+            pts.push(p);
+        }
+        if pts.iter().any(|p| !p[0].is_finite() || !p[1].is_finite()) {
+            return None;
+        }
         // The file's own endpoints, so neighbouring segments join exactly.
         let last = pts.len() - 1;
         pts[last] = e;
         Some(pts)
+    }
+
+    /// Charge `pieces` Gauss-Legendre steps to the spiral budget. False, and reading stops, once
+    /// the budget is spent.
+    fn charge_spiral(&mut self, pieces: usize) -> bool {
+        let cost = pieces.saturating_mul(GAUSS_5.len());
+        if self.spiral_evals.saturating_add(cost) > self.limits.spiral_evals {
+            self.flush();
+            self.truncate();
+            return false;
+        }
+        self.spiral_evals += cost;
+        true
     }
 
     fn finish(mut self) -> Result<LandXml, LandXmlError> {
@@ -892,6 +911,31 @@ impl Cx {
             alignments: self.alignments,
         })
     }
+}
+
+/// Five-point Gauss-Legendre nodes and weights on [-1, 1].
+const GAUSS_5: [(f64, f64); 5] = [
+    (0.0, 0.568_888_888_888_888_9),
+    (-0.538_469_310_105_683_1, 0.478_628_670_499_366_5),
+    (0.538_469_310_105_683_1, 0.478_628_670_499_366_5),
+    (-0.906_179_845_938_664, 0.236_926_885_056_189_1),
+    (0.906_179_845_938_664, 0.236_926_885_056_189_1),
+];
+
+/// Move from `p` along the path whose heading is `heading(distance)`, from distance `from` to
+/// `to`, in `pieces` equal Gauss-Legendre steps.
+fn travel(p: Pt, from: f64, to: f64, pieces: usize, heading: impl Fn(f64) -> f64) -> Pt {
+    let h = (to - from) / pieces as f64;
+    let (mut x, mut y) = (p[0], p[1]);
+    for i in 0..pieces {
+        let mid = from + (i as f64 + 0.5) * h;
+        for (node, weight) in GAUSS_5 {
+            let t = heading(mid + 0.5 * h * node);
+            x += 0.5 * h * weight * t.cos();
+            y += 0.5 * h * weight * t.sin();
+        }
+    }
+    [x, y]
 }
 
 fn slot(seg: &Seg, which: Child) -> Pending {
@@ -1351,6 +1395,31 @@ mod tests {
             referenced.drawing.warnings[0].code,
             WarningCode::Unsupported
         );
+    }
+
+    #[test]
+    fn rejected_spirals_are_charged_to_the_work_budget() {
+        let (s, e) = ([0.0, 0.0], REFERENCE[0].6);
+        // End moved 1 m: each copy is integrated once, refused, and never tessellated.
+        let bad = spiral_xml(
+            r#"rot="ccw" spiType="clothoid" length="20" radiusStart="INF" radiusEnd="20""#,
+            s,
+            pi_of(s, 0.0, e, 0.5),
+            [e[0], e[1] + 1.0],
+        );
+        let many = body(&bad.repeat(50));
+        let r = parse(&many).unwrap();
+        assert_eq!(warn_count(&r, WarningCode::Malformed), 50);
+        assert_eq!(warn_count(&r, WarningCode::Truncated), 0);
+        // A budget for about ten checks stops the reader partway, reported once.
+        let limits = Limits {
+            spiral_evals: 1_000,
+            ..Limits::DEFAULT
+        };
+        let r = parse_with(many.as_bytes(), 0.01, &limits).unwrap();
+        let refused = warn_count(&r, WarningCode::Malformed);
+        assert!(refused > 0 && refused < 50, "{refused}");
+        assert_eq!(warn_count(&r, WarningCode::Truncated), 1);
     }
 
     #[test]
