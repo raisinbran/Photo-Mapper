@@ -38,6 +38,9 @@ pub struct Limits {
     pub points: usize,
     /// Total bytes of layer names copied into generated features and the layer index.
     pub layer_bytes: usize,
+    /// Checks spent deciding the shape of fills (segment pairs compared, ring edges tested for
+    /// containment), summed over every fill and block expansion, refused fills included.
+    pub fill_work: usize,
     /// Block references expanded, whatever they produce.
     pub inserts: usize,
     /// Entities visited, including those inside blocks expanded many times.
@@ -49,6 +52,7 @@ impl Limits {
         features: 500_000,
         points: 4_000_000,
         layer_bytes: 32 * 1024 * 1024,
+        fill_work: 50_000_000,
         inserts: 1_000_000,
         visits: 20_000_000,
     };
@@ -371,6 +375,7 @@ pub fn parse_with(text: &str, tolerance: f64, limits: &Limits) -> Result<Drawing
         visits: 0,
         points_left: limits.points,
         layer_bytes_left: limits.layer_bytes,
+        fill_work_left: limits.fill_work,
         full: false,
     };
 
@@ -509,6 +514,7 @@ struct Cx {
     visits: usize,
     points_left: usize,
     layer_bytes_left: usize,
+    fill_work_left: usize,
     full: bool,
 }
 
@@ -590,7 +596,12 @@ impl Cx {
                 "SEQEND" => {}
                 "INSERT" => self.insert(ent, xf, inherit, depth),
                 _ => {
-                    let shapes = simple(ent, self.tol, Budget(&mut self.points_left));
+                    let shapes = simple(
+                        ent,
+                        self.tol,
+                        Budget(&mut self.points_left),
+                        &mut self.fill_work_left,
+                    );
                     self.emit(ent, shapes, xf, inherit);
                 }
             }
@@ -640,6 +651,14 @@ impl Cx {
             if self.features.len() + shapes.len() > self.limits.features {
                 self.full = true;
                 self.warn(WarningCode::Truncated, "features");
+                return;
+            }
+            // Every ring copies the layer name, and a new layer is copied once more for the
+            // index: charge the whole entity now, as the loop below will.
+            let copies = shapes.len() + usize::from(!self.used_layers.contains(layer));
+            if layer.len().saturating_mul(copies) > self.layer_bytes_left {
+                self.full = true;
+                self.warn(WarningCode::Truncated, "layer metadata");
                 return;
             }
         }
@@ -779,7 +798,7 @@ fn flipped(shapes: Shapes, ocs: &Xf) -> Shapes {
         .collect()
 }
 
-fn simple(ent: &Raw, tol: f64, mut budget: Budget) -> Result<Shapes, Skip> {
+fn simple(ent: &Raw, tol: f64, mut budget: Budget, work: &mut usize) -> Result<Shapes, Skip> {
     match ent.kind.as_str() {
         "LINE" => {
             let p0 = [ent.need(10)?, ent.need(20)?];
@@ -841,8 +860,8 @@ fn simple(ent: &Raw, tol: f64, mut budget: Budget) -> Result<Shapes, Skip> {
             let pts = arc_points(c, r, a0.to_radians(), sweep.to_radians(), tol);
             Ok(flipped(vec![(pts, false, Fill::None)], &ocs))
         }
-        "HATCH" => hatch(ent, tol, budget),
-        "SOLID" | "TRACE" => solid(ent, budget),
+        "HATCH" => hatch(ent, tol, budget, work),
+        "SOLID" | "TRACE" => solid(ent, budget, work),
         // Layout and bookkeeping records that never draw anything.
         "ENDBLK" | "BLOCK" => Err(Skip::Silent),
         other => Err(Skip::Warn(WarningCode::Unsupported, other.to_string())),
@@ -933,6 +952,10 @@ impl<'a> Pairs<'a> {
     fn pt(&mut self, x: i32) -> Result<Pt, Bad> {
         Ok([self.num(x)?, self.num(x + 10)?])
     }
+    /// The code of the next pair, without reading it.
+    fn peek(&self) -> Option<i32> {
+        self.data.get(self.at).map(|(c, _)| *c)
+    }
 }
 
 /// Most boundary paths or edges read from one hatch.
@@ -940,7 +963,7 @@ const MAX_HATCH_ITEMS: i64 = 100_000;
 
 /// A solid-filled HATCH as filled areas. Pattern hatches, ellipse and spline edges are reported,
 /// and a boundary whose loops do not join or whose shape is unclear is refused, never repaired.
-fn hatch(ent: &Raw, tol: f64, mut budget: Budget) -> Result<Shapes, Skip> {
+fn hatch(ent: &Raw, tol: f64, mut budget: Budget, work: &mut usize) -> Result<Shapes, Skip> {
     let unsupported = |what: &str| Skip::Warn(WarningCode::Unsupported, format!("HATCH ({what})"));
     let ocs = extrusion(ent)?;
     if ent.s(70).map(str::trim) != Some("1") {
@@ -958,15 +981,25 @@ fn hatch(ent: &Raw, tol: f64, mut budget: Budget) -> Result<Shapes, Skip> {
         let mut ring: Vec<Pt> = Vec::new();
         if flags & 2 != 0 {
             let bulges = p.int(72, 1)? == 1;
-            p.int(73, 1)?;
+            let closed = p.int(73, 1)? == 1;
             let n = p.int(93, MAX_HATCH_ITEMS)?;
             let mut verts: Vec<(Pt, f64)> = Vec::new();
             for _ in 0..n {
                 let pt = p.pt(10)?;
-                let bulge = if bulges { p.num(42)? } else { 0.0 };
+                // A bulge may be left out, and then it is zero.
+                let bulge = if bulges && p.peek() == Some(42) {
+                    p.num(42)?
+                } else {
+                    0.0
+                };
                 verts.push((pt, bulge));
             }
-            if verts.len() > 1 && verts[0].0 == verts[verts.len() - 1].0 {
+            // A path not flagged closed is filled only if it already ends where it starts.
+            let ends = verts.first().zip(verts.last()).map(|(a, b)| dist(a.0, b.0));
+            if !closed && ends.is_none_or(|d| d > tol) {
+                return Err(bad_boundary());
+            }
+            if verts.len() > 1 && (verts[0].0 == verts[verts.len() - 1].0 || !closed) {
                 verts.pop();
             }
             if verts.len() < 2 {
@@ -1027,14 +1060,20 @@ fn hatch(ent: &Raw, tol: f64, mut budget: Budget) -> Result<Shapes, Skip> {
         Some("2") => fill::Style::Ignore,
         Some(_) => return Err(Bad.into()),
     };
-    let areas = fill::areas(loops, style).map_err(|e| match e {
+    let areas = fill::areas(loops, style, work).map_err(|e| match e {
         fill::Refusal::BadShape => bad_boundary(),
         fill::Refusal::TooComplex => unsupported("complex boundary"),
+        fill::Refusal::OutOfWork => out_of_work(),
     })?;
     Ok(flipped(
         areas.into_iter().map(|(r, f)| (r, true, f)).collect(),
         &ocs,
     ))
+}
+
+/// The drawing's budget for fill checks is spent; later fills are reported, not drawn.
+fn out_of_work() -> Skip {
+    Skip::Warn(WarningCode::Truncated, "fill checks".into())
 }
 
 fn bad_boundary() -> Skip {
@@ -1067,13 +1106,16 @@ fn join(ring: &mut Vec<Pt>, mut edge: Vec<Pt>, tol: f64) -> Result<(), Skip> {
 
 /// A SOLID or TRACE: a filled triangle or quadrilateral. Its corners are stored in the order
 /// 1, 2, 4, 3 around the edge, and the fourth repeats the third for a triangle.
-fn solid(ent: &Raw, mut budget: Budget) -> Result<Shapes, Skip> {
+fn solid(ent: &Raw, mut budget: Budget, work: &mut usize) -> Result<Shapes, Skip> {
     let ocs = extrusion(ent)?;
     let p = |x: i32| -> Result<Pt, Bad> { Ok([ent.need(x)?, ent.need(x + 10)?]) };
     let (a, b, c) = (p(10)?, p(11)?, p(12)?);
     let d = if ent.s(13).is_some() { p(13)? } else { c };
     budget.take(4)?;
-    let areas = fill::areas(vec![vec![a, b, d, c]], fill::Style::Normal).map_err(|_| {
+    let areas = fill::areas(vec![vec![a, b, d, c]], fill::Style::Normal, work).map_err(|e| {
+        if e == fill::Refusal::OutOfWork {
+            return out_of_work();
+        }
         Skip::Warn(
             WarningCode::Malformed,
             format!("{} with an unclear shape", ent.kind),
@@ -1602,6 +1644,23 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_budget_that_fits_the_outer_ring_but_not_its_hole_keeps_neither() {
+        let outer = square_path(&[("0", "0"), ("10", "0"), ("10", "10"), ("0", "10")]);
+        let island = square_path(&[("4", "4"), ("6", "4"), ("6", "6"), ("4", "6")]);
+        let text = entities(&hatch(&[&island, &outer], "0"));
+        // "FILL" costs 8 bytes for the outer ring (feature and index) and 4 for the hole.
+        let limits = |layer_bytes| Limits {
+            layer_bytes,
+            ..Limits::DEFAULT
+        };
+        let d = parse_with(&text, 0.01, &limits(11)).unwrap();
+        assert!(d.features.is_empty());
+        assert!(truncated(&d, "layer metadata"));
+        let d = parse_with(&text, 0.01, &limits(12)).unwrap();
+        assert_eq!(summary(&d), [(Fill::Outer, 4), (Fill::Hole, 4)]);
+    }
+
+    #[test]
     fn edge_boundaries_join_lines_and_arcs_in_either_direction() {
         // A square with a half-circle bulging out of its right side, first counter-clockwise.
         let ccw: &[(i32, &str)] = &[
@@ -1773,6 +1832,71 @@ mod tests {
         let d = parse(&t, 0.01).unwrap();
         assert_eq!(summary(&d), [(Fill::Outer, 4), (Fill::Hole, 4)]);
         assert_eq!(d.bounds, Some([90.0, 0.0, 100.0, 10.0]));
+    }
+
+    #[test]
+    fn fill_checks_are_shared_by_every_block_expansion() {
+        let outer = square_path(&[("0", "0"), ("10", "0"), ("10", "10"), ("0", "10")]);
+        let island = square_path(&[("4", "4"), ("6", "4"), ("6", "6"), ("4", "6")]);
+        let mut block = vec![(0, "BLOCK"), (2, "B"), (10, "0"), (20, "0")];
+        block.extend(hatch(&[&outer, &island], "0"));
+        block.push((0, "ENDBLK"));
+        let mut body = Vec::new();
+        for x in ["0", "100", "200"] {
+            body.extend_from_slice(&[(0, "INSERT"), (2, "B"), (10, x), (20, "0")]);
+        }
+        let t = with_blocks(&block, &body);
+        let sq = |x: f64, s: f64| vec![[x, x], [x + s, x], [x + s, x + s], [x, x + s]];
+        let mut cost = usize::MAX;
+        fill::areas(
+            vec![sq(0.0, 10.0), sq(4.0, 2.0)],
+            fill::Style::Normal,
+            &mut cost,
+        )
+        .unwrap();
+        let cost = usize::MAX - cost;
+        let limits = Limits {
+            fill_work: 2 * cost,
+            ..Limits::DEFAULT
+        };
+        let d = parse_with(&t, 0.01, &limits).unwrap();
+        // Two copies are drawn whole; the third is reported, not drawn as a partial area.
+        assert_eq!(d.features.len(), 4);
+        assert!(truncated(&d, "fill checks"));
+    }
+
+    #[test]
+    fn an_open_boundary_path_is_refused_unless_it_already_closes() {
+        let path = |closed: &'static str, last: (&'static str, &'static str)| {
+            let mut p = vec![(92, "2"), (72, "0"), (73, closed), (93, "5")];
+            for (x, y) in [("0", "0"), ("10", "0"), ("10", "10"), ("0", "10"), last] {
+                p.extend_from_slice(&[(10, x), (20, y)]);
+            }
+            p
+        };
+        let open = path("0", ("0", "5"));
+        let d = parse(&entities(&hatch(&[&open], "0")), 0.01).unwrap();
+        assert!(d.features.is_empty());
+        assert_eq!(
+            warnings(&d),
+            [(WarningCode::Malformed, "HATCH with an unclear boundary")]
+        );
+        let ends_at_start = path("0", ("0", "0"));
+        let d = parse(&entities(&hatch(&[&ends_at_start], "0")), 0.01).unwrap();
+        assert_eq!(summary(&d), [(Fill::Outer, 4)]);
+    }
+
+    #[test]
+    fn a_bulge_left_out_is_zero() {
+        // Bulges are flagged, but only the second vertex gives one; the others leave it out.
+        let mut p = vec![(92, "2"), (72, "1"), (73, "1"), (93, "4")];
+        p.extend_from_slice(&[(10, "0"), (20, "0")]);
+        p.extend_from_slice(&[(10, "10"), (20, "0"), (42, "0")]);
+        p.extend_from_slice(&[(10, "10"), (20, "10")]);
+        p.extend_from_slice(&[(10, "0"), (20, "10")]);
+        let d = parse(&entities(&hatch(&[&p], "0")), 0.01).unwrap();
+        assert_eq!(summary(&d), [(Fill::Outer, 4)]);
+        assert!(d.warnings.is_empty());
     }
 
     #[test]
