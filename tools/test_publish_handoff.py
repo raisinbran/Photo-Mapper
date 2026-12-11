@@ -1,0 +1,218 @@
+"""Exercise the handoff publisher against a disposable repository and local remote."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SOURCE = Path(__file__).resolve().parents[1]
+TOOL = SOURCE / "tools/publish_handoff.py"
+SAFE = "fixture" + "@" + "users.noreply.github.com"
+UNSAFE = "fictional" + "@" + "example.invalid"
+
+# A stand-in for the GitHub CLI: it records the request and answers like the pulls API.
+FAKE_GH = """import json, os, sys
+request = sys.stdin.buffer.read()
+open(os.environ["FAKE_GH_LOG"], "wb").write(request)
+print(json.dumps({"number": 7, "html_url": "https://example.invalid/pull/7",
+                  "head": {"sha": os.environ["FAKE_GH_SHA"]}}))
+"""
+
+
+def block(path, content, fence="`````"):
+    data = content.encode("utf-8")
+    assert content.endswith("\n")
+    digest = hashlib.sha256(data).hexdigest()
+    return (f"<details><summary>{path}</summary>\n\nSHA-256: `{digest}`\n\n"
+            f"{fence}text\n{content}{fence}\n\n</details>\n\n")
+
+
+class PublishHandoffTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.repo = self.root / "repo"
+        self.remote = self.root / "remote.git"
+        self.repo.mkdir()
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "gh"
+        fake.write_text(f"#!{sys.executable}\n" + FAKE_GH, encoding="utf-8")
+        fake.chmod(0o755)
+        self.log = self.root / "gh-request.json"
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        for name in ("PM_PRIVACY_CONFIG", "PRIVATE_TERMS", "PRIVATE_PATTERNS"):
+            self.env.pop(name, None)
+        self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env.get('PATH', '')}"
+        self.env["FAKE_GH_LOG"] = str(self.log)
+        self.git("init", "-b", "main")
+        self.git("config", "user.name", "Synthetic Tester")
+        self.git("config", "user.email", SAFE)
+        self.git("config", "commit.gpgsign", "false")
+        self.git("init", "--bare", str(self.remote))
+        self.git("remote", "add", "origin", str(self.remote))
+        for path in (".githooks/pre-push", "tools/privacy_gate.py", "tools/install_privacy_hook.py"):
+            dest = self.repo / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(SOURCE / path, dest)
+        self.run_cmd(sys.executable, "tools/install_privacy_hook.py")
+        self.write("docs/guide.md", "Old guide\n")
+        self.write("docs/other.md", "Other notes\n")
+        self.commit("synthetic base")
+        self.base = self.git("rev-parse", "HEAD")
+        self.write("docs/unrelated.md", "Later work on main\n")
+        self.commit("later work on main")
+        self.git("push", "origin", "main")
+        self.write_text("message", "Publish the guide handoff\n")
+        self.write_text("title", "Update the guide\n")
+        self.write_text("body", "Before: old guide.\n\nAfter: new guide.\n")
+
+    def run_cmd(self, *args, ok=True):
+        result = subprocess.run(args, cwd=self.repo, env=self.env, capture_output=True,
+                                text=True, timeout=60)
+        self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+        return result
+
+    def git(self, *args):
+        return self.run_cmd("git", *args).stdout.strip()
+
+    def write(self, path, content):
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-m", message)
+
+    def write_text(self, name, content):
+        (self.root / name).write_bytes(content.encode("utf-8"))
+
+    def handoff(self, text):
+        path = self.root / "handoff.md"
+        path.write_bytes(text.encode("utf-8"))
+        return str(path)
+
+    def tool(self, *args, ok=True):
+        return self.run_cmd(sys.executable, "-I", str(TOOL), *args, ok=ok)
+
+    def build(self, text, *allow, ok=True, base=None):
+        args = ["build", self.handoff(text), "--base", base or self.base, "--onto", "main",
+                "--message-file", str(self.root / "message"),
+                "--title-file", str(self.root / "title"), "--body-file", str(self.root / "body")]
+        for path in allow:
+            args += ["--allow", path]
+        return self.tool(*args, ok=ok)
+
+    def refused(self, result, reason):
+        self.assertIn("Handoff refused", result.stderr)
+        self.assertIn(reason, result.stderr)
+
+    def test_extract_checks_digests_and_writes_files(self):
+        text = "Intro\n\n" + block("docs/guide.md", "New guide\n") + block(
+            "Proposed PR title and body", "Update the guide\n")
+        out = self.root / "out"
+        result = self.tool("extract", self.handoff(text), "--out", str(out))
+        self.assertEqual((out / "docs/guide.md").read_text(encoding="utf-8"), "New guide\n")
+        self.assertTrue((out / "Proposed-PR-title-and-body.txt").is_file())
+        self.assertIn(hashlib.sha256(b"New guide\n").hexdigest(), result.stdout)
+        refused = self.tool("extract", self.handoff(text), "--out", str(out), ok=False)
+        self.refused(refused, "File exists")
+
+    def test_extract_refuses_bad_blocks(self):
+        good = block("docs/guide.md", "New guide\n")
+        cases = {
+            "digest mismatch": good.replace("New guide", "Edited guide"),
+            "carriage returns": good.replace("\n", "\r\n"),
+            "unsafe path": block("../escape.md", "x\n"),
+            "staged twice": good + good,
+            "no staged blocks": "Nothing staged here\n",
+        }
+        for index, (reason, text) in enumerate(cases.items()):
+            with self.subTest(reason=reason):
+                out = self.root / f"bad{index}"
+                self.refused(self.tool("extract", self.handoff(text), "--out", str(out), ok=False),
+                             reason)
+                self.assertFalse((self.root / "escape.md").exists())
+
+    def test_build_commits_only_allowed_files_onto_target(self):
+        text = block("docs/guide.md", "New guide\n") + block("docs/other.md", "Not allowed\n")
+        head = self.build(text, "docs/guide.md").stdout.strip()
+        self.assertEqual(self.git("rev-parse", head + "^"), self.git("rev-parse", "main"))
+        self.assertEqual(self.git("show", head + ":docs/guide.md"), "New guide")
+        self.assertEqual(self.git("show", head + ":docs/other.md"), "Other notes")
+        self.assertEqual(self.git("show", head + ":docs/unrelated.md"), "Later work on main")
+        changed = self.git("diff", "--name-only", "main", head).split()
+        self.assertEqual(changed, ["docs/guide.md"])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_build_refuses_stale_or_unsafe_handoffs(self):
+        text = block("docs/guide.md", "New guide\n")
+        self.refused(self.build(text, "docs/missing.md", ok=False), "allowed path not staged")
+        self.write("docs/guide.md", "Guide edited on main\n")
+        self.commit("guide changed on main")
+        self.refused(self.build(text, "docs/guide.md", ok=False), "changed on the target")
+        self.git("checkout", "-q", "--orphan", "elsewhere")
+        self.commit("unrelated history")
+        stray = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "main")
+        self.refused(self.build(text, "docs/guide.md", base=stray, ok=False),
+                     "not in the target's history")
+
+    def test_build_refuses_private_content_and_bad_text(self):
+        result = self.build(block("docs/new.md", f"Contact {UNSAFE}\n"), "docs/new.md", ok=False)
+        self.assertIn("Privacy gate blocked", result.stderr)
+        self.assertNotIn(UNSAFE, result.stdout + result.stderr)
+        self.write_text("title", "Two\nlines\n")
+        self.refused(self.build(block("docs/new.md", "Safe\n"), "docs/new.md", ok=False),
+                     "one non-empty line")
+        self.write_text("title", "Update the guide\n")
+        self.write_text("body", f"Ask {UNSAFE}\n")
+        result = self.build(block("docs/new.md", "Safe\n"), "docs/new.md", ok=False)
+        self.assertIn("Privacy gate blocked", result.stderr)
+
+    def test_build_needs_the_installed_hook(self):
+        hooks = Path(self.git("rev-parse", "--git-common-dir"))
+        hooks = (hooks if hooks.is_absolute() else self.repo / hooks) / "hooks"
+        self.git("config", "--unset", "core.hooksPath")
+        self.refused(self.build(block("docs/new.md", "Safe\n"), "docs/new.md", ok=False),
+                     "privacy hook is not installed")
+        self.git("config", "core.hooksPath", str(hooks.resolve()))
+        (hooks / "pm_privacy_gate.py").unlink()
+        self.refused(self.build(block("docs/new.md", "Safe\n"), "docs/new.md", ok=False),
+                     "privacy hook is not installed")
+
+    def publish(self, head, branch, ok=True):
+        return self.tool("publish", head, "--branch", branch, "--repo", "owner/name",
+                         "--title-file", str(self.root / "title"),
+                         "--body-file", str(self.root / "body"), ok=ok)
+
+    def test_publish_pushes_exact_commit_and_opens_pr(self):
+        head = self.build(block("docs/guide.md", "New guide\n"), "docs/guide.md").stdout.strip()
+        self.env["FAKE_GH_SHA"] = head
+        result = self.publish(head, "handoff/guide")
+        self.assertIn("PR 7", result.stdout)
+        remote = self.git("--git-dir", str(self.remote), "rev-parse", "refs/heads/handoff/guide")
+        self.assertEqual(remote, head)
+        request = json.loads(self.log.read_bytes())
+        self.assertEqual(request, {"title": "Update the guide", "head": "handoff/guide",
+                                   "base": "main",
+                                   "body": "Before: old guide.\n\nAfter: new guide.\n"})
+        self.log.unlink()
+        self.refused(self.publish(head, "handoff/guide", ok=False), "already exists")
+        self.refused(self.publish(head, "main", ok=False), "non-main branch")
+        self.assertFalse(self.log.exists())
+
+    def test_publish_reports_a_pr_head_that_is_not_the_commit(self):
+        head = self.build(block("docs/guide.md", "New guide\n"), "docs/guide.md").stdout.strip()
+        self.env["FAKE_GH_SHA"] = "0" * 40
+        self.refused(self.publish(head, "handoff/check", ok=False), "is not the checked commit")
+
+
+if __name__ == "__main__":
+    unittest.main()
