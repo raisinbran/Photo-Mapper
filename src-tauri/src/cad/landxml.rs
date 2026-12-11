@@ -214,6 +214,8 @@ struct Seg {
     radius: Option<f64>,
     length: Option<f64>,
     bad_attr: bool,
+    /// A coordinate held nested markup or appeared twice; a later valid one cannot clear this.
+    bad_coordinate: bool,
     start: Pending,
     end: Pending,
     center: Pending,
@@ -348,6 +350,12 @@ impl Cx {
         let name = local(e.local_name().as_ref());
         let attrs = Self::attrs(e).map_err(|_| LandXmlError::Syntax(pos))?;
         let get = |k: &str| attrs.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
+        if self.child.is_some() {
+            // Text inside a nested element is not read, so its digits would silently drop out.
+            if let Some(seg) = self.seg.as_mut() {
+                seg.bad_coordinate = true;
+            }
+        }
         if depth == 0 {
             if self.root_seen || name != "LandXML" {
                 return Err(LandXmlError::NotLandXml);
@@ -454,6 +462,7 @@ impl Cx {
                 radius,
                 length,
                 bad_attr: bad_r || bad_l,
+                bad_coordinate: false,
                 start: Pending::Missing,
                 end: Pending::Missing,
                 center: Pending::Missing,
@@ -466,6 +475,11 @@ impl Cx {
                 _ => Child::Other,
             };
             if which != Child::Other {
+                if let Some(seg) = self.seg.as_mut() {
+                    if !matches!(slot(seg, which), Pending::Missing) {
+                        seg.bad_coordinate = true;
+                    }
+                }
                 let reference = get("pntRef").is_some();
                 self.child = Some((which, String::new()));
                 if reference {
@@ -611,6 +625,10 @@ impl Cx {
                 return;
             }
             Kind::Line | Kind::Curve => {}
+        }
+        if seg.bad_coordinate {
+            self.skip(WarningCode::Malformed, &seg.name);
+            return;
         }
         let refs = [seg.start, seg.end, seg.center]
             .iter()
@@ -908,6 +926,31 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(r.drawing.features[0].points, vec![[0.0, 0.0], [20.0, 0.0]]);
+    }
+
+    #[test]
+    fn nested_and_duplicate_coordinates_are_malformed() {
+        for g in [
+            r#"<Line><Start>0 0</Start><End>0 1<x>2</x>0</End></Line>"#,
+            r#"<Line><Start>0 0</Start><End>0 1<x/>0</End></Line>"#,
+            r#"<Line><Start>0 0</Start><Start>0 1</Start><End>0 10</End></Line>"#,
+            r#"<Line><Start>0 0</Start><End>0 5</End><End>0 10</End></Line>"#,
+            r#"<Line><Start pntRef="1"/><Start>0 0</Start><End>0 10</End></Line>"#,
+            r#"<Curve rot="ccw" radius="10"><Start>0 0</Start><Center>10 0</Center><Center>10 0</Center><End>10 10</End></Curve>"#,
+        ] {
+            let r = parse(&body(g)).unwrap();
+            assert!(r.drawing.features.is_empty(), "{g}");
+            assert_eq!(warn_count(&r, WarningCode::Malformed), 1, "{g}");
+        }
+        // The same segments without the nested or repeated element are read.
+        for g in [
+            r#"<Line><Start>0 0</Start><End>0 10</End></Line>"#,
+            r#"<Curve rot="ccw" radius="10"><Start>0 0</Start><Center>10 0</Center><End>10 10</End></Curve>"#,
+        ] {
+            let r = parse(&body(g)).unwrap();
+            assert_eq!(r.drawing.features.len(), 1, "{g}");
+            assert_eq!(warn_count(&r, WarningCode::Malformed), 0, "{g}");
+        }
     }
 
     #[test]
