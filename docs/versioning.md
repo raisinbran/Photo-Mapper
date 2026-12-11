@@ -15,8 +15,10 @@ its version and the date of the commit it was built from in **Settings > About**
   top of `package-lock.json`, `src-tauri/Cargo.toml`, the `photo-mapper` entry in
   `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json`. `src/lib/about.test.ts` fails if they
   differ or if the version is missing from the history below.
-- When two open PRs both bump the version, whichever merges second takes the next number when it
-  is updated from `main`. The version lines conflict, so this cannot be missed.
+- When two open PRs bump the version, Git can merge identical edits without a conflict, and the
+  test checks only that the files agree, not that the number went up. So whenever an app-changing
+  PR is updated from `main`, check that its version is still higher than `main`'s, and take the
+  next number if it is not.
 - The "last updated" date is the date of the commit being built (`git log -1 --format=%cs`, read by
   `vite.config.ts`). A build from a folder without Git history shows "Not recorded".
 

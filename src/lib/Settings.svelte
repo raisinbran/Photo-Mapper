@@ -218,8 +218,9 @@
     <p>{versionLine(info?.appVersion)}</p>
     <p class="note">{COPYRIGHT}.</p>
     <p class="note">
-      Your library, photo details and drawings stay on this computer. The app goes online only for
-      OpenStreetMap street tiles, and only while the online map is turned on.
+      Your library, photo details and drawings are kept on this computer, and no photos or photo
+      details are sent anywhere. Street tiles are requested from OpenStreetMap when you turn on the
+      online map; the Online map card above and Help explain what that shares and its limits.
     </p>
     <p class="note">
       Built with open-source components, including MapLibre, Tauri, Svelte and SQLite. Their
