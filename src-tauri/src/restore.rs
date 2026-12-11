@@ -1558,7 +1558,8 @@ mod tests {
     }
 
     /// A backup of a library with two drawings: `d.dxf` (opacity changed, layer hidden, placed
-    /// with control points) and `e.dxf` (placed with a known coordinate system).
+    /// with control points) and `e.xml`, a LandXML file with a coordinate-system hint, placed
+    /// with a known coordinate system.
     fn backup_with_drawing(into: &Path) -> PathBuf {
         use crate::cad::crs::Confirmation;
         use crate::cad::register::Control;
@@ -1566,20 +1567,36 @@ mod tests {
         let mut store = Store::open(&lib.path().join(LIBRARY)).unwrap();
         fill(&mut store, 2);
         let text = "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nA\n10\n583960\n20\n4507500\n11\n584960\n21\n4508500\n0\nENDSEC\n0\nEOF\n";
-        let drawing = crate::cad::dxf::parse(text, 0.01).unwrap();
-        let mut add = |name: &str, n: u64| {
+        let xml = r#"<LandXML version="1.2"><Units><Metric linearUnit="meter"/></Units><CoordinateSystem name="Synthetic grid" epsgCode="32618"/><Alignments><Alignment name="A"><CoordGeom><Line><Start>4507500 583960</Start><End>4508500 584960</End></Line></CoordGeom></Alignment></Alignments></LandXML>"#;
+        let dxf = crate::cad::dxf::parse(text, 0.01).unwrap();
+        let lx = crate::cad::landxml::parse_bytes(xml.as_bytes(), 0.01).unwrap();
+        let hint = lx
+            .crs_hint
+            .as_ref()
+            .map(crate::drawing_store::CrsHint::from);
+        use crate::drawing_store::DrawingFormat;
+        let mut add = |name: &str, n: u64, format, drawing, crs_hint| {
             store
                 .add_drawing(&crate::drawing_store::NewDrawing {
                     root_id: 1,
                     rel_path: name,
-                    size_bytes: text.len() as u64,
+                    size_bytes: 100,
                     content_hash: &format!("{n:064x}"),
-                    drawing: &drawing,
+                    format,
+                    drawing,
+                    crs_hint,
                 })
                 .unwrap()
                 .id
         };
-        let (d, e) = (add("d.dxf", 7), add("e.dxf", 8));
+        let d = add("d.dxf", 7, DrawingFormat::Dxf, &dxf, None);
+        let e = add(
+            "e.xml",
+            8,
+            DrawingFormat::LandXml,
+            &lx.drawing,
+            hint.as_ref(),
+        );
         let rev = |s: &Store, id: i64| {
             s.drawings()
                 .unwrap()
@@ -1657,6 +1674,21 @@ mod tests {
         assert!(!d[0].layers[0].visible);
         assert!(d[0].registration.is_some() && d[0].known_crs.is_none());
         assert!(d[1].registration.is_none() && d[1].known_crs.is_some());
+        assert!(d[0].crs_hint.is_none());
+        let hint = d[1].crs_hint.as_ref().unwrap();
+        assert_eq!(
+            (hint.name.as_deref(), hint.epsg),
+            (Some("Synthetic grid"), Some(32618))
+        );
+        let formats: Vec<String> = staged
+            .conn()
+            .prepare("SELECT format FROM drawing ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(formats, ["dxf", "landxml"]);
         for x in &d {
             assert_eq!(staged.drawing_geometry(x.id).unwrap().unwrap().len(), 1);
         }
@@ -1684,6 +1716,10 @@ mod tests {
             (
                 "well-formed unknown CRS code",
                 sql("UPDATE drawing SET known_crs = replace(known_crs, 'EPSG:32618', 'EPSG:99999') WHERE id = 2"),
+            ),
+            (
+                "crs hint",
+                sql("UPDATE drawing SET crs_hint = '{\"name\":1}' WHERE id = 2"),
             ),
             // Same length as a good blob, so only a full validation can tell.
             ("layer name not UTF-8", blob(|b, _| b[12] = 0xFF)),

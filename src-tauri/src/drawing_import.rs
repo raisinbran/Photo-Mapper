@@ -7,11 +7,11 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
-use crate::cad::dxf;
+use crate::cad::{dxf, landxml};
 use crate::db::Store;
-use crate::drawing_store::NewDrawing;
+use crate::drawing_store::{CrsHint, DrawingFormat, NewDrawing};
 
-pub const EXTENSIONS: &[&str] = &["dxf"];
+pub const EXTENSIONS: &[&str] = &["dxf", "xml", "landxml"];
 /// Largest allowed deviation of a flattened curve from the true curve, in metres.
 const CURVE_TOLERANCE_M: f64 = 0.01;
 
@@ -40,9 +40,15 @@ pub fn import(store: &Mutex<Store>, picked: &Path) -> Result<Imported, String> {
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
-    if !ext.is_some_and(|e| EXTENSIONS.contains(&e.as_str())) {
-        return Err("Only ASCII DXF drawings can be added for now.".into());
-    }
+    let format = match ext.as_deref() {
+        Some("dxf") => DrawingFormat::Dxf,
+        Some("xml" | "landxml") => DrawingFormat::LandXml,
+        _ => return Err("Only ASCII DXF and LandXML drawings can be added for now.".into()),
+    };
+    let max_bytes = match format {
+        DrawingFormat::Dxf => dxf::MAX_FILE_BYTES,
+        DrawingFormat::LandXml => landxml::MAX_FILE_BYTES,
+    };
     let dir = path.parent().ok_or("That is not a file.")?;
     let root = dir.to_str().ok_or("The folder name is not supported.")?;
     let label = dir
@@ -67,14 +73,27 @@ pub fn import(store: &Mutex<Store>, picked: &Path) -> Result<Imported, String> {
 
     let mut bytes = Vec::new();
     std::fs::File::open(&path)
-        .and_then(|f| f.take(dxf::MAX_FILE_BYTES + 1).read_to_end(&mut bytes))
+        .and_then(|f| f.take(max_bytes + 1).read_to_end(&mut bytes))
         .map_err(|_| failed("The drawing could not be read.".into()))?;
-    if bytes.len() as u64 > dxf::MAX_FILE_BYTES {
-        return Err(failed(dxf::DxfError::TooLarge.to_string()));
+    if bytes.len() as u64 > max_bytes {
+        return Err(failed(match format {
+            DrawingFormat::Dxf => dxf::DxfError::TooLarge.to_string(),
+            DrawingFormat::LandXml => landxml::LandXmlError::TooLarge.to_string(),
+        }));
     }
     let (hash, size) = crate::metadata::content_hash(bytes.as_slice())
         .map_err(|_| failed("The drawing could not be read.".into()))?;
-    let drawing = dxf::parse_bytes(&bytes, CURVE_TOLERANCE_M).map_err(|e| failed(e.to_string()))?;
+    let (drawing, crs_hint) = match format {
+        DrawingFormat::Dxf => (
+            dxf::parse_bytes(&bytes, CURVE_TOLERANCE_M).map_err(|e| failed(e.to_string()))?,
+            None,
+        ),
+        DrawingFormat::LandXml => {
+            let read = landxml::parse_bytes(&bytes, CURVE_TOLERANCE_M)
+                .map_err(|e| failed(e.to_string()))?;
+            (read.drawing, read.crs_hint.as_ref().map(CrsHint::from))
+        }
+    };
     drop(bytes);
 
     let mut store = store.lock().map_err(|_| "The library is busy.")?;
@@ -85,7 +104,9 @@ pub fn import(store: &Mutex<Store>, picked: &Path) -> Result<Imported, String> {
             rel_path: &name,
             size_bytes: size,
             content_hash: &hash,
+            format,
             drawing: &drawing,
+            crs_hint: crs_hint.as_ref(),
         })
         .map_err(|e| e.to_string())?;
     Ok(Imported {
@@ -142,6 +163,102 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(g[0].points[1], [20.0, 5.0]);
+    }
+
+    /// Synthetic LandXML: one line from (0, 0) to (10, 5), written northing first.
+    const LANDXML: &str = r#"<?xml version="1.0"?><LandXML version="1.2"><Units><Metric linearUnit="meter"/></Units><CoordinateSystem name="Synthetic grid" epsgCode="32633"/><Alignments><Alignment name="A"><CoordGeom><Line><Start>0 0</Start><End>5 10</End></Line></CoordGeom></Alignment></Alignments></LandXML>"#;
+
+    fn format_of(s: &Mutex<Store>, id: i64) -> (String, i64) {
+        s.lock()
+            .unwrap()
+            .conn()
+            .query_row(
+                "SELECT format, reader_version FROM drawing WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn imports_landxml_with_its_hint_kept_apart_from_a_placement() {
+        let dir = Scratch::new("drw-import-lx");
+        let s = store(&dir);
+        let file = put(&dir, "site", "route.xml", LANDXML.as_bytes());
+        let first = import(&s, &file).unwrap();
+        assert!(first.created);
+        assert_eq!(
+            format_of(&s, first.id),
+            ("landxml".into(), landxml::READER_VERSION)
+        );
+        {
+            let st = s.lock().unwrap();
+            let d = &st.drawings().unwrap()[0];
+            assert_eq!(d.feature_count, 1);
+            assert_eq!(
+                d.crs_hint,
+                Some(CrsHint {
+                    name: Some("Synthetic grid".into()),
+                    epsg: Some(32633)
+                })
+            );
+            assert!(d.known_crs.is_none() && d.registration.is_none());
+            assert_eq!(
+                st.drawing_geometry(first.id).unwrap().unwrap()[0].points,
+                [[0.0, 0.0], [10.0, 5.0]]
+            );
+        }
+
+        // A re-read takes the file's current hint, here none, and refreshes in place.
+        let without = LANDXML.replace(
+            r#"<CoordinateSystem name="Synthetic grid" epsgCode="32633"/>"#,
+            "",
+        );
+        std::fs::write(&file, without).unwrap();
+        let again = import(&s, &file).unwrap();
+        assert_eq!(
+            again,
+            Imported {
+                id: first.id,
+                created: false
+            }
+        );
+        assert!(s.lock().unwrap().drawings().unwrap()[0].crs_hint.is_none());
+
+        // The longer extension is read the same way, and a DXF beside it keeps its own format.
+        let other = put(&dir, "site", "route2.LandXML", LANDXML.as_bytes());
+        let lx = import(&s, &other).unwrap();
+        assert_eq!(format_of(&s, lx.id).0, "landxml");
+        let dxf = import(&s, &put(&dir, "site", "plan.dxf", LINE.as_bytes())).unwrap();
+        assert_eq!(format_of(&s, dxf.id), ("dxf".into(), dxf::READER_VERSION));
+        assert!(s.lock().unwrap().drawings().unwrap()[2].crs_hint.is_none());
+    }
+
+    #[test]
+    fn a_damaged_landxml_reread_is_flagged_and_other_xml_is_refused() {
+        let dir = Scratch::new("drw-import-lx-bad");
+        let s = store(&dir);
+        let file = put(&dir, "site", "route.xml", LANDXML.as_bytes());
+        let id = import(&s, &file).unwrap().id;
+        std::fs::write(&file, &LANDXML[..LANDXML.len() / 2]).unwrap();
+        let err = import(&s, &file).unwrap_err();
+        assert!(err.contains("marked out of date"), "{err}");
+        assert!(s.lock().unwrap().drawings().unwrap()[0].stale);
+        assert_eq!(
+            s.lock().unwrap().drawing_geometry(id).unwrap().unwrap()[0].points[1],
+            [10.0, 5.0]
+        );
+
+        let svg = put(
+            &dir,
+            "x",
+            "logo.xml",
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        );
+        let err = import(&s, &svg).unwrap_err();
+        assert!(err.contains("not a LandXML"), "{err}");
+        assert!(!err.contains(dir.path().to_str().unwrap()), "{err}");
+        assert_eq!(s.lock().unwrap().drawings().unwrap().len(), 1);
     }
 
     #[test]

@@ -450,6 +450,15 @@ export function confirmationText(c: { confirmation: { kind: string }; maxErrorM:
   return `Checked against places you know; the largest miss is ${m < 10 ? m.toFixed(2) : m.toFixed(1)} m.`;
 }
 
+/** Words for a coordinate system a file names, or null when it names none. */
+export function crsHintText(h: { name: string | null; epsg: number | null } | null | undefined): string | null {
+  if (!h) return null;
+  const name = h.name?.trim() || null;
+  const code = h.epsg ? `EPSG:${h.epsg}` : null;
+  if (name && code) return `${name} (${code})`;
+  return name ?? code;
+}
+
 /** The text of a region box with stray spaces ignored, so a suggestion can be tied to it exactly. */
 export function regionKey(t: RegionText): string {
   return JSON.stringify([t.west, t.south, t.east, t.north].map((v) => v.trim()));

@@ -635,7 +635,7 @@ async fn relink_root(
     .map_err(|e| format!("The relink stopped unexpectedly: {e}"))?
 }
 
-/// Opens the native file picker for an ASCII DXF drawing and adds it to the library, or refreshes
+/// Opens the native file picker for an ASCII DXF or LandXML drawing and adds it to the library, or refreshes
 /// it if it is already there. The file is only read. Returns `None` when the picker is closed.
 #[tauri::command]
 async fn import_drawing(
@@ -648,7 +648,7 @@ async fn import_drawing(
             .file()
             .set_parent(&window)
             .set_title("Choose a drawing")
-            .add_filter("ASCII DXF drawing", drawing_import::EXTENSIONS)
+            .add_filter("Drawing (ASCII DXF or LandXML)", drawing_import::EXTENSIONS)
             .blocking_pick_file()
         else {
             return Ok(None);

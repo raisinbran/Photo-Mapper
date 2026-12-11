@@ -3,7 +3,7 @@
 //! removes only its library rows.
 
 use rusqlite::{params, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::cad::crs::{self, Confirmation, KnownPlacement};
 use crate::cad::register::{self, Control, Registration};
@@ -11,12 +11,55 @@ use crate::cad::{codec, Drawing, Feature, Units, Warning};
 use crate::catalog::check_rel_path;
 use crate::db::{Result, Store, StoreError};
 
+/// Which reader produced a stored drawing. Each has its own reader version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawingFormat {
+    Dxf,
+    LandXml,
+}
+
+impl DrawingFormat {
+    fn as_str(self) -> &'static str {
+        match self {
+            DrawingFormat::Dxf => "dxf",
+            DrawingFormat::LandXml => "landxml",
+        }
+    }
+
+    fn reader_version(self) -> i64 {
+        match self {
+            DrawingFormat::Dxf => crate::cad::dxf::READER_VERSION,
+            DrawingFormat::LandXml => crate::cad::landxml::READER_VERSION,
+        }
+    }
+}
+
+/// The coordinate system a file says it uses. Only a hint for the person: it never places the
+/// drawing, and it is kept apart from a confirmed `known_crs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CrsHint {
+    pub name: Option<String>,
+    pub epsg: Option<u32>,
+}
+
+impl From<&crate::cad::landxml::CrsHint> for CrsHint {
+    fn from(h: &crate::cad::landxml::CrsHint) -> Self {
+        CrsHint {
+            name: h.name.clone(),
+            epsg: h.epsg,
+        }
+    }
+}
+
 pub struct NewDrawing<'a> {
     pub root_id: i64,
     pub rel_path: &'a str,
     pub size_bytes: u64,
     pub content_hash: &'a str,
+    pub format: DrawingFormat,
     pub drawing: &'a Drawing,
+    pub crs_hint: Option<&'a CrsHint>,
 }
 
 /// A stored drawing's file identity, for checking it again at a new location.
@@ -78,6 +121,8 @@ pub struct DrawingInfo {
     pub registration: Option<Registration>,
     /// Set when the drawing is placed by a known coordinate system instead. Never both.
     pub known_crs: Option<KnownCrsInfo>,
+    /// What the file itself says about its coordinate system, if anything. Not a placement.
+    pub crs_hint: Option<CrsHint>,
     /// Identifies the exact file content and reader that produced the stored geometry. It changes
     /// whenever the geometry could have, even if the file size and feature count did not.
     pub revision: String,
@@ -121,6 +166,7 @@ impl Store {
         let units = to_json(&d.units)?;
         let warnings = to_json(&d.warnings)?;
         let bounds = d.bounds.as_ref().map(to_json).transpose()?;
+        let hint = new.crs_hint.map(to_json).transpose()?;
         let tx = self.conn_mut().transaction()?;
         let prior: Option<i64> = tx
             .query_row(
@@ -131,9 +177,10 @@ impl Store {
             .optional()?;
         tx.execute(
             "INSERT INTO drawing (root_id, rel_path, format, size_bytes, content_hash, units,
-                 reader_version, feature_count, bounds, warnings, geometry)
-             VALUES (?1, ?2, 'dxf', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 reader_version, feature_count, bounds, warnings, geometry, crs_hint)
+             VALUES (?1, ?2, ?11, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?12)
              ON CONFLICT (root_id, rel_path) DO UPDATE SET
+                 format = excluded.format, crs_hint = excluded.crs_hint,
                  size_bytes = excluded.size_bytes, content_hash = excluded.content_hash,
                  file_state = 'present', stale = 0, units = excluded.units,
                  reader_version = excluded.reader_version,
@@ -157,11 +204,13 @@ impl Store {
                 size,
                 new.content_hash,
                 units,
-                crate::cad::dxf::READER_VERSION,
+                new.format.reader_version(),
                 d.features.len() as i64,
                 bounds,
                 warnings,
-                geometry
+                geometry,
+                new.format.as_str(),
+                hint
             ],
         )?;
         let id: i64 = tx.query_row(
@@ -250,7 +299,7 @@ impl Store {
         let mut q = self.conn().prepare(
             "SELECT id, root_id, rel_path, size_bytes, file_state, stale, units, feature_count,
                     bounds, warnings, visible, opacity, controls, registration,
-                    known_crs, content_hash || ':' || reader_version
+                    known_crs, content_hash || ':' || reader_version, crs_hint
              FROM drawing ORDER BY id",
         )?;
         let rows = q.query_map([], |r| {
@@ -271,6 +320,7 @@ impl Store {
                 r.get::<_, Option<String>>(13)?,
                 r.get::<_, Option<String>>(14)?,
                 r.get::<_, String>(15)?,
+                r.get::<_, Option<String>>(16)?,
             ))
         })?;
         let mut out = Vec::new();
@@ -292,6 +342,7 @@ impl Store {
                 registration,
                 known_crs,
                 revision,
+                crs_hint,
             ) = row?;
             let bad = |_| StoreError::InvalidValue("stored drawing data is unreadable");
             out.push(DrawingInfo {
@@ -334,6 +385,10 @@ impl Store {
                         })
                     })
                     .transpose()?,
+                crs_hint: crs_hint
+                    .map(|h| serde_json::from_str(&h))
+                    .transpose()
+                    .map_err(bad)?,
                 revision,
             });
         }
@@ -688,15 +743,135 @@ mod tests {
     }
 
     fn add_h(store: &mut Store, root: i64, rel: &str, d: &Drawing, hash: &str) -> Added {
+        add_f(store, root, rel, d, hash, DrawingFormat::Dxf, None)
+    }
+
+    fn add_f(
+        store: &mut Store,
+        root: i64,
+        rel: &str,
+        d: &Drawing,
+        hash: &str,
+        format: DrawingFormat,
+        crs_hint: Option<&CrsHint>,
+    ) -> Added {
         store
             .add_drawing(&NewDrawing {
                 root_id: root,
                 rel_path: rel,
                 size_bytes: 123,
                 content_hash: hash,
+                format,
                 drawing: d,
+                crs_hint,
             })
             .unwrap()
+    }
+
+    fn format_and_reader(s: &Store, id: i64) -> (String, i64) {
+        s.conn()
+            .query_row(
+                "SELECT format, reader_version FROM drawing WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn each_format_is_stored_with_its_own_reader_version() {
+        let dir = Scratch::new("drw-formats");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let d = drawing(&[("ROAD", true)], 0.0);
+        let a = add_f(&mut s, root, "a.dxf", &d, "h1", DrawingFormat::Dxf, None).id;
+        let b = add_f(
+            &mut s,
+            root,
+            "b.xml",
+            &d,
+            "h1",
+            DrawingFormat::LandXml,
+            None,
+        )
+        .id;
+        assert_eq!(
+            format_and_reader(&s, a),
+            ("dxf".into(), crate::cad::dxf::READER_VERSION)
+        );
+        assert_eq!(
+            format_and_reader(&s, b),
+            ("landxml".into(), crate::cad::landxml::READER_VERSION)
+        );
+        let list = s.drawings().unwrap();
+        assert!(list[0]
+            .revision
+            .ends_with(&format!(":{}", crate::cad::dxf::READER_VERSION)));
+        assert!(list[1]
+            .revision
+            .ends_with(&format!(":{}", crate::cad::landxml::READER_VERSION)));
+    }
+
+    #[test]
+    fn a_crs_hint_is_kept_apart_from_a_confirmed_placement_and_follows_the_file() {
+        let dir = Scratch::new("drw-hint");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let d = utm_drawing();
+        let hint = CrsHint {
+            name: Some("Synthetic grid".into()),
+            epsg: Some(32618),
+        };
+        let id = add_f(
+            &mut s,
+            root,
+            "a.xml",
+            &d,
+            "h1",
+            DrawingFormat::LandXml,
+            Some(&hint),
+        )
+        .id;
+        let info = &s.drawings().unwrap()[0];
+        assert_eq!(info.crs_hint.as_ref(), Some(&hint));
+        assert!(
+            info.known_crs.is_none() && info.registration.is_none(),
+            "a hint never places"
+        );
+        assert!(matches!(
+            s.drawing_map_geometry(id),
+            Err(StoreError::InvalidValue(_))
+        ));
+
+        // Confirming a system keeps the hint as it was; the two stay separate.
+        s.set_drawing_known_crs(id, "EPSG:32618", ny_region(), &rev(&s, id))
+            .unwrap();
+        let info = &s.drawings().unwrap()[0];
+        assert!(info.known_crs.is_some());
+        assert_eq!(info.crs_hint.as_ref(), Some(&hint));
+
+        // A re-read replaces the hint with whatever the file says now, even nothing.
+        add_f(
+            &mut s,
+            root,
+            "a.xml",
+            &d,
+            "h1",
+            DrawingFormat::LandXml,
+            None,
+        );
+        let info = &s.drawings().unwrap()[0];
+        assert!(info.crs_hint.is_none());
+        assert!(
+            info.known_crs.is_some(),
+            "same content keeps the confirmed placement"
+        );
+
+        // A stored hint that does not read back is an error, not a missing hint.
+        s.conn()
+            .execute("UPDATE drawing SET crs_hint = '{\"epsg\":\"x\"}'", [])
+            .unwrap();
+        assert!(s.drawings().is_err());
     }
 
     #[test]
@@ -797,6 +972,8 @@ mod tests {
                 size_bytes: 1,
                 content_hash: "h",
                 drawing: &d,
+                format: DrawingFormat::Dxf,
+                crs_hint: None,
             });
             assert!(matches!(r, Err(StoreError::InvalidPath(_))), "{rel:?}");
         }
@@ -806,6 +983,8 @@ mod tests {
             size_bytes: 1,
             content_hash: "h",
             drawing: &d,
+            format: DrawingFormat::Dxf,
+            crs_hint: None,
         });
         assert!(matches!(r, Err(StoreError::Sql(_))), "unknown root");
         let id = add(&mut s, root, "a.dxf", &d).id;
@@ -1159,11 +1338,20 @@ mod tests {
 
     #[test]
     fn changed_content_clears_the_placement_but_keeps_the_controls() {
+        for (rel, format) in [
+            ("a.dxf", DrawingFormat::Dxf),
+            ("a.xml", DrawingFormat::LandXml),
+        ] {
+            changed_content_clears_the_placement(rel, format);
+        }
+    }
+
+    fn changed_content_clears_the_placement(rel: &str, format: DrawingFormat) {
         let dir = Scratch::new("drw-reg-change");
         let mut s = open(&dir);
         let root = s.add_root("Site", "/data/site").unwrap();
         let d = drawing(&[("ROAD", true)], 0.0);
-        let id = add_h(&mut s, root, "a.dxf", &d, "h1").id;
+        let id = add_f(&mut s, root, rel, &d, "h1", format, None).id;
         let controls = [
             Control {
                 drawing: [0.0, 0.0],
@@ -1180,11 +1368,11 @@ mod tests {
             .unwrap();
         let first = s.drawings().unwrap()[0].revision.clone();
         // Identical content keeps the placement and the revision.
-        add_h(&mut s, root, "a.dxf", &d, "h1");
+        add_f(&mut s, root, rel, &d, "h1", format, None);
         assert!(s.drawings().unwrap()[0].registration.is_some());
         assert_eq!(s.drawings().unwrap()[0].revision, first);
         // Different content (for example new units or origin) must not reuse it.
-        add_h(&mut s, root, "a.dxf", &d, "h2");
+        add_f(&mut s, root, rel, &d, "h2", format, None);
         let info = &s.drawings().unwrap()[0];
         assert!(info.registration.is_none());
         assert_ne!(info.revision, first, "same size and count, new content");

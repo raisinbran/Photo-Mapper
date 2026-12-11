@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DrawingFeature, DrawingInfo, Registration } from './api';
 import {
   confirmationText,
+  crsHintText,
   controlsSnapshot,
   createLatestRun,
   createPlacementGuards,
@@ -557,5 +558,15 @@ describe('zoomableIds', () => {
       lines: toLines([feat('A', [[1, 2], [3, 4]])], new Set(hide ? ['A'] : [])),
     });
     expect(zoomableIds([mk(1, false), mk(2, true)])).toEqual([1]);
+  });
+});
+
+describe('crsHintText', () => {
+  it('names what the file says, and nothing when it says nothing', () => {
+    expect(crsHintText({ name: 'Synthetic grid', epsg: 32633 })).toBe('Synthetic grid (EPSG:32633)');
+    expect(crsHintText({ name: null, epsg: 32633 })).toBe('EPSG:32633');
+    expect(crsHintText({ name: '  Local  ', epsg: null })).toBe('Local');
+    expect(crsHintText({ name: ' ', epsg: null })).toBeNull();
+    expect(crsHintText(null)).toBeNull();
   });
 });

@@ -3,6 +3,7 @@
   import type { Control, CrsConfirmation, CrsDef, DrawingInfo, KnownPlacement } from './api';
   import {
     confirmationText,
+    crsHintText,
     filterCrs,
     MAX_REGION_DEG,
     parseControl,
@@ -47,6 +48,7 @@
   const matches = $derived(filterCrs(pool, query));
   const picked = $derived(catalog.find((c) => c.code === chosen) ?? null);
   const current = $derived(drawing.knownCrs);
+  const hint = $derived(crsHintText(drawing.crsHint));
 
   $effect(() => {
     untrack(() => {
@@ -145,6 +147,12 @@
     {#if current.datumNote}
       <p class="warn" role="note">Datum shift not applied. {current.datumNote}</p>
     {/if}
+  {/if}
+  {#if hint}
+    <p role="note">
+      The file says it uses <strong>{hint}</strong>. That is only what the file says: it is not
+      checked or applied until you choose and confirm a system here.
+    </p>
   {/if}
   <p class="muted">
     Use this when the drawing says which system it is in. The same numbers are valid in every UTM
