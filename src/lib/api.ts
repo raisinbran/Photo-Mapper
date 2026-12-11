@@ -206,7 +206,13 @@ export type Registration = {
   /** Controls beyond the two a fit needs; 0 means nothing independently checks it. */
   redundant: number;
 };
-export type DrawingFeature = { layer: string; points: [number, number][]; closed: boolean };
+export type DrawingFeature = {
+  layer: string;
+  points: [number, number][];
+  closed: boolean;
+  /** Part in a filled area: an `outer` ring is followed directly by its `hole` rings. */
+  fill?: 'none' | 'outer' | 'hole';
+};
 
 export type Relinked = {
   applied: boolean;

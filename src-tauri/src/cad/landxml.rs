@@ -617,6 +617,7 @@ impl Cx {
             layer: self.layer.clone(),
             points: run,
             closed: false,
+            fill: crate::cad::Fill::None,
         });
     }
 
