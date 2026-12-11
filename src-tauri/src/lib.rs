@@ -10,6 +10,7 @@ mod import;
 mod link;
 mod lock;
 mod metadata;
+pub mod print;
 mod profile;
 mod relink;
 mod restore;
