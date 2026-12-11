@@ -1,0 +1,271 @@
+//! A minimal single-page PDF 1.4 writer: vector paths and Helvetica text, nothing else. It embeds
+//! no fonts, files, scripts, links or metadata, and its output depends only on its input.
+
+/// Builds one page's content stream in PDF points (72 per inch, origin at the bottom left).
+#[derive(Default)]
+pub(crate) struct Canvas {
+    ops: String,
+}
+
+/// Formats a coordinate or width with at most two decimals and no negative zero.
+fn num(v: f64) -> String {
+    let r = (v * 100.0).round() / 100.0;
+    if r == 0.0 {
+        return "0".into();
+    }
+    let s = format!("{r:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+impl Canvas {
+    fn op(&mut self, s: &str) {
+        self.ops.push_str(s);
+        self.ops.push('\n');
+    }
+    pub(crate) fn save(&mut self) {
+        self.op("q");
+    }
+    pub(crate) fn restore(&mut self) {
+        self.op("Q");
+    }
+    pub(crate) fn stroke_rgb(&mut self, c: [u8; 3]) {
+        let [r, g, b] = c.map(|v| num(f64::from(v) / 255.0));
+        self.op(&format!("{r} {g} {b} RG"));
+    }
+    pub(crate) fn fill_rgb(&mut self, c: [u8; 3]) {
+        let [r, g, b] = c.map(|v| num(f64::from(v) / 255.0));
+        self.op(&format!("{r} {g} {b} rg"));
+    }
+    pub(crate) fn line_width(&mut self, w: f64) {
+        self.op(&format!("{} w", num(w)));
+    }
+    /// Starts a new subpath; `close` joins its last point to its first.
+    pub(crate) fn subpath(&mut self, pts: &[[f64; 2]], close: bool) {
+        for (i, p) in pts.iter().enumerate() {
+            let verb = if i == 0 { "m" } else { "l" };
+            self.op(&format!("{} {} {verb}", num(p[0]), num(p[1])));
+        }
+        if close {
+            self.op("h");
+        }
+    }
+    pub(crate) fn rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
+        self.op(&format!("{} {} {} {} re", num(x), num(y), num(w), num(h)));
+    }
+    /// A circle as four Bézier arcs.
+    pub(crate) fn circle(&mut self, c: [f64; 2], r: f64) {
+        let k = r * 0.552_284_75;
+        let [x, y] = c;
+        self.op(&format!("{} {} m", num(x + r), num(y)));
+        for (p1, p2, p3) in [
+            ([x + r, y + k], [x + k, y + r], [x, y + r]),
+            ([x - k, y + r], [x - r, y + k], [x - r, y]),
+            ([x - r, y - k], [x - k, y - r], [x, y - r]),
+            ([x + k, y - r], [x + r, y - k], [x + r, y]),
+        ] {
+            self.op(&format!(
+                "{} {} {} {} {} {} c",
+                num(p1[0]),
+                num(p1[1]),
+                num(p2[0]),
+                num(p2[1]),
+                num(p3[0]),
+                num(p3[1])
+            ));
+        }
+        self.op("h");
+    }
+    pub(crate) fn stroke(&mut self) {
+        self.op("S");
+    }
+    /// Fills with the even-odd rule, so holes in a filled area stay empty, then strokes.
+    pub(crate) fn fill_even_odd(&mut self, and_stroke: bool) {
+        self.op(if and_stroke { "B*" } else { "f*" });
+    }
+    /// Clips everything after this to the current path.
+    pub(crate) fn clip(&mut self) {
+        self.op("W n");
+    }
+    pub(crate) fn text(&mut self, x: f64, y: f64, size: f64, s: &str) {
+        self.op(&format!(
+            "BT /F1 {} Tf {} {} Td ({}) Tj ET",
+            num(size),
+            num(x),
+            num(y),
+            escape(s)
+        ));
+    }
+}
+
+/// Text as WinAnsi bytes. Latin-1 letters keep their code; anything else becomes '?', because the
+/// standard Helvetica font has no other glyphs.
+fn win_ansi(s: &str) -> Vec<u8> {
+    s.chars()
+        .map(|c| match u32::from(c) {
+            0x20..=0x7e | 0xa0..=0xff => u8::try_from(u32::from(c)).unwrap_or(b'?'),
+            _ => b'?',
+        })
+        .collect()
+}
+
+/// A PDF literal string body: WinAnsi bytes, with the delimiters and anything outside printable
+/// ASCII written as octal escapes so the file stays plain ASCII.
+fn escape(s: &str) -> String {
+    let mut out = String::new();
+    for b in win_ansi(s) {
+        match b {
+            b'(' | b')' | b'\\' => {
+                out.push('\\');
+                out.push(char::from(b));
+            }
+            0x20..=0x7e => out.push(char::from(b)),
+            _ => out.push_str(&format!("\\{b:03o}")),
+        }
+    }
+    out
+}
+
+/// Helvetica advance widths (thousandths of an em) for printable ASCII, from its standard metrics.
+const HELVETICA: [u16; 95] = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, // ' '../
+    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, // 0..?
+    1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, // @..O
+    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, // P.._
+    333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, // `..o
+    556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, // p..~
+];
+
+/// Width of `s` in points at `size`. Characters outside ASCII count as a digit's width, which is
+/// close for Latin-1 letters and exact for the '?' that replaces anything else.
+pub(crate) fn text_width(s: &str, size: f64) -> f64 {
+    let units: u32 = win_ansi(s)
+        .iter()
+        .map(|&b| match b {
+            0x20..=0x7e => u32::from(HELVETICA[usize::from(b - 0x20)]),
+            _ => 556,
+        })
+        .sum();
+    f64::from(units) * size / 1000.0
+}
+
+/// `s` cut with "..." so it fits `max` points at `size`.
+pub(crate) fn fit_text(s: &str, size: f64, max: f64) -> String {
+    if text_width(s, size) <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().collect();
+    while !out.is_empty() && text_width(&format!("{out}..."), size) > max {
+        out.pop();
+    }
+    format!("{}...", out.trim_end())
+}
+
+/// The finished file: catalog, page tree, one page, the Helvetica resource and the content.
+pub(crate) fn document(width: f64, height: f64, canvas: &Canvas) -> Vec<u8> {
+    let content = canvas.ops.as_bytes();
+    let objects: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] \
+             /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            num(width),
+            num(height)
+        )
+        .into_bytes(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_vec(),
+        [
+            format!("<< /Length {} >>\nstream\n", content.len()).as_bytes(),
+            content,
+            b"endstream",
+        ]
+        .concat(),
+    ];
+    let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = out.len();
+    out.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+    );
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_have_two_decimals_and_no_negative_zero() {
+        assert_eq!(num(1.0), "1");
+        assert_eq!(num(1.256), "1.26");
+        assert_eq!(num(-0.001), "0");
+        assert_eq!(num(-2.5), "-2.5");
+    }
+
+    #[test]
+    fn text_is_escaped_and_limited_to_win_ansi() {
+        assert_eq!(escape(r"a(b)\c"), r"a\(b\)\\c");
+        assert_eq!(escape("Café"), r"Caf\351");
+        assert_eq!(escape("東京 ✓"), "?? ?");
+    }
+
+    #[test]
+    fn widths_follow_helvetica_and_long_text_is_cut() {
+        assert_eq!(text_width("Hi", 10.0), (722.0 + 222.0) * 10.0 / 1000.0);
+        let cut = fit_text("A long drawing title that will not fit", 12.0, 100.0);
+        assert!(cut.ends_with("..."));
+        assert!(text_width(&cut, 12.0) <= 100.0);
+        assert_eq!(fit_text("Short", 12.0, 100.0), "Short");
+    }
+
+    #[test]
+    fn the_cross_reference_table_points_at_each_object() {
+        let mut c = Canvas::default();
+        c.text(10.0, 10.0, 12.0, "Hello");
+        let pdf = document(612.0, 792.0, &c);
+        // One character per byte, so offsets into the text are offsets into the file.
+        let text: String = pdf
+            .iter()
+            .map(|&b| if b.is_ascii() { char::from(b) } else { '?' })
+            .collect();
+        let start: usize = text
+            .rsplit("startxref\n")
+            .next()
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(text[start..].starts_with("xref\n0 6\n"));
+        let entries: Vec<usize> = text[start..]
+            .lines()
+            .skip(3)
+            .take(5)
+            .map(|l| l[..10].parse().unwrap())
+            .collect();
+        for (i, at) in entries.iter().enumerate() {
+            assert!(text[*at..].starts_with(&format!("{} 0 obj\n", i + 1)));
+        }
+        assert!(text.contains("/MediaBox [0 0 612 792]"));
+        assert!(!text.contains("/Info"));
+        assert!(pdf[pdf.len() - 6..].starts_with(b"%%EOF"));
+    }
+}
