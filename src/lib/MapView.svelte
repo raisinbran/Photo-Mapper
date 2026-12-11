@@ -19,7 +19,8 @@
   import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
   import { HoverTracker, worldShift } from './hover';
-  import { drawingBounds, drawingsKey, shouldFrameDrawings, type FrameState, type MapDrawing } from './drawings';
+  import { drawingBounds, drawingsKey, shouldFrameDrawings,
+    nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
   import { ATTRIBUTION, parseTileUrl, TILE_SCHEME, TILE_URL } from './online';
 
@@ -208,7 +209,9 @@
 
   // Cluster counts as DOM labels, because the blank basemap ships no glyph server.
   function updateCounts() {
-    if (!map || !map.isSourceLoaded('items')) return;
+    // Before the style loads there is no 'items' source, and asking MapLibre about it reports an
+    // error that would surface as a failed start.
+    if (!map || !loaded || !map.getSource('items') || !map.isSourceLoaded('items')) return;
     const seen = new Set<number>();
     // Rendered features only: source queries also return clusters from tiles kept for fading.
     for (const f of map.queryRenderedFeatures({ layers: ['clusters'] })) {
@@ -365,6 +368,7 @@
       if (!p || !openStack(p.lon, p.lat)) onselect(id);
     });
     m.on('click', (e: MapMouseEvent) => {
+      if (!loaded) return;
       if (m.queryRenderedFeatures(e.point, { layers: ['clusters', 'points'] }).length === 0) {
         closeStack();
       }
@@ -428,7 +432,7 @@
     if (!loaded) return;
     syncDrawings(list);
     const prev = frameState;
-    frameState = now;
+    frameState = nextFrameState(prev, now);
     const box = shouldFrameDrawings(prev, now) ? drawingBounds(list) : null;
     if (box && map) map.fitBounds(box, { padding: 48, maxZoom: 15 });
   });

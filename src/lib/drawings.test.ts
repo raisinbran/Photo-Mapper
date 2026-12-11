@@ -21,6 +21,8 @@ import {
   drawingFrame,
   zoomableIds,
   shouldFrameDrawings,
+  nextFrameState,
+  holdsMap,
   parseControl,
   placementKey,
   plottable,
@@ -497,6 +499,35 @@ describe('shouldFrameDrawings', () => {
     expect(shouldFrameDrawings(st('a', false), st('a', false))).toBe(false);
     expect(shouldFrameDrawings(st('', false), st('a', true))).toBe(false);
     expect(shouldFrameDrawings(st('a', true), st('', false))).toBe(false);
+  });
+});
+
+describe('nextFrameState', () => {
+  const st = (key: string, hasPhotos: boolean) => ({ key, hasPhotos });
+  it('keeps the camera when the only drawing is hidden and shown again', () => {
+    const hidden = nextFrameState(st('a', false), st('', false));
+    expect(hidden).toEqual(st('a', false));
+    expect(shouldFrameDrawings(hidden, st('a', false))).toBe(false);
+  });
+  it('still frames a different drawing shown after the old one was hidden', () => {
+    const hidden = nextFrameState(st('a', false), st('', false));
+    expect(shouldFrameDrawings(hidden, st('b', false))).toBe(true);
+  });
+  it('adopts the new state when something is drawn', () => {
+    expect(nextFrameState(st('a', true), st('b', false))).toEqual(st('b', false));
+  });
+});
+
+describe('holdsMap', () => {
+  const d = (visible: boolean, placed: boolean) =>
+    ({ visible, registration: placed ? {} : null, knownCrs: null }) as unknown as DrawingInfo;
+  it('keeps the map for a placed drawing even when it is switched off', () => {
+    expect(holdsMap([d(false, true)])).toBe(true);
+    expect(holdsMap([d(true, true)])).toBe(true);
+  });
+  it('lets go when nothing is placed', () => {
+    expect(holdsMap([])).toBe(false);
+    expect(holdsMap([d(true, false)])).toBe(false);
   });
 });
 

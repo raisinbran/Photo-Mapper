@@ -38,7 +38,7 @@
   import { idleRelink, refreshRoots, relinkRoot } from './lib/relinkJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
-  import { createPlacementGuards, drawingFrame, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
+  import { createPlacementGuards, drawingFrame, holdsMap, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
@@ -116,6 +116,7 @@
   });
   const plottable = $derived(shown.filter(isLocated));
   const framed = $derived(unfiltered.filter(isLocated));
+  const mapMounted = $derived(framed.length > 0 || mapLayers.length > 0 || holdsMap(drawings));
   // Bounds belong to a mounted map; with nothing to draw there is no map and so no view.
   const visible = $derived(listed(shown, scope, framed.length > 0 ? bounds : null));
   const selected = $derived(points.find((a) => a.id === selectedId) ?? null);
@@ -467,7 +468,7 @@
   <main class="workspace">
     <div class="map-screen" class:hidden={screen !== 'map'}>
       <section class="card map-card" aria-label="Map">
-        {#if framed.length > 0 || mapLayers.length > 0}
+        {#if mapMounted}
           {#key source}
             <MapView
               bind:this={mapView}
@@ -483,7 +484,7 @@
             />
           {/key}
         {/if}
-        {#if info && framed.length === 0 && mapLayers.length === 0 && !error}
+        {#if info && !mapMounted && !error}
           <p class="empty map-empty">
             {#if counts && counts.total > 0 && points.some(isLocated)}
               The photos with a location all have a missing original, and those are hidden.

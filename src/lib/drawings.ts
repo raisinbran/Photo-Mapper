@@ -86,6 +86,14 @@ export function plottable(drawings: DrawingInfo[]): DrawingInfo[] {
   return drawings.filter((d) => d.visible && isPlaced(d));
 }
 
+/**
+ * Whether the map stays mounted for these drawings. A placed drawing that is only switched off
+ * still counts, so hiding and showing the last one keeps the same map and its camera.
+ */
+export function holdsMap(drawings: DrawingInfo[]): boolean {
+  return drawings.some(isPlaced);
+}
+
 export type ControlText = { x: string; y: string; lon: string; lat: string };
 export type ControlResult = { ok: true; control: Control } | { ok: false; reason: string };
 
@@ -191,6 +199,15 @@ export type FrameState = { key: string; hasPhotos: boolean };
 export function shouldFrameDrawings(prev: FrameState, now: FrameState): boolean {
   if (now.hasPhotos || now.key === '') return false;
   return now.key !== prev.key || prev.hasPhotos;
+}
+
+/**
+ * The state to compare the next change against. While nothing is drawn (the only drawing is
+ * hidden) the last drawn key is kept, so showing it again is not mistaken for a new drawing and
+ * does not move the camera.
+ */
+export function nextFrameState(prev: FrameState, now: FrameState): FrameState {
+  return now.key === '' ? { key: prev.key, hasPhotos: now.hasPhotos } : now;
 }
 
 /** One key for a set of map drawings. */
