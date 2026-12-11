@@ -1168,6 +1168,53 @@ mod tests {
         }
     }
 
+    /// A swap journalled by an older version names a staged copy that still carries stamps. Whatever
+    /// step the completion is interrupted at, the library ends with no stamps.
+    #[test]
+    fn a_legacy_journal_naming_a_stamped_copy_completes_with_no_stamps_after_any_interruption() {
+        for stop in 0..9usize {
+            let lib = Scratch::new("rs-lib");
+            let bk = Scratch::new("rs-bk");
+            let src = Scratch::new("rs-bk-src");
+            let src_lib = Scratch::new("rs-bk-lib");
+            let (store, _) = stamped_library(src_lib.path(), src.path());
+            let store = Mutex::new(store);
+            let file = bk
+                .path()
+                .join(backup::create(&store, bk.path()).unwrap().file_name);
+            crash_image(lib.path(), 1);
+            stage(lib.path(), &file).unwrap();
+            let mut fault = Fault::after(2);
+            assert!(apply_with(lib.path(), "20261209T000000Z", &mut fault).is_err());
+            // As the older version left it: stamps recorded, journal checksum to match.
+            let pending = lib.path().join(PENDING);
+            Connection::open(&pending)
+                .unwrap()
+                .execute("UPDATE photo SET file_stamp = 42", [])
+                .unwrap();
+            settle(&pending).unwrap();
+            let journal_path = lib.path().join(JOURNAL);
+            let mut journal =
+                Journal::parse(&std::fs::read_to_string(&journal_path).unwrap()).unwrap();
+            journal.staged_sha256 = sha256_of(&pending).unwrap();
+            std::fs::remove_file(&journal_path).unwrap();
+            write_journal(lib.path(), &journal_path, &journal).unwrap();
+            let _ = apply_with(lib.path(), "20261209T000001Z", &mut Fault::after(stop));
+            let mut starts = 0;
+            while lib.path().join(JOURNAL).exists() || lib.path().join(CONSENT_MARKER).exists() {
+                apply_pending(lib.path(), "20261209T000002Z").unwrap();
+                starts += 1;
+                assert!(starts < 3, "stop {stop}: restore never settled");
+            }
+            let restored = Store::open(&lib.path().join(LIBRARY)).unwrap();
+            assert_eq!(
+                restored.photo_files().unwrap()[0].stamp,
+                None,
+                "stop {stop}"
+            );
+        }
+    }
+
     /// A reset that fails after the journal is gone is reported, keeps the marker, and is retried
     /// at the next start; nothing quietly drops the obligation.
     #[test]
