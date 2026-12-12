@@ -1,7 +1,7 @@
 # Internal beta release notes and limits
 
 Scope: implementation on main at `802221e5d6234ebf326e02239eada6ba343f48db` (2026-12-10).
-The app configuration reports version `0.1.0`; this is a feature summary, not a declaration that the beta acceptance gate has passed or that a public release exists. See [Help](help.md) for instructions. Code and earlier test records were inspected; no new native, build, performance or live-service tests were run for these notes. **Unverified** means the stated evidence does not establish the behavior on the relevant system or current revision.
+The app configuration reports version `0.2.0`; this is a feature summary, not a declaration that the beta acceptance gate has passed or that a public release exists. See [Help](help.md) for instructions. Code and earlier test records were inspected; no new native, build, performance or live-service tests were run for these notes. **Unverified** means the stated evidence does not establish the behavior on the relevant system or current revision.
 
 ## Included in this beta
 

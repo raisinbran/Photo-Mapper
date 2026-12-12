@@ -204,6 +204,11 @@ describe('mapDrawings', () => {
     }) as unknown as DrawingInfo;
   const geom = [feat('ROAD', [[1, 2], [3, 4]]), feat('OLD', [[1, 2], [3, 4]])];
 
+  it('keeps the display key each drawing had when its lines were made', async () => {
+    const r = await mapDrawings([info(1, { display: 'shown-1' })], async () => geom, new Map());
+    expect(r.drawings[0].display).toBe('shown-1');
+  });
+
   it('fetches once per revision and placement, and applies layer toggles without refetching', async () => {
     let cache: GeometryCache = new Map();
     let calls = 0;
@@ -526,6 +531,7 @@ describe('drawingBounds', () => {
   const layer = (id: number, pts: [number, number][]) => ({
     id,
     key: `k${id}`,
+    display: `d${id}`,
     opacity: 1,
     lines: toLines([feat('A', pts)], new Set()),
   });
@@ -537,7 +543,7 @@ describe('drawingBounds', () => {
   });
   it('is null when nothing is drawn', () => {
     expect(drawingBounds([])).toBeNull();
-    expect(drawingBounds([{ id: 1, key: 'k1', opacity: 1, lines: toLines([], new Set()) }])).toBeNull();
+    expect(drawingBounds([{ id: 1, key: 'k1', display: 'd1', opacity: 1, lines: toLines([], new Set()) }])).toBeNull();
   });
 });
 
@@ -590,6 +596,7 @@ describe('drawingFrame', () => {
   const layer = (id: number, pts: [number, number][]) => ({
     id,
     key: `k${id}`,
+    display: `d${id}`,
     opacity: 1,
     lines: toLines([feat('A', pts)], new Set()),
   });
@@ -608,6 +615,7 @@ describe('zoomableIds', () => {
     const mk = (id: number, hide: boolean) => ({
       id,
       key: `k${id}`,
+      display: `d${id}`,
       opacity: 1,
       lines: toLines([feat('A', [[1, 2], [3, 4]])], new Set(hide ? ['A'] : [])),
     });
