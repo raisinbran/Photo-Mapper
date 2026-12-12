@@ -187,24 +187,30 @@ fn florida(v: &mut Vec<CrsDef>) {
     }
 }
 
-/// "NAD83(HARN) / Florida East (US survey feet)" becomes "Florida East, US survey feet".
-fn plain_of(name: &str) -> String {
-    let rest = name.split_once(" / ").map_or(name, |(_, r)| r);
-    match rest.split_once(" (") {
-        Some((head, unit)) => format!("{head}, {}", unit.trim_end_matches(')')),
-        None => rest.to_string(),
-    }
+/// A projection string without its datum and ellipsoid words, so one grid under two datum names
+/// compares equal.
+fn grid_of(proj: &str) -> Vec<&str> {
+    proj.split_whitespace()
+        .filter(|t| {
+            !t.starts_with("+datum=") && !t.starts_with("+ellps=") && !t.starts_with("+towgs84=")
+        })
+        .collect()
 }
 
 impl CrsDef {
     /// True when both use the same projection and unit, so they put a point in the same place here.
     pub fn same_grid(&self, other: &CrsDef) -> bool {
-        self.proj == other.proj && self.unit == other.unit
+        self.unit == other.unit && grid_of(&self.proj) == grid_of(&other.proj)
     }
 }
 
 /// Every system in the catalog.
 pub fn all() -> Vec<CrsDef> {
+    catalog().to_vec()
+}
+
+/// The systems written out in this file, before the generated ones are added.
+fn hand_made() -> Vec<CrsDef> {
     let mut v = Vec::new();
     for zone in 1..=60 {
         v.push(utm(32600 + zone, zone, true, false));
@@ -297,10 +303,115 @@ pub fn all() -> Vec<CrsDef> {
         plain: String::new(),
     });
     florida(&mut v);
-    for d in &mut v {
-        d.plain = plain_of(&d.name);
+    v
+}
+
+const GENERIC_NOTE: &str = "Its datum is treated as identical to WGS84. The real difference depends on the datum realization and epoch, roughly a metre or two at most, and no datum grid is applied.";
+const HELMERT_NOTE: &str = "Its older datum is moved to WGS84 with one published Helmert shift, which can be several metres off. The accurate national grid shift is not available.";
+
+/// One line of `crs_catalog.tsv`, made by `tools/gen_crs_catalog.py`.
+struct Row<'a> {
+    base: &'a str,
+    unit: Units,
+    area: [f64; 4],
+    helmert: bool,
+    /// `[easting, northing, longitude, latitude]` from PROJ, read only by the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    check: [f64; 4],
+    proj: &'a str,
+    variants: Vec<(u32, &'a str)>,
+}
+
+fn parse_rows(text: &str) -> Vec<Row<'_>> {
+    let nums = |s: &str| -> Vec<f64> { s.split(',').map(|v| v.parse().expect("number")).collect() };
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            let c = nums(f[7]);
+            Row {
+                base: f[0],
+                unit: match f[1] {
+                    "m" => Units::Meters,
+                    "usft" => Units::UsSurveyFeet,
+                    "ft" => Units::Feet,
+                    other => panic!("unit {other}"),
+                },
+                area: [f[2], f[3], f[4], f[5]].map(|v| v.parse().expect("area")),
+                helmert: f[6] == "helmert",
+                check: [c[0], c[1], c[2], c[3]],
+                proj: f[8],
+                variants: f[9]
+                    .split(',')
+                    .map(|v| {
+                        let (code, datum) = v.split_once(':').expect("code:datum");
+                        (code.parse().expect("code"), datum)
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+fn data_systems() -> Vec<CrsDef> {
+    let mut v = Vec::new();
+    for row in parse_rows(include_str!("crs_catalog.tsv")) {
+        let units = match row.unit {
+            Units::UsSurveyFeet => "+units=us-ft",
+            Units::Feet => "+units=ft",
+            _ => "+units=m",
+        };
+        for (code, datum) in &row.variants {
+            v.push(CrsDef {
+                code: format!("EPSG:{code}"),
+                name: format!("{datum} / {}", row.base),
+                proj: format!("{} {units} +no_defs", row.proj),
+                unit: row.unit,
+                area: row.area,
+                datum_note: Some(if row.helmert {
+                    HELMERT_NOTE
+                } else {
+                    GENERIC_NOTE
+                }),
+                plain: String::new(),
+            });
+        }
     }
     v
+}
+
+/// Every system in the catalog, built once.
+pub fn catalog() -> &'static [CrsDef] {
+    static CATALOG: std::sync::OnceLock<Vec<CrsDef>> = std::sync::OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let mut v = hand_made();
+        v.extend(data_systems());
+        for d in &mut v {
+            d.plain = plain_of_unit(&d.name, d.unit);
+        }
+        v
+    })
+}
+
+/// "NAD83 / Texas South Central (ftUS)" is "Texas South Central, US survey feet"; a name with no
+/// unit in it is given its unit.
+fn plain_of_unit(name: &str, unit: Units) -> String {
+    let rest = name.split_once(" / ").map_or(name, |(_, r)| r);
+    let (head, tail) = match rest.split_once(" (") {
+        Some((h, t)) => (h, Some(t.trim_end_matches(')'))),
+        None => (rest, None),
+    };
+    let words = match tail {
+        Some("ftUS") => "US survey feet",
+        Some("ft") => "feet",
+        Some(t) if t.contains("feet") || t.contains("metres") => t,
+        _ => match unit {
+            Units::UsSurveyFeet => "US survey feet",
+            Units::Feet => "feet",
+            _ => "metres",
+        },
+    };
+    format!("{head}, {words}")
 }
 
 /// Looks a system up by its code, such as `EPSG:32618`. The prefix is not case sensitive.
@@ -310,20 +421,21 @@ pub fn lookup(code: &str) -> Option<CrsDef> {
     if !prefix.eq_ignore_ascii_case("epsg") {
         return None;
     }
-    all().into_iter().find(|d| d.code[5..] == *number)
+    catalog().iter().find(|d| d.code[5..] == *number).cloned()
 }
 
 /// Systems whose area overlaps `region` (`[west, south, east, north]`), for suggesting candidates.
 /// A suggestion is not a confirmation; the person still compares and confirms.
 pub fn candidates(region: [f64; 4]) -> Vec<CrsDef> {
-    all()
-        .into_iter()
+    catalog()
+        .iter()
         .filter(|d| {
             d.area[0] < region[2]
                 && region[0] < d.area[2]
                 && d.area[1] < region[3]
                 && region[1] < d.area[3]
         })
+        .cloned()
         .collect()
 }
 
@@ -777,7 +889,8 @@ mod tests {
                 && !codes.contains(&"EPSG:32718".to_string())
         );
         let all = all();
-        assert_eq!(all.len(), 60 + 60 + 23 + 9 + 18);
+        assert_eq!(hand_made().len(), 60 + 60 + 23 + 9 + 18);
+        assert_eq!(all.len(), hand_made().len() + data_systems().len());
         let mut seen: Vec<_> = all.iter().map(|d| d.code.clone()).collect();
         seen.sort();
         seen.dedup();
@@ -987,5 +1100,57 @@ mod tests {
         assert_eq!(d.unit, Units::UsSurveyFeet);
         let codes: std::collections::HashSet<_> = all().into_iter().map(|d| d.code).collect();
         assert_eq!(codes.len(), all().len());
+    }
+
+    #[test]
+    fn every_generated_system_agrees_with_proj_at_the_middle_of_its_area() {
+        // The check point of each line comes from PROJ (tools/gen_crs_catalog.py). A system that
+        // proj4rs cannot parse or projects differently fails here by name.
+        let mut bad = Vec::new();
+        let mut n = 0;
+        for row in parse_rows(include_str!("crs_catalog.tsv")) {
+            for (code, _) in &row.variants {
+                n += 1;
+                let def = lookup(&format!("EPSG:{code}")).unwrap();
+                let got = to_lonlat(&def, def.unit, &[[row.check[0], row.check[1]]]);
+                let miss = got.map(|p| haversine_m(p.points[0], [row.check[2], row.check[3]]));
+                let limit = if row.helmert { 2.0 } else { 0.5 };
+                if !matches!(miss, Ok(m) if m < limit) {
+                    bad.push(format!("{code} {} {miss:?}", row.base));
+                }
+            }
+        }
+        assert!(n > 1000, "{n}");
+        assert!(bad.is_empty(), "{} of {n}: {bad:#?}", bad.len());
+    }
+
+    #[test]
+    fn catalog_codes_are_unique_and_each_has_a_plain_name_with_its_unit() {
+        let mut seen = std::collections::HashSet::new();
+        for d in catalog() {
+            assert!(seen.insert(d.code.clone()), "{}", d.code);
+            assert!(
+                d.plain.ends_with("metres")
+                    || d.plain.ends_with("feet")
+                    || d.plain.contains("metres")
+                    || d.plain.contains("feet"),
+                "{} {}",
+                d.code,
+                d.plain
+            );
+        }
+        assert_eq!(
+            lookup("EPSG:27700").unwrap().plain,
+            "British National Grid, metres"
+        );
+        assert_eq!(
+            lookup("EPSG:2278").unwrap().plain,
+            "Texas South Central, US survey feet"
+        );
+        assert!(lookup("EPSG:27700")
+            .unwrap()
+            .datum_note
+            .unwrap()
+            .contains("Helmert"));
     }
 }

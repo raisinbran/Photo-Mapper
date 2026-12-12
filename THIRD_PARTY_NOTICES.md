@@ -38,3 +38,5 @@ Shipping (BC decision, 2026-12-08): the redacted `THIRD_PARTY_LICENSES.txt` is b
 `gen_licenses.py` now fails (and so does `--check` in CI, after `cargo fetch --locked` and `npm ci`) if the source of any Rust crate or any npm package that is not an optional platform binary is missing, so a file generated without the dependencies installed cannot be committed.
 
 The full `THIRD_PARTY_LICENSES.txt` is generated and checked on Linux x64 only (the CI runner): npm installs different optional platform packages on macOS and Windows, so `gen_licenses.py` (without `--platform`) exits 2 there. Use `--platform` for those systems.
+
+Coordinate-system definitions in `src-tauri/src/cad/crs_catalog.tsv` and the area-of-use boxes in `cad/crs.rs` come from the EPSG Geodetic Parameter Dataset (IOGP), as distributed with PROJ (MIT licence). The EPSG terms of use allow free use with the source acknowledged. The file is a derived selection made by `tools/gen_crs_catalog.py`, not the registry, and the app does not endorse or speak for EPSG or IOGP.

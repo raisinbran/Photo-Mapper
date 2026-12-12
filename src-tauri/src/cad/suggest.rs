@@ -131,9 +131,9 @@ fn rank(photos: &[Pt], bounds: Option<[f64; 4]>, units: Units) -> Suggestions {
         [b[0], b[3]],
         [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0],
     ];
-    let catalog = crs::all();
+    let catalog = crs::catalog();
     let mut groups: Vec<(Vec<&CrsDef>, Units, f64)> = Vec::new();
-    for def in &catalog {
+    for def in catalog {
         for &read in &readings {
             // A system's numbers are in its own unit, so a drawing in metres is not offered a feet
             // system (nor the reverse). Feet and US survey feet differ by 2 ppm and count alike.
@@ -379,5 +379,107 @@ mod tests {
         assert_eq!(s.items[0].plain, "Florida East, US survey feet");
         assert!(took.as_secs() < 10, "{took:?}");
         eprintln!("100k cells ranked in {took:?} (debug build)");
+    }
+
+    fn top(photo: Pt, c: Pt, half: f64, units: Units) -> Suggestions {
+        suggest(&[photo], Some(around(c, half)), units)
+    }
+
+    #[test]
+    fn places_around_the_world_get_their_local_system() {
+        let cases = [
+            (
+                [151.2093, -33.8688],
+                [334368.6, 6250948.3],
+                Units::Meters,
+                "MGA zone 56, metres",
+            ),
+            (
+                [-0.1278, 51.5074],
+                [530028.7, 180380.1],
+                Units::Meters,
+                "British National Grid, metres",
+            ),
+            (
+                [4.9, 52.37],
+                [121819.4, 487013.8],
+                Units::Meters,
+                "RD New, metres",
+            ),
+            (
+                [-95.37, 29.76],
+                [3120040.2, 13841753.5],
+                Units::UsSurveyFeet,
+                "Texas South Central, US survey feet",
+            ),
+            (
+                [174.76, -36.85],
+                [1756911.9, 5920321.8],
+                Units::Meters,
+                "New Zealand Transverse Mercator 2000, metres",
+            ),
+        ];
+        for (photo, c, units, plain) in cases {
+            let s = top(photo, c, 200.0, units);
+            assert!(
+                // A grid known by several names (UTM 56S, MGA zone 56) is one suggestion that lists them.
+                s.items.iter().any(|i| i.close
+                    && (i.plain == plain
+                        || i.also.iter().any(|a| a
+                            .name
+                            .ends_with(&format!("/ {}", &plain[..plain.rfind(',').unwrap()]))))),
+                "{plain}: {:?}",
+                s.items
+                    .iter()
+                    .map(|i| (&i.plain, i.distance_km))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn an_old_datum_carries_the_helmert_caveat_and_all_names_of_one_grid_are_listed() {
+        let s = top(
+            [-0.1278, 51.5074],
+            [530028.7, 180380.1],
+            200.0,
+            Units::Meters,
+        );
+        let bng = s
+            .items
+            .iter()
+            .find(|i| i.plain.starts_with("British"))
+            .unwrap();
+        assert!(bng.datum_note.unwrap().contains("Helmert"));
+        let s = top(
+            [-95.37, 29.76],
+            [3120040.2, 13841753.5],
+            200.0,
+            Units::UsSurveyFeet,
+        );
+        let tx = s
+            .items
+            .iter()
+            .find(|i| i.plain.starts_with("Texas South Central"))
+            .unwrap();
+        assert!(tx.also.len() >= 2, "{:?}", tx.also);
+    }
+
+    #[test]
+    fn ranking_the_whole_catalog_is_quick() {
+        let start = std::time::Instant::now();
+        for _ in 0..5 {
+            top(
+                [-95.37, 29.76],
+                [3120040.2, 13841753.5],
+                200.0,
+                Units::UsSurveyFeet,
+            );
+        }
+        eprintln!(
+            "whole catalog, 5 rankings: {:?} (debug build)",
+            start.elapsed()
+        );
+        assert!(start.elapsed().as_secs() < 20);
     }
 }
