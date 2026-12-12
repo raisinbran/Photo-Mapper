@@ -171,6 +171,8 @@ export type DrawingInfo = {
   crsHint: CrsHint | null;
   /** Changes whenever the stored geometry could have changed (content hash and reader version). */
   revision: string;
+  /** Changes with the revision, the placement, the drawing's visibility or any layer's. Not opacity. */
+  display: string;
 };
 /** What the person gave to back a choice of system: a box they know it is in, or places they know. */
 export type CrsConfirmation =
@@ -184,6 +186,22 @@ export type CrsDef = {
   area: [number, number, number, number];
   datumNote: string | null;
 };
+/** A system the library's photos make plausible for a drawing. Never a placement by itself. */
+export type CrsSuggestion = {
+  code: string;
+  /** Plain words without the datum, such as "Florida East, US survey feet". */
+  plain: string;
+  name: string;
+  /** The same grid under other datum names: same numbers here, a small amount apart in a real survey. */
+  also: { code: string; name: string }[];
+  readAs: DrawingUnits;
+  unitsGuessed: boolean;
+  distanceKm: number;
+  close: boolean;
+  why: string;
+  datumNote: string | null;
+};
+export type CrsSuggestions = { items: CrsSuggestion[]; note: string | null };
 export type KnownPlacement = { code: string; confirmation: CrsConfirmation; maxErrorM: number | null };
 export type KnownCrs = KnownPlacement & {
   name: string;
@@ -222,6 +240,34 @@ export type Relinked = {
   different: number;
   reason: string | null;
 };
+
+export type Paper = 'letter' | 'legal' | 'tabloid' | 'a4' | 'a3';
+/** What the window asks to print: typed settings, and what it showed. Never a path. */
+export type PrintRequest = {
+  title: string;
+  subtitle: string;
+  paper: Paper;
+  landscape: boolean;
+  marginPt: number;
+  /** Degrees; `east` may pass 180 when the area crosses the antimeridian. */
+  extent: { west: number; south: number; east: number; north: number };
+  /** Each photo at the position the map showed it. */
+  photos: { id: number; lon: number; lat: number }[];
+  /** Each drawing with its `display` key as the map showed it. */
+  drawings: { id: number; display: string }[];
+};
+export type PrintSummary = { photos: number; paths: number; mapBox: [number, number, number, number]; scaleBarM: number };
+/** A composed page: an SVG drawn from the PDF that saving writes, and the number that names it. */
+export type PrintPreview = {
+  token: number;
+  svg: string;
+  widthPt: number;
+  heightPt: number;
+  summary: PrintSummary;
+  suggestedName: string;
+  bytes: number;
+};
+export type PrintSaved = { fileName: string; bytes: number; replaced: boolean; tempLeft: string | null };
 
 export const api = {
   appInfo: () => invoke<AppInfo>('app_info'),
@@ -280,6 +326,8 @@ export const api = {
   /** Systems whose area overlaps a `[west, south, east, north]` box. A suggestion, not a check. */
   suggestKnownCrs: (region: [number, number, number, number]) =>
     invoke<CrsDef[]>('suggest_known_crs', { region }),
+  /** Systems that put the drawing near the library's located photos, best first. A suggestion only. */
+  suggestCrsForDrawing: (id: number) => invoke<CrsSuggestions>('suggest_crs_for_drawing', { id }),
   /** Refused unless the confirmation agrees with where the system puts the drawing. */
   placeDrawingWithCrs: (id: number, code: string, confirmation: CrsConfirmation, expectedRevision: string) =>
     invoke<KnownPlacement>('place_drawing_with_crs', { id, code, confirmation, expectedRevision }),
@@ -293,4 +341,8 @@ export const api = {
   openOsmCopyright: () => invoke<void>('open_osm_copyright'),
   /** JPEG bytes of a small preview, made from the original on first use and then cached. */
   thumbnail: (id: number) => invoke<ArrayBuffer>('thumbnail', { id }),
+  /** Composes the page from the library; refused if anything differs from what was shown. */
+  preparePrint: (request: PrintRequest) => invoke<PrintPreview>('prepare_print', { request }),
+  /** Saves the previewed page through the native dialog; null when the person cancels. */
+  savePrint: (token: number) => invoke<PrintSaved | null>('save_print', { token }),
 };

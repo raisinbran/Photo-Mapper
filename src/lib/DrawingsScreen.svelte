@@ -19,7 +19,8 @@
     onlayer: (id: number, name: string, on: boolean) => void;
     onpreview: (controls: Control[]) => Promise<Registration>;
     onregister: (id: number, controls: Control[], revision: string) => Promise<Registration>;
-    crs: Omit<CrsApi, 'place'> & {
+    crs: Omit<CrsApi, 'place' | 'fromPhotos'> & {
+      fromPhotos: (id: number) => ReturnType<CrsApi['fromPhotos']>;
       place: (id: number, code: string, confirmation: Parameters<CrsApi['place']>[1], revision: string) => ReturnType<CrsApi['place']>;
     };
     /** Ids with a placement write in flight. */
@@ -66,7 +67,11 @@
       onlayer={(name, on) => onlayer(d.id, name, on)}
       {onpreview}
       onregister={(controls, revision) => onregister(d.id, controls, revision)}
-      crs={{ ...crs, place: (code, c, revision) => crs.place(d.id, code, c, revision) }}
+      crs={{
+        ...crs,
+        place: (code, c, revision) => crs.place(d.id, code, c, revision),
+        fromPhotos: () => crs.fromPhotos(d.id),
+      }}
       locked={placing.includes(d.id)}
       onclear={() => onclear(d.id)}
       zoomable={drawn.includes(d.id)}

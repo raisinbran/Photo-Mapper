@@ -21,8 +21,10 @@ Nothing is pushed by extract or build. publish does not trust that its commit ca
 it scans the commit's entire history itself. It never moves an existing branch, pushes no
 tags or other refs, and never merges. The remote must have exactly one URL, the same for fetch
 and push, and it must be the repository the PR is opened in. The target branch is read from the
-remote itself, not from a local tracking ref. Fetch complete history first
-(git fetch --unshallow): the gate refuses shallow history.
+remote itself, not from a local tracking ref. The tool trusts the machine it runs on: its Git
+and SSH configuration and its environment are taken as they are, so it is no defence against
+someone who controls that computer. Fetch complete history first (git fetch --unshallow): the
+gate refuses shallow history.
 """
 import argparse
 import hashlib

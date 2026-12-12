@@ -14,6 +14,8 @@ use super::register::Control;
 use super::{Feature, Pt, Units};
 
 const WGS84_LONLAT: &str = "+proj=longlat +datum=WGS84 +no_defs";
+const HARN_NOTE: &str = "NAD83(HARN) is treated as identical to WGS84. The real difference from WGS84 and from plain NAD83 depends on the realization and epoch, roughly a metre or less in Florida, and no datum grid is applied.";
+const NAD83_2011_NOTE: &str = "NAD83(2011) is treated as identical to WGS84. The real difference from WGS84 and from plain NAD83 depends on the realization and epoch, roughly a metre or less in Florida, and no datum grid is applied.";
 const NAD83_NOTE: &str = "NAD83 is treated as identical to WGS84. The two differ by about one to two metres in North America, and no datum grid is applied.";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -28,6 +30,8 @@ pub struct CrsDef {
     /// `[west, south, east, north]` in degrees: the bounding box of the EPSG area of use.
     pub area: [f64; 4],
     pub datum_note: Option<&'static str>,
+    /// The name without its datum, in words a person would say: "Florida East, US survey feet".
+    pub plain: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,11 +105,116 @@ fn utm(code: u32, zone: u32, north: bool, nad83: bool) -> CrsDef {
             ]
         },
         datum_note: nad83.then_some(NAD83_NOTE),
+        plain: String::new(),
+    }
+}
+
+/// Florida State Plane zones. East and West are transverse Mercator, North is Lambert conic. The
+/// three NAD83 realizations share one projection: this app applies no datum shift between them,
+/// and says so in `datum_note`.
+fn florida(v: &mut Vec<CrsDef>) {
+    // (zone, projection, area-of-use box from the EPSG registry)
+    let zones: [(&str, &str, [f64; 4]); 3] = [
+        (
+            "East",
+            "+proj=tmerc +lat_0=24.3333333333333 +lon_0=-81 +k=0.999941177",
+            [-82.33, 24.41, -79.97, 30.83],
+        ),
+        (
+            "West",
+            "+proj=tmerc +lat_0=24.3333333333333 +lon_0=-82 +k=0.999941177",
+            [-83.34, 26.27, -81.13, 29.6],
+        ),
+        (
+            "North",
+            "+proj=lcc +lat_0=29 +lon_0=-84.5 +lat_1=30.75 +lat_2=29.5833333333333",
+            [-87.63, 29.21, -82.04, 31.01],
+        ),
+    ];
+    // (datum label, [east, west, north] metre codes, [east, west, north] US survey foot codes)
+    let datums: [(&str, [u32; 3], [u32; 3], &'static str); 3] = [
+        (
+            "NAD83",
+            [26958, 26959, 26960],
+            [2236, 2237, 2238],
+            NAD83_NOTE,
+        ),
+        (
+            "NAD83(HARN)",
+            [2777, 2778, 2779],
+            [2881, 2882, 2883],
+            HARN_NOTE,
+        ),
+        (
+            "NAD83(2011)",
+            [6437, 6442, 6440],
+            [6438, 6443, 6441],
+            NAD83_2011_NOTE,
+        ),
+    ];
+    for (i, (zone, proj, area)) in zones.iter().enumerate() {
+        // False easting is metres in the projection string: 200000 m (East, West) or 600000 m
+        // (North). The US survey foot ones are 200000.0001016 m, which is 656166.667 US ft.
+        let x0 = if *zone == "North" { "600000" } else { "200000" };
+        for (datum, metres, feet, note) in datums {
+            for (code, ft) in [(metres[i], false), (feet[i], true)] {
+                let x0 = if ft && *zone != "North" {
+                    "200000.0001016"
+                } else {
+                    x0
+                };
+                v.push(CrsDef {
+                    code: format!("EPSG:{code}"),
+                    name: format!(
+                        "{datum} / Florida {zone} ({})",
+                        if ft { "US survey feet" } else { "metres" }
+                    ),
+                    proj: format!(
+                        "{proj} +x_0={x0} +y_0=0 +datum=NAD83 +units={} +no_defs",
+                        if ft { "us-ft" } else { "m" }
+                    ),
+                    unit: if ft {
+                        Units::UsSurveyFeet
+                    } else {
+                        Units::Meters
+                    },
+                    area: *area,
+                    datum_note: Some(note),
+                    plain: String::new(),
+                });
+            }
+        }
+    }
+}
+
+/// A projection string with the ellipsoid words of NAD83, GRS80 and WGS84 made alike: the app
+/// treats those as one (they differ by 0.1 mm in flattening). Any other ellipsoid or a Helmert
+/// shift stays in the comparison, so a catalog addition can never be equated with a different
+/// transformation by accident.
+fn grid_of(proj: &str) -> Vec<&str> {
+    proj.split_whitespace()
+        .map(|t| match t {
+            "+datum=NAD83" | "+datum=WGS84" | "+ellps=GRS80" | "+ellps=WGS84" => "+ellps=GRS80",
+            t => t,
+        })
+        .collect()
+}
+
+impl CrsDef {
+    /// True when both use the same projection, unit and transformation to WGS84, so they put a
+    /// point in the same place here.
+    pub fn same_grid(&self, other: &CrsDef) -> bool {
+        self.unit == other.unit && grid_of(&self.proj) == grid_of(&other.proj)
     }
 }
 
 /// Every system in the catalog.
 pub fn all() -> Vec<CrsDef> {
+    catalog().to_vec()
+}
+
+/// The systems written out in this file, before the generated ones are added.
+fn hand_made() -> Vec<CrsDef> {
     let mut v = Vec::new();
     for zone in 1..=60 {
         v.push(utm(32600 + zone, zone, true, false));
@@ -123,6 +232,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::UsSurveyFeet,
         area: [-123.02, 36.73, -117.83, 38.71],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:2226".into(),
@@ -131,6 +241,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::UsSurveyFeet,
         area: [-124.06, 38.02, -119.54, 40.16],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:26942".into(),
@@ -139,6 +250,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::Meters,
         area: [-124.06, 38.02, -119.54, 40.16],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:2228".into(),
@@ -147,6 +259,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::UsSurveyFeet,
         area: [-122.01, 35.78, -115.62, 37.58],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:26944".into(),
@@ -155,6 +268,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::Meters,
         area: [-122.01, 35.78, -115.62, 37.58],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:2229".into(),
@@ -163,6 +277,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::UsSurveyFeet,
         area: [-121.42, 32.76, -114.12, 35.81],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:26945".into(),
@@ -171,6 +286,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::Meters,
         area: [-121.42, 32.76, -114.12, 35.81],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:2230".into(),
@@ -179,6 +295,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::UsSurveyFeet,
         area: [-118.15, 32.53, -114.42, 34.08],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:26946".into(),
@@ -187,8 +304,132 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::Meters,
         area: [-118.15, 32.53, -114.42, 34.08],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
+    florida(&mut v);
     v
+}
+
+const GENERIC_NOTE: &str = "Its datum is treated as identical to WGS84. The real difference depends on the datum realization and epoch and can be a metre or more, and no datum grid is applied.";
+const HELMERT_NOTE: &str = "Its older datum is moved to WGS84 with one published Helmert shift, which can be several metres off. The accurate national grid shift is not available.";
+
+/// One line of `crs_catalog.tsv`, made by `tools/gen_crs_catalog.py`.
+struct Row<'a> {
+    base: &'a str,
+    unit: Units,
+    area: [f64; 4],
+    helmert: bool,
+    /// `[easting, northing, longitude, latitude]` points from PROJ, read only by the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    checks: Vec<[f64; 4]>,
+    proj: &'a str,
+    /// Code, datum name, and the variant's own area when it differs from the line's.
+    variants: Vec<(u32, &'a str, Option<[f64; 4]>)>,
+}
+
+fn parse_rows(text: &str) -> Vec<Row<'_>> {
+    let nums = |s: &str| -> Vec<f64> { s.split(',').map(|v| v.parse().expect("number")).collect() };
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            Row {
+                base: f[0],
+                unit: match f[1] {
+                    "m" => Units::Meters,
+                    "usft" => Units::UsSurveyFeet,
+                    "ft" => Units::Feet,
+                    other => panic!("unit {other}"),
+                },
+                area: [f[2], f[3], f[4], f[5]].map(|v| v.parse().expect("area")),
+                helmert: f[6] == "helmert",
+                checks: f[7]
+                    .split(';')
+                    .map(|p| {
+                        let c = nums(p);
+                        [c[0], c[1], c[2], c[3]]
+                    })
+                    .collect(),
+                proj: f[8],
+                variants: f[9]
+                    .split(',')
+                    .map(|v| {
+                        let (head, area) = match v.split_once('@') {
+                            Some((h, a)) => {
+                                let a: Vec<f64> =
+                                    a.split('/').map(|v| v.parse().expect("area")).collect();
+                                (h, Some([a[0], a[1], a[2], a[3]]))
+                            }
+                            None => (v, None),
+                        };
+                        let (code, datum) = head.split_once(':').expect("code:datum");
+                        (code.parse().expect("code"), datum, area)
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+fn data_systems() -> Vec<CrsDef> {
+    let mut v = Vec::new();
+    for row in parse_rows(include_str!("crs_catalog.tsv")) {
+        let units = match row.unit {
+            Units::UsSurveyFeet => "+units=us-ft",
+            Units::Feet => "+units=ft",
+            _ => "+units=m",
+        };
+        for (code, datum, area) in &row.variants {
+            v.push(CrsDef {
+                code: format!("EPSG:{code}"),
+                name: format!("{datum} / {}", row.base),
+                proj: format!("{} {units} +no_defs", row.proj),
+                unit: row.unit,
+                area: area.unwrap_or(row.area),
+                datum_note: Some(if row.helmert {
+                    HELMERT_NOTE
+                } else {
+                    GENERIC_NOTE
+                }),
+                plain: String::new(),
+            });
+        }
+    }
+    v
+}
+
+/// Every system in the catalog, built once.
+pub fn catalog() -> &'static [CrsDef] {
+    static CATALOG: std::sync::OnceLock<Vec<CrsDef>> = std::sync::OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let mut v = hand_made();
+        v.extend(data_systems());
+        for d in &mut v {
+            d.plain = plain_of_unit(&d.name, d.unit);
+        }
+        v
+    })
+}
+
+/// "NAD83 / Texas South Central (ftUS)" is "Texas South Central, US survey feet"; a name with no
+/// unit in it is given its unit.
+fn plain_of_unit(name: &str, unit: Units) -> String {
+    let rest = name.split_once(" / ").map_or(name, |(_, r)| r);
+    let (head, tail) = match rest.split_once(" (") {
+        Some((h, t)) => (h, Some(t.trim_end_matches(')'))),
+        None => (rest, None),
+    };
+    let words = match tail {
+        Some("ftUS") => "US survey feet",
+        Some("ft") => "feet",
+        Some(t) if t.contains("feet") || t.contains("metres") => t,
+        _ => match unit {
+            Units::UsSurveyFeet => "US survey feet",
+            Units::Feet => "feet",
+            _ => "metres",
+        },
+    };
+    format!("{head}, {words}")
 }
 
 /// Looks a system up by its code, such as `EPSG:32618`. The prefix is not case sensitive.
@@ -198,20 +439,21 @@ pub fn lookup(code: &str) -> Option<CrsDef> {
     if !prefix.eq_ignore_ascii_case("epsg") {
         return None;
     }
-    all().into_iter().find(|d| d.code[5..] == *number)
+    catalog().iter().find(|d| d.code[5..] == *number).cloned()
 }
 
 /// Systems whose area overlaps `region` (`[west, south, east, north]`), for suggesting candidates.
 /// A suggestion is not a confirmation; the person still compares and confirms.
 pub fn candidates(region: [f64; 4]) -> Vec<CrsDef> {
-    all()
-        .into_iter()
+    catalog()
+        .iter()
         .filter(|d| {
             d.area[0] < region[2]
                 && region[0] < d.area[2]
                 && d.area[1] < region[3]
                 && region[1] < d.area[3]
         })
+        .cloned()
         .collect()
 }
 
@@ -665,7 +907,8 @@ mod tests {
                 && !codes.contains(&"EPSG:32718".to_string())
         );
         let all = all();
-        assert_eq!(all.len(), 60 + 60 + 23 + 9);
+        assert_eq!(hand_made().len(), 60 + 60 + 23 + 9 + 18);
+        assert_eq!(all.len(), hand_made().len() + data_systems().len());
         let mut seen: Vec<_> = all.iter().map(|d| d.code.clone()).collect();
         seen.sort();
         seen.dedup();
@@ -794,5 +1037,180 @@ mod tests {
             confirm("EPSG:32618", Units::Meters, b, c).unwrap_err(),
             ConfirmError::BadControls
         );
+    }
+
+    #[test]
+    fn florida_zones_match_an_independent_projection() {
+        // Expected values from PROJ 9.8.1 for the same longitude and latitude. The three NAD83
+        // realizations are projected alike here, so the HARN and 2011 codes are checked against
+        // the plain NAD83 numbers, and the shift PROJ applies to HARN is the documented gap.
+        let cases = [
+            (
+                "EPSG:2236",
+                Units::UsSurveyFeet,
+                [937132.935, 651102.341],
+                [-80.1437, 26.1224],
+            ),
+            (
+                "EPSG:26958",
+                Units::Meters,
+                [285638.690, 198456.390],
+                [-80.1437, 26.1224],
+            ),
+            (
+                "EPSG:2237",
+                Units::UsSurveyFeet,
+                [508564.728, 1315020.274],
+                [-82.4572, 27.9506],
+            ),
+            (
+                "EPSG:26959",
+                Units::Meters,
+                [155010.839, 400818.981],
+                [-82.4572, 27.9506],
+            ),
+            (
+                "EPSG:2238",
+                Units::UsSurveyFeet,
+                [2037610.674, 523139.866],
+                [-84.2807, 30.4383],
+            ),
+            (
+                "EPSG:26960",
+                Units::Meters,
+                [621064.976, 159453.350],
+                [-84.2807, 30.4383],
+            ),
+            (
+                "EPSG:6438",
+                Units::UsSurveyFeet,
+                [937132.935, 651102.341],
+                [-80.1437, 26.1224],
+            ),
+        ];
+        for (code, unit, en, lonlat) in cases {
+            let (p, outside) = one(code, unit, en);
+            assert_eq!(outside, 0, "{code}");
+            assert!(haversine_m(p, lonlat) < 0.5, "{code}: {p:?}");
+        }
+        // HARN: PROJ shifts it by under a metre and a half; this app does not, and says so.
+        let (p, _) = one("EPSG:2881", Units::UsSurveyFeet, [937133.790, 651100.620]);
+        assert!(haversine_m(p, [-80.1437, 26.1224]) < 1.5);
+        assert!(lookup("EPSG:2881")
+            .unwrap()
+            .datum_note
+            .unwrap()
+            .contains("no datum grid"));
+    }
+
+    #[test]
+    fn florida_has_east_west_north_in_three_datums_and_two_units() {
+        for zone in ["East", "West", "North"] {
+            for datum in ["NAD83", "NAD83(HARN)", "NAD83(2011)"] {
+                for unit in ["metres", "US survey feet"] {
+                    let name = format!("{datum} / Florida {zone} ({unit})");
+                    assert!(all().iter().any(|d| d.name == name), "{name}");
+                }
+            }
+        }
+        let d = lookup("epsg:2881").unwrap();
+        assert_eq!(d.plain, "Florida East, US survey feet");
+        assert_eq!(d.unit, Units::UsSurveyFeet);
+        let codes: std::collections::HashSet<_> = all().into_iter().map(|d| d.code).collect();
+        assert_eq!(codes.len(), all().len());
+    }
+
+    #[test]
+    fn every_generated_system_agrees_with_proj_at_three_points() {
+        // Each line carries three points made by PROJ from its own definition
+        // (tools/gen_crs_catalog.py). Variants of a line share its projection only because the
+        // generator groups exactly equal parameters and ellipsoid, so one check covers them all.
+        let mut bad = Vec::new();
+        let mut n = 0;
+        for row in parse_rows(include_str!("crs_catalog.tsv")) {
+            for (code, _, _) in &row.variants {
+                let def = lookup(&format!("EPSG:{code}")).unwrap();
+                for c in &row.checks {
+                    n += 1;
+                    let got = to_lonlat(&def, def.unit, &[[c[0], c[1]]]);
+                    let miss = got.map(|p| haversine_m(p.points[0], [c[2], c[3]]));
+                    let limit = if row.helmert { 1.0 } else { 0.1 };
+                    if !matches!(miss, Ok(m) if m < limit) {
+                        bad.push(format!("{code} {} {miss:?}", row.base));
+                    }
+                }
+            }
+        }
+        assert!(n > 3000, "{n}");
+        assert!(bad.is_empty(), "{} of {n}: {bad:#?}", bad.len());
+    }
+
+    #[test]
+    fn each_code_keeps_its_own_area_so_the_wrong_code_is_refused() {
+        // UTM zone 18N on three datums, with very different areas of use: Venezuela (REGVEN),
+        // Canada (NAD83(CSRS)) and Greenland (GR96). The same numbers must be accepted only by
+        // the code whose area holds the place.
+        let region = |w, s, e, n| Confirmation::Region {
+            region: [w, s, e, n],
+        };
+        // Near Ottawa: 18N easting 445000, northing 5030000 metres.
+        let b = Some([445000.0, 5029900.0, 445100.0, 5030100.0]);
+        let ottawa = region(-76.0, 45.0, -75.0, 46.0);
+        assert!(confirm("EPSG:2959", Units::Meters, b, ottawa.clone()).is_ok());
+        assert_eq!(
+            confirm("EPSG:2201", Units::Meters, b, ottawa.clone()).unwrap_err(),
+            ConfirmError::OutsideArea
+        );
+        assert_eq!(
+            confirm("EPSG:3178", Units::Meters, b, ottawa).unwrap_err(),
+            ConfirmError::OutsideArea
+        );
+        let (ven, can) = (lookup("EPSG:2201").unwrap(), lookup("EPSG:2959").unwrap());
+        assert!(ven.area[3] < 15.0 && can.area[1] > 40.0);
+    }
+
+    #[test]
+    fn grids_with_a_different_ellipsoid_or_shift_are_not_one_grid() {
+        let base = lookup("EPSG:27700").unwrap();
+        let mut other = base.clone();
+        other.proj = base.proj.replace("+towgs84=446.448", "+towgs84=446.0");
+        assert!(!base.same_grid(&other));
+        let mut ellps = base.clone();
+        ellps.proj = base.proj.replace("+ellps=airy", "+ellps=bessel");
+        assert!(!base.same_grid(&ellps));
+        // The modern NAD83, GRS80 and WGS84 words are treated alike.
+        assert!(lookup("EPSG:2881")
+            .unwrap()
+            .same_grid(&lookup("EPSG:2236").unwrap()));
+    }
+
+    #[test]
+    fn catalog_codes_are_unique_and_each_has_a_plain_name_with_its_unit() {
+        let mut seen = std::collections::HashSet::new();
+        for d in catalog() {
+            assert!(seen.insert(d.code.clone()), "{}", d.code);
+            assert!(
+                d.plain.ends_with("metres")
+                    || d.plain.ends_with("feet")
+                    || d.plain.contains("metres")
+                    || d.plain.contains("feet"),
+                "{} {}",
+                d.code,
+                d.plain
+            );
+        }
+        assert_eq!(
+            lookup("EPSG:27700").unwrap().plain,
+            "British National Grid, metres"
+        );
+        assert_eq!(
+            lookup("EPSG:2278").unwrap().plain,
+            "Texas South Central, US survey feet"
+        );
+        assert!(lookup("EPSG:27700")
+            .unwrap()
+            .datum_note
+            .unwrap()
+            .contains("Helmert"));
     }
 }
