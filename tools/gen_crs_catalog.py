@@ -28,11 +28,16 @@ import sys
 import warnings
 from collections import Counter
 
+import os
+
+os.environ["PROJ_NETWORK"] = "OFF"  # no grid or registry download during generation
+
 import pyproj
 from pyproj import CRS, Transformer
 from pyproj.database import get_database_metadata, query_crs_info
 
 warnings.simplefilter("ignore")
+pyproj.network.set_network_enabled(False)
 
 # Datum names (the part before " / ") the app treats as WGS 84, with the stated caveat.
 EQUAL = {
@@ -189,7 +194,8 @@ def generate():
     for why, n in sorted(skipped.items()):
         print(f"skipped {n}: {why}", file=sys.stderr)
     for code, d in sorted(helmert_dev.items()):
-        print(f"Helmert {code}: at most {d:.1f} m from PROJ's registry operation (no grid)", file=sys.stderr)
+        print(f"Helmert {code}: at most {d:.1f} m from the registry operation in this PROJ install "
+              "(diagnostic only; depends on the installed data, not part of the checks)", file=sys.stderr)
     return "\n".join(lines) + "\n"
 
 

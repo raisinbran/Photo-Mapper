@@ -187,18 +187,22 @@ fn florida(v: &mut Vec<CrsDef>) {
     }
 }
 
-/// A projection string without its datum and ellipsoid words, so one grid under two datum names
-/// compares equal.
+/// A projection string with the ellipsoid words of NAD83, GRS80 and WGS84 made alike: the app
+/// treats those as one (they differ by 0.1 mm in flattening). Any other ellipsoid or a Helmert
+/// shift stays in the comparison, so a catalog addition can never be equated with a different
+/// transformation by accident.
 fn grid_of(proj: &str) -> Vec<&str> {
     proj.split_whitespace()
-        .filter(|t| {
-            !t.starts_with("+datum=") && !t.starts_with("+ellps=") && !t.starts_with("+towgs84=")
+        .map(|t| match t {
+            "+datum=NAD83" | "+datum=WGS84" | "+ellps=GRS80" | "+ellps=WGS84" => "+ellps=GRS80",
+            t => t,
         })
         .collect()
 }
 
 impl CrsDef {
-    /// True when both use the same projection and unit, so they put a point in the same place here.
+    /// True when both use the same projection, unit and transformation to WGS84, so they put a
+    /// point in the same place here.
     pub fn same_grid(&self, other: &CrsDef) -> bool {
         self.unit == other.unit && grid_of(&self.proj) == grid_of(&other.proj)
     }
@@ -1163,6 +1167,21 @@ mod tests {
         );
         let (ven, can) = (lookup("EPSG:2201").unwrap(), lookup("EPSG:2959").unwrap());
         assert!(ven.area[3] < 15.0 && can.area[1] > 40.0);
+    }
+
+    #[test]
+    fn grids_with_a_different_ellipsoid_or_shift_are_not_one_grid() {
+        let base = lookup("EPSG:27700").unwrap();
+        let mut other = base.clone();
+        other.proj = base.proj.replace("+towgs84=446.448", "+towgs84=446.0");
+        assert!(!base.same_grid(&other));
+        let mut ellps = base.clone();
+        ellps.proj = base.proj.replace("+ellps=airy", "+ellps=bessel");
+        assert!(!base.same_grid(&ellps));
+        // The modern NAD83, GRS80 and WGS84 words are treated alike.
+        assert!(lookup("EPSG:2881")
+            .unwrap()
+            .same_grid(&lookup("EPSG:2236").unwrap()));
     }
 
     #[test]

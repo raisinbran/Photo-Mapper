@@ -41,6 +41,8 @@ const def = (code: string, name: string): CrsDef => ({
 const catalog = [
   def('EPSG:2236', 'NAD83 / Florida East (US survey feet)'),
   def('EPSG:2881', 'NAD83(HARN) / Florida East (US survey feet)'),
+  def('EPSG:2260', 'NAD83 / New York East (ftUS)'),
+  def('EPSG:3424', 'NAD83 / New Jersey (ftUS)'),
 ];
 
 function mountPicker(
@@ -173,5 +175,37 @@ describe('KnownCrsPicker suggestions', () => {
     finish({});
     await m.settle();
     expect(m.target.querySelector<HTMLInputElement>('input[type="radio"][value="EPSG:2881"]')!.disabled).toBe(false);
+  });
+
+  it('keeps New Jersey and New York East apart and submits the exact code chosen', async () => {
+    const place = vi.fn().mockResolvedValue({});
+    const shared: CrsSuggestions = {
+      note: null,
+      items: [
+        {
+          ...answer.items[0],
+          code: 'EPSG:2260',
+          plain: 'New York East, US survey feet',
+          name: 'NAD83 / New York East (ftUS)',
+          also: [{ code: 'EPSG:3424', name: 'NAD83 / New Jersey (ftUS)' }],
+        },
+      ],
+    };
+    const { m } = mountPicker(async () => shared, { place });
+    button(m).click();
+    await m.settle();
+    const labels = [...m.target.querySelectorAll('label.check')].map((l) => l.textContent?.trim());
+    expect(labels).toContain('NAD83 / New Jersey (ftUS) (EPSG:3424)');
+    expect(labels).toContain('NAD83 / New York East (ftUS) (EPSG:2260)');
+    m.target.querySelector<HTMLInputElement>('input[type="radio"][value="EPSG:3424"]')!.click();
+    await m.settle();
+    const inputs = [...m.target.querySelectorAll<HTMLInputElement>('input[aria-label^="Region"]')];
+    ['-74.4', '40.9', '-74.0', '41.1'].forEach((v, i) => {
+      inputs[i].value = v;
+      inputs[i].dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    [...m.target.querySelectorAll('button')].find((b) => b.textContent?.includes('Place with this system'))!.click();
+    await m.settle();
+    expect(place).toHaveBeenCalledWith('EPSG:3424', { kind: 'region', region: [-74.4, 40.9, -74.0, 41.1] }, 'r1');
   });
 });
