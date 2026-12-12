@@ -1,13 +1,13 @@
 //! Print job (#103, step 2): what happens between a print request and a PDF on disk.
 //!
-//! The renderer sends a [`PrintRequest`]: page settings, the area, and the ids of the photos and
-//! drawings it showed, each drawing with the revision it showed. It never sends a path, a URL or
-//! markup. [`prepare`] reads those photos and drawings from the library, refuses the page if any
-//! is gone or has changed since (the person refreshes rather than getting a page that mixes old
-//! and new), and composes the PDF in memory. [`publish`] then writes those bytes into the folder
-//! the person chose in the native save dialog: under an owned temporary name first, read back,
-//! and only then given the chosen name, so the name never holds a partial file and nothing is
-//! replaced that the person did not choose to replace.
+//! The renderer sends a [`PrintRequest`]: page settings, the area, each photo it showed with the
+//! position it showed it at, and each drawing it showed with that drawing's display key. It never
+//! sends a path, a URL or markup. [`prepare`] reads those photos and drawings from the library in
+//! one read transaction, refuses the page if any is gone or now differs from what was shown (the
+//! person refreshes rather than getting a page that mixes old and new), and composes the PDF in
+//! memory. [`publish`] then writes those bytes into the folder the person chose in the native save
+//! dialog: under an owned temporary name first, read back, and only then given the chosen name, so
+//! the name never holds a partial file and nothing is replaced without the person's confirmation.
 
 use super::{render, Extent, Marker, Page, Paper, Path as ScenePath, Scene, Summary};
 use crate::cad::{Feature, Fill};
@@ -16,19 +16,34 @@ use crate::export::{
     failure_message, hard_link, is_read_only, place_with, safe_name, stamp_of, Stamp, Temp,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// Drawing colour on the page, the same orange the map uses for drawings.
 const DRAWING_COLOUR: [u8; 3] = [0xd9, 0x48, 0x0f];
 
-/// One drawing to print and the revision the person saw when they set up the page.
+/// How far, in degrees, a stored position may differ from the one the renderer sent and still be
+/// the same position. Positions cross to the renderer and back as JSON numbers, which can lose the
+/// last binary digit; about 0.1 mm on the ground, far below anything a page can show.
+const SAME_POSITION_DEG: f64 = 1e-9;
+
+/// One photo to print, at the position the person saw it.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PhotoRef {
+    pub id: i64,
+    pub lon: f64,
+    pub lat: f64,
+}
+
+/// One drawing to print and its display key (`DrawingInfo::display`) when the person set up the
+/// page: content, placement, and which layers showed.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DrawingRef {
     pub id: i64,
-    pub revision: String,
+    pub display: String,
 }
 
 /// What the renderer may ask for. Every field is typed; there is no path or free-form markup.
@@ -41,7 +56,7 @@ pub struct PrintRequest {
     pub landscape: bool,
     pub margin_pt: f64,
     pub extent: Extent,
-    pub photo_ids: Vec<i64>,
+    pub photos: Vec<PhotoRef>,
     pub drawings: Vec<DrawingRef>,
 }
 
@@ -54,9 +69,21 @@ pub struct Prepared {
     pub suggested_name: String,
 }
 
+/// Most drawing paths and points one page gathers; the composer's own limits.
+#[derive(Debug, Clone, Copy)]
+struct Budget {
+    paths: usize,
+    points: usize,
+}
+
+const PAGE_BUDGET: Budget = Budget {
+    paths: super::MAX_PATHS,
+    points: super::MAX_POINTS,
+};
+
 /// Reads the requested photos and drawings from the library and composes the page.
 pub fn prepare(store: &Store, request: &PrintRequest) -> Result<Prepared, String> {
-    let scene = freeze(store, request)?;
+    let scene = freeze(store, request, PAGE_BUDGET)?;
     let (pdf, summary) = render(&scene).map_err(|e| e.to_string())?;
     Ok(Prepared {
         pdf,
@@ -74,30 +101,35 @@ fn suggested_name(title: &str) -> String {
     }
 }
 
-/// Builds the scene from the library as it is now, refusing anything that no longer matches.
-fn freeze(store: &Store, request: &PrintRequest) -> Result<Scene, String> {
-    if request.photo_ids.len() > super::MAX_PHOTOS {
+/// Builds the scene from the library as it is now, refusing anything that differs from what the
+/// renderer showed. All reads share one read transaction, so they see one state of the library.
+fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene, String> {
+    if request.photos.len() > super::MAX_PHOTOS {
         return Err(format!(
             "A page can show at most {} photos.",
             super::MAX_PHOTOS
         ));
     }
-    if request.drawings.len() > super::MAX_PATHS {
+    if request.drawings.len() > budget.paths {
         return Err("Too many drawings were chosen for one page.".into());
     }
-    let photos = freeze_photos(store, &request.photo_ids)?;
-    let mut drawings = Vec::new();
+    let _read = store
+        .conn()
+        .unchecked_transaction()
+        .map_err(|e| e.to_string())?;
+    let photos = freeze_photos(store, &request.photos)?;
     let listed = store.drawings().map_err(|e| e.to_string())?;
+    let mut drawings = Vec::new();
+    let mut points = 0usize;
     let mut seen = HashSet::new();
     for wanted in &request.drawings {
+        let current = match listed.iter().find(|d| d.id == wanted.id) {
+            Some(d) if d.display == wanted.display && d.visible => d,
+            _ => return Err(changed()),
+        };
         if !seen.insert(wanted.id) {
             continue;
         }
-        let info = listed.iter().find(|d| d.id == wanted.id);
-        let current = match info {
-            Some(d) if d.revision == wanted.revision && d.visible => d,
-            _ => return Err(changed()),
-        };
         let hidden: HashSet<&str> = current
             .layers
             .iter()
@@ -108,7 +140,18 @@ fn freeze(store: &Store, request: &PrintRequest) -> Result<Scene, String> {
             .drawing_map_geometry(current.id)
             .map_err(|e| e.to_string())?
             .ok_or_else(changed)?;
-        drawings.extend(visible_paths(features, &hidden));
+        let kept = visible_paths(features, &hidden);
+        // Counted before this drawing is kept and before the next one is read, so a page that is
+        // over the limit stops here instead of gathering every drawing first.
+        points = points.saturating_add(kept.iter().map(|p| p.points.len()).sum());
+        if drawings.len() + kept.len() > budget.paths || points > budget.points {
+            return Err(format!(
+                "The drawings on this page have too much detail to print together (at most {} \
+                 lines and {} points). Hide some drawings or layers and try again.",
+                budget.paths, budget.points
+            ));
+        }
+        drawings.extend(kept);
     }
     Ok(Scene {
         title: request.title.clone(),
@@ -126,37 +169,66 @@ fn freeze(store: &Store, request: &PrintRequest) -> Result<Scene, String> {
 }
 
 fn changed() -> String {
-    "A drawing on this page changed, was hidden or was removed since the page was set up. \
-     Refresh the page and try again."
+    "A drawing on this page changed, was moved, was hidden or was removed since the page was set \
+     up. Refresh the page and try again."
         .into()
 }
 
-/// Each requested photo's position. A photo that is gone or no longer has a position refuses
-/// the page: printing without it would quietly differ from what the person saw.
-fn freeze_photos(store: &Store, ids: &[i64]) -> Result<Vec<Marker>, String> {
-    let wanted: HashSet<i64> = ids.iter().copied().collect();
-    let mut found = Vec::with_capacity(wanted.len());
-    for p in store.all_photos().map_err(|e| e.to_string())? {
-        if !wanted.contains(&p.id) {
-            continue;
-        }
-        if let (Some(lat), Some(lon)) = (p.lat, p.lon) {
-            found.push(Marker { id: p.id, lon, lat });
+/// Each requested photo at its stored position, which must still be the position the renderer
+/// showed. A photo that is gone, has lost its position or has moved (a reimport can replace the
+/// position of a photo that keeps its id) refuses the page: printing it would quietly differ
+/// from what the person saw. Only the requested rows are read.
+fn freeze_photos(store: &Store, wanted: &[PhotoRef]) -> Result<Vec<Marker>, String> {
+    let mut asked: HashMap<i64, PhotoRef> = HashMap::with_capacity(wanted.len());
+    let mut differ = 0usize;
+    for p in wanted {
+        match asked.get(&p.id) {
+            Some(first) if !same_position(first, p.lat, p.lon) => differ += 1,
+            Some(_) => {}
+            None => {
+                asked.insert(p.id, *p);
+            }
         }
     }
-    let missing = wanted.len() - found.len();
-    if missing > 0 {
-        let noun = if missing == 1 {
+    let ids: Vec<i64> = asked.keys().copied().collect();
+    let stored: HashMap<i64, (Option<f64>, Option<f64>)> = store
+        .photo_positions(&ids)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|p| (p.id, (p.lat, p.lon)))
+        .collect();
+    let mut found = Vec::with_capacity(asked.len());
+    for p in wanted {
+        let Some(first) = asked.remove(&p.id) else {
+            continue;
+        };
+        match stored.get(&first.id) {
+            Some(&(Some(lat), Some(lon))) if same_position(&first, lat, lon) => {
+                found.push(Marker {
+                    id: first.id,
+                    lon,
+                    lat,
+                })
+            }
+            _ => differ += 1,
+        }
+    }
+    if differ > 0 {
+        let noun = if differ == 1 {
             "photo is"
         } else {
             "photos are"
         };
         return Err(format!(
-            "{missing} {noun} no longer in the library or no longer have a location. \
-             Refresh the page and try again."
+            "{differ} {noun} no longer in the library, no longer located, or in a different place \
+             since the page was set up. Refresh the page and try again."
         ));
     }
     Ok(found)
+}
+
+fn same_position(p: &PhotoRef, lat: f64, lon: f64) -> bool {
+    (p.lat - lat).abs() <= SAME_POSITION_DEG && (p.lon - lon).abs() <= SAME_POSITION_DEG
 }
 
 /// The drawing's features on visible layers, as scene paths. A filled area is kept or dropped
@@ -184,22 +256,54 @@ fn visible_paths(features: Vec<Feature>, hidden: &HashSet<&str>) -> Vec<ScenePat
     out
 }
 
-/// Where the PDF goes: the folder and name from the save dialog, and whether the person chose to
-/// replace a file that was already there.
+/// What the save dialog's path turned out to be when it was checked.
+#[derive(Debug)]
+pub enum Chosen {
+    /// Nothing is at the name. Saving creates it and never replaces anything that appears there.
+    New(Destination),
+    /// A file is at the name. It is replaced only through [`Existing::confirmed`].
+    Existing(Existing),
+}
+
+/// An ordinary file found at the chosen name, recorded when it was checked.
+#[derive(Debug)]
+pub struct Existing {
+    dest: Destination,
+    stamp: Stamp,
+}
+
+impl Existing {
+    pub fn name(&self) -> &str {
+        &self.dest.name
+    }
+
+    /// The destination that replaces this exact file. Call it only once the person has confirmed
+    /// replacing it in a dialog the app showed after [`Destination::chosen`] returned. The native
+    /// save dialog may have asked too, but the app cannot tell whether it did, or whether the file
+    /// it asked about is this one: a file can appear between the dialog closing and the check.
+    /// The file is replaced later only while it is still the file recorded here.
+    pub fn confirmed(self) -> Destination {
+        Destination {
+            replace: Some(self.stamp),
+            ..self.dest
+        }
+    }
+}
+
+/// Where the PDF goes: the folder and name from the save dialog, and, only after the person
+/// confirmed it, the exact existing file to replace.
 #[derive(Debug)]
 pub struct Destination {
     folder: PathBuf,
     name: String,
-    /// The file the dialog's name held when the dialog closed. Only that exact file is replaced.
     replace: Option<Stamp>,
 }
 
 impl Destination {
-    /// Reads the path the save dialog returned. Call it as soon as the dialog closes: an existing
-    /// file at that name is recorded then, and is replaced later only if it is still that file.
-    /// A name without ".pdf" gets it added; a file at the longer name was not shown to the person
-    /// in the dialog, so it is never replaced.
-    pub fn chosen(path: &Path) -> Result<Destination, String> {
+    /// Reads the path the save dialog returned. A name without ".pdf" gets it added; a file at the
+    /// longer name was never shown to the person, so it is refused rather than offered for
+    /// replacing. Choosing a path never by itself authorizes replacing what is there.
+    pub fn chosen(path: &Path) -> Result<Chosen, String> {
         let folder = path
             .parent()
             .filter(|p| p.is_dir())
@@ -217,23 +321,29 @@ impl Destination {
             format!("{given}.pdf")
         };
         let target = folder.join(&name);
-        let replace = match target.symlink_metadata() {
-            Err(e) if e.kind() == ErrorKind::NotFound => None,
-            Err(_) => return Err(format!("{name} cannot be checked, so it was not replaced.")),
-            Ok(_) if !has_extension => {
-                return Err(format!(
-                    "A file named {name} is already in that folder. Choose another name."
-                ))
-            }
-            Ok(_) => Some(stamp_of(&target).ok_or_else(|| {
-                format!("{name} is not an ordinary file that can be replaced. Choose another name.")
-            })?),
-        };
-        Ok(Destination {
+        let dest = Destination {
             folder,
             name,
-            replace,
-        })
+            replace: None,
+        };
+        match target.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Chosen::New(dest)),
+            Err(_) => Err(format!(
+                "{} cannot be checked, so it was not replaced.",
+                dest.name
+            )),
+            Ok(_) if !has_extension => Err(format!(
+                "A file named {} is already in that folder. Choose another name.",
+                dest.name
+            )),
+            Ok(_) => match stamp_of(&target) {
+                Some(stamp) => Ok(Chosen::Existing(Existing { dest, stamp })),
+                None => Err(format!(
+                    "{} is not an ordinary file that can be replaced. Choose another name.",
+                    dest.name
+                )),
+            },
+        }
     }
 
     pub fn name(&self) -> &str {
@@ -279,8 +389,12 @@ pub(crate) fn publish_with(
     dest: &Destination,
     steps: &Steps<'_>,
 ) -> Result<Saved, String> {
-    let mut temp =
-        Temp::create(&dest.folder).map_err(|e| format!("Could not write to that folder: {e}"))?;
+    // A replacement is written owner-only, as export does, so the new page is never more open
+    // than the file it replaces while it is written or if it is left behind; it takes the old
+    // file's permissions just before the swap. A new file gets the folder's usual permissions.
+    let private = dest.replace.is_some();
+    let mut temp = Temp::create_mode(&dest.folder, private)
+        .map_err(|e| format!("Could not write to that folder: {e}"))?;
     match write_and_place(pdf, dest, &mut temp, steps) {
         Ok(saved) => Ok(saved),
         Err(message) => Err(failure_message(&mut temp, steps.remove, message)),
@@ -294,8 +408,6 @@ fn write_and_place(
     steps: &Steps<'_>,
 ) -> Result<Saved, String> {
     (steps.write)(temp, pdf).map_err(|e| format!("The PDF could not be written: {e}"))?;
-    // Windows cannot rename or link a file that is still open.
-    temp.release();
     match std::fs::read(&temp.path) {
         Ok(back) if back == pdf => {}
         _ => return Err("The PDF could not be read back as written, so it was not saved.".into()),
@@ -308,22 +420,26 @@ fn write_and_place(
         temp_left,
     };
     match &dest.replace {
-        None => match place_with(&temp.path, &target, steps.link, steps.remove) {
-            Ok(removed) => {
-                temp.armed = false;
-                Ok(saved(false, (!removed).then(|| temp.name())))
+        None => {
+            // Windows cannot link a file that is still open.
+            temp.release();
+            match place_with(&temp.path, &target, steps.link, steps.remove) {
+                Ok(removed) => {
+                    temp.armed = false;
+                    Ok(saved(false, (!removed).then(|| temp.name())))
+                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(format!(
+                    "A file named {} appeared in the folder while saving. Nothing was replaced; \
+                     choose the name again.",
+                    dest.name
+                )),
+                Err(_) => Err(
+                    "That folder's file system cannot save the PDF safely (it needs hard links, \
+                     which many removable drives lack). Choose a folder on this computer's drive."
+                        .into(),
+                ),
             }
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(format!(
-                "A file named {} appeared in the folder while saving. Nothing was replaced; \
-                 choose the name again.",
-                dest.name
-            )),
-            Err(_) => Err(
-                "That folder's file system cannot save the PDF safely (it needs hard links, \
-                 which many removable drives lack). Choose a folder on this computer's drive."
-                    .into(),
-            ),
-        },
+        }
         Some(stamp) => {
             if stamp_of(&target).as_ref() != Some(stamp) {
                 return Err(format!(
@@ -338,6 +454,14 @@ fn write_and_place(
                     dest.name
                 ));
             }
+            temp.take_permissions_of(&target).map_err(|_| {
+                format!(
+                    "{} could not be replaced with its own permissions, so it was left as it is.",
+                    dest.name
+                )
+            })?;
+            // Windows cannot rename a file that is still open.
+            temp.release();
             (steps.rename)(&temp.path, &target)
                 .map_err(|e| format!("{} could not be replaced: {e}", dest.name))?;
             temp.armed = false;
@@ -453,13 +577,40 @@ mod tests {
         (s, ids, added.id)
     }
 
-    fn revision(s: &Store, id: i64) -> String {
+    fn info(s: &Store, id: i64) -> crate::drawing_store::DrawingInfo {
         s.drawings()
             .unwrap()
             .into_iter()
             .find(|d| d.id == id)
             .unwrap()
-            .revision
+    }
+
+    fn revision(s: &Store, id: i64) -> String {
+        info(s, id).revision
+    }
+
+    fn display(s: &Store, id: i64) -> String {
+        info(s, id).display
+    }
+
+    /// The photos as the renderer would send them: at their stored positions, or at a made-up one
+    /// for an id the library does not have or a photo without a location.
+    fn shown(s: &Store, ids: &[i64]) -> Vec<PhotoRef> {
+        let all = s.all_photos().unwrap();
+        ids.iter()
+            .map(|&id| match all.iter().find(|p| p.id == id) {
+                Some(p) => PhotoRef {
+                    id,
+                    lon: p.lon.unwrap_or(0.0),
+                    lat: p.lat.unwrap_or(0.0),
+                },
+                None => PhotoRef {
+                    id,
+                    lon: 0.0,
+                    lat: 0.0,
+                },
+            })
+            .collect()
     }
 
     fn request(s: &Store, photos: &[i64], drawing: i64) -> PrintRequest {
@@ -475,10 +626,10 @@ mod tests {
                 east: -73.89,
                 north: 40.71,
             },
-            photo_ids: photos.to_vec(),
+            photos: shown(s, photos),
             drawings: vec![DrawingRef {
                 id: drawing,
-                revision: revision(s, drawing),
+                display: display(s, drawing),
             }],
         }
     }
@@ -487,14 +638,14 @@ mod tests {
     fn the_request_is_typed_and_refuses_extra_fields() {
         let json = r#"{"title":"T","subtitle":"","paper":"tabloid","landscape":true,
             "marginPt":36,"extent":{"west":0,"south":0,"east":1,"north":1},
-            "photoIds":[1,2],"drawings":[{"id":3,"revision":"r"}]}"#;
+            "photos":[{"id":1,"lon":-73.9,"lat":40.7}],"drawings":[{"id":3,"display":"k"}]}"#;
         let r: PrintRequest = serde_json::from_str(json).unwrap();
         assert_eq!(r.paper, Paper::Tabloid);
         assert_eq!(
             r.drawings,
             vec![DrawingRef {
                 id: 3,
-                revision: "r".into()
+                display: "k".into()
             }]
         );
         let with_path = json.replace(r#""title":"T""#, r#""title":"T","path":"/tmp/x.pdf""#);
@@ -524,11 +675,75 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_shown_at_another_position_refuses_the_page() {
+        let dir = Scratch::new("print-moved");
+        let (mut s, ids, drawing) = library(&dir);
+        // Set up before a reimport that keeps the photo's id but replaces its position.
+        let before = request(&s, &ids[..3], drawing);
+        let root: i64 = s
+            .conn()
+            .query_row("SELECT id FROM source_root", [], |r| r.get(0))
+            .unwrap();
+        s.import_batch(
+            root,
+            &[photo(
+                "a.jpg",
+                "h1-edited",
+                Gps::Located {
+                    lat: 40.7005,
+                    lon: -73.9,
+                },
+            )],
+        )
+        .unwrap();
+        assert!(s.all_photos().unwrap().iter().any(|p| p.id == ids[0]));
+        let err = prepare(&s, &before).unwrap_err();
+        assert!(err.starts_with("1 photo is no longer"), "{err}");
+        assert!(err.contains("different place"), "{err}");
+        // Set up again after the reimport, the page is built with the new position.
+        assert_eq!(
+            prepare(&s, &request(&s, &ids[..3], drawing))
+                .unwrap()
+                .summary
+                .photos,
+            3
+        );
+        // The same id sent twice at two positions cannot both be what was shown.
+        let mut twice = request(&s, &ids[..1], drawing);
+        let mut other = twice.photos[0];
+        other.lat += 0.001;
+        twice.photos.push(other);
+        assert!(prepare(&s, &twice).is_err());
+    }
+
+    #[test]
+    fn only_the_requested_photos_are_read_across_chunks() {
+        let dir = Scratch::new("print-chunks");
+        let (s, ids, _) = library(&dir);
+        // The real ids come last, after more than two chunks of ids the library does not have.
+        let asked: Vec<i64> = (10_000..11_200).chain(ids.iter().copied()).collect();
+        let found = s.photo_positions(&asked).unwrap();
+        let mut got: Vec<i64> = found.iter().map(|p| p.id).collect();
+        got.sort();
+        assert_eq!(got, ids);
+        assert_eq!(found.iter().filter(|p| p.lat.is_none()).count(), 1);
+    }
+
+    #[test]
+    fn a_position_that_lost_its_last_digit_is_still_the_same_photo() {
+        let dir = Scratch::new("print-roundtrip");
+        let (s, ids, drawing) = library(&dir);
+        let mut r = request(&s, &ids[..1], drawing);
+        r.photos[0].lat = f64::from_bits(r.photos[0].lat.to_bits() + 1);
+        assert_eq!(prepare(&s, &r).unwrap().summary.photos, 1);
+    }
+
+    #[test]
     fn a_drawing_that_changed_or_was_hidden_refuses_the_page() {
         let dir = Scratch::new("print-changed");
         let (s, ids, drawing) = library(&dir);
         let mut r = request(&s, &ids[..1], drawing);
-        r.drawings[0].revision = "an older revision".into();
+        r.drawings[0].display = "an older display".into();
         assert!(prepare(&s, &r).unwrap_err().contains("changed"));
         let r = request(&s, &ids[..1], drawing);
         s.set_drawing_visible(drawing, false).unwrap();
@@ -536,6 +751,77 @@ mod tests {
         let mut r = request(&s, &ids[..1], drawing);
         r.drawings[0].id = 4242;
         assert!(prepare(&s, &r).unwrap_err().contains("removed"));
+    }
+
+    #[test]
+    fn a_re_placed_drawing_or_a_toggled_layer_refuses_a_page_set_up_before() {
+        let dir = Scratch::new("print-display");
+        let (s, ids, drawing) = library(&dir);
+        let shown = info(&s, drawing);
+
+        // Placed again with other control points: same content, so the same revision.
+        let before = request(&s, &ids[..1], drawing);
+        let moved = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: -73.901,
+                lat: 40.7,
+            },
+            Control {
+                drawing: [1000.0, 0.0],
+                lon: -73.901 + 0.0118,
+                lat: 40.7,
+            },
+        ];
+        s.set_drawing_registration(drawing, &moved, &shown.revision)
+            .unwrap();
+        assert_eq!(revision(&s, drawing), shown.revision);
+        assert!(prepare(&s, &before).unwrap_err().contains("moved"));
+
+        // A layer shown or hidden since.
+        let before = request(&s, &ids[..1], drawing);
+        s.set_drawing_layer_visible(drawing, "NOTES", true).unwrap();
+        assert!(prepare(&s, &before).is_err());
+        let after = request(&s, &ids[..1], drawing);
+        // The line on NOTES now shows too.
+        assert_eq!(prepare(&s, &after).unwrap().summary.paths, 3);
+
+        // Opacity does not change the page, so it does not refuse it.
+        s.set_drawing_opacity(drawing, 0.4).unwrap();
+        assert!(prepare(&s, &after).is_ok());
+    }
+
+    #[test]
+    fn drawings_over_the_page_budget_stop_before_the_next_is_read() {
+        let dir = Scratch::new("print-budget");
+        let (s, ids, drawing) = library(&dir);
+        let mut r = request(&s, &ids[..1], drawing);
+        // The visible filled area is two rings of four points. A second reference to the same
+        // drawing would be skipped, so the next one is an id that is not in the library: reading
+        // it would fail with "removed" rather than the budget message.
+        r.drawings.push(DrawingRef {
+            id: 4242,
+            display: "x".into(),
+        });
+        let tight = Budget {
+            paths: 10,
+            points: 7,
+        };
+        let err = freeze(&s, &r, tight).unwrap_err();
+        assert!(err.contains("too much detail"), "{err}");
+        let few_paths = Budget {
+            paths: 1,
+            points: 100,
+        };
+        let one = request(&s, &ids[..1], drawing);
+        let err = freeze(&s, &one, few_paths).unwrap_err();
+        assert!(err.contains("too much detail"), "{err}");
+        // Within budget, the next reference is read and refused as removed.
+        let roomy = Budget {
+            paths: 10,
+            points: 8,
+        };
+        assert!(freeze(&s, &r, roomy).unwrap_err().contains("removed"));
     }
 
     #[test]
@@ -568,10 +854,24 @@ mod tests {
         names
     }
 
+    fn new_name(path: &Path) -> Destination {
+        match Destination::chosen(path).unwrap() {
+            Chosen::New(d) => d,
+            Chosen::Existing(e) => panic!("{} is already there", e.name()),
+        }
+    }
+
+    fn existing(path: &Path) -> Existing {
+        match Destination::chosen(path).unwrap() {
+            Chosen::Existing(e) => e,
+            Chosen::New(d) => panic!("{} is not there", d.name()),
+        }
+    }
+
     #[test]
     fn a_new_file_is_saved_whole_under_the_chosen_name() {
         let dir = Scratch::new("print-save-new");
-        let dest = Destination::chosen(&dir.path().join("Site walk.pdf")).unwrap();
+        let dest = new_name(&dir.path().join("Site walk.pdf"));
         let saved = publish(PAGE, &dest).unwrap();
         assert_eq!(saved.file_name, "Site walk.pdf");
         assert!(!saved.replaced && saved.temp_left.is_none());
@@ -585,7 +885,7 @@ mod tests {
     #[test]
     fn a_name_without_the_extension_gets_it_and_never_replaces() {
         let dir = Scratch::new("print-save-ext");
-        let dest = Destination::chosen(&dir.path().join("plan")).unwrap();
+        let dest = new_name(&dir.path().join("plan"));
         assert_eq!(dest.name(), "plan.pdf");
         publish(PAGE, &dest).unwrap();
         // The dialog asked about "plan", not "plan.pdf", so an existing "plan.pdf" is not replaced.
@@ -596,7 +896,7 @@ mod tests {
     #[test]
     fn a_file_that_appears_while_saving_is_never_replaced() {
         let dir = Scratch::new("print-save-race");
-        let dest = Destination::chosen(&dir.path().join("map.pdf")).unwrap();
+        let dest = new_name(&dir.path().join("map.pdf"));
         std::fs::write(dir.path().join("map.pdf"), b"someone else's file").unwrap();
         let err = publish(PAGE, &dest).unwrap_err();
         assert!(err.contains("appeared in the folder"), "{err}");
@@ -612,18 +912,36 @@ mod tests {
         let dir = Scratch::new("print-save-replace");
         let target = dir.path().join("map.pdf");
         std::fs::write(&target, b"old page").unwrap();
-        let dest = Destination::chosen(&target).unwrap();
+        let dest = existing(&target).confirmed();
         let saved = publish(PAGE, &dest).unwrap();
         assert!(saved.replaced);
         assert_eq!(std::fs::read(&target).unwrap(), PAGE);
         assert_eq!(listing(dir.path()), ["map.pdf"]);
 
         std::fs::write(&target, b"old page").unwrap();
-        let dest = Destination::chosen(&target).unwrap();
+        let dest = existing(&target).confirmed();
         std::fs::write(&target, b"edited since").unwrap();
         let err = publish(PAGE, &dest).unwrap_err();
         assert!(err.contains("changed after you chose"), "{err}");
         assert_eq!(std::fs::read(&target).unwrap(), b"edited since");
+        assert_eq!(listing(dir.path()), ["map.pdf"]);
+    }
+
+    #[test]
+    fn a_file_created_after_the_dialog_closed_needs_its_own_confirmation() {
+        // The dialog returned a name that was free; another program creates it before the app
+        // checks. Checking finds a file, which is offered for confirmation, never replaced as a
+        // new name, and nothing is written until the person confirms replacing that file.
+        let dir = Scratch::new("print-save-after-dialog");
+        let target = dir.path().join("map.pdf");
+        std::fs::write(&target, b"another program's file").unwrap();
+        let found = match Destination::chosen(&target).unwrap() {
+            Chosen::Existing(e) => e,
+            Chosen::New(_) => panic!("an existing file must not be a new name"),
+        };
+        assert_eq!(found.name(), "map.pdf");
+        drop(found);
+        assert_eq!(std::fs::read(&target).unwrap(), b"another program's file");
         assert_eq!(listing(dir.path()), ["map.pdf"]);
     }
 
@@ -643,7 +961,7 @@ mod tests {
     fn a_failed_write_leaves_nothing_behind() {
         // Stands in for a full disk: the write fails after the temporary file exists.
         let dir = Scratch::new("print-save-full");
-        let dest = Destination::chosen(&dir.path().join("map.pdf")).unwrap();
+        let dest = new_name(&dir.path().join("map.pdf"));
         let steps = Steps {
             write: &|_, _| Err(std::io::Error::other("no space left on device")),
             link: &|a, b| hard_link(a, b),
@@ -658,7 +976,7 @@ mod tests {
     #[test]
     fn a_temporary_file_that_cannot_be_removed_is_named() {
         let dir = Scratch::new("print-save-left");
-        let dest = Destination::chosen(&dir.path().join("map.pdf")).unwrap();
+        let dest = new_name(&dir.path().join("map.pdf"));
         let steps = Steps {
             write: &|t, b| t.write_synced(b),
             link: &|a, b| hard_link(a, b),
@@ -672,10 +990,51 @@ mod tests {
         assert_eq!(listing(dir.path()), [left, "map.pdf".to_string()]);
     }
 
+    #[cfg(unix)]
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replacement_keeps_the_old_permissions_and_is_private_until_then() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::new("print-save-mode");
+        let target = dir.path().join("map.pdf");
+        for old in [0o600, 0o640] {
+            std::fs::write(&target, b"old page").unwrap();
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(old)).unwrap();
+            publish(PAGE, &existing(&target).confirmed()).unwrap();
+            assert_eq!(mode(&target), old);
+        }
+
+        // A replacement whose write fails and whose temporary file cannot be removed leaves an
+        // owner-only file, whatever the umask.
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let steps = Steps {
+            write: &|t, b| {
+                t.write_synced(&b[..4])?;
+                Err(std::io::Error::other("no space left on device"))
+            },
+            link: &|a, b| hard_link(a, b),
+            rename: &|a, b| std::fs::rename(a, b),
+            remove: &|_| Err(std::io::Error::other("busy")),
+        };
+        let err = publish_with(PAGE, &existing(&target).confirmed(), &steps).unwrap_err();
+        let left = listing(dir.path())
+            .into_iter()
+            .find(|n| n != "map.pdf")
+            .expect("the temporary file stays");
+        assert!(err.contains(&left), "{err}");
+        assert_eq!(mode(&dir.path().join(&left)), 0o600);
+        assert_eq!(std::fs::read(&target).unwrap(), PAGE);
+    }
+
     #[test]
     fn a_folder_without_hard_links_is_refused_rather_than_risk_a_replace() {
         let dir = Scratch::new("print-save-nolink");
-        let dest = Destination::chosen(&dir.path().join("map.pdf")).unwrap();
+        let dest = new_name(&dir.path().join("map.pdf"));
         let steps = Steps {
             write: &|t, b| t.write_synced(b),
             link: &|_, _| Err(ErrorKind::Unsupported.into()),

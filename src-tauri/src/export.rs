@@ -523,6 +523,22 @@ impl Temp {
         file.sync_all()
     }
 
+    /// Gives this file the ordinary permission bits of the file at `target` (Unix mode without
+    /// setuid, setgid and sticky; the read-only flag on Windows), set through the open handle and
+    /// never by path, so a link put at this name since cannot redirect the change.
+    pub(crate) fn take_permissions_of(&self, target: &Path) -> std::io::Result<()> {
+        let mut permissions = std::fs::symlink_metadata(target)?.permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            permissions.set_mode(permissions.mode() & 0o777);
+        }
+        self.file
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("the file is no longer open"))?
+            .set_permissions(permissions)
+    }
+
     /// Closes the open handle, keeping the (still owned) file, so another writer can fill it.
     pub(crate) fn release(&mut self) {
         self.file = None;
@@ -939,19 +955,7 @@ fn replace_one_hooked(
     after_copy(&temp.path);
     // Set through the handle that wrote the copy, not by path: the folder is writable by others,
     // and a path set_permissions follows a link put there since, changing an unrelated file.
-    let kept = std::fs::symlink_metadata(&target).and_then(|old| {
-        let mut permissions = old.permissions();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            permissions.set_mode(permissions.mode() & 0o777);
-        }
-        temp.file
-            .as_ref()
-            .ok_or_else(|| std::io::Error::other("the copy is no longer open"))?
-            .set_permissions(permissions)
-    });
-    if kept.is_err() {
+    if temp.take_permissions_of(&target).is_err() {
         return result(Outcome::WriteFailed, None, temp.discard(remove));
     }
     // Windows cannot rename a file that is still open.

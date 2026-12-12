@@ -168,6 +168,14 @@ pub(crate) fn check_rel_path(rel: &str) -> Result<()> {
     Ok(())
 }
 
+/// A photo's stored position; `None` when it has no location.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PhotoPosition {
+    pub id: i64,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+}
+
 impl Store {
     /// Registers an approved folder, or returns the id it already has.
     pub fn add_root(&self, label: &str, path: &str) -> Result<i64> {
@@ -429,6 +437,30 @@ impl Store {
     }
 
     /// Every catalogued photo, located or not, available or not, in import order.
+    /// The stored position of each listed photo that is in the library. Ids not in the library
+    /// are left out. Reads only these rows, in chunks, so a small request
+    /// does not load the whole catalog.
+    pub fn photo_positions(&self, ids: &[i64]) -> Result<Vec<PhotoPosition>> {
+        let mut out = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut stmt = self.conn().prepare(&format!(
+                "SELECT id, lat, lon FROM photo WHERE id IN ({marks}) ORDER BY id"
+            ))?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(chunk), |r| {
+                Ok(PhotoPosition {
+                    id: r.get(0)?,
+                    lat: r.get(1)?,
+                    lon: r.get(2)?,
+                })
+            })?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+
     pub fn all_photos(&self) -> Result<Vec<MapPhoto>> {
         let mut stmt = self.conn().prepare(
             "SELECT id, rel_path, lat, lon, flagged, file_state = 'missing', content_hash,
