@@ -7,5 +7,7 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 5173, strictPort: true, host: '127.0.0.1' },
   build: { target: ['safari15', 'chrome110'], sourcemap: false, chunkSizeWarningLimit: 1500 },
+  // Svelte's browser build is needed to mount components; plain Node tests are unaffected.
+  resolve: process.env.VITEST ? { conditions: ['browser'] } : undefined,
   test: { environment: 'node', include: ['src/**/*.test.ts'] },
 });

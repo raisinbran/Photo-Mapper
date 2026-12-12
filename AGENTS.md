@@ -64,6 +64,11 @@ npx tauri dev                        # run the app with hot reload
 npx tauri build                      # release build and bundles
 ```
 
+Component tests: add `// @vitest-environment happy-dom` to the top of a `*.test.ts` file, mount with
+`render()` from `src/test/dom.ts`, and mock `./api` with `vi.mock`. Keep decision logic in pure TS
+modules and use component tests for what the user sees (states, text, attributes). See
+`src/lib/PhotoPreview.test.ts`. They do not replace native checks, and happy-dom has no layout.
+
 Isolated profile for tests and measurements: `PHOTO_MAPPER_PROFILE=$(mktemp -d)`. It must be an
 existing folder inside the OS temp directory; anything else stops the app before any library opens. Add `PHOTO_MAPPER_BENCH=1` to run the scripted pan/zoom test
 after load and print a `[pm-metrics]` line; `tools/measure_b1.py` drives this on Linux.
