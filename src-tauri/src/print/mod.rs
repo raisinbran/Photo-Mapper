@@ -9,10 +9,11 @@
 
 pub mod job;
 mod pdf;
+pub mod preview;
 
 use crate::cad::Fill;
 use pdf::{encodable, fit_text, text_width, wrap, Canvas};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Most photo markers one page takes.
 pub const MAX_PHOTOS: usize = 200_000;
@@ -128,7 +129,8 @@ pub struct Scene {
 }
 
 /// What was drawn, so a caller can compare it with the preview.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Summary {
     /// Distinct photos with a marker on the page.
     pub photos: usize,

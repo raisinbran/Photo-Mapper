@@ -21,7 +21,7 @@ mod tiles;
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
@@ -59,6 +59,18 @@ struct AppState {
     /// Whether online maps may be used, in sync with the library setting (see `tiles::Consent`).
     consent: tiles::Consent,
     tiles_dir: std::path::PathBuf,
+    /// The page last composed for printing. Saving writes exactly these bytes, and only while
+    /// they are still the page the window last previewed.
+    print_pending: Mutex<Option<PrintPending>>,
+    /// Numbers each composed page, so a save names the preview it was asked from.
+    print_next: AtomicU64,
+    /// True while a print is being saved, so two saves cannot overlap.
+    print_saving: AtomicBool,
+}
+
+struct PrintPending {
+    token: u64,
+    prepared: print::job::Prepared,
 }
 
 #[derive(Serialize)]
@@ -602,6 +614,129 @@ async fn stage_restore(
     .map_err(|e| format!("The restore stopped unexpectedly: {e}"))?
 }
 
+/// A composed page as the window shows it: an SVG drawn from the PDF bytes that saving writes,
+/// with the number that names this page when saving.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrintPreview {
+    token: u64,
+    svg: String,
+    width_pt: f64,
+    height_pt: f64,
+    summary: print::Summary,
+    suggested_name: String,
+    bytes: usize,
+}
+
+/// Composes the page from the library as it is now (refusing it if anything differs from what
+/// the window showed) and keeps the PDF for saving. A newer page replaces an older one.
+#[tauri::command]
+async fn prepare_print(
+    app: tauri::AppHandle,
+    request: print::job::PrintRequest,
+) -> CmdResult<PrintPreview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let prepared = print::job::prepare(&*lock(&state)?, &request)?;
+        let view = print::preview::preview(&prepared.pdf)?;
+        let token = state.print_next.fetch_add(1, Ordering::Relaxed);
+        let out = PrintPreview {
+            token,
+            svg: view.svg,
+            width_pt: view.width_pt,
+            height_pt: view.height_pt,
+            summary: prepared.summary.clone(),
+            suggested_name: prepared.suggested_name.clone(),
+            bytes: prepared.pdf.len(),
+        };
+        *state
+            .print_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(PrintPending { token, prepared });
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
+}
+
+/// The bytes and suggested name of the page named by `token`, if it is still the newest one
+/// prepared. An older preview, or none, is refused, so a save never writes a page that was not
+/// the one on screen.
+fn previewed_page(pending: &Option<PrintPending>, token: u64) -> CmdResult<(Vec<u8>, String)> {
+    match pending {
+        Some(p) if p.token == token => {
+            Ok((p.prepared.pdf.clone(), p.prepared.suggested_name.clone()))
+        }
+        _ => Err("This page is no longer the one being previewed. Prepare it again.".to_string()),
+    }
+}
+
+/// Saves the previewed page named by `token`. Opens the native save dialog; if a file is at the
+/// chosen name, asks in a dialog of the app's own whether to replace that file, and replaces it
+/// only if it is still the file that was found. The window never sends a path. Returns `None`
+/// when the person closes the save dialog or chooses not to replace.
+#[tauri::command]
+async fn save_print(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    token: u64,
+) -> CmdResult<Option<print::job::Saved>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let Some(_saving) = backup::Running::begin(&state.print_saving) else {
+            return Err("The page is already being saved.".to_string());
+        };
+        let (pdf, suggested) = previewed_page(
+            &state
+                .print_pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+            token,
+        )?;
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Save the map as PDF")
+            .set_file_name(&suggested)
+            .add_filter("PDF", &["pdf"])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        let dest = match print::job::Destination::chosen(&path)? {
+            print::job::Chosen::New(dest) => dest,
+            print::job::Chosen::Existing(existing) => {
+                // Asked here, after the file was found and recorded, whatever the save dialog
+                // asked: only this exact file is replaced, and only on this answer.
+                let replace = app
+                    .dialog()
+                    .message(format!(
+                        "A file named \"{}\" is already in that folder. Replace it with this \
+                         map? The file it replaces cannot be recovered from the app.",
+                        existing.name()
+                    ))
+                    .title("Replace the file?")
+                    .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
+                    .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
+                        "Replace".into(),
+                        "Cancel".into(),
+                    ))
+                    .parent(&window)
+                    .blocking_show();
+                if !replace {
+                    return Ok(None);
+                }
+                existing.confirmed()
+            }
+        };
+        print::job::publish(&pdf, &dest).map(Some)
+    })
+    .await
+    .map_err(|e| format!("Saving the page stopped unexpectedly: {e}"))?
+}
+
 /// The library's source folders with how many photos each holds and how many are missing.
 #[tauri::command]
 fn list_roots(state: tauri::State<'_, AppState>) -> CmdResult<Vec<catalog::RootInfo>> {
@@ -905,6 +1040,9 @@ pub fn run() {
                 import: Mutex::new(None),
                 export: Mutex::new(None),
                 export_pending: Mutex::new(None),
+                print_pending: Mutex::new(None),
+                print_next: AtomicU64::new(1),
+                print_saving: AtomicBool::new(false),
                 _lock: library_lock,
                 dir: dir.clone(),
                 restored,
@@ -973,7 +1111,9 @@ pub fn run() {
             suggest_known_crs,
             place_drawing_with_crs,
             clear_drawing_registration,
-            drawing_map_geometry
+            drawing_map_geometry,
+            prepare_print,
+            save_print
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");
@@ -999,6 +1139,30 @@ mod tests {
             height: Some(1),
             stamp: None,
         }
+    }
+
+    #[test]
+    fn only_the_newest_previewed_page_can_be_saved() {
+        let page = |token| PrintPending {
+            token,
+            prepared: print::job::Prepared {
+                pdf: format!("page {token}").into_bytes(),
+                summary: print::Summary {
+                    photos: 0,
+                    paths: 0,
+                    map_box: [0.0; 4],
+                    scale_bar_m: 1.0,
+                },
+                suggested_name: "map.pdf".into(),
+            },
+        };
+        let pending = Some(page(2));
+        assert_eq!(
+            previewed_page(&pending, 2).unwrap(),
+            (b"page 2".to_vec(), "map.pdf".to_string())
+        );
+        assert!(previewed_page(&pending, 1).is_err());
+        assert!(previewed_page(&None, 2).is_err());
     }
 
     #[test]
