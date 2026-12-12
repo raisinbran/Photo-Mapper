@@ -26,12 +26,18 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
 - Keep photos, location data, private paths and credentials out of the repository, issues and CI.
 - Install the privacy hook (`python3 tools/install_privacy_hook.py`) and commit with the
   repository's public-safe identity. No attribution trailers in commits or PR text.
-- Independent review before merge. The owner performs every merge; agents and threads never merge
-  (owner decision, 2026-12-12, replacing the 2026-12-07 delegation). A PR is mergeable when an
-  independent review comment starting `APPROVED` is stated for its current head, CI passes, it is
-  not a draft, and the privacy checks pass. For each PR, tell the owner the merge type (merge
-  commit, squash or rebase) and whether to delete the branch. Update the branch first when it is
-  behind, and re-request review if that changes the head.
+- Merge mode. This is the one place it is set; other docs point here.
+  MERGE_MODE: manual
+  Allowed values: `manual` or `auto`. Only the owner changes this line.
+  Independent review is required in both modes: a review comment starting `APPROVED`, stated for
+  the PR's current head, plus passing CI, not a draft, and passing privacy checks.
+  - `manual` (default): the owner performs every merge; agents and threads never merge. For each PR
+    the agent tells the owner the merge type (merge commit, squash or rebase) and whether to delete
+    the branch.
+  - `auto`: Claude and the Claude threads in this project may merge a PR that meets the
+    conditions above, without a separate go-ahead. Update the branch first when it is behind, merge
+    only at the approved head, and still state the merge type used. This does not override a
+    task-specific instruction not to merge or branch protection.
 - Agent selection: before planning or delegating, read `agents/agent_task_allocation.md`. Claude writes
   all production code, runs native checks and publishes PRs. ChatGPT does all independent PR and
   plan reviews, research, eligibility checks, specs and docs drafts, but cannot publish (issue #112)

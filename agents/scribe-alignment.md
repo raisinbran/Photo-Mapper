@@ -10,7 +10,7 @@ Agent selection and allocation, Claude model routing, effort ceiling (Medium), s
 
 | Area | Scribe | Photo Mapper | Justification |
 | --- | --- | --- | --- |
-| Merge authority | Owner-only merge | Owner-only merge; agents give the merge type and branch-deletion advice for each PR | Owner's decision of 2026-12-12 (supersedes the 2026-12-07 delegation). |
+| Merge authority | Owner-only merge | Owner-only merge by default; the owner can switch `MERGE_MODE` in `AGENTS.md` to `auto` so Claude threads may merge a reviewed, green PR | Owner's decision of 2026-12-12 (supersedes the 2026-12-07 delegation). |
 | Independent reviewer | Any agent other than the author | ChatGPT does all independent PR and plan reviews | Owner decision of 2026-12-08: ChatGPT has unlimited usage and GitHub read/write access. |
 | Default for cloud work | Chosen by fit, ChatGPT for docs and bounded cloud changes | Same, plus Claude keeps small jobs | Handing small jobs to ChatGPT costs the owner more babysitting than it saves. Only reviews are always handed off. Assessment of 2026-12-10: ChatGPT is reliable for audits, specs, research and reviews but cannot publish PRs (issue #112) and writes weaker code, so production code and publishing stay with Claude. |
 | Codex and complex work | Codex preferred for complex native and backend work | Claude (Opus for critical backend) is the default for complex work; Codex is a fallback only | Owner decision of 2026-12-08, reaffirmed 2026-12-10: Codex struggles more than Sonnet or Opus on complex work here, and its code (like ChatGPT's) needs QA beyond a normal review. Codex does not take complex native or backend work by default, overriding Scribe's doc. |

@@ -20,7 +20,7 @@ Maximize useful, independently verified progress per scarce credit, not the numb
 
 ### Claude (Code or this project's threads): all production code, native checks and publishing
 
-- Sonnet and Opus are stronger than Codex on complex work in this project, so Claude is the default implementer: small jobs, complex Rust and backend work (Opus for critical backend), native-device runs, checks, CI repair, stacked PRs and merge advice (the owner performs all merges, per `AGENTS.md`).
+- Sonnet and Opus are stronger than Codex on complex work in this project, so Claude is the default implementer: small jobs, complex Rust and backend work (Opus for critical backend), native-device runs, checks, CI repair, stacked PRs and merging only as `MERGE_MODE` in `AGENTS.md` allows.
 - Runs native work on the owner's Mac or Windows machine through Remote Control, including Windows setup and runs, so the owner does not do them by hand. Steps that run on the owner's device start immediately, without waiting for a prompt.
 - Publishes every PR, including ones whose content ChatGPT drafted, after re-verifying it.
 - Model and effort: follow [claude_model_split.md](claude_model_split.md).
@@ -37,7 +37,7 @@ Maximize useful, independently verified progress per scarce credit, not the numb
 
 1. Which agent fits best? Small jobs, complex implementation and native-device runs: Claude. Larger cloud-safe planning, research, specs and documentation drafts: ChatGPT, if judged safe for it. Codex only as the fallback above.
 2. Is physical access required? Pick the agent on the required operating system. For discretionary re-verification, use one machine (prefer the Mac) and keep it short. When acceptance or platform-specific risk requires it (for example native replace or packaging), verify on both Windows and macOS, unless the owner directs otherwise.
-3. Who independently verifies the result? ChatGPT, never the author. Run the checks first, then review at the current head, then hand the owner the merge type and branch-deletion advice; the owner merges. A model switch by the author is not independent review, and work authored in a chat session must be reviewed by a different session or reviewer, not the same author on another model. If no reviewer is available, report review as pending.
+3. Who independently verifies the result? ChatGPT, never the author. Run the checks first, then review at the current head, then follow `MERGE_MODE` in `AGENTS.md` (manual: advise the owner on merge type and branch deletion; auto: Claude may merge). A model switch by the author is not independent review, and work authored in a chat session must be reviewed by a different session or reviewer, not the same author on another model. If no reviewer is available, report review as pending.
 4. Is another agent already working in this area? Preserve that assignment; parallelize only independent tasks.
 
 When work is larger than a small job, Claude drafts a ready-to-paste handoff prompt for the owner that names the exact PR and head, instead of starting a Claude reviewer thread.
