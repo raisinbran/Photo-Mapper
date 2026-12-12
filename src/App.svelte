@@ -37,6 +37,8 @@
   import { chooseRestore, discardRestore, idleRestore, refreshRestore } from './lib/restoreJob';
   import { idleRelink, refreshRoots, relinkRoot } from './lib/relinkJob';
   import ExportPanel from './lib/ExportPanel.svelte';
+  import PrintPanel from './lib/PrintPanel.svelte';
+  import { buildPrintRequest, defaultPrintSettings, printArea, printBlocked } from './lib/printJob';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
   import { createPlacementGuards, drawingFrame, holdsMap, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
@@ -104,6 +106,9 @@
   let exportReport = $state<ExportReport | null>(null);
   let exportSnapshot = $state<ExportSnapshot>({ items: [], missing: 0 });
   let exportCancelling = $state(false);
+  let printOpen = $state(false);
+  // Kept while the app is open, so the next page starts from the last title and paper.
+  let printSettings = $state(defaultPrintSettings());
 
   /** Photos without a usable location are listed but cannot be drawn. */
   /** Photos whose original is missing are shown unless the person hides them. */
@@ -123,6 +128,7 @@
   const fixtures = $derived(source === 'fixtures');
   const listName = $derived(fixtures ? 'Fixture points' : 'Photos');
   const offMap = $derived(counts && !fixtures ? offMapLine(counts) : null);
+  const printWhyNot = $derived(printBlocked(fixtures, mapMounted));
 
   $effect(() => applyTheme(theme));
   $effect(() => localStorage.setItem('pm.scope', scope));
@@ -306,10 +312,29 @@
   });
 
   function openExport() {
-    if (!canOpenExport(jobs)) return;
+    if (!canOpenExport(jobs) || printOpen) return;
     exportSnapshot = snapshotForExport(visible);
     exportReport = null;
     exportStage = 'confirm';
+  }
+
+  function openPrint() {
+    if (printWhyNot || printOpen || exportStage !== null) return;
+    screen = 'map';
+    printOpen = true;
+  }
+
+  /**
+   * The page for the map's view at the moment the person asks for a preview. The area is read
+   * from the map's camera now, never from the last view it reported, which can be out of date
+   * while the camera moves or after the map is replaced.
+   */
+  function printRequest() {
+    const why = printBlocked(fixtures, mapMounted);
+    if (why) return why;
+    const area = printArea(mapView?.camera() ?? null);
+    if (typeof area === 'string') return area;
+    return buildPrintRequest(printSettings, area, plottable, mapLayers);
   }
 
   /** Step 1: pick the folder and preview which names already exist there. Nothing is written. */
@@ -452,6 +477,14 @@
     <button class="nav" aria-current={screen === 'drawings' ? 'page' : undefined} onclick={() => (screen = 'drawings')}>
       <Icon name="drawing" /> Drawings
     </button>
+    <button
+      class="nav"
+      disabled={printWhyNot !== null || printOpen || exportStage !== null}
+      use:tooltip={printWhyNot ?? 'Make a PDF page of the map as it is shown now.'}
+      onclick={openPrint}
+    >
+      <Icon name="print" /> Print
+    </button>
     <div class="grow"></div>
     <button
       class="nav"
@@ -517,6 +550,9 @@
             ondismiss={() => (exportStage = null)}
           />
         {/if}
+        {#if printOpen}
+          <PrintPanel bind:settings={printSettings} {online} request={printRequest} ondismiss={() => (printOpen = false)} />
+        {/if}
         {#if error}
           <div class="error" role="alert">{error}</div>
         {/if}
@@ -571,7 +607,7 @@
           {#if !fixtures && visible.length > 0}
             <button
               class="export-btn"
-              disabled={!canOpenExport(jobs)}
+              disabled={!canOpenExport(jobs) || printOpen}
               use:tooltip={'Copy the original files of the photos listed here to a folder. Nothing is replaced.'}
               onclick={openExport}
             >
