@@ -224,7 +224,7 @@
           <span class="muted">{fitText(s)}.{s.unitsGuessed ? ` If the numbers are in ${s.readAs === 'meters' ? 'metres' : 'US survey feet'}.` : ''}</span>
           <span class="muted">{s.why}</span>
           <div class="line" role="radiogroup" aria-label={`Datum for ${s.plain}`}>
-            <span class="muted">Datum written on your survey:</span>
+            <span class="muted">Which one is written on your survey:</span>
             {#each datumChoices(s) as c (c.code)}
               <label class="check">
                 <input type="radio" name={`datum-${drawing.id}-${s.code}`} value={c.code} bind:group={chosen} disabled={working || locked} />
@@ -235,7 +235,7 @@
           {#if s.also.length > 0}
             <span class="muted">
               Same grid, same numbers here. Real surveys in different datums differ by a small amount
-              (roughly a metre or less, depending on the realization and epoch) that this app cannot correct.
+              (it depends on the realization and epoch, and can be a metre or more) that this app cannot correct.
             </span>
           {/if}
         </div>

@@ -651,6 +651,18 @@ describe('suggestion helpers', () => {
     ]);
   });
 
+  it('shows the full name and code when differently named systems share a grid', () => {
+    const s = {
+      code: 'EPSG:2260',
+      name: 'NAD83 / New York East (ftUS)',
+      also: [{ code: 'EPSG:3424', name: 'NAD83 / New Jersey (ftUS)' }],
+    };
+    expect(datumChoices(s)).toEqual([
+      { code: 'EPSG:2260', label: 'NAD83 / New York East (ftUS) (EPSG:2260)' },
+      { code: 'EPSG:3424', label: 'NAD83 / New Jersey (ftUS) (EPSG:3424)' },
+    ]);
+  });
+
   it('labels the fit without calling it proof', () => {
     expect(fitText({ close: true })).toBe('Close fit');
     expect(fitText({ close: false })).toBe('Possible fit');

@@ -503,9 +503,22 @@ export function datumLabel(name: string): string {
   return i > 0 ? name.slice(0, i) : name;
 }
 
-/** The datum choices for one suggestion, the suggested code first. */
+/** What follows the datum, such as "Florida East (US survey feet)". */
+function zoneName(name: string): string {
+  const i = name.indexOf(' / ');
+  return i > 0 ? name.slice(i + 3) : name;
+}
+
+/**
+ * The choices for one suggestion, the suggested code first. When the names differ only by datum the
+ * label is the datum; when the grid is shared by differently named systems (New York East and New
+ * Jersey in US survey feet) every choice shows its full name and EPSG code, because the code that is
+ * saved must be the one on the person's survey.
+ */
 export function datumChoices(s: Pick<CrsSuggestion, 'code' | 'name' | 'also'>): { code: string; label: string }[] {
-  return [{ code: s.code, name: s.name }, ...s.also].map((c) => ({ code: c.code, label: datumLabel(c.name) }));
+  const all = [{ code: s.code, name: s.name }, ...s.also];
+  const same = all.every((c) => zoneName(c.name) === zoneName(all[0].name));
+  return all.map((c) => ({ code: c.code, label: same ? datumLabel(c.name) : `${c.name} (${c.code})` }));
 }
 
 /** Short label for how well a suggestion fits the photos. */
