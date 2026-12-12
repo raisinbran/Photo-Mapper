@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getVersion as maplibreVersion } from 'maplibre-gl';
+  import { COPYRIGHT, versionLine } from './about';
   import type { AppInfo } from './api';
   import type { BackupState } from './backupJob';
   import { restoreLines, type RestoreView } from './restoreJob';
@@ -211,6 +212,21 @@
       {benchRunning ? 'Running…' : 'Run 5-second test'}
     </button>
   </section>
+
+  <section class="card" aria-labelledby="about">
+    <h2 id="about">About</h2>
+    <p>{versionLine(info?.appVersion)}</p>
+    <p class="note">{COPYRIGHT}.</p>
+    <p class="note">
+      Your library, photo details and drawings are kept on this computer. The app does not send your
+      photos or photo details; it requests OpenStreetMap street tiles when you turn on the online
+      map. The Online map card above and Help explain what that shares and its limits.
+    </p>
+    <p class="note">
+      Built with open-source components, including MapLibre, Tauri, Svelte and SQLite. Their
+      licences are listed in THIRD_PARTY_NOTICES.md with the source code.
+    </p>
+  </section>
 </div>
 
 <style>
@@ -250,6 +266,9 @@
   .sub {
     margin: var(--space-3) 0 var(--space-2);
     font-size: 1rem;
+  }
+  .card > p {
+    margin: 0;
   }
   .note {
     margin: 0;
