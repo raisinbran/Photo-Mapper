@@ -23,6 +23,7 @@
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
   import { ATTRIBUTION, parseTileUrl, TILE_SCHEME, TILE_URL } from './online';
+  import type { CameraState } from './printJob';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
   setWorkerUrl(workerUrl);
@@ -477,6 +478,21 @@
   });
 
   /** Only located points are here, so an unlocated photo's id leaves the camera where it is. */
+  /**
+   * The camera this moment, read from the map rather than from the last reported view, so a
+   * print never uses a view the map has already left. Null until this map has loaded.
+   */
+  export function camera(): CameraState | null {
+    if (!map || !loaded) return null;
+    const b = map.getBounds();
+    return {
+      moving: map.isMoving(),
+      bearing: map.getBearing(),
+      pitch: map.getPitch(),
+      bounds: { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() },
+    };
+  }
+
   export function flyTo(id: number) {
     const a = points.find((x) => x.id === id);
     if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15) });

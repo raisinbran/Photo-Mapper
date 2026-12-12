@@ -38,14 +38,58 @@ export function printExtent(b: Bounds): PrintRequest['extent'] {
 }
 
 /**
- * Why printing can't start now, or null when it can. The fixture points are test data and never
- * printed; with no map reporting its view there is no area to print.
+ * Why the print panel can't open now, or null when it can. The fixture points are test data and
+ * never printed; with no map there is nothing to print. Whether the map is ready is checked again
+ * when the page is made, from the camera at that moment (see `printArea`).
  */
-export function printBlocked(fixtures: boolean, bounds: Bounds | null): string | null {
+export function printBlocked(fixtures: boolean, hasMap: boolean): string | null {
   if (fixtures) return 'Printing is for your photo library, not the fixture points.';
-  if (!bounds) return 'Nothing is on the map to print.';
+  if (!hasMap) return 'Nothing is on the map to print.';
   return null;
 }
+
+/** The map's camera at one moment, read from the map itself, not from its last reported view. */
+export type CameraState = { moving: boolean; bearing: number; pitch: number; bounds: Bounds };
+
+/**
+ * The area to print, from the camera at the moment the person asks for a preview, or why there is
+ * none. A map that has not loaded yet (including one just replaced) or is still moving (dragging,
+ * zooming, or flying to a photo or a drawing) is refused rather than printed from an older view.
+ * The page is drawn north-up and flat, so a turned or tilted camera is refused too.
+ */
+export function printArea(camera: CameraState | null): Bounds | string {
+  if (!camera) return 'The map is still loading. Preview the page again in a moment.';
+  if (camera.moving) return 'The map is still moving. Preview the page again once it stops.';
+  if (Math.abs(camera.bearing) > 1e-9 || Math.abs(camera.pitch) > 1e-9) {
+    return 'The map is turned or tilted, and the page can only be printed north-up and flat.';
+  }
+  return camera.bounds;
+}
+
+/**
+ * What the page leaves out or draws differently from the map, said before it is made. The page is
+ * a vector drawing of the photos and drawings only.
+ */
+export function printNotes(online: boolean): string[] {
+  return [
+    online
+      ? 'The online street map is not printed. The page shows the photos and drawings on white.'
+      : 'The page shows the photos and drawings on white, with no background map.',
+    'Each photo is its own dot. Groups that the map shows as a number are printed as their dots.',
+    'Drawings are printed in orange, with light orange fills, whatever their opacity on the map.',
+    'The page has half-inch margins, a title, a scale bar and a legend.',
+  ];
+}
+
+/** Where the preview image stands: Save is offered only for a page the person has seen. */
+export type PreviewImage = 'loading' | 'shown' | 'failed';
+
+export function canSavePreview(image: PreviewImage): boolean {
+  return image === 'shown';
+}
+
+export const PREVIEW_FAILED =
+  'The preview could not be shown, so this page cannot be saved. Choose Change settings and make the preview again.';
 
 /**
  * The request for the page the map shows now: each photo at the position it is drawn, and each

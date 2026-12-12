@@ -1,14 +1,27 @@
 <script lang="ts">
   import { api, type PrintPreview, type PrintRequest, type PrintSaved } from './api';
-  import { PAPERS, PRINT_TEXT_MAX, previewLine, savedLines, type PrintSettings } from './printJob';
+  import {
+    canSavePreview,
+    PAPERS,
+    PREVIEW_FAILED,
+    PRINT_TEXT_MAX,
+    previewLine,
+    printNotes,
+    savedLines,
+    type PreviewImage,
+    type PrintSettings,
+  } from './printJob';
   import { formatBytes } from './exportJob';
 
   let {
     settings = $bindable(),
+    online,
     request,
     ondismiss,
   }: {
     settings: PrintSettings;
+    /** Whether the online street map is on, so the panel can say it is not printed. */
+    online: boolean;
     /** The request for the map's view right now, or why there is nothing to print. */
     request: () => PrintRequest | string;
     ondismiss: () => void;
@@ -19,11 +32,13 @@
   let saved = $state.raw<PrintSaved | null>(null);
   let error = $state<string | null>(null);
   let imageUrl = $state<string | null>(null);
+  let image = $state<PreviewImage>('loading');
 
   // The preview is an SVG drawn from the PDF itself; an <img> shows it without running anything in it.
   $effect(() => {
     if (!preview) return;
     const url = URL.createObjectURL(new Blob([preview.svg], { type: 'image/svg+xml' }));
+    image = 'loading';
     imageUrl = url;
     return () => {
       URL.revokeObjectURL(url);
@@ -50,7 +65,7 @@
   }
 
   async function save() {
-    if (!preview) return;
+    if (!preview || !canSavePreview(image)) return;
     error = null;
     stage = 'saving';
     try {
@@ -79,7 +94,12 @@
 
 <div class="panel" role="dialog" aria-label="Print map to PDF">
   {#if stage === 'setup' || stage === 'preparing'}
-    <p>Make a PDF page of the map as it is shown now: the same area, photos and drawings.</p>
+    <p>Make a PDF page of the map's current area, with the photos and drawings it shows.</p>
+    <ul class="notes">
+      {#each printNotes(online) as note}
+        <li>{note}</li>
+      {/each}
+    </ul>
     <label class="field">
       <span>Title</span>
       <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={settings.title} disabled={busy} />
@@ -111,7 +131,18 @@
     </div>
   {:else if (stage === 'preview' || stage === 'saving') && preview}
     {#if imageUrl}
-      <img class="page" src={imageUrl} alt="Preview of the printed page" style:aspect-ratio={`${preview.widthPt} / ${preview.heightPt}`} />
+      <img
+        class="page"
+        class:hidden={image === 'failed'}
+        src={imageUrl}
+        alt="Preview of the printed page"
+        style:aspect-ratio={`${preview.widthPt} / ${preview.heightPt}`}
+        onload={() => (image = 'shown')}
+        onerror={() => (image = 'failed')}
+      />
+    {/if}
+    {#if image === 'failed'}
+      <p class="error" role="alert">{PREVIEW_FAILED}</p>
     {/if}
     <p>{previewLine(preview)} <span class="muted">{formatBytes(preview.bytes)} PDF.</span></p>
     <p class="muted">
@@ -121,7 +152,7 @@
       <p>Choose where to save in the window that opened.</p>
     {/if}
     <div class="row">
-      <button class="btn primary" onclick={save} disabled={busy}>Save PDF…</button>
+      <button class="btn primary" onclick={save} disabled={busy || !canSavePreview(image)}>Save PDF…</button>
       <button class="btn" onclick={change} disabled={busy}>Change settings</button>
       <button class="btn" onclick={ondismiss} disabled={busy}>Cancel</button>
     </div>
@@ -210,6 +241,15 @@
     object-fit: contain;
     background: var(--color-paper);
     border: 1px solid var(--color-border);
+  }
+  .page.hidden {
+    display: none;
+  }
+  .notes {
+    margin: 0;
+    padding-left: var(--space-3);
+    color: var(--color-text-muted);
+    font-size: var(--text-sm);
   }
   .muted {
     color: var(--color-text-muted);

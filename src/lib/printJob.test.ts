@@ -3,10 +3,13 @@ import type { Point, PrintPreview } from './api';
 import { toLines, type MapDrawing } from './drawings';
 import {
   buildPrintRequest,
+  canSavePreview,
   defaultPrintSettings,
   previewLine,
+  printArea,
   printBlocked,
   printExtent,
+  printNotes,
   PRINT_MARGIN_PT,
   savedLines,
 } from './printJob';
@@ -56,11 +59,49 @@ describe('printExtent', () => {
 });
 
 describe('printBlocked', () => {
-  const b = { west: 0, south: 0, east: 1, north: 1 };
   it('refuses the fixture points and a missing map', () => {
-    expect(printBlocked(true, b)).toMatch(/fixture/);
-    expect(printBlocked(false, null)).toMatch(/Nothing/);
-    expect(printBlocked(false, b)).toBeNull();
+    expect(printBlocked(true, true)).toMatch(/fixture/);
+    expect(printBlocked(false, false)).toMatch(/Nothing/);
+    expect(printBlocked(false, true)).toBeNull();
+  });
+});
+
+describe('printArea', () => {
+  const view = { west: -122.5, south: 37.7, east: -122.3, north: 37.8 };
+  const settled = { moving: false, bearing: 0, pitch: 0, bounds: view };
+  it('uses the camera of a loaded map that has stopped', () => {
+    expect(printArea(settled)).toEqual(view);
+  });
+  it('refuses a camera still moving, such as a fly-to to a photo that has not finished', () => {
+    // The map's last reported view is the one it is leaving; printing it would not match the screen.
+    expect(printArea({ ...settled, moving: true, bounds: { ...view, west: 10, east: 11 } })).toMatch(/still moving/);
+  });
+  it('refuses a map that has not loaded, such as one just replaced', () => {
+    expect(printArea(null)).toMatch(/still loading/);
+  });
+  it('refuses a turned or tilted camera, since the page is north-up and flat', () => {
+    expect(printArea({ ...settled, bearing: 12 })).toMatch(/north-up/);
+    expect(printArea({ ...settled, pitch: 30 })).toMatch(/north-up/);
+  });
+});
+
+describe('printNotes', () => {
+  it('says before the page is made what it leaves out and how it differs from the map', () => {
+    const on = printNotes(true).join(' ');
+    expect(on).toMatch(/online street map is not printed/);
+    expect(on).toMatch(/Each photo is its own dot/);
+    expect(on).toMatch(/whatever their opacity/);
+    expect(on).toMatch(/half-inch margins/);
+    expect(printNotes(false).join(' ')).not.toMatch(/online/);
+    expect(printNotes(false).join(' ')).toMatch(/no background map/);
+  });
+});
+
+describe('canSavePreview', () => {
+  it('offers Save only once the preview image has been shown', () => {
+    expect(canSavePreview('loading')).toBe(false);
+    expect(canSavePreview('failed')).toBe(false);
+    expect(canSavePreview('shown')).toBe(true);
   });
 });
 

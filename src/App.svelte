@@ -38,7 +38,7 @@
   import { idleRelink, refreshRoots, relinkRoot } from './lib/relinkJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import PrintPanel from './lib/PrintPanel.svelte';
-  import { buildPrintRequest, defaultPrintSettings, printBlocked } from './lib/printJob';
+  import { buildPrintRequest, defaultPrintSettings, printArea, printBlocked } from './lib/printJob';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
   import { createPlacementGuards, drawingFrame, holdsMap, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
@@ -128,9 +128,7 @@
   const fixtures = $derived(source === 'fixtures');
   const listName = $derived(fixtures ? 'Fixture points' : 'Photos');
   const offMap = $derived(counts && !fixtures ? offMapLine(counts) : null);
-  // Bounds belong to a mounted map, as for the list's "in view" scope.
-  const printBounds = $derived(mapMounted ? bounds : null);
-  const printWhyNot = $derived(printBlocked(fixtures, printBounds));
+  const printWhyNot = $derived(printBlocked(fixtures, mapMounted));
 
   $effect(() => applyTheme(theme));
   $effect(() => localStorage.setItem('pm.scope', scope));
@@ -326,11 +324,17 @@
     printOpen = true;
   }
 
-  /** The page for the map's view at the moment the person asks for a preview. */
+  /**
+   * The page for the map's view at the moment the person asks for a preview. The area is read
+   * from the map's camera now, never from the last view it reported, which can be out of date
+   * while the camera moves or after the map is replaced.
+   */
   function printRequest() {
-    const why = printBlocked(fixtures, printBounds);
-    if (why || !printBounds) return why ?? 'Nothing is on the map to print.';
-    return buildPrintRequest(printSettings, printBounds, plottable, mapLayers);
+    const why = printBlocked(fixtures, mapMounted);
+    if (why) return why;
+    const area = printArea(mapView?.camera() ?? null);
+    if (typeof area === 'string') return area;
+    return buildPrintRequest(printSettings, area, plottable, mapLayers);
   }
 
   /** Step 1: pick the folder and preview which names already exist there. Nothing is written. */
@@ -547,7 +551,7 @@
           />
         {/if}
         {#if printOpen}
-          <PrintPanel bind:settings={printSettings} request={printRequest} ondismiss={() => (printOpen = false)} />
+          <PrintPanel bind:settings={printSettings} {online} request={printRequest} ondismiss={() => (printOpen = false)} />
         {/if}
         {#if error}
           <div class="error" role="alert">{error}</div>
