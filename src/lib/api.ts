@@ -192,7 +192,7 @@ export type CrsSuggestion = {
   /** Plain words without the datum, such as "Florida East, US survey feet". */
   plain: string;
   name: string;
-  /** The same grid under other datum names: same numbers here, up to a metre or two apart in a real survey. */
+  /** The same grid under other datum names: same numbers here, a small amount apart in a real survey. */
   also: { code: string; name: string }[];
   readAs: DrawingUnits;
   unitsGuessed: boolean;

@@ -14,8 +14,8 @@ use super::register::Control;
 use super::{Feature, Pt, Units};
 
 const WGS84_LONLAT: &str = "+proj=longlat +datum=WGS84 +no_defs";
-const HARN_NOTE: &str = "NAD83(HARN) is treated as identical to WGS84. The real difference from WGS84 and from plain NAD83 is up to about a metre or two in Florida, and no datum grid is applied.";
-const NAD83_2011_NOTE: &str = "NAD83(2011) is treated as identical to WGS84. The real difference from WGS84 and from plain NAD83 is up to about a metre or two in Florida, and no datum grid is applied.";
+const HARN_NOTE: &str = "NAD83(HARN) is treated as identical to WGS84. The real difference from WGS84 and from plain NAD83 depends on the realization and epoch, roughly a metre or less in Florida, and no datum grid is applied.";
+const NAD83_2011_NOTE: &str = "NAD83(2011) is treated as identical to WGS84. The real difference from WGS84 and from plain NAD83 depends on the realization and epoch, roughly a metre or less in Florida, and no datum grid is applied.";
 const NAD83_NOTE: &str = "NAD83 is treated as identical to WGS84. The two differ by about one to two metres in North America, and no datum grid is applied.";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

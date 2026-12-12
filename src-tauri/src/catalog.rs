@@ -461,13 +461,20 @@ impl Store {
         Ok(out)
     }
 
-    /// `[longitude, latitude]` of up to 100,000 photos that have a location, in import order.
-    pub fn located_lonlat(&self) -> Result<Vec<[f64; 2]>> {
+    /// Distinct `[longitude, latitude]` cells (rounded to 0.001 degree, about 100 m) of photos that
+    /// have a location, at most `limit`. The flag is true when there were more, so the answer is
+    /// from a part of the library.
+    pub fn located_cells(&self, limit: usize) -> Result<(Vec<[f64; 2]>, bool)> {
         let mut stmt = self.conn().prepare(
-            "SELECT lon, lat FROM photo WHERE gps_state = 'located' ORDER BY id LIMIT 100000",
+            "SELECT DISTINCT round(lon, 3), round(lat, 3) FROM photo
+             WHERE gps_state = 'located' LIMIT ?1",
         )?;
-        let rows = stmt.query_map([], |r| Ok([r.get(0)?, r.get(1)?]))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut cells: Vec<[f64; 2]> = stmt
+            .query_map([limit as i64 + 1], |r| Ok([r.get(0)?, r.get(1)?]))?
+            .collect::<rusqlite::Result<_>>()?;
+        let more = cells.len() > limit;
+        cells.truncate(limit);
+        Ok((cells, more))
     }
 
     pub fn all_photos(&self) -> Result<Vec<MapPhoto>> {

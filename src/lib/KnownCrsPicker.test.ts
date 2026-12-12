@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../test/dom';
+import { box } from '../test/reactive.svelte';
 import KnownCrsPicker from './KnownCrsPicker.svelte';
-import type { CrsSuggestions, DrawingInfo } from './api';
+import type { CrsDef, CrsSuggestions, DrawingInfo } from './api';
 
 vi.mock('./api', () => ({ api: {} }));
 
@@ -30,20 +31,39 @@ afterEach(() => {
   mounted = undefined;
 });
 
-function mountPicker(fromPhotos: () => Promise<CrsSuggestions>, d = drawing) {
+const def = (code: string, name: string): CrsDef => ({
+  code,
+  name,
+  unit: 'us_survey_feet',
+  area: [-82.33, 24.41, -79.97, 30.83],
+  datumNote: null,
+});
+const catalog = [
+  def('EPSG:2236', 'NAD83 / Florida East (US survey feet)'),
+  def('EPSG:2881', 'NAD83(HARN) / Florida East (US survey feet)'),
+];
+
+function mountPicker(
+  fromPhotos: () => Promise<CrsSuggestions>,
+  extra: Partial<{ suggest: () => Promise<CrsDef[]>; place: ReturnType<typeof vi.fn>; drawing: { value: DrawingInfo } }> = {},
+) {
+  const d = extra.drawing ?? box(drawing);
+  const place = extra.place ?? vi.fn();
   mounted = render(KnownCrsPicker, {
-    drawing: d,
+    get drawing() {
+      return d.value;
+    },
     locked: false,
-    crs: { list: async () => [], suggest: async () => [], place: vi.fn(), fromPhotos },
-  });
-  return mounted;
+    crs: { list: async () => catalog, suggest: extra.suggest ?? (async () => []), place, fromPhotos },
+  } as never);
+  return { m: mounted, place, d };
 }
 const button = (m: NonNullable<typeof mounted>) =>
   [...m.target.querySelectorAll('button')].find((b) => b.textContent?.includes('Suggest from my photos'))!;
 
 describe('KnownCrsPicker suggestions', () => {
   it('shows a plain name, a reason and the datum choices after asking', async () => {
-    const m = mountPicker(async () => answer);
+    const { m } = mountPicker(async () => answer);
     expect(m.target.textContent).not.toContain('Florida East');
     button(m).click();
     await m.settle();
@@ -58,14 +78,100 @@ describe('KnownCrsPicker suggestions', () => {
   });
 
   it('shows the reason when nothing fits, and an error when the lookup fails', async () => {
-    const m = mountPicker(async () => ({ items: [], note: 'No photo in the library has a location yet.' }));
+    const { m } = mountPicker(async () => ({ items: [], note: 'No photo in the library has a location yet.' }));
     button(m).click();
     await m.settle();
     expect(m.target.textContent).toContain('No photo in the library has a location yet.');
     m.destroy();
-    const f = mountPicker(async () => Promise.reject('library busy'));
+    const { m: f } = mountPicker(async () => Promise.reject('library busy'));
     button(f).click();
     await f.settle();
     expect(f.target.textContent).toContain('library busy');
+  });
+
+  it('a region lookup started while the photo lookup is pending does not strand it', async () => {
+    let finish!: (a: CrsSuggestions) => void;
+    const { m } = mountPicker(() => new Promise((r) => (finish = r)), { suggest: async () => catalog });
+    button(m).click();
+    await m.settle();
+    expect(button(m).disabled).toBe(true);
+    const inputs = [...m.target.querySelectorAll<HTMLInputElement>('input[aria-label^="Region"]')];
+    ['-80.3', '26.0', '-80.0', '26.3'].forEach((v, i) => {
+      inputs[i].value = v;
+      inputs[i].dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    [...m.target.querySelectorAll('button')].find((b) => b.textContent?.includes('Suggest systems for this region'))!.click();
+    await m.settle();
+    finish(answer);
+    await m.settle();
+    expect(button(m).disabled).toBe(false);
+    expect(m.target.textContent).toContain('Florida East, US survey feet');
+  });
+
+  it('drops suggestions, and ignores a lookup in flight, when the drawing is reloaded', async () => {
+    let finish!: (a: CrsSuggestions) => void;
+    const calls: (() => Promise<CrsSuggestions>)[] = [async () => answer, () => new Promise((r) => (finish = r))];
+    const d = box(drawing);
+    const { m } = mountPicker(() => calls.shift()!(), { drawing: d });
+    button(m).click();
+    await m.settle();
+    expect(m.target.textContent).toContain('Florida East, US survey feet');
+    d.value = { ...drawing, revision: 'r2' } as DrawingInfo;
+    await m.settle();
+    expect(m.target.textContent).not.toContain('Florida East, US survey feet');
+    // A lookup for the old numbers that answers after a reload shows nothing.
+    button(m).click();
+    await m.settle();
+    d.value = { ...drawing, revision: 'r3' } as DrawingInfo;
+    await m.settle();
+    finish(answer);
+    await m.settle();
+    expect(m.target.textContent).not.toContain('Florida East, US survey feet');
+    expect(button(m).disabled).toBe(false);
+  });
+
+  it('choosing an offered datum still needs an explicit placement with a region', async () => {
+    const place = vi.fn().mockResolvedValue({});
+    const { m } = mountPicker(async () => answer, { place });
+    button(m).click();
+    await m.settle();
+    const harn = m.target.querySelector<HTMLInputElement>('input[type="radio"][value="EPSG:2881"]')!;
+    harn.click();
+    harn.dispatchEvent(new Event('change', { bubbles: true }));
+    await m.settle();
+    expect(place).not.toHaveBeenCalled();
+    const inputs = [...m.target.querySelectorAll<HTMLInputElement>('input[aria-label^="Region"]')];
+    ['-80.3', '26.0', '-80.0', '26.3'].forEach((v, i) => {
+      inputs[i].value = v;
+      inputs[i].dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    [...m.target.querySelectorAll('button')].find((b) => b.textContent?.includes('Place with this system'))!.click();
+    await m.settle();
+    expect(place).toHaveBeenCalledWith(
+      'EPSG:2881',
+      { kind: 'region', region: [-80.3, 26.0, -80.0, 26.3] },
+      'r1',
+    );
+  });
+
+  it('cannot change the datum while a placement is running', async () => {
+    let finish!: (v: object) => void;
+    const place = vi.fn(() => new Promise((r) => (finish = r)));
+    const { m } = mountPicker(async () => answer, { place });
+    button(m).click();
+    await m.settle();
+    m.target.querySelector<HTMLInputElement>('input[type="radio"][value="EPSG:2236"]')!.click();
+    await m.settle();
+    const inputs = [...m.target.querySelectorAll<HTMLInputElement>('input[aria-label^="Region"]')];
+    ['-80.3', '26.0', '-80.0', '26.3'].forEach((v, i) => {
+      inputs[i].value = v;
+      inputs[i].dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    [...m.target.querySelectorAll('button')].find((b) => b.textContent?.includes('Place with this system'))!.click();
+    await m.settle();
+    expect(m.target.querySelector<HTMLInputElement>('input[type="radio"][value="EPSG:2881"]')!.disabled).toBe(true);
+    finish({});
+    await m.settle();
+    expect(m.target.querySelector<HTMLInputElement>('input[type="radio"][value="EPSG:2881"]')!.disabled).toBe(false);
   });
 });

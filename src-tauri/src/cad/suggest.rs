@@ -5,8 +5,6 @@
 //! several zones or datums, so the person must still confirm the placement with a region or places
 //! they know, exactly as for a hand-picked system.
 
-use std::collections::HashSet;
-
 use serde::Serialize;
 
 use super::crs::{self, CrsDef};
@@ -17,6 +15,8 @@ const MAX_KM: f64 = 50.0;
 /// Within this a system is called a close fit. A site, its photos and GPS error fit well inside it.
 const CLOSE_KM: f64 = 5.0;
 const MAX_SUGGESTIONS: usize = 8;
+/// The most photo cells compared. Beyond it the answer comes from part of the library and says so.
+pub const MAX_PHOTO_CELLS: usize = 100_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,8 +74,30 @@ fn unit_words(u: Units) -> &'static str {
     }
 }
 
-/// `photos` are `[longitude, latitude]` of photos that have a location.
-pub fn suggest(photos: &[Pt], bounds: Option<[f64; 4]>, units: Units) -> Suggestions {
+/// `photos` are `[longitude, latitude]` cells of photos that have a location (about 100 m each,
+/// so distances are approximate). `partial` is true when the library held more cells than were
+/// given, which every outcome then says.
+pub fn suggest(
+    photos: &[Pt],
+    partial: bool,
+    bounds: Option<[f64; 4]>,
+    units: Units,
+) -> Suggestions {
+    let mut s = rank(photos, bounds, units);
+    if partial && !photos.is_empty() {
+        let n = format!(
+            "Only {} places where photos were taken were compared, so a closer photo may exist that was not used.",
+            photos.len()
+        );
+        s.note = Some(match s.note {
+            Some(old) => format!("{old} {n}"),
+            None => n,
+        });
+    }
+    s
+}
+
+fn rank(photos: &[Pt], bounds: Option<[f64; 4]>, units: Units) -> Suggestions {
     let none = |note: &str| Suggestions {
         items: Vec::new(),
         note: Some(note.to_string()),
@@ -83,21 +105,18 @@ pub fn suggest(photos: &[Pt], bounds: Option<[f64; 4]>, units: Units) -> Suggest
     let Some(b) = bounds.filter(|b| b.iter().all(|v| v.is_finite())) else {
         return none("The drawing is empty, so there is nothing to place.");
     };
-    // One photo per 0.001 degree (about 100 m) is plenty for a nearest-distance test.
-    let mut seen = HashSet::new();
     let photos: Vec<Pt> = photos
         .iter()
         .filter(|p| p[0].is_finite() && p[1].is_finite())
-        .filter(|p| {
-            seen.insert((
-                (p[0] * 1000.0).round() as i64,
-                (p[1] * 1000.0).round() as i64,
-            ))
-        })
         .copied()
         .collect();
     if photos.is_empty() {
         return none("No photo in the library has a location yet, so there is nothing to compare the drawing with. Use a region or places you know instead.");
+    }
+    if units.meters_per_unit().is_some()
+        && !matches!(units, Units::Meters | Units::Feet | Units::UsSurveyFeet)
+    {
+        return none("Automatic suggestions support drawings in metres, feet or US survey feet only. This drawing uses another unit, so nothing was compared with your photos.");
     }
     let guessed = units.meters_per_unit().is_none();
     let readings: Vec<Units> = if guessed {
@@ -128,9 +147,12 @@ pub fn suggest(photos: &[Pt], bounds: Option<[f64; 4]>, units: Units) -> Suggest
             if p.outside_area > 0 {
                 continue;
             }
+            // A photo more than half a degree of latitude away is beyond MAX_KM; skip the trigonometry.
+            let c = p.points[4];
             let km = photos
                 .iter()
-                .map(|ph| haversine_km(p.points[4], *ph))
+                .filter(|ph| (ph[1] - c[1]).abs() <= 0.5)
+                .map(|ph| haversine_km(c, *ph))
                 .fold(f64::INFINITY, f64::min);
             if km > MAX_KM {
                 continue;
@@ -152,10 +174,10 @@ pub fn suggest(photos: &[Pt], bounds: Option<[f64; 4]>, units: Units) -> Suggest
             let first = defs[0];
             let close = km <= CLOSE_KM;
             let mut why = format!(
-                "Read as {}, it puts the drawing {} from the nearest photo with a location.",
+                "Read as {}, it puts the drawing about {} from the nearest place a photo was taken.",
                 unit_words(read),
                 if km < 0.1 {
-                    "within 100 m".to_string()
+                    "100 m".to_string()
                 } else {
                     format!("{km:.1} km")
                 }
@@ -198,6 +220,10 @@ pub fn suggest(photos: &[Pt], bounds: Option<[f64; 4]>, units: Units) -> Suggest
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn suggest(photos: &[Pt], bounds: Option<[f64; 4]>, units: Units) -> Suggestions {
+        super::suggest(photos, false, bounds, units)
+    }
 
     // Downtown Fort Lauderdale in Florida East, US survey feet (PROJ 9.8.1).
     const FLL_FT: Pt = [937132.935, 651102.341];
@@ -294,5 +320,64 @@ mod tests {
         );
         assert!(s.items.len() <= MAX_SUGGESTIONS);
         assert!(s.items.iter().all(|i| i.distance_km <= MAX_KM));
+    }
+
+    #[test]
+    fn a_partial_library_is_disclosed_in_every_outcome() {
+        let b = Some(around(FLL_FT, 500.0));
+        let hit = super::suggest(&[FLL], true, b, Units::UsSurveyFeet);
+        assert!(!hit.items.is_empty());
+        assert!(hit.note.unwrap().contains("a closer photo may exist"));
+        let miss = super::suggest(&[[-122.4, 37.8]], true, b, Units::UsSurveyFeet);
+        let note = miss.note.unwrap();
+        assert!(miss.items.is_empty() && note.contains("No system") && note.contains("may exist"));
+        // A complete library adds nothing.
+        assert!(super::suggest(&[FLL], false, b, Units::UsSurveyFeet)
+            .note
+            .is_none());
+    }
+
+    #[test]
+    fn other_units_say_they_are_unsupported_instead_of_blaming_the_photos() {
+        for u in [
+            Units::Millimeters,
+            Units::Inches,
+            Units::Kilometers,
+            Units::Yards,
+        ] {
+            let s = suggest(&[FLL], Some(around(FLL_FT, 500.0)), u);
+            assert!(s.items.is_empty());
+            assert!(
+                s.note
+                    .unwrap()
+                    .contains("metres, feet or US survey feet only"),
+                "{u:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hundred_thousand_photo_cells_rank_in_reasonable_time() {
+        // Fabricated grid of cells all within half a degree of the drawing, the worst case for the search.
+        let mut cells: Vec<Pt> = (0..100_000)
+            .map(|i| {
+                [
+                    -87.0 + (i % 400) as f64 * 0.01,
+                    24.5 + (i / 400) as f64 * 0.04,
+                ]
+            })
+            .collect();
+        cells.push(FLL);
+        let start = std::time::Instant::now();
+        let s = super::suggest(
+            &cells,
+            false,
+            Some(around(FLL_FT, 500.0)),
+            Units::UsSurveyFeet,
+        );
+        let took = start.elapsed();
+        assert_eq!(s.items[0].plain, "Florida East, US survey feet");
+        assert!(took.as_secs() < 10, "{took:?}");
+        eprintln!("100k cells ranked in {took:?} (debug build)");
     }
 }

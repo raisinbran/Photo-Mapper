@@ -97,19 +97,33 @@
     }
   }
 
+  // The photo lookup has its own sequence: a region lookup or a placement must not strand it, and
+  // it must not strand them.
+  let photoSeq = 0;
+
+  // A reloaded drawing has new numbers, so suggestions made for the old ones are dropped, and a
+  // lookup still in flight for them is ignored.
+  $effect(() => {
+    drawing.revision;
+    untrack(() => {
+      photoSeq++;
+      fromPhotos = null;
+      looking = false;
+    });
+  });
+
   async function lookFromPhotos() {
+    if (looking) return;
     problem = null;
-    const mine = ++seq;
-    const rev = drawing.revision;
+    const mine = ++photoSeq;
     looking = true;
     try {
       const got = await crs.fromPhotos();
-      // An answer for a drawing that was reloaded since is not shown.
-      if (mine === seq && rev === drawing.revision) fromPhotos = got;
+      if (mine === photoSeq) fromPhotos = got;
     } catch (e) {
-      if (mine === seq) problem = typeof e === 'string' ? e : 'Could not look up systems from your photos.';
+      if (mine === photoSeq) problem = typeof e === 'string' ? e : 'Could not look up systems from your photos.';
     } finally {
-      if (mine === seq) looking = false;
+      if (mine === photoSeq) looking = false;
     }
   }
 
@@ -213,15 +227,15 @@
             <span class="muted">Datum written on your survey:</span>
             {#each datumChoices(s) as c (c.code)}
               <label class="check">
-                <input type="radio" name={`datum-${drawing.id}-${s.code}`} value={c.code} bind:group={chosen} />
+                <input type="radio" name={`datum-${drawing.id}-${s.code}`} value={c.code} bind:group={chosen} disabled={working || locked} />
                 {c.label}
               </label>
             {/each}
           </div>
           {#if s.also.length > 0}
             <span class="muted">
-              Same grid, same numbers here. Real surveys in different datums differ by up to a metre
-              or two, which this app cannot correct.
+              Same grid, same numbers here. Real surveys in different datums differ by a small amount
+              (roughly a metre or less, depending on the realization and epoch) that this app cannot correct.
             </span>
           {/if}
         </div>
