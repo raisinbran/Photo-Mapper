@@ -1,44 +1,53 @@
 #!/usr/bin/env python3
 """Writes src-tauri/src/cad/crs_catalog.tsv from the EPSG registry as shipped with PROJ.
 
-Run by hand when the catalog should change (`pip install pyproj`; no network needed beyond that):
-
+    pip install -r tools/crs-catalog-requirements.txt
     python3 tools/gen_crs_catalog.py > src-tauri/src/cad/crs_catalog.tsv
+    python3 tools/gen_crs_catalog.py --check src-tauri/src/cad/crs_catalog.tsv   # reproducible?
 
-Only projected systems whose datum the app can honestly treat as WGS 84 (modern geocentric datums
-that agree with it to about a metre or two) are listed, plus a short curated list whose published
-Helmert shift is applied. Systems that need a datum-shift grid (NAD27, OSGB36 with OSTN15, ED50,
-Pulkovo and similar) are left out: the app has no grids and will not fake them.
+The output depends on the exact pyproj, PROJ and EPSG dataset versions, which are written into its
+first lines; `--check` stops with a message if they differ, and otherwise regenerates and compares.
+No network is used. Systems that need a datum-shift grid are left out, so no grid is read.
 
-One line per grid (the same projection and unit under one or more datum names):
-`name, unit, west, south, east, north, kind, check, proj, variants`, tab separated. `name` is the
-EPSG name without its datum, `variants` is `code:datum,...`, and `check` is `e,n,lon,lat` for the
-middle of the area, made by PROJ, which the Rust tests compare with proj4rs. Codes the app defines
-by hand in cad/crs.rs are skipped here.
+Only projected systems whose datum the app can treat as WGS 84 (modern datums that agree with it to
+about a metre or two, depending on realization and epoch) are listed, plus a short curated list on
+older datums (`HELMERT`) whose published Helmert shift the app applies. Those shifts are NOT from
+the EPSG dataset: they are the app's own approximation and are labelled so.
+
+A line is one grid: one projection and unit under one or more datum names. Variants are grouped
+only when their projection parameters and ellipsoid are exactly equal; each variant keeps its own
+area of use. Fields, tab separated:
+`name, unit, west, south, east, north, kind, checks, proj, variants`
+`checks` is three points `e,n,lon,lat` separated by `;` (middle and two off-centre points of the
+first variant's area), made by PROJ from the first variant's own definition. `variants` is
+`code:datum` or `code:datum@west/south/east/north` when the area differs from the line's.
+A system with a projection parameter this script does not know is skipped and counted on stderr,
+never silently changed. Codes the app defines by hand in cad/crs.rs are skipped.
 """
-import re
 import sys
 import warnings
+from collections import Counter
 
-from pyproj import CRS, Proj, Transformer
-from pyproj.database import query_crs_info
+import pyproj
+from pyproj import CRS, Transformer
+from pyproj.database import get_database_metadata, query_crs_info
 
 warnings.simplefilter("ignore")
 
-# Datum names (the part before " / ") treated as WGS 84. NAD83 and ETRS89 realizations differ from
-# WGS 84 by up to about a metre or two; the app says so and applies no shift.
+# Datum names (the part before " / ") the app treats as WGS 84, with the stated caveat.
 EQUAL = {
     "NAD83", "NAD83(HARN)", "NAD83(2011)", "NAD83(CSRS)",
     "ETRS89", "ETRS89-NOR [EUREF89]", "EUREF-FIN", "DGN95", "GDA94", "GDA2020", "NZGD2000",
     "CGCS2000", "JGD2000", "JGD2011", "MAGNA-SIRGAS", "SIRGAS 2000", "SIRGAS 1995", "GR96",
     "TUREF", "Hartebeesthoek94", "RGF93 v1", "RGF93 v2", "RGF93 v2b", "ETRS89-DKTM", "ETRS89-GRL",
     "REGVEN", "SIRGAS-Chile", "SIRGAS-ROU98", "POSGAR 2007", "POSGAR 98", "SWEREF99", "ISN2016",
-    "ISN2004", "ISN93", "IRENET95", "Slovenia 1996", "HTRS96", "LKS94", "LKS92", "EST97", "ETRS89-LAEA",
-    "CHTRF95", "CH1903+", "NZGD2000", "KOSOVAREF01", "S-JTSK [JTSK03]", "ETRF2000",
-    "Lietuvos", "SRGI2013", "DRUKREF 03", "CR05",
+    "ISN2004", "ISN93", "IRENET95", "Slovenia 1996", "HTRS96", "LKS94", "LKS92", "EST97",
+    "CHTRF95", "KOSOVAREF01", "S-JTSK [JTSK03]", "ETRF2000", "Lietuvos", "SRGI2013",
+    "DRUKREF 03", "CR05",
 }
-# Curated systems on older datums where PROJ publishes one Helmert shift; the app applies it and
-# says it is approximate (the real transformation uses a grid the app does not have).
+# Curated systems on older datums: (ellipsoid, towgs84 "x,y,z,rx,ry,rz,s" in the position-vector
+# convention). Public definitions that the app applies as one approximate shift; the accurate
+# transformation uses a grid the app does not have. Not EPSG data.
 HELMERT = {
     27700: ("airy", "446.448,-125.157,542.06,0.15,0.247,0.842,-20.489"),  # British National Grid
     29903: ("mod_airy", "482.5,-130.6,564.6,-1.042,-0.214,-0.631,8.15"),  # Irish Grid (TM75)
@@ -58,109 +67,148 @@ SKIP = (
        6437, 6438, 6440, 6441, 6442, 6443}
 )
 UNITS = {"metre": "m", "US survey foot": "usft", "foot": "ft"}
-KEEP = {"proj", "lat_0", "lon_0", "lat_1", "lat_2", "lat_ts", "k", "k_0", "x_0", "y_0", "alpha",
-        "gamma", "lonc", "zone", "south", "ellps", "datum", "towgs84", "a", "b", "rf", "approx"}
+# Projection parameters the app's projection library is known to handle. Any other token skips the
+# system (counted on stderr) instead of being dropped.
+KNOWN = {"proj", "lat_0", "lon_0", "lat_1", "lat_2", "lat_ts", "k", "k_0", "x_0", "y_0", "zone",
+         "south", "ellps", "datum", "a", "b", "rf", "no_defs", "type", "units", "towgs84"}
+ELLPS_OF_DATUM = {"NAD83": "GRS80", "WGS84": "WGS84"}
 
 
-def norm(proj: str) -> str:
-    # Datum and ellipsoid words are dropped (all are treated as WGS 84), and false origins are
-    # rounded to a centimetre so feet and metres of one zone that differ by a hair still match.
+def ellipsoid_key(toks):
+    """The ellipsoid a token list names, so groups differ when ellipsoids do."""
     out = []
-    for t in proj.split():
-        k = t[1:].split("=")[0]
-        if k in ("datum", "ellps", "towgs84", "a", "b", "rf"):
-            continue
-        if k in ("x_0", "y_0"):
-            t = f"+{k}={float(t.split('=')[1]):.2f}"
-        out.append(t)
-    return " ".join(out)
+    for t in toks:
+        k, _, v = t[1:].partition("=")
+        if k == "datum":
+            out.append(f"ellps={ELLPS_OF_DATUM.get(v, v)}")
+        elif k in ("ellps", "a", "b", "rf"):
+            out.append(f"{k}={v}")
+    return tuple(sorted(out))
 
 
-def back_check(x, y, back) -> str:
-    return f"{x:.3f},{y:.3f},{back[0]:.7f},{back[1]:.7f}"
+def points(w, s, e, n):
+    return [((w + e) / 2, (s + n) / 2), (w + (e - w) * 0.25, s + (n - s) * 0.25),
+            (w + (e - w) * 0.75, s + (n - s) * 0.75)]
 
 
-def main() -> None:
+def versions() -> list:
+    return [f"# pyproj {pyproj.__version__}, PROJ {pyproj.proj_version_str}, "
+            f"EPSG dataset {get_database_metadata('EPSG.VERSION')} "
+            f"({get_database_metadata('EPSG.DATE')})"]
+
+
+def generate():
     rows = query_crs_info(auth_name="EPSG", pj_types=["PROJECTED_CRS"], allow_deprecated=False)
-    groups = {}
-    seen = set()
+    groups, seen, skipped = {}, set(), Counter()
+    helmert_dev = {}
     for r in rows:
         code = int(r.code)
-        if code in seen:
+        if code in SKIP or code in seen or r.area_of_use is None:
             continue
         seen.add(code)
-        if code in SKIP or r.area_of_use is None:
-            continue
         datum = r.name.split(" / ")[0]
-        if "urban grid" in r.name:
-            continue  # local ellipsoids that proj4rs does not reproduce within a metre
         helmert = code in HELMERT
-        if datum not in EQUAL and not helmert:
-            continue
+        if (datum not in EQUAL and not helmert) or "urban grid" in r.name:
+            continue  # urban grids use local ellipsoids that proj4rs does not reproduce
         w, s, e, n = r.area_of_use.bounds
         if not (w < e and s < n):
-            continue  # crosses the antimeridian
+            skipped["crosses the antimeridian"] += 1
+            continue
         crs = CRS.from_epsg(code)
         # Drawings are easting-then-northing whatever order the registry lists (NZTM lists north first).
         if len(crs.axis_info) != 2 or sorted(a.direction for a in crs.axis_info) != ["east", "north"]:
+            skipped["axes are not easting and northing"] += 1
             continue
         unit = UNITS.get(crs.axis_info[0].unit_name)
         if unit is None:
+            skipped["unit"] += 1
             continue
         p4 = crs.to_proj4()
-        if "+pm=" in p4 or "+axis=" in p4:
-            continue
         toks = [t for t in p4.split() if t.startswith("+")]
-        toks = [t for t in toks if not t.startswith(("+towgs84", "+nadgrids"))]
+        bad = [t for t in toks if t[1:].split("=")[0] not in KNOWN]
+        if bad or any(t.startswith("+towgs84") for t in toks) and not helmert:
+            skipped["projection parameter " + (bad[0] if bad else "+towgs84")] += 1
+            continue
+        if "+proj=omerc" in p4:
+            skipped["oblique Mercator (proj4rs differs)"] += 1
+            continue
+        toks = [t for t in toks if t.split("=")[0] not in ("+type", "+units", "+no_defs")]
         if helmert:
             ellps, tw = HELMERT[code]
-            toks = [t for t in toks if not t.startswith(("+ellps", "+datum", "+a=", "+b=", "+rf="))]
+            toks = [t for t in toks if not t.startswith(("+ellps", "+datum", "+a=", "+b=", "+rf=", "+towgs84"))]
             toks += [f"+ellps={ellps}", f"+towgs84={tw}"]
-        keep = []
-        for t in toks:
-            k = t[1:].split("=")[0]
-            if k in KEEP:
-                keep.append(t)
-        proj = " ".join(keep)
-        if "+proj=" not in proj or "+proj=omerc" in proj:
-            continue
-        # Check point: the middle of the area, projected by PROJ, then taken back to longitude and
-        # latitude on its own datum (none moved, which is what the app does for the equal ones) or,
-        # for the curated ones, on WGS 84 by PROJ's Helmert transformation.
-        clon, clat = (w + e) / 2, (s + n) / 2
+        proj = " ".join(toks)
+        full = f"{proj} +units={ {'m': 'm', 'usft': 'us-ft', 'ft': 'ft'}[unit] } +no_defs"
+        own = crs.geodetic_crs
         try:
-            own = crs.geodetic_crs
-            x, y = Transformer.from_crs(own, crs, always_xy=True).transform(clon, clat)
-            target = "EPSG:4326" if helmert else own
-            back = Transformer.from_crs(crs, target, always_xy=True).transform(x, y)
+            fwd = Transformer.from_crs(own, crs, always_xy=True)
+            if helmert:
+                # PROJ applies the Helmert in the proj string itself (not whichever operation or
+                # grid its database prefers); the registry operation is compared below.
+                back = Transformer.from_crs(CRS.from_proj4(full), "EPSG:4326", always_xy=True)
+                reg = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+            else:
+                back = Transformer.from_crs(crs, own, always_xy=True)
+            checks = []
+            for lon, lat in points(w, s, e, n):
+                x, y = fwd.transform(lon, lat)
+                b = back.transform(x, y)
+                if not all(abs(v) < 1e12 for v in (x, y, *b)):
+                    raise ValueError("out of range")
+                checks.append(f"{x:.3f},{y:.3f},{b[0]:.7f},{b[1]:.7f}")
+                if helmert:
+                    rb = reg.transform(x, y)
+                    helmert_dev[code] = max(helmert_dev.get(code, 0),
+                                            ((rb[0] - b[0]) ** 2 + (rb[1] - b[1]) ** 2) ** 0.5 * 111_000)
         except Exception:
+            skipped["no PROJ check point"] += 1
             continue
-        if not all(abs(v) < 1e12 for v in (x, y, *back)):
-            continue
-        kind = "helmert" if helmert else "equal"
         base = r.name.split(" / ", 1)[1] if " / " in r.name else r.name
-        key = (base, unit, kind, norm(proj))
-        g = groups.get(key)
-        if g is None:
-            groups[key] = {"unit": unit, "area": (w, s, e, n), "kind": kind, "check": back_check(
-                x, y, back), "proj": proj, "variants": [(code, datum)]}
-        else:
-            g["variants"].append((code, datum))
-            # The area is the union of the variants' areas.
-            a = g["area"]
-            g["area"] = (min(a[0], w), min(a[1], s), max(a[2], e), max(a[3], n))
+        key = (base, unit, helmert, tuple(sorted(t for t in toks if t.split("=")[0] not in
+                                                ("+datum", "+ellps", "+a", "+b", "+rf"))),
+               ellipsoid_key(toks))
+        area = (w, s, e, n)
+        g = groups.setdefault(key, {"area": area, "unit": unit, "helmert": helmert,
+                                    "checks": ";".join(checks), "proj": proj, "variants": []})
+        g["variants"].append((code, datum, area))
     out = []
-    for (base, unit, kind, _), g in groups.items():
+    for (base, unit, _, _, _), g in groups.items():
+        var = []
+        for code, datum, a in sorted(g["variants"]):
+            extra = "" if a == g["area"] else "@" + "/".join(f"{v:.2f}" for v in a)
+            var.append(f"{code}:{datum}{extra}")
         w, s, e, n = g["area"]
-        var = ",".join(f"{c}:{d}" for c, d in sorted(g["variants"]))
-        out.append((min(c for c, _ in g["variants"]), base, unit, f"{w:.2f}", f"{s:.2f}", f"{e:.2f}",
-                    f"{n:.2f}", kind, g["check"], g["proj"], var))
+        out.append((min(c for c, _, _ in g["variants"]), base, g["unit"], f"{w:.2f}", f"{s:.2f}",
+                    f"{e:.2f}", f"{n:.2f}", "helmert" if g["helmert"] else "equal", g["checks"],
+                    g["proj"], ",".join(var)))
     out.sort()
-    print("# Derived from the EPSG Geodetic Parameter Dataset as distributed with PROJ; see THIRD_PARTY_NOTICES.md.")
-    print("# Generated by tools/gen_crs_catalog.py from the EPSG registry as shipped with PROJ. Do not edit.")
-    for row in out:
-        print("\t".join(map(str, row[1:])))
+    lines = versions()
+    lines.append("# Derived from the EPSG Geodetic Parameter Dataset as distributed with PROJ; see THIRD_PARTY_NOTICES.md.")
+    lines.append("# Generated by tools/gen_crs_catalog.py. Do not edit. Helmert lines are the app's approximation, not EPSG data.")
+    lines += ["\t".join(map(str, row[1:])) for row in out]
+    for why, n in sorted(skipped.items()):
+        print(f"skipped {n}: {why}", file=sys.stderr)
+    for code, d in sorted(helmert_dev.items()):
+        print(f"Helmert {code}: at most {d:.1f} m from PROJ's registry operation (no grid)", file=sys.stderr)
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    if len(sys.argv) == 3 and sys.argv[1] == "--check":
+        have = open(sys.argv[2], encoding="utf-8").readline().strip()
+        want = versions()[0]
+        if have != want:
+            print(f"version mismatch:\n  file:      {have}\n  installed: {want}\n"
+                  "Install the pinned versions in tools/crs-catalog-requirements.txt.", file=sys.stderr)
+            return 2
+        if open(sys.argv[2], encoding="utf-8").read() != generate():
+            print("the committed catalog differs from a fresh run", file=sys.stderr)
+            return 1
+        print("catalog is reproducible")
+        return 0
+    sys.stdout.write(generate())
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

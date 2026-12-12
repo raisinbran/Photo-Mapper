@@ -306,7 +306,7 @@ fn hand_made() -> Vec<CrsDef> {
     v
 }
 
-const GENERIC_NOTE: &str = "Its datum is treated as identical to WGS84. The real difference depends on the datum realization and epoch, roughly a metre or two at most, and no datum grid is applied.";
+const GENERIC_NOTE: &str = "Its datum is treated as identical to WGS84. The real difference depends on the datum realization and epoch and can be a metre or more, and no datum grid is applied.";
 const HELMERT_NOTE: &str = "Its older datum is moved to WGS84 with one published Helmert shift, which can be several metres off. The accurate national grid shift is not available.";
 
 /// One line of `crs_catalog.tsv`, made by `tools/gen_crs_catalog.py`.
@@ -315,11 +315,12 @@ struct Row<'a> {
     unit: Units,
     area: [f64; 4],
     helmert: bool,
-    /// `[easting, northing, longitude, latitude]` from PROJ, read only by the tests.
+    /// `[easting, northing, longitude, latitude]` points from PROJ, read only by the tests.
     #[cfg_attr(not(test), allow(dead_code))]
-    check: [f64; 4],
+    checks: Vec<[f64; 4]>,
     proj: &'a str,
-    variants: Vec<(u32, &'a str)>,
+    /// Code, datum name, and the variant's own area when it differs from the line's.
+    variants: Vec<(u32, &'a str, Option<[f64; 4]>)>,
 }
 
 fn parse_rows(text: &str) -> Vec<Row<'_>> {
@@ -328,7 +329,6 @@ fn parse_rows(text: &str) -> Vec<Row<'_>> {
         .filter(|l| !l.starts_with('#') && !l.is_empty())
         .map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            let c = nums(f[7]);
             Row {
                 base: f[0],
                 unit: match f[1] {
@@ -339,13 +339,27 @@ fn parse_rows(text: &str) -> Vec<Row<'_>> {
                 },
                 area: [f[2], f[3], f[4], f[5]].map(|v| v.parse().expect("area")),
                 helmert: f[6] == "helmert",
-                check: [c[0], c[1], c[2], c[3]],
+                checks: f[7]
+                    .split(';')
+                    .map(|p| {
+                        let c = nums(p);
+                        [c[0], c[1], c[2], c[3]]
+                    })
+                    .collect(),
                 proj: f[8],
                 variants: f[9]
                     .split(',')
                     .map(|v| {
-                        let (code, datum) = v.split_once(':').expect("code:datum");
-                        (code.parse().expect("code"), datum)
+                        let (head, area) = match v.split_once('@') {
+                            Some((h, a)) => {
+                                let a: Vec<f64> =
+                                    a.split('/').map(|v| v.parse().expect("area")).collect();
+                                (h, Some([a[0], a[1], a[2], a[3]]))
+                            }
+                            None => (v, None),
+                        };
+                        let (code, datum) = head.split_once(':').expect("code:datum");
+                        (code.parse().expect("code"), datum, area)
                     })
                     .collect(),
             }
@@ -361,13 +375,13 @@ fn data_systems() -> Vec<CrsDef> {
             Units::Feet => "+units=ft",
             _ => "+units=m",
         };
-        for (code, datum) in &row.variants {
+        for (code, datum, area) in &row.variants {
             v.push(CrsDef {
                 code: format!("EPSG:{code}"),
                 name: format!("{datum} / {}", row.base),
                 proj: format!("{} {units} +no_defs", row.proj),
                 unit: row.unit,
-                area: row.area,
+                area: area.unwrap_or(row.area),
                 datum_note: Some(if row.helmert {
                     HELMERT_NOTE
                 } else {
@@ -1103,25 +1117,52 @@ mod tests {
     }
 
     #[test]
-    fn every_generated_system_agrees_with_proj_at_the_middle_of_its_area() {
-        // The check point of each line comes from PROJ (tools/gen_crs_catalog.py). A system that
-        // proj4rs cannot parse or projects differently fails here by name.
+    fn every_generated_system_agrees_with_proj_at_three_points() {
+        // Each line carries three points made by PROJ from its own definition
+        // (tools/gen_crs_catalog.py). Variants of a line share its projection only because the
+        // generator groups exactly equal parameters and ellipsoid, so one check covers them all.
         let mut bad = Vec::new();
         let mut n = 0;
         for row in parse_rows(include_str!("crs_catalog.tsv")) {
-            for (code, _) in &row.variants {
-                n += 1;
+            for (code, _, _) in &row.variants {
                 let def = lookup(&format!("EPSG:{code}")).unwrap();
-                let got = to_lonlat(&def, def.unit, &[[row.check[0], row.check[1]]]);
-                let miss = got.map(|p| haversine_m(p.points[0], [row.check[2], row.check[3]]));
-                let limit = if row.helmert { 2.0 } else { 0.5 };
-                if !matches!(miss, Ok(m) if m < limit) {
-                    bad.push(format!("{code} {} {miss:?}", row.base));
+                for c in &row.checks {
+                    n += 1;
+                    let got = to_lonlat(&def, def.unit, &[[c[0], c[1]]]);
+                    let miss = got.map(|p| haversine_m(p.points[0], [c[2], c[3]]));
+                    let limit = if row.helmert { 1.0 } else { 0.1 };
+                    if !matches!(miss, Ok(m) if m < limit) {
+                        bad.push(format!("{code} {} {miss:?}", row.base));
+                    }
                 }
             }
         }
-        assert!(n > 1000, "{n}");
+        assert!(n > 3000, "{n}");
         assert!(bad.is_empty(), "{} of {n}: {bad:#?}", bad.len());
+    }
+
+    #[test]
+    fn each_code_keeps_its_own_area_so_the_wrong_code_is_refused() {
+        // UTM zone 18N on three datums, with very different areas of use: Venezuela (REGVEN),
+        // Canada (NAD83(CSRS)) and Greenland (GR96). The same numbers must be accepted only by
+        // the code whose area holds the place.
+        let region = |w, s, e, n| Confirmation::Region {
+            region: [w, s, e, n],
+        };
+        // Near Ottawa: 18N easting 445000, northing 5030000 metres.
+        let b = Some([445000.0, 5029900.0, 445100.0, 5030100.0]);
+        let ottawa = region(-76.0, 45.0, -75.0, 46.0);
+        assert!(confirm("EPSG:2959", Units::Meters, b, ottawa.clone()).is_ok());
+        assert_eq!(
+            confirm("EPSG:2201", Units::Meters, b, ottawa.clone()).unwrap_err(),
+            ConfirmError::OutsideArea
+        );
+        assert_eq!(
+            confirm("EPSG:3178", Units::Meters, b, ottawa).unwrap_err(),
+            ConfirmError::OutsideArea
+        );
+        let (ven, can) = (lookup("EPSG:2201").unwrap(), lookup("EPSG:2959").unwrap());
+        assert!(ven.area[3] < 15.0 && can.area[1] > 40.0);
     }
 
     #[test]

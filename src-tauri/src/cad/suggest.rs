@@ -482,4 +482,57 @@ mod tests {
         );
         assert!(start.elapsed().as_secs() < 20);
     }
+
+    #[test]
+    fn a_grid_lists_only_the_codes_whose_own_area_holds_the_place() {
+        // UTM 18N near Ottawa: the Canadian code qualifies, the Venezuelan and Greenland ones
+        // share the projection but not the area, so they are not offered.
+        let s = suggest(
+            &[[-75.7, 45.4]],
+            Some([445000.0, 5029900.0, 445100.0, 5030100.0]),
+            Units::Meters,
+        );
+        let all: Vec<String> = s
+            .items
+            .iter()
+            .flat_map(|i| {
+                std::iter::once(i.code.clone()).chain(i.also.iter().map(|a| a.code.clone()))
+            })
+            .collect();
+        assert!(all.contains(&"EPSG:2959".to_string()), "{all:?}");
+        for wrong in ["EPSG:2201", "EPSG:3178"] {
+            assert!(
+                !all.contains(&wrong.to_string()),
+                "{wrong} offered: {all:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn many_photo_cells_near_several_candidates_still_rank_quickly() {
+        // 100,000 cells inside the half-degree prefilter of a Houston drawing, which several
+        // Texas and UTM systems pass: the worst case for the nearest-photo search.
+        let cells: Vec<Pt> = (0..100_000)
+            .map(|i| {
+                [
+                    -95.6 + (i % 400) as f64 * 0.001,
+                    29.6 + (i / 400) as f64 * 0.0008,
+                ]
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let s = super::suggest(
+            &cells,
+            false,
+            Some(around([3120040.2, 13841753.5], 200.0)),
+            Units::UsSurveyFeet,
+        );
+        let took = start.elapsed();
+        assert!(s
+            .items
+            .iter()
+            .any(|i| i.plain.starts_with("Texas South Central")));
+        eprintln!("100k dense cells over the whole catalog: {took:?} (debug build)");
+        assert!(took.as_secs() < 20, "{took:?}");
+    }
 }
