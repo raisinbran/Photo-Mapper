@@ -57,9 +57,11 @@ pub fn preview(pdf: &[u8]) -> Result<Preview, String> {
         let (op, args) = words.split_last().ok_or_else(|| refuse("an empty line"))?;
         let n = numbers(args)?;
         match (*op, n.len()) {
+            // Each saved state keeps its own clip groups: the inner scope starts with none, and
+            // restoring closes only the groups opened inside it.
             ("q", 0) => saved.push(Level {
                 style: level.style.clone(),
-                clips: 0,
+                clips: std::mem::take(&mut level.clips),
             }),
             ("Q", 0) => {
                 for _ in 0..level.clips {
@@ -335,6 +337,37 @@ mod tests {
         assert!(svg.contains(r#"matrix(1 0 0 -1 20 30)"#));
         assert!(
             svg.contains(r#"fill="rgb(0,0,0)" xml:space="preserve">Site &lt;A&amp;B&gt; é</text>"#)
+        );
+        assert_eq!(svg.matches("<g").count(), svg.matches("</g>").count());
+    }
+
+    #[test]
+    fn nested_saved_states_close_only_their_own_clips() {
+        // An outer clip, then a saved state with its own clip; restoring it must leave the outer
+        // clip open for what follows, and the outer clip closes at the end of the page.
+        let pdf = page(|c| {
+            c.rect(0.0, 0.0, 100.0, 100.0);
+            c.clip();
+            c.save();
+            c.rect(10.0, 10.0, 20.0, 20.0);
+            c.clip();
+            c.subpath(&[[0.0, 0.0], [1.0, 1.0]], false);
+            c.stroke();
+            c.restore();
+            c.subpath(&[[2.0, 2.0], [3.0, 3.0]], false);
+            c.stroke();
+        });
+        let svg = preview(&pdf).unwrap().svg;
+        let inner = svg.find(r#"<path d="M0 0L1 1""#).unwrap();
+        let after = svg.find(r#"<path d="M2 2L3 3""#).unwrap();
+        // One group closes between the two lines (the inner clip), and the outer one is still
+        // open around the second line.
+        assert_eq!(svg[inner..after].matches("</g>").count(), 1);
+        let tail = &svg[after..];
+        assert_eq!(
+            tail.matches("</g>").count(),
+            2,
+            "outer clip and the page's flip group"
         );
         assert_eq!(svg.matches("<g").count(), svg.matches("</g>").count());
     }
