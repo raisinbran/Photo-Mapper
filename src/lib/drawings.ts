@@ -203,6 +203,8 @@ export type MapDrawing = {
   id: number;
   /** `placementKey` of the drawing: changes with its geometry or placement, not layers or opacity. */
   key: string;
+  /** The drawing's `display` key when these lines were made, so printing can ask for exactly this. */
+  display: string;
   opacity: number;
   lines: LineCollection;
 };
@@ -317,7 +319,7 @@ export async function mapDrawings(
     next.set(key, features);
     const lines = toLines(features, hiddenLayers(d));
     dropped += lines.dropped;
-    drawings.push({ id: d.id, key, opacity: d.opacity, lines });
+    drawings.push({ id: d.id, key, display: d.display, opacity: d.opacity, lines });
   }
   return { drawings, failed, reasons, dropped, cache: next };
 }
