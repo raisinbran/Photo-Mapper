@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { Control, CrsConfirmation, DrawingInfo, KnownPlacement, Registration } from './api';
+  import type { Control, CrsConfirmation, DrawingInfo, KnownPlacement, Registration, UnitChoice } from './api';
   import KnownCrsPicker, { type CrsApi } from './KnownCrsPicker.svelte';
   import {
     controlsSnapshot,
@@ -27,6 +27,7 @@
     onopacity: (value: number) => void;
     onlayer: (name: string, on: boolean) => void;
     onpreview: (controls: Control[]) => Promise<Registration>;
+    onunit: (unit: UnitChoice, revision: string) => Promise<void>;
     onregister: (controls: Control[], revision: string) => Promise<Registration>;
     crs: CrsApi;
     /** Another placement write on this drawing is running (kept above this screen). */
@@ -37,7 +38,7 @@
     zoomable: boolean;
     onremove: () => void;
   };
-  let { drawing, broken, reason, onvisible, onopacity, onlayer, onpreview, onregister, crs, locked, onclear, onzoom, zoomable, onremove }: Props =
+  let { drawing, broken, reason, onvisible, onopacity, onlayer, onpreview, onunit, onregister, crs, locked, onclear, onzoom, zoomable, onremove }: Props =
     $props();
 
   const blank = (): ControlText => ({ x: '', y: '', lon: '', lat: '' });
@@ -126,6 +127,18 @@
     }
   }
 
+  let pending = $state<{ unit: UnitChoice; revision: string } | null>(null);
+
+  async function saveUnit(unit: UnitChoice, revision: string) {
+    pending = null;
+    problem = null;
+    try {
+      await onunit(unit, revision);
+    } catch {
+      problem = 'Could not change the drawing unit. Try again.';
+    }
+  }
+
   const metres = (v: number) => (v < 10 ? v.toFixed(2) : v.toFixed(1)) + ' m';
 </script>
 
@@ -145,7 +158,7 @@
         The last reload failed. This shows the last good read.
       {/if}
       {#if reconfirm}
-        The file changed since you placed it, so it is off the map. Check the control points and
+        The file or unit changed since you placed it, so it is off the map. Check the control points and
         save the placement again.
       {/if}
       {#if broken}
@@ -190,6 +203,30 @@
     {drawing.featureCount} lines, in {unitName(drawing.units)}. The file is only read; it is never
     changed.
   </p>
+  {#if drawing.canOverrideUnits}
+    <div class="line">
+      <label>
+        DXF unit override
+        <select value={drawing.units} disabled={locked || working} onchange={(e) => {
+          const unit = e.currentTarget.value as UnitChoice;
+          e.currentTarget.value = drawing.units;
+          if (placed) pending = { unit, revision: drawing.revision };
+          else void saveUnit(unit, drawing.revision);
+        }}>
+          <option value="unitless">No override</option>
+          <option value="meters">Metres</option>
+          <option value="feet">International feet</option>
+          <option value="us_survey_feet">US survey feet</option>
+        </select>
+      </label>
+      {#if pending && pending.revision === drawing.revision && placed}
+        {@const choice = pending}
+        <span role="status">Changing to {unitName(choice.unit)} removes this placement.</span>
+        <button class="button" disabled={locked} onclick={() => saveUnit(choice.unit, choice.revision)}>Change unit</button>
+        <button class="button" onclick={() => (pending = null)}>Cancel</button>
+      {/if}
+    </div>
+  {/if}
   {#if drawing.warnings.length > 0}
     <ul class="warnings" aria-label="Left out of this drawing">
       {#each drawing.warnings as w}

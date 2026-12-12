@@ -334,7 +334,7 @@ export async function mapDrawings(
 const UNIT_NAMES: Record<string, string> = {
   unitless: 'no unit declared',
   inches: 'inches',
-  feet: 'feet',
+  feet: 'international feet',
   us_survey_feet: 'US survey feet',
   miles: 'miles',
   millimeters: 'millimetres',
@@ -395,7 +395,7 @@ export function scaleNote(units: string, scale: number): string | null {
   if (!expected || !Number.isFinite(scale) || scale <= 0) return null;
   const ratio = scale / expected;
   if (Math.abs(ratio - 1) <= 0.02) return null;
-  return `The drawing says it is in ${unitName(units)}, but the controls imply ${scale.toPrecision(4)} m per unit (${ratio.toPrecision(3)} times that). Check the units and the controls.`;
+  return `The drawing is read as ${unitName(units)}, but the controls imply ${scale.toPrecision(4)} m per unit (${ratio.toPrecision(3)} times that). Check the units and the controls.`;
 }
 
 /** The control text as it stands, ignoring blank rows and stray spaces, for telling edits apart. */

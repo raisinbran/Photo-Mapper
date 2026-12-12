@@ -883,6 +883,18 @@ fn preview_registration(
 
 /// Places a drawing on the map from control points. Returns the fit.
 #[tauri::command]
+fn set_drawing_unit(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    unit: cad::Units,
+    expected_revision: String,
+) -> CmdResult<()> {
+    lock(&state)?
+        .set_drawing_unit(id, unit, &expected_revision)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn register_drawing(
     state: tauri::State<'_, AppState>,
     id: i64,
@@ -1171,6 +1183,7 @@ pub fn run() {
             remove_drawing,
             preview_registration,
             register_drawing,
+            set_drawing_unit,
             list_known_crs,
             suggest_known_crs,
             suggest_crs_for_drawing,
