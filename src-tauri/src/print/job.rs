@@ -233,9 +233,15 @@ fn same_position(p: &PhotoRef, lat: f64, lon: f64) -> bool {
 
 /// The drawing's features on visible layers, as scene paths. A filled area is kept or dropped
 /// whole, by its outer ring's layer, so hiding a layer never leaves a hole without its area.
+///
+/// Placing a drawing gives longitudes between -180 and 180, so a path that crosses the
+/// antimeridian steps from 179.9 to -179.9. Longitudes are made continuous here the way the map
+/// does it: each line on its own, and a filled area's outer ring and its holes as one run, so
+/// every ring of an area shifts the same way.
 fn visible_paths(features: Vec<Feature>, hidden: &HashSet<&str>) -> Vec<ScenePath> {
     let mut out = Vec::new();
     let mut keep_group = true;
+    let mut run = Unwrap::default();
     for f in features {
         let keep = match f.fill {
             Fill::Hole => keep_group,
@@ -244,9 +250,14 @@ fn visible_paths(features: Vec<Feature>, hidden: &HashSet<&str>) -> Vec<ScenePat
                 keep_group
             }
         };
+        if f.fill != Fill::Hole {
+            run = Unwrap::default();
+        }
+        let mut points = f.points;
+        run.apply(&mut points);
         if keep {
             out.push(ScenePath {
-                points: f.points,
+                points,
                 closed: f.closed,
                 fill: f.fill,
                 colour: DRAWING_COLOUR,
@@ -254,6 +265,32 @@ fn visible_paths(features: Vec<Feature>, hidden: &HashSet<&str>) -> Vec<ScenePat
         }
     }
     out
+}
+
+/// Makes longitudes continuous along a run of points, the same rule as the map's `unwrap`: when
+/// the step from the previous point is more than half a turn, every later point is shifted by a
+/// whole turn.
+#[derive(Default)]
+struct Unwrap {
+    prev: Option<f64>,
+    shift: f64,
+}
+
+impl Unwrap {
+    fn apply(&mut self, points: &mut [[f64; 2]]) {
+        for p in points {
+            let lon = p[0];
+            if let Some(prev) = self.prev {
+                if lon - prev > 180.0 {
+                    self.shift -= 360.0;
+                } else if lon - prev < -180.0 {
+                    self.shift += 360.0;
+                }
+            }
+            self.prev = Some(lon);
+            p[0] = lon + self.shift;
+        }
+    }
 }
 
 /// What the save dialog's path turned out to be when it was checked.
@@ -389,9 +426,11 @@ pub(crate) fn publish_with(
     dest: &Destination,
     steps: &Steps<'_>,
 ) -> Result<Saved, String> {
-    // A replacement is written owner-only, as export does, so the new page is never more open
-    // than the file it replaces while it is written or if it is left behind; it takes the old
-    // file's permissions just before the swap. A new file gets the folder's usual permissions.
+    // A replacement is written owner-only, as export does, so the new page is not readable by
+    // others while it is written and checked, nor if it is left behind after a failure up to
+    // then. Just before the swap it takes the old file's permissions; a leftover from a failed
+    // swap has those, so it is no more open than the file it was to replace. A new file gets the
+    // folder's usual permissions.
     let private = dest.replace.is_some();
     let mut temp = Temp::create_mode(&dest.folder, private)
         .map_err(|e| format!("Could not write to that folder: {e}"))?;
@@ -825,6 +864,111 @@ mod tests {
     }
 
     #[test]
+    fn a_drawing_placed_across_the_antimeridian_prints_like_the_map_shows_it() {
+        let dir = Scratch::new("print-antimeridian");
+        let mut s = store(&dir);
+        let root = s.add_root("Site", "/fabricated/site").unwrap();
+        s.import_batch(root, &[]).unwrap();
+        let mut line = feature("SITE", 0.0, Fill::None);
+        line.closed = false;
+        let drawing = Drawing {
+            units: Units::Meters,
+            layers: vec![Layer {
+                name: "SITE".into(),
+                visible: true,
+            }],
+            features: vec![
+                feature("SITE", 0.0, Fill::Outer),
+                feature("SITE", 0.0, Fill::Hole),
+                line,
+            ],
+            warnings: vec![],
+            bounds: Some([-100.0, -100.0, 100.0, 100.0]),
+        };
+        let id = s
+            .add_drawing(&NewDrawing {
+                root_id: root,
+                rel_path: "dateline.dxf",
+                size_bytes: 1,
+                content_hash: "d2",
+                format: DrawingFormat::Dxf,
+                drawing: &drawing,
+                crs_hint: None,
+            })
+            .unwrap()
+            .id;
+        // The drawing's origin is just west of 180 degrees; 1 km east is past it.
+        let east_km = 1.0 / (111.32 * 10f64.to_radians().cos());
+        let controls = [
+            Control {
+                drawing: [0.0, 0.0],
+                lon: 179.99995,
+                lat: 10.0,
+            },
+            Control {
+                drawing: [1000.0, 0.0],
+                lon: 179.99995 + east_km - 360.0,
+                lat: 10.0,
+            },
+        ];
+        s.set_drawing_registration(id, &controls, &revision(&s, id))
+            .unwrap();
+        // Placed this way, every ring and the line step from about 180 to about -180.
+        let stored = s.drawing_map_geometry(id).unwrap().unwrap();
+        for f in &stored {
+            assert!(f.points.iter().any(|p| p[0] > 179.9));
+            assert!(f.points.iter().any(|p| p[0] < -179.9));
+        }
+        let r = PrintRequest {
+            title: "Dateline".into(),
+            subtitle: String::new(),
+            paper: Paper::Letter,
+            landscape: true,
+            margin_pt: 36.0,
+            extent: Extent {
+                west: 179.995,
+                south: 9.995,
+                east: 180.005,
+                north: 10.005,
+            },
+            photos: vec![],
+            drawings: vec![DrawingRef {
+                id,
+                display: display(&s, id),
+            }],
+        };
+        let prepared = prepare(&s, &r).unwrap();
+        assert_eq!(prepared.summary.paths, 3);
+        // The same page seen from the other side of the line, with the area unwrapped westward.
+        let mut west = r.clone();
+        west.extent.west -= 360.0;
+        west.extent.east -= 360.0;
+        assert_eq!(prepare(&s, &west).unwrap().summary.paths, 3);
+    }
+
+    #[test]
+    fn an_area_and_its_holes_are_unwrapped_as_one_run() {
+        let ring = |lons: [f64; 4]| Feature {
+            layer: "A".into(),
+            points: lons.iter().map(|&lon| [lon, 0.0]).collect(),
+            closed: true,
+            fill: Fill::None,
+        };
+        let mut outer = ring([179.0, -179.0, -179.0, 179.0]);
+        outer.fill = Fill::Outer;
+        // The hole starts on the far side, so on its own it would not be shifted at all.
+        let mut hole = ring([-179.5, -179.2, -179.2, -179.5]);
+        hole.fill = Fill::Hole;
+        let line = ring([-179.0, 179.0, 179.0, -179.0]);
+        let kept = visible_paths(vec![outer, hole, line], &HashSet::new());
+        let lons = |i: usize| kept[i].points.iter().map(|p| p[0]).collect::<Vec<_>>();
+        assert_eq!(lons(0), [179.0, 181.0, 181.0, 179.0]);
+        assert_eq!(lons(1), [180.5, 180.8, 180.8, 180.5]);
+        // A plain line starts its own run.
+        assert_eq!(lons(2), [-179.0, -181.0, -181.0, -179.0]);
+    }
+
+    #[test]
     fn hiding_a_layer_drops_a_filled_area_whole() {
         let mut outer = feature("A", 0.0, Fill::Outer);
         outer.layer = "HIDDEN".into();
@@ -1028,6 +1172,25 @@ mod tests {
             .expect("the temporary file stays");
         assert!(err.contains(&left), "{err}");
         assert_eq!(mode(&dir.path().join(&left)), 0o600);
+        assert_eq!(std::fs::read(&target).unwrap(), PAGE);
+        std::fs::remove_file(dir.path().join(&left)).unwrap();
+
+        // A swap that fails after the old permissions were given leaves a file with exactly
+        // those permissions, named in the message, and the old file as it was.
+        let steps = Steps {
+            write: &|t, b| t.write_synced(b),
+            link: &|a, b| hard_link(a, b),
+            rename: &|_, _| Err(std::io::Error::other("device busy")),
+            remove: &|_| Err(std::io::Error::other("busy")),
+        };
+        let err = publish_with(b"new page", &existing(&target).confirmed(), &steps).unwrap_err();
+        let left = listing(dir.path())
+            .into_iter()
+            .find(|n| n != "map.pdf")
+            .expect("the temporary file stays");
+        assert!(err.contains(&left), "{err}");
+        assert_eq!(mode(&dir.path().join(&left)), 0o644);
+        assert_eq!(mode(&target), 0o644);
         assert_eq!(std::fs::read(&target).unwrap(), PAGE);
     }
 
