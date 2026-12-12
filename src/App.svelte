@@ -321,6 +321,8 @@
   function openPrint() {
     if (printWhyNot || printOpen || exportStage !== null) return;
     screen = 'map';
+    // A finished import banner would overlap the print panel's own messages.
+    if (!importing) importReport = null;
     printOpen = true;
   }
 

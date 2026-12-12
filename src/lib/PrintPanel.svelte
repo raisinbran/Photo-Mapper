@@ -141,10 +141,10 @@
         onerror={() => (image = 'failed')}
       />
     {/if}
+    <p>{previewLine(preview)} <span class="muted">{formatBytes(preview.bytes)} PDF.</span></p>
     {#if image === 'failed'}
       <p class="error" role="alert">{PREVIEW_FAILED}</p>
     {/if}
-    <p>{previewLine(preview)} <span class="muted">{formatBytes(preview.bytes)} PDF.</span></p>
     <p class="muted">
       This preview is drawn from the PDF that will be saved. Moving the map now does not change it.
     </p>
