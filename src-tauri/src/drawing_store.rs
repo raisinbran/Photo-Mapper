@@ -126,6 +126,49 @@ pub struct DrawingInfo {
     /// Identifies the exact file content and reader that produced the stored geometry. It changes
     /// whenever the geometry could have, even if the file size and feature count did not.
     pub revision: String,
+    /// Identifies what the map shows for this drawing: its revision, its placement, whether it is
+    /// shown, and which layers are. Opacity is left out. Any change to the rest changes this.
+    pub display: String,
+}
+
+/// The `display` key: a SHA-256 over the revision, the stored placement, the drawing's visibility
+/// and each layer's name and visibility, each part prefixed by its length so no two different
+/// states can produce the same input.
+fn display_key(
+    revision: &str,
+    registration: Option<&str>,
+    known_crs: Option<&str>,
+    visible: bool,
+    layers: &[LayerState],
+) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    let mut part = |bytes: &[u8]| {
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(bytes);
+    };
+    part(revision.as_bytes());
+    for placement in [registration, known_crs] {
+        match placement {
+            Some(text) => {
+                part(b"1");
+                part(text.as_bytes());
+            }
+            None => part(b"0"),
+        }
+    }
+    part(if visible { b"1" } else { b"0" });
+    for layer in layers {
+        part(layer.name.as_bytes());
+        part(if layer.visible { b"1" } else { b"0" });
+    }
+    h.finalize()
+        .iter()
+        .fold(String::with_capacity(64), |mut s, b| {
+            use std::fmt::Write;
+            let _ = write!(s, "{b:02x}");
+            s
+        })
 }
 
 fn to_json<T: Serialize>(v: &T) -> Result<String> {
@@ -345,6 +388,14 @@ impl Store {
                 crs_hint,
             ) = row?;
             let bad = |_| StoreError::InvalidValue("stored drawing data is unreadable");
+            let layers = layers.remove(&id).unwrap_or_default();
+            let display = display_key(
+                &revision,
+                registration.as_deref(),
+                known_crs.as_deref(),
+                visible,
+                &layers,
+            );
             out.push(DrawingInfo {
                 id,
                 root_id,
@@ -361,7 +412,7 @@ impl Store {
                 warnings: serde_json::from_str(&warnings).map_err(bad)?,
                 visible,
                 opacity,
-                layers: layers.remove(&id).unwrap_or_default(),
+                layers,
                 controls: controls
                     .map(|c| serde_json::from_str(&c))
                     .transpose()
@@ -390,6 +441,7 @@ impl Store {
                     .transpose()
                     .map_err(bad)?,
                 revision,
+                display,
             });
         }
         Ok(out)

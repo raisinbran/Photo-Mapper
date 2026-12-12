@@ -7,10 +7,12 @@
 //! cropped. Geometry is clipped to the map frame before it is written, so the file holds nothing
 //! outside the printed area.
 
+pub mod job;
 mod pdf;
 
 use crate::cad::Fill;
 use pdf::{encodable, fit_text, text_width, wrap, Canvas};
+use serde::Deserialize;
 
 /// Most photo markers one page takes.
 pub const MAX_PHOTOS: usize = 200_000;
@@ -39,7 +41,8 @@ const MARKER_COLOUR: [u8; 3] = [200, 48, 48];
 const FRAME_GREY: [u8; 3] = [140, 140, 140];
 const TEXT_BLACK: [u8; 3] = [0, 0, 0];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Paper {
     Letter,
     Legal,
@@ -82,7 +85,8 @@ impl Page {
 
 /// The area to print, in degrees. `east` may pass 180 when the area crosses the antimeridian
 /// (170 to 190 is the 20 degrees either side of it).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Extent {
     pub west: f64,
     pub south: f64,
@@ -457,15 +461,19 @@ fn stroke_path(c: &mut Canvas, v: &View, path: &Path, shift: f64) -> bool {
 /// Draws one filled area (an outer ring and its holes) with the even-odd rule, then its outlines.
 /// Returns how many of its rings put something on the page.
 fn fill_area(c: &mut Canvas, v: &View, rings: &[Path]) -> usize {
-    let shift = v.wrap(centre_lon(&rings[0]));
+    let outer_centre = centre_lon(&rings[0]);
+    let shift = v.wrap(outer_centre);
+    // Every hole is drawn from the copy of the world nearest its outer ring, so a group sent with
+    // a hole a whole turn away still fills as one area.
+    let shifts: Vec<f64> = rings
+        .iter()
+        .map(|r| shift + ((outer_centre - centre_lon(r)) / 360.0).round() * 360.0)
+        .collect();
     let clipped: Vec<Vec<[f64; 2]>> = rings
         .iter()
-        .map(|r| {
-            let pts: Vec<_> = r
-                .points
-                .iter()
-                .map(|p| v.page(p[0] + shift, p[1]))
-                .collect();
+        .zip(&shifts)
+        .map(|(r, &dx)| {
+            let pts: Vec<_> = r.points.iter().map(|p| v.page(p[0] + dx, p[1])).collect();
             let cut = clip_ring(&pts, v.map_box);
             if cut.len() >= 3 && area2(&cut).abs() > 1e-9 {
                 cut
@@ -474,17 +482,18 @@ fn fill_area(c: &mut Canvas, v: &View, rings: &[Path]) -> usize {
             }
         })
         .collect();
-    if clipped[0].is_empty() {
-        return 0;
+    if !clipped[0].is_empty() {
+        c.fill_rgb(tint(rings[0].colour));
+        for ring in clipped.iter().filter(|r| !r.is_empty()) {
+            c.subpath(ring, true);
+        }
+        c.fill_even_odd();
     }
-    c.fill_rgb(tint(rings[0].colour));
-    for ring in clipped.iter().filter(|r| !r.is_empty()) {
-        c.subpath(ring, true);
-    }
-    c.fill_even_odd();
+    // Outlines are drawn even when no filled area is left inside the map, so an area whose edge
+    // only grazes the map still shows that edge, as it does on screen.
     let mut shown = 0;
-    for (r, cut) in rings.iter().zip(&clipped) {
-        let outline = stroke_path(c, v, r, shift);
+    for ((r, cut), &dx) in rings.iter().zip(&clipped).zip(&shifts) {
+        let outline = stroke_path(c, v, r, dx);
         if outline || !cut.is_empty() {
             shown += 1;
         }
@@ -712,6 +721,10 @@ pub fn render(scene: &Scene) -> Result<(Vec<u8>, Summary), PrintError> {
     let v = View::new(frame, scene.extent);
     if !finite(&v.map_box) || !v.k.is_finite() || v.k <= 0.0 {
         return Err(invalid("the area cannot be scaled onto this page"));
+    }
+    // The writer rounds to 0.01 pt; a map narrower than a point would draw as a line or nothing.
+    if v.map_box[2] < 1.0 || v.map_box[3] < 1.0 {
+        return Err(invalid("the area is too narrow to show on this page"));
     }
     let footer = footer(scene, &v, w)?;
     let mut c = Canvas::default();
@@ -1202,6 +1215,53 @@ mod tests {
         assert!(pdf_text(&s).0.contains("(?? site walk) Tj"));
         s.attribution = vec!["地図データ".into()];
         assert!(render(&s).unwrap_err().to_string().contains("cannot print"));
+    }
+
+    #[test]
+    fn a_hole_a_whole_turn_away_still_fills_with_its_outer_ring() {
+        let mut s = scene();
+        let outer = ring(
+            &[[-0.8, -0.8], [0.8, -0.8], [0.8, 0.8], [-0.8, 0.8]],
+            Fill::Outer,
+        );
+        let hole = ring(
+            &[[359.8, -0.2], [360.2, -0.2], [360.2, 0.2], [359.8, 0.2]],
+            Fill::Hole,
+        );
+        s.drawings = vec![outer, hole];
+        let (text, summary) = pdf_text(&s);
+        assert_eq!(summary.paths, 2);
+        let fill_at = text.find("0.7 0.85 0.7 rg").unwrap();
+        let body = &text[fill_at..text[fill_at..].find("f*").unwrap() + fill_at];
+        assert_eq!(body.matches("\nh\n").count(), 2);
+    }
+
+    #[test]
+    fn an_edge_that_only_grazes_the_map_is_still_outlined() {
+        let mut s = scene();
+        // A thin area whose outline runs along inside the map's north edge but whose clipped
+        // fill has no area left: the map runs to latitude 1, the area from 1 to 2.
+        let outer = ring(
+            &[[-0.5, 1.0], [0.5, 1.0], [0.5, 2.0], [-0.5, 2.0]],
+            Fill::Outer,
+        );
+        s.drawings = vec![outer];
+        let (text, summary) = pdf_text(&s);
+        assert_eq!(summary.paths, 1);
+        assert!(!text.contains("f*"));
+    }
+
+    #[test]
+    fn a_map_too_thin_for_the_page_is_refused() {
+        let mut s = scene();
+        // About 1,000 to 1 on a 16x9 in frame leaves the map under a point wide.
+        s.extent = Extent {
+            west: 0.0,
+            south: -10.0,
+            east: 0.00001,
+            north: 10.0,
+        };
+        assert!(render(&s).unwrap_err().to_string().contains("too narrow"));
     }
 
     #[test]
