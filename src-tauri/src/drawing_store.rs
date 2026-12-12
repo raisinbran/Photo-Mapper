@@ -109,6 +109,7 @@ pub struct DrawingInfo {
     /// The last reload failed; the geometry shown is from the last good read.
     pub stale: bool,
     pub units: Units,
+    pub can_override_units: bool,
     pub feature_count: i64,
     pub bounds: Option<[f64; 4]>,
     pub warnings: Vec<Warning>,
@@ -240,6 +241,8 @@ impl Store {
                  format = excluded.format, crs_hint = excluded.crs_hint,
                  size_bytes = excluded.size_bytes, content_hash = excluded.content_hash,
                  file_state = 'present', stale = 0, units = excluded.units,
+                 unit_override = CASE WHEN excluded.format = 'dxf' AND drawing.units = excluded.units
+                                      THEN drawing.unit_override END,
                  reader_version = excluded.reader_version,
                  feature_count = excluded.feature_count, bounds = excluded.bounds,
                  warnings = excluded.warnings, geometry = excluded.geometry,
@@ -354,12 +357,12 @@ impl Store {
             }
         }
         let mut q = self.conn().prepare(
-            "SELECT id, root_id, rel_path, size_bytes, file_state, stale, units, feature_count,
+            "SELECT id, root_id, rel_path, size_bytes, file_state, stale, effective_units, feature_count,
                     bounds, warnings, visible, opacity, controls, registration,
-                    known_crs, content_hash || ':' || reader_version, crs_hint
+                    known_crs, drawing_revision, crs_hint, format = 'dxf' AND (unit_override IS NOT NULL OR units = ?1)
              FROM drawing ORDER BY id",
         )?;
-        let rows = q.query_map([], |r| {
+        let rows = q.query_map([to_json(&Units::Unitless)?], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, i64>(1)?,
@@ -378,6 +381,7 @@ impl Store {
                 r.get::<_, Option<String>>(14)?,
                 r.get::<_, String>(15)?,
                 r.get::<_, Option<String>>(16)?,
+                r.get::<_, bool>(17)?,
             ))
         })?;
         let mut out = Vec::new();
@@ -400,6 +404,7 @@ impl Store {
                 known_crs,
                 revision,
                 crs_hint,
+                can_override_units,
             ) = row?;
             let bad = |_| StoreError::InvalidValue("stored drawing data is unreadable");
             let layers = layers.remove(&id).unwrap_or_default();
@@ -418,6 +423,7 @@ impl Store {
                 file_present: state == "present",
                 stale,
                 units: serde_json::from_str(&units).map_err(bad)?,
+                can_override_units,
                 feature_count: count,
                 bounds: bounds
                     .map(|b| serde_json::from_str(&b))
@@ -519,7 +525,7 @@ impl Store {
         let fit = register::solve(controls).map_err(|e| StoreError::InvalidValue(e.message()))?;
         let rows = self.conn().execute(
             "UPDATE drawing SET controls = ?2, registration = ?3, known_crs = NULL
-             WHERE id = ?1 AND content_hash || ':' || reader_version = ?4",
+             WHERE id = ?1 AND drawing_revision = ?4",
             params![id, to_json(&controls)?, to_json(&fit)?, expected_revision],
         )?;
         if rows == 0 {
@@ -539,6 +545,28 @@ impl Store {
         Ok(fit)
     }
 
+    pub fn set_drawing_unit(&self, id: i64, unit: Units, expected_revision: &str) -> Result<()> {
+        let choice = match unit {
+            Units::Unitless => None,
+            Units::Meters | Units::Feet | Units::UsSurveyFeet => Some(to_json(&unit)?),
+            _ => return Err(StoreError::InvalidValue("Unsupported drawing unit.")),
+        };
+        // Keep the controls as a proposal, just as for changed geometry.
+        let rows = self.conn().execute(
+            "UPDATE drawing SET unit_override = ?2,
+                registration = CASE WHEN unit_override IS ?2 THEN registration END,
+                known_crs = CASE WHEN unit_override IS ?2 THEN known_crs END
+             WHERE id = ?1 AND format = 'dxf' AND units = ?3 AND drawing_revision = ?4",
+            params![id, choice, to_json(&Units::Unitless)?, expected_revision],
+        )?;
+        if rows == 0 {
+            return Err(StoreError::InvalidValue(
+                "Check the current drawing. Only a DXF without declared units can be changed.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Places the drawing with a catalog coordinate system, after checking the choice against the
     /// region or places the person gave. Replaces any control-point placement. The revision check
     /// works as in `set_drawing_registration`.
@@ -552,7 +580,7 @@ impl Store {
         let row: Option<(String, Option<String>)> = self
             .conn()
             .query_row(
-                "SELECT units, bounds FROM drawing WHERE id = ?1",
+                "SELECT effective_units, bounds FROM drawing WHERE id = ?1",
                 [id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -568,7 +596,7 @@ impl Store {
             .map_err(|e| StoreError::InvalidValue(e.message()))?;
         let rows = self.conn().execute(
             "UPDATE drawing SET known_crs = ?2, registration = NULL, controls = NULL
-             WHERE id = ?1 AND content_hash || ':' || reader_version = ?3",
+             WHERE id = ?1 AND drawing_revision = ?3",
             params![id, to_json(&placement)?, expected_revision],
         )?;
         if rows == 0 {
@@ -585,7 +613,7 @@ impl Store {
         let (units, bounds): (String, Option<String>) = self
             .conn()
             .query_row(
-                "SELECT units, bounds FROM drawing WHERE id = ?1",
+                "SELECT effective_units, bounds FROM drawing WHERE id = ?1",
                 [id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -630,7 +658,7 @@ impl Store {
         let row: Option<MapRow> = self
             .conn()
             .query_row(
-                "SELECT registration, known_crs, units, feature_count, length(geometry)
+                "SELECT registration, known_crs, effective_units, feature_count, length(geometry)
                  FROM drawing WHERE id = ?1",
                 [id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
@@ -1322,6 +1350,85 @@ mod tests {
             s.drawing_map_geometry(id),
             Err(StoreError::InvalidValue(_))
         ));
+    }
+
+    #[test]
+    fn unit_override_survives_reload_and_invalidates_placements() {
+        let dir = Scratch::new("drw-unit");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let mut d = utm_drawing();
+        d.units = Units::Unitless;
+        let id = add(&mut s, root, "a.dxf", &d).id;
+        let initial = rev(&s, id);
+        assert!(s.drawings().unwrap()[0].can_override_units);
+        s.set_drawing_unit(id, Units::Meters, &initial).unwrap();
+        assert!(s.set_drawing_unit(id, Units::Feet, &initial).is_err());
+        let metric = rev(&s, id);
+        s.set_drawing_known_crs(id, "EPSG:26918", ny_region(), &metric)
+            .unwrap();
+        add(&mut s, root, "a.dxf", &d);
+        drop(s);
+        let mut s = open(&dir);
+        s.set_drawing_unit(id, Units::Meters, &metric).unwrap();
+        assert!(s.drawing_map_geometry(id).unwrap().is_some());
+        s.set_drawing_unit(id, Units::Feet, &metric).unwrap();
+        assert!(s.drawings().unwrap()[0].known_crs.is_none());
+        let controls = [
+            Control {
+                drawing: [0., 0.],
+                lon: -73.9,
+                lat: 40.7,
+            },
+            Control {
+                drawing: [10., 0.],
+                lon: -73.899,
+                lat: 40.7,
+            },
+        ];
+        assert!(s.set_drawing_registration(id, &controls, &metric).is_err());
+        s.set_drawing_registration(id, &controls, &rev(&s, id))
+            .unwrap();
+        s.set_drawing_unit(id, Units::UsSurveyFeet, &rev(&s, id))
+            .unwrap();
+        let info = &s.drawings().unwrap()[0];
+        assert!(info.registration.is_none());
+        assert_eq!(info.units, Units::UsSurveyFeet);
+        add(&mut s, root, "a.dxf", &utm_drawing());
+        let info = &s.drawings().unwrap()[0];
+        assert!(!info.can_override_units);
+        assert_eq!(info.units, Units::Meters);
+        assert!(s.set_drawing_unit(id, Units::Feet, &info.revision).is_err());
+    }
+
+    #[test]
+    fn only_unitless_dxf_accepts_the_three_choices_and_reset() {
+        let dir = Scratch::new("drw-unit-scope");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let mut d = utm_drawing();
+        d.units = Units::Unitless;
+        let xml = add_f(
+            &mut s,
+            root,
+            "a.xml",
+            &d,
+            "xml",
+            DrawingFormat::LandXml,
+            None,
+        )
+        .id;
+        assert!(s.set_drawing_unit(xml, Units::Feet, &rev(&s, xml)).is_err());
+        let id = add(&mut s, root, "a.dxf", &d).id;
+        assert!(s.set_drawing_unit(id, Units::Inches, &rev(&s, id)).is_err());
+        s.set_drawing_unit(id, Units::Feet, &rev(&s, id)).unwrap();
+        s.set_drawing_unit(id, Units::Unitless, &rev(&s, id))
+            .unwrap();
+        assert!(s
+            .drawings()
+            .unwrap()
+            .iter()
+            .all(|d| d.units == Units::Unitless));
     }
 
     fn utm_drawing() -> Drawing {

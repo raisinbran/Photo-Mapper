@@ -197,11 +197,15 @@
   </p>
   {#if !usable}
     <p class="problem" role="status">
-      This drawing's unit is unknown, so a coordinate system cannot be applied. Place it with
-      control points instead.
+      {#if drawing.canOverrideUnits}
+        Choose a DXF unit override above to use a coordinate system, or place with control points.
+      {:else}
+        This drawing's unit is unknown, so a coordinate system cannot be applied. Place it with
+        control points instead.
+      {/if}
     </p>
   {:else}
-    <p class="muted">The drawing's numbers are read as {unitName(drawing.units)}.</p>
+    <p class="muted">The drawing's numbers are read as {unitName(drawing.units)}{drawing.canOverrideUnits ? ' (DXF unit override)' : ''}.</p>
   {/if}
 
   <div class="suggest">

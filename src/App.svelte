@@ -653,6 +653,8 @@
         onopacity={(id, v) => changeDrawing(() => api.setDrawingOpacity(id, v))}
         onlayer={(id, name, on) => changeDrawing(() => api.setDrawingLayerVisible(id, name, on))}
         onpreview={(controls) => api.previewRegistration(controls)}
+        onunit={(id, unit, revision) =>
+          placementGuards.run(id, () => changeDrawing(() => api.setDrawingUnit(id, unit, revision)))}
         onregister={registerDrawing}
         crs={{ list: api.listKnownCrs, suggest: api.suggestKnownCrs, fromPhotos: api.suggestCrsForDrawing, place: placeWithCrs }}
         {placing}

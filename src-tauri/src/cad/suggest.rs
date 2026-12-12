@@ -183,7 +183,7 @@ fn rank(photos: &[Pt], bounds: Option<[f64; 4]>, units: Units) -> Suggestions {
                 }
             );
             if !guessed && read == Units::Feet && first.unit == Units::UsSurveyFeet {
-                why.push_str(" The drawing says feet and this system uses US survey feet, which differ by 2 parts per million (about 1 ft in 100 miles); the file's unit is used as it says.");
+                why.push_str(" The drawing is read in international feet. This system uses US survey feet, which differ by 2 parts per million (about 1 ft in 100 miles).");
             }
             Suggestion {
                 code: first.code.clone(),
