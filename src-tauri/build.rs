@@ -40,6 +40,8 @@ const COMMANDS: &[&str] = &[
     "list_known_crs",
     "suggest_known_crs",
     "place_drawing_with_crs",
+    "prepare_print",
+    "save_print",
 ];
 
 fn main() {

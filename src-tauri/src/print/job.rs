@@ -428,9 +428,9 @@ pub(crate) fn publish_with(
 ) -> Result<Saved, String> {
     // A replacement is written owner-only, as export does, so the new page is not readable by
     // others while it is written and checked, nor if it is left behind after a failure up to
-    // then. Just before the swap it takes the old file's permissions; a leftover from a failed
-    // swap has those, so it is no more open than the file it was to replace. A new file gets the
-    // folder's usual permissions.
+    // then. Just before the swap it takes the old file's ordinary permission bits; a leftover
+    // from a failed swap keeps those bits, though its owner, ACLs and inherited permissions may
+    // differ from the old file's. A new file gets the folder's usual permissions.
     let private = dest.replace.is_some();
     let mut temp = Temp::create_mode(&dest.folder, private)
         .map_err(|e| format!("Could not write to that folder: {e}"))?;

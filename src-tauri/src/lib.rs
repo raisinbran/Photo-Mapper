@@ -59,6 +59,61 @@ struct AppState {
     /// Whether online maps may be used, in sync with the library setting (see `tiles::Consent`).
     consent: tiles::Consent,
     tiles_dir: std::path::PathBuf,
+    /// The page last composed for printing and its number. Saving writes exactly these bytes,
+    /// and only while they are still the page the window last previewed.
+    print_page: Mutex<PrintSlot>,
+    /// True while a page is being made or saved. Only one of either runs at a time (see
+    /// `print_admit`).
+    print_busy: AtomicBool,
+}
+
+struct PrintPending {
+    token: u64,
+    prepared: print::job::Prepared,
+}
+
+/// The newest composed page and the number the next one gets. Both change together, under one
+/// lock, so a page can never be kept under a number older than the page it replaced.
+#[derive(Default)]
+struct PrintSlot {
+    last: u64,
+    page: Option<PrintPending>,
+}
+
+impl PrintSlot {
+    /// Keeps `prepared` as the newest page, replacing any older one, and returns its number.
+    fn keep(&mut self, prepared: print::job::Prepared) -> u64 {
+        self.last += 1;
+        self.page = Some(PrintPending {
+            token: self.last,
+            prepared,
+        });
+        self.last
+    }
+
+    /// A copy of the bytes and suggested name of the page named by `token`, if it is still the
+    /// newest one kept. An older preview, or none, is refused, so a save never writes a page
+    /// that was not the one on screen.
+    fn copy(&self, token: u64) -> CmdResult<(Vec<u8>, String)> {
+        match &self.page {
+            Some(p) if p.token == token => {
+                Ok((p.prepared.pdf.clone(), p.prepared.suggested_name.clone()))
+            }
+            _ => {
+                Err("This page is no longer the one being previewed. Prepare it again.".to_string())
+            }
+        }
+    }
+}
+
+/// Admits one print step at a time, whichever command asks: making a page and saving one never
+/// overlap, and neither does a second of either. This holds at the command boundary, not only
+/// in the window, and keeps at most one page being composed and drawn at once. The admission
+/// ends when the returned guard is dropped, on success, cancel or error alike.
+fn print_admit(busy: &AtomicBool) -> CmdResult<backup::Running<'_>> {
+    backup::Running::begin(busy).ok_or_else(|| {
+        "A page is already being made or saved. Wait for it to finish, then try again.".to_string()
+    })
 }
 
 #[derive(Serialize)]
@@ -602,6 +657,120 @@ async fn stage_restore(
     .map_err(|e| format!("The restore stopped unexpectedly: {e}"))?
 }
 
+/// A composed page as the window shows it: an SVG drawn from the PDF bytes that saving writes,
+/// with the number that names this page when saving.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrintPreview {
+    token: u64,
+    svg: String,
+    width_pt: f64,
+    height_pt: f64,
+    summary: print::Summary,
+    suggested_name: String,
+    bytes: usize,
+}
+
+/// Composes the page from the library as it is now (refusing it if anything differs from what
+/// the window showed) and keeps the PDF for saving. A newer page replaces an older one. Refused
+/// while another page is being made or saved.
+#[tauri::command]
+async fn prepare_print(
+    app: tauri::AppHandle,
+    request: print::job::PrintRequest,
+) -> CmdResult<PrintPreview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _admitted = print_admit(&state.print_busy)?;
+        // The library lock covers reading and composing only.
+        let prepared = print::job::prepare(&*lock(&state)?, &request)?;
+        let view = print::preview::preview(&prepared.pdf)?;
+        let summary = prepared.summary.clone();
+        let suggested_name = prepared.suggested_name.clone();
+        let bytes = prepared.pdf.len();
+        let token = state
+            .print_page
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keep(prepared);
+        Ok(PrintPreview {
+            token,
+            svg: view.svg,
+            width_pt: view.width_pt,
+            height_pt: view.height_pt,
+            summary,
+            suggested_name,
+            bytes,
+        })
+    })
+    .await
+    .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
+}
+
+/// Saves the previewed page named by `token`. Opens the native save dialog; if a file is at the
+/// chosen name, asks in a dialog of the app's own whether to replace that file, and replaces it
+/// only if it is still the file that was found. The window never sends a path. Returns `None`
+/// when the person closes the save dialog or chooses not to replace. While it runs, no page can
+/// be made or saved, so the bytes copied at the start are the ones written; the library lock is
+/// not held at any point, including while a dialog is open.
+#[tauri::command]
+async fn save_print(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    token: u64,
+) -> CmdResult<Option<print::job::Saved>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _admitted = print_admit(&state.print_busy)?;
+        let (pdf, suggested) = state
+            .print_page
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .copy(token)?;
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Save the map as PDF")
+            .set_file_name(&suggested)
+            .add_filter("PDF", &["pdf"])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        let dest = match print::job::Destination::chosen(&path)? {
+            print::job::Chosen::New(dest) => dest,
+            print::job::Chosen::Existing(existing) => {
+                // Asked here, after the file was found and recorded, whatever the save dialog
+                // asked: only this exact file is replaced, and only on this answer.
+                let replace = app
+                    .dialog()
+                    .message(format!(
+                        "A file named \"{}\" is already in that folder. Replace it with this \
+                         map? The file it replaces cannot be recovered from the app.",
+                        existing.name()
+                    ))
+                    .title("Replace the file?")
+                    .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
+                    .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
+                        "Replace".into(),
+                        "Cancel".into(),
+                    ))
+                    .parent(&window)
+                    .blocking_show();
+                if !replace {
+                    return Ok(None);
+                }
+                existing.confirmed()
+            }
+        };
+        print::job::publish(&pdf, &dest).map(Some)
+    })
+    .await
+    .map_err(|e| format!("Saving the page stopped unexpectedly: {e}"))?
+}
+
 /// The library's source folders with how many photos each holds and how many are missing.
 #[tauri::command]
 fn list_roots(state: tauri::State<'_, AppState>) -> CmdResult<Vec<catalog::RootInfo>> {
@@ -905,6 +1074,8 @@ pub fn run() {
                 import: Mutex::new(None),
                 export: Mutex::new(None),
                 export_pending: Mutex::new(None),
+                print_page: Mutex::new(PrintSlot::default()),
+                print_busy: AtomicBool::new(false),
                 _lock: library_lock,
                 dir: dir.clone(),
                 restored,
@@ -973,7 +1144,9 @@ pub fn run() {
             suggest_known_crs,
             place_drawing_with_crs,
             clear_drawing_registration,
-            drawing_map_geometry
+            drawing_map_geometry,
+            prepare_print,
+            save_print
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");
@@ -999,6 +1172,63 @@ mod tests {
             height: Some(1),
             stamp: None,
         }
+    }
+
+    fn prepared(text: &str) -> print::job::Prepared {
+        print::job::Prepared {
+            pdf: text.as_bytes().to_vec(),
+            summary: print::Summary {
+                photos: 0,
+                paths: 0,
+                map_box: [0.0; 4],
+                scale_bar_m: 1.0,
+            },
+            suggested_name: "map.pdf".into(),
+        }
+    }
+
+    #[test]
+    fn only_the_newest_previewed_page_can_be_saved() {
+        let mut slot = PrintSlot::default();
+        assert!(slot.copy(1).is_err(), "nothing prepared yet");
+        let first = slot.keep(prepared("page 1"));
+        let second = slot.keep(prepared("page 2"));
+        assert!(second > first);
+        assert_eq!(
+            slot.copy(second).unwrap(),
+            (b"page 2".to_vec(), "map.pdf".to_string())
+        );
+        assert!(slot.copy(first).is_err());
+    }
+
+    #[test]
+    fn print_steps_are_admitted_one_at_a_time_and_released_on_every_exit() {
+        let busy = AtomicBool::new(false);
+        // A save is running: a prepare and a second save are both refused.
+        let saving = print_admit(&busy).unwrap();
+        assert!(print_admit(&busy).is_err());
+        assert!(print_admit(&busy).is_err());
+        drop(saving);
+        // A step that fails or is cancelled part way still lets the next one in.
+        let failing = |busy: &AtomicBool| -> CmdResult<()> {
+            let _admitted = print_admit(busy)?;
+            Err("could not compose".into())
+        };
+        let cancelled = |busy: &AtomicBool| -> CmdResult<Option<()>> {
+            let _admitted = print_admit(busy)?;
+            Ok(None)
+        };
+        assert!(failing(&busy).is_err());
+        assert_eq!(cancelled(&busy).unwrap(), None);
+        assert!(print_admit(&busy).is_ok());
+        // A step refused for being busy leaves the running one admitted.
+        let running = print_admit(&busy).unwrap();
+        assert!(failing(&busy)
+            .unwrap_err()
+            .contains("already being made or saved"));
+        assert!(busy.load(Ordering::Acquire));
+        drop(running);
+        assert!(!busy.load(Ordering::Acquire));
     }
 
     #[test]
