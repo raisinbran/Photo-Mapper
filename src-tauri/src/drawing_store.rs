@@ -197,6 +197,20 @@ fn too_detailed() -> StoreError {
     )
 }
 
+/// The data a coordinate-system suggestion is ranked from.
+pub struct SuggestionInput {
+    units: Units,
+    bounds: Option<[f64; 4]>,
+    photos: Vec<crate::cad::Pt>,
+    partial: bool,
+}
+
+impl SuggestionInput {
+    pub fn rank(&self) -> crate::cad::suggest::Suggestions {
+        crate::cad::suggest::suggest(&self.photos, self.partial, self.bounds, self.units)
+    }
+}
+
 impl Store {
     /// Adds a drawing, or refreshes the one already stored for this file. A refresh keeps the
     /// person's drawing and layer settings, clears the stale flag and marks the file present.
@@ -565,6 +579,38 @@ impl Store {
         Ok(placement)
     }
 
+    /// What a suggestion needs, read in one short hold of the library: the drawing's unit and
+    /// bounds, and the located-photo cells. Ranking happens afterwards, outside the lock.
+    pub fn suggestion_input(&self, id: i64) -> Result<SuggestionInput> {
+        let (units, bounds): (String, Option<String>) = self
+            .conn()
+            .query_row(
+                "SELECT units, bounds FROM drawing WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(StoreError::UnknownId(id))?;
+        let bad = |_| StoreError::InvalidValue("stored drawing data is unreadable");
+        let units: Units = serde_json::from_str(&units).map_err(bad)?;
+        let bounds: Option<[f64; 4]> = bounds
+            .map(|b| serde_json::from_str(&b))
+            .transpose()
+            .map_err(bad)?;
+        let (photos, partial) = self.located_cells(crate::cad::suggest::MAX_PHOTO_CELLS)?;
+        Ok(SuggestionInput {
+            units,
+            bounds,
+            photos,
+            partial,
+        })
+    }
+
+    /// Catalog systems that would put the drawing near the library's located photos, best first.
+    pub fn suggest_drawing_crs(&self, id: i64) -> Result<crate::cad::suggest::Suggestions> {
+        Ok(self.suggestion_input(id)?.rank())
+    }
+
     /// Takes the drawing off the map again; its controls are forgotten.
     pub fn clear_drawing_registration(&self, id: i64) -> Result<()> {
         self.changed(
@@ -793,6 +839,93 @@ mod tests {
         assert!(s
             .set_drawing_registration(id, &controls, &rev(&s, id))
             .is_ok());
+    }
+
+    #[test]
+    fn suggestions_use_located_photos_and_never_place_the_drawing() {
+        use crate::catalog::{Gps, NewPhoto};
+        let dir = Scratch::new("drw-suggest");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/fabricated/site").unwrap();
+        // Fabricated drawing in Florida East, US survey feet, near downtown Fort Lauderdale.
+        let mut d = drawing(&[("ROAD", true)], 937100.0);
+        d.bounds = Some([937100.0, 651000.0, 937200.0, 651200.0]);
+        let id = add_h(&mut s, root, "a.dxf", &d, "h1").id;
+        let none = s.suggest_drawing_crs(id).unwrap();
+        assert!(none.items.is_empty() && none.note.unwrap().contains("No photo"));
+        let photo = |rel: &str, gps| NewPhoto {
+            rel_path: rel.into(),
+            size_bytes: 1,
+            content_hash: rel.into(),
+            gps,
+            captured: None,
+            make: None,
+            model: None,
+            orientation: None,
+            width: None,
+            height: None,
+            stamp: None,
+        };
+        s.import_batch(
+            root,
+            &[
+                photo(
+                    "a.jpg",
+                    Gps::Located {
+                        lat: 26.1224,
+                        lon: -80.1437,
+                    },
+                ),
+                photo("b.jpg", Gps::Absent),
+            ],
+        )
+        .unwrap();
+        let got = s.suggest_drawing_crs(id).unwrap();
+        assert_eq!(got.items[0].plain, "Florida East, US survey feet");
+        let info = &s.drawings().unwrap()[0];
+        assert!(info.known_crs.is_none() && info.registration.is_none());
+        assert!(matches!(
+            s.suggest_drawing_crs(999),
+            Err(StoreError::UnknownId(999))
+        ));
+    }
+
+    #[test]
+    fn photo_cells_are_distinct_bounded_and_say_when_cut_short() {
+        use crate::catalog::{Gps, NewPhoto};
+        let dir = Scratch::new("drw-cells");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/fabricated/site").unwrap();
+        let photo = |rel: &str, lat: f64| NewPhoto {
+            rel_path: rel.into(),
+            size_bytes: 1,
+            content_hash: rel.into(),
+            gps: Gps::Located { lat, lon: -80.1437 },
+            captured: None,
+            make: None,
+            model: None,
+            orientation: None,
+            width: None,
+            height: None,
+            stamp: None,
+        };
+        // Two photos in one 100 m cell, then two more cells.
+        s.import_batch(
+            root,
+            &[
+                photo("a.jpg", 26.1224),
+                photo("b.jpg", 26.12241),
+                photo("c.jpg", 26.2),
+                photo("d.jpg", 26.3),
+            ],
+        )
+        .unwrap();
+        let (all, more) = s.located_cells(10).unwrap();
+        assert_eq!((all.len(), more), (3, false));
+        let (cut, more) = s.located_cells(2).unwrap();
+        assert_eq!((cut.len(), more), (2, true));
+        let (exact, more) = s.located_cells(3).unwrap();
+        assert_eq!((exact.len(), more), (3, false));
     }
 
     fn add_h(store: &mut Store, root: i64, rel: &str, d: &Drawing, hash: &str) -> Added {

@@ -1,8 +1,10 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { Control, CrsConfirmation, CrsDef, DrawingInfo, KnownPlacement } from './api';
+  import type { Control, CrsConfirmation, CrsDef, CrsSuggestions, DrawingInfo, KnownPlacement } from './api';
   import {
     confirmationText,
+    datumChoices,
+    fitText,
     crsHintText,
     filterCrs,
     MAX_REGION_DEG,
@@ -22,6 +24,8 @@
     list: () => Promise<CrsDef[]>;
     suggest: (region: [number, number, number, number]) => Promise<CrsDef[]>;
     place: (code: string, confirmation: CrsConfirmation, revision: string) => Promise<KnownPlacement>;
+    /** Systems that put this drawing near the library's located photos. */
+    fromPhotos: () => Promise<CrsSuggestions>;
   };
   /** `locked` is true while any other placement change on this drawing is running. */
   type Props = { drawing: DrawingInfo; crs: CrsApi; locked: boolean };
@@ -38,6 +42,8 @@
   let problem = $state<string | null>(null);
   let working = $state(false);
   let loadFailed = $state(false);
+  let fromPhotos = $state<CrsSuggestions | null>(null);
+  let looking = $state(false);
   // Only the newest request may apply its answer.
   let seq = 0;
 
@@ -88,6 +94,36 @@
       if (mine === seq && asked.key === key && asked.how === how) {
         problem = typeof e === 'string' ? e : 'Could not look up systems for that region.';
       }
+    }
+  }
+
+  // The photo lookup has its own sequence: a region lookup or a placement must not strand it, and
+  // it must not strand them.
+  let photoSeq = 0;
+
+  // A reloaded drawing has new numbers, so suggestions made for the old ones are dropped, and a
+  // lookup still in flight for them is ignored.
+  $effect(() => {
+    drawing.revision;
+    untrack(() => {
+      photoSeq++;
+      fromPhotos = null;
+      looking = false;
+    });
+  });
+
+  async function lookFromPhotos() {
+    if (looking) return;
+    problem = null;
+    const mine = ++photoSeq;
+    looking = true;
+    try {
+      const got = await crs.fromPhotos();
+      if (mine === photoSeq) fromPhotos = got;
+    } catch (e) {
+      if (mine === photoSeq) problem = typeof e === 'string' ? e : 'Could not look up systems from your photos.';
+    } finally {
+      if (mine === photoSeq) looking = false;
     }
   }
 
@@ -167,6 +203,45 @@
   {:else}
     <p class="muted">The drawing's numbers are read as {unitName(drawing.units)}.</p>
   {/if}
+
+  <div class="suggest">
+    <div class="line">
+      <button class="button" onclick={lookFromPhotos} disabled={looking || working || locked}>
+        Suggest from my photos
+      </button>
+      <span class="muted">
+        Tries each system on this drawing's numbers and keeps those that land near a photo with a
+        location. It is a guess to check, not proof.
+      </span>
+    </div>
+    {#if fromPhotos}
+      {#if fromPhotos.note}
+        <p class="muted" role="status">{fromPhotos.note}</p>
+      {/if}
+      {#each fromPhotos.items as s (s.code + s.readAs)}
+        <div class="candidate" role="group" aria-label={s.plain}>
+          <strong>{s.plain}</strong>
+          <span class="muted">{fitText(s)}.{s.unitsGuessed ? ` If the numbers are in ${s.readAs === 'meters' ? 'metres' : 'US survey feet'}.` : ''}</span>
+          <span class="muted">{s.why}</span>
+          <div class="line" role="radiogroup" aria-label={`Datum for ${s.plain}`}>
+            <span class="muted">Datum written on your survey:</span>
+            {#each datumChoices(s) as c (c.code)}
+              <label class="check">
+                <input type="radio" name={`datum-${drawing.id}-${s.code}`} value={c.code} bind:group={chosen} disabled={working || locked} />
+                {c.label}
+              </label>
+            {/each}
+          </div>
+          {#if s.also.length > 0}
+            <span class="muted">
+              Same grid, same numbers here. Real surveys in different datums differ by a small amount
+              (roughly a metre or less, depending on the realization and epoch) that this app cannot correct.
+            </span>
+          {/if}
+        </div>
+      {/each}
+    {/if}
+  </div>
 
   <fieldset disabled={working || locked || !usable}>
     <legend>Confirm it with</legend>
@@ -286,6 +361,17 @@
   }
   .problem {
     color: var(--color-danger);
+  }
+  .suggest,
+  .candidate {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .candidate {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    padding: var(--space-2) var(--space-3);
   }
   .line {
     display: flex;

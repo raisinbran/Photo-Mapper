@@ -14,6 +14,8 @@ use super::register::Control;
 use super::{Feature, Pt, Units};
 
 const WGS84_LONLAT: &str = "+proj=longlat +datum=WGS84 +no_defs";
+const HARN_NOTE: &str = "NAD83(HARN) is treated as identical to WGS84. The real difference from WGS84 and from plain NAD83 depends on the realization and epoch, roughly a metre or less in Florida, and no datum grid is applied.";
+const NAD83_2011_NOTE: &str = "NAD83(2011) is treated as identical to WGS84. The real difference from WGS84 and from plain NAD83 depends on the realization and epoch, roughly a metre or less in Florida, and no datum grid is applied.";
 const NAD83_NOTE: &str = "NAD83 is treated as identical to WGS84. The two differ by about one to two metres in North America, and no datum grid is applied.";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -28,6 +30,8 @@ pub struct CrsDef {
     /// `[west, south, east, north]` in degrees: the bounding box of the EPSG area of use.
     pub area: [f64; 4],
     pub datum_note: Option<&'static str>,
+    /// The name without its datum, in words a person would say: "Florida East, US survey feet".
+    pub plain: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +105,101 @@ fn utm(code: u32, zone: u32, north: bool, nad83: bool) -> CrsDef {
             ]
         },
         datum_note: nad83.then_some(NAD83_NOTE),
+        plain: String::new(),
+    }
+}
+
+/// Florida State Plane zones. East and West are transverse Mercator, North is Lambert conic. The
+/// three NAD83 realizations share one projection: this app applies no datum shift between them,
+/// and says so in `datum_note`.
+fn florida(v: &mut Vec<CrsDef>) {
+    // (zone, projection, area-of-use box from the EPSG registry)
+    let zones: [(&str, &str, [f64; 4]); 3] = [
+        (
+            "East",
+            "+proj=tmerc +lat_0=24.3333333333333 +lon_0=-81 +k=0.999941177",
+            [-82.33, 24.41, -79.97, 30.83],
+        ),
+        (
+            "West",
+            "+proj=tmerc +lat_0=24.3333333333333 +lon_0=-82 +k=0.999941177",
+            [-83.34, 26.27, -81.13, 29.6],
+        ),
+        (
+            "North",
+            "+proj=lcc +lat_0=29 +lon_0=-84.5 +lat_1=30.75 +lat_2=29.5833333333333",
+            [-87.63, 29.21, -82.04, 31.01],
+        ),
+    ];
+    // (datum label, [east, west, north] metre codes, [east, west, north] US survey foot codes)
+    let datums: [(&str, [u32; 3], [u32; 3], &'static str); 3] = [
+        (
+            "NAD83",
+            [26958, 26959, 26960],
+            [2236, 2237, 2238],
+            NAD83_NOTE,
+        ),
+        (
+            "NAD83(HARN)",
+            [2777, 2778, 2779],
+            [2881, 2882, 2883],
+            HARN_NOTE,
+        ),
+        (
+            "NAD83(2011)",
+            [6437, 6442, 6440],
+            [6438, 6443, 6441],
+            NAD83_2011_NOTE,
+        ),
+    ];
+    for (i, (zone, proj, area)) in zones.iter().enumerate() {
+        // False easting is metres in the projection string: 200000 m (East, West) or 600000 m
+        // (North). The US survey foot ones are 200000.0001016 m, which is 656166.667 US ft.
+        let x0 = if *zone == "North" { "600000" } else { "200000" };
+        for (datum, metres, feet, note) in datums {
+            for (code, ft) in [(metres[i], false), (feet[i], true)] {
+                let x0 = if ft && *zone != "North" {
+                    "200000.0001016"
+                } else {
+                    x0
+                };
+                v.push(CrsDef {
+                    code: format!("EPSG:{code}"),
+                    name: format!(
+                        "{datum} / Florida {zone} ({})",
+                        if ft { "US survey feet" } else { "metres" }
+                    ),
+                    proj: format!(
+                        "{proj} +x_0={x0} +y_0=0 +datum=NAD83 +units={} +no_defs",
+                        if ft { "us-ft" } else { "m" }
+                    ),
+                    unit: if ft {
+                        Units::UsSurveyFeet
+                    } else {
+                        Units::Meters
+                    },
+                    area: *area,
+                    datum_note: Some(note),
+                    plain: String::new(),
+                });
+            }
+        }
+    }
+}
+
+/// "NAD83(HARN) / Florida East (US survey feet)" becomes "Florida East, US survey feet".
+fn plain_of(name: &str) -> String {
+    let rest = name.split_once(" / ").map_or(name, |(_, r)| r);
+    match rest.split_once(" (") {
+        Some((head, unit)) => format!("{head}, {}", unit.trim_end_matches(')')),
+        None => rest.to_string(),
+    }
+}
+
+impl CrsDef {
+    /// True when both use the same projection and unit, so they put a point in the same place here.
+    pub fn same_grid(&self, other: &CrsDef) -> bool {
+        self.proj == other.proj && self.unit == other.unit
     }
 }
 
@@ -123,6 +222,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::UsSurveyFeet,
         area: [-123.02, 36.73, -117.83, 38.71],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:2226".into(),
@@ -131,6 +231,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::UsSurveyFeet,
         area: [-124.06, 38.02, -119.54, 40.16],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:26942".into(),
@@ -139,6 +240,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::Meters,
         area: [-124.06, 38.02, -119.54, 40.16],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:2228".into(),
@@ -147,6 +249,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::UsSurveyFeet,
         area: [-122.01, 35.78, -115.62, 37.58],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:26944".into(),
@@ -155,6 +258,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::Meters,
         area: [-122.01, 35.78, -115.62, 37.58],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:2229".into(),
@@ -163,6 +267,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::UsSurveyFeet,
         area: [-121.42, 32.76, -114.12, 35.81],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:26945".into(),
@@ -171,6 +276,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::Meters,
         area: [-121.42, 32.76, -114.12, 35.81],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:2230".into(),
@@ -179,6 +285,7 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::UsSurveyFeet,
         area: [-118.15, 32.53, -114.42, 34.08],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
     v.push(CrsDef {
         code: "EPSG:26946".into(),
@@ -187,7 +294,12 @@ pub fn all() -> Vec<CrsDef> {
         unit: Units::Meters,
         area: [-118.15, 32.53, -114.42, 34.08],
         datum_note: Some(NAD83_NOTE),
+        plain: String::new(),
     });
+    florida(&mut v);
+    for d in &mut v {
+        d.plain = plain_of(&d.name);
+    }
     v
 }
 
@@ -665,7 +777,7 @@ mod tests {
                 && !codes.contains(&"EPSG:32718".to_string())
         );
         let all = all();
-        assert_eq!(all.len(), 60 + 60 + 23 + 9);
+        assert_eq!(all.len(), 60 + 60 + 23 + 9 + 18);
         let mut seen: Vec<_> = all.iter().map(|d| d.code.clone()).collect();
         seen.sort();
         seen.dedup();
@@ -794,5 +906,86 @@ mod tests {
             confirm("EPSG:32618", Units::Meters, b, c).unwrap_err(),
             ConfirmError::BadControls
         );
+    }
+
+    #[test]
+    fn florida_zones_match_an_independent_projection() {
+        // Expected values from PROJ 9.8.1 for the same longitude and latitude. The three NAD83
+        // realizations are projected alike here, so the HARN and 2011 codes are checked against
+        // the plain NAD83 numbers, and the shift PROJ applies to HARN is the documented gap.
+        let cases = [
+            (
+                "EPSG:2236",
+                Units::UsSurveyFeet,
+                [937132.935, 651102.341],
+                [-80.1437, 26.1224],
+            ),
+            (
+                "EPSG:26958",
+                Units::Meters,
+                [285638.690, 198456.390],
+                [-80.1437, 26.1224],
+            ),
+            (
+                "EPSG:2237",
+                Units::UsSurveyFeet,
+                [508564.728, 1315020.274],
+                [-82.4572, 27.9506],
+            ),
+            (
+                "EPSG:26959",
+                Units::Meters,
+                [155010.839, 400818.981],
+                [-82.4572, 27.9506],
+            ),
+            (
+                "EPSG:2238",
+                Units::UsSurveyFeet,
+                [2037610.674, 523139.866],
+                [-84.2807, 30.4383],
+            ),
+            (
+                "EPSG:26960",
+                Units::Meters,
+                [621064.976, 159453.350],
+                [-84.2807, 30.4383],
+            ),
+            (
+                "EPSG:6438",
+                Units::UsSurveyFeet,
+                [937132.935, 651102.341],
+                [-80.1437, 26.1224],
+            ),
+        ];
+        for (code, unit, en, lonlat) in cases {
+            let (p, outside) = one(code, unit, en);
+            assert_eq!(outside, 0, "{code}");
+            assert!(haversine_m(p, lonlat) < 0.5, "{code}: {p:?}");
+        }
+        // HARN: PROJ shifts it by under a metre and a half; this app does not, and says so.
+        let (p, _) = one("EPSG:2881", Units::UsSurveyFeet, [937133.790, 651100.620]);
+        assert!(haversine_m(p, [-80.1437, 26.1224]) < 1.5);
+        assert!(lookup("EPSG:2881")
+            .unwrap()
+            .datum_note
+            .unwrap()
+            .contains("no datum grid"));
+    }
+
+    #[test]
+    fn florida_has_east_west_north_in_three_datums_and_two_units() {
+        for zone in ["East", "West", "North"] {
+            for datum in ["NAD83", "NAD83(HARN)", "NAD83(2011)"] {
+                for unit in ["metres", "US survey feet"] {
+                    let name = format!("{datum} / Florida {zone} ({unit})");
+                    assert!(all().iter().any(|d| d.name == name), "{name}");
+                }
+            }
+        }
+        let d = lookup("epsg:2881").unwrap();
+        assert_eq!(d.plain, "Florida East, US survey feet");
+        assert_eq!(d.unit, Units::UsSurveyFeet);
+        let codes: std::collections::HashSet<_> = all().into_iter().map(|d| d.code).collect();
+        assert_eq!(codes.len(), all().len());
     }
 }

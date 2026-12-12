@@ -8,6 +8,7 @@ pub mod dxf;
 pub(crate) mod fill;
 pub mod landxml;
 pub mod register;
+pub mod suggest;
 
 use serde::{Deserialize, Serialize};
 

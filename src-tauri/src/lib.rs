@@ -906,6 +906,37 @@ fn suggest_known_crs(region: [f64; 4]) -> Vec<cad::crs::CrsDef> {
     cad::crs::candidates(region)
 }
 
+/// Systems that would put a drawing near the library's located photos, ranked. A suggestion only:
+/// placing still needs a region or places the person knows.
+#[tauri::command]
+async fn suggest_crs_for_drawing(
+    app: tauri::AppHandle,
+    id: i64,
+) -> CmdResult<cad::suggest::Suggestions> {
+    // One lookup at a time; the ranking is CPU work on a worker, never under the library lock.
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    struct Release;
+    impl Drop for Release {
+        fn drop(&mut self) {
+            RUNNING.store(false, Ordering::SeqCst);
+        }
+    }
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("A lookup is already running. Try again in a moment.".into());
+    }
+    let release = Release;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _release = release;
+        let state = app.state::<AppState>();
+        let input = lock(&state)?
+            .suggestion_input(id)
+            .map_err(|e| e.to_string())?;
+        Ok(input.rank())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Places a drawing with a catalog coordinate system. Refused unless the person's region or known
 /// places agree with where the system puts the drawing.
 #[tauri::command]
@@ -1142,6 +1173,7 @@ pub fn run() {
             register_drawing,
             list_known_crs,
             suggest_known_crs,
+            suggest_crs_for_drawing,
             place_drawing_with_crs,
             clear_drawing_registration,
             drawing_map_geometry,

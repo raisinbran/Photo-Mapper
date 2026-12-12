@@ -186,6 +186,22 @@ export type CrsDef = {
   area: [number, number, number, number];
   datumNote: string | null;
 };
+/** A system the library's photos make plausible for a drawing. Never a placement by itself. */
+export type CrsSuggestion = {
+  code: string;
+  /** Plain words without the datum, such as "Florida East, US survey feet". */
+  plain: string;
+  name: string;
+  /** The same grid under other datum names: same numbers here, a small amount apart in a real survey. */
+  also: { code: string; name: string }[];
+  readAs: DrawingUnits;
+  unitsGuessed: boolean;
+  distanceKm: number;
+  close: boolean;
+  why: string;
+  datumNote: string | null;
+};
+export type CrsSuggestions = { items: CrsSuggestion[]; note: string | null };
 export type KnownPlacement = { code: string; confirmation: CrsConfirmation; maxErrorM: number | null };
 export type KnownCrs = KnownPlacement & {
   name: string;
@@ -310,6 +326,8 @@ export const api = {
   /** Systems whose area overlaps a `[west, south, east, north]` box. A suggestion, not a check. */
   suggestKnownCrs: (region: [number, number, number, number]) =>
     invoke<CrsDef[]>('suggest_known_crs', { region }),
+  /** Systems that put the drawing near the library's located photos, best first. A suggestion only. */
+  suggestCrsForDrawing: (id: number) => invoke<CrsSuggestions>('suggest_crs_for_drawing', { id }),
   /** Refused unless the confirmation agrees with where the system puts the drawing. */
   placeDrawingWithCrs: (id: number, code: string, confirmation: CrsConfirmation, expectedRevision: string) =>
     invoke<KnownPlacement>('place_drawing_with_crs', { id, code, confirmation, expectedRevision }),
