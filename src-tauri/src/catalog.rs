@@ -461,6 +461,15 @@ impl Store {
         Ok(out)
     }
 
+    /// `[longitude, latitude]` of up to 100,000 photos that have a location, in import order.
+    pub fn located_lonlat(&self) -> Result<Vec<[f64; 2]>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT lon, lat FROM photo WHERE gps_state = 'located' ORDER BY id LIMIT 100000",
+        )?;
+        let rows = stmt.query_map([], |r| Ok([r.get(0)?, r.get(1)?]))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn all_photos(&self) -> Result<Vec<MapPhoto>> {
         let mut stmt = self.conn().prepare(
             "SELECT id, rel_path, lat, lon, flagged, file_state = 'missing', content_hash,

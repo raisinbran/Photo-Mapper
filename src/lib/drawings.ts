@@ -1,6 +1,13 @@
 // Pure helpers for showing CAD drawings on the map and entering control points. No DOM and no
 // MapLibre import, so they are tested directly.
-import type { Control, CrsDef, DrawingFeature, DrawingInfo, Registration } from './api';
+import type {
+  Control,
+  CrsDef,
+  CrsSuggestion,
+  DrawingFeature,
+  DrawingInfo,
+  Registration,
+} from './api';
 
 export type LineFeature = {
   type: 'Feature';
@@ -488,6 +495,22 @@ export function filterCrs(list: CrsDef[], query: string): CrsDef[] {
     const hay = `${c.code} ${c.name}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
+}
+
+/** "NAD83(HARN) / Florida East (US survey feet)" is "NAD83(HARN)". */
+export function datumLabel(name: string): string {
+  const i = name.indexOf(' / ');
+  return i > 0 ? name.slice(0, i) : name;
+}
+
+/** The datum choices for one suggestion, the suggested code first. */
+export function datumChoices(s: Pick<CrsSuggestion, 'code' | 'name' | 'also'>): { code: string; label: string }[] {
+  return [{ code: s.code, name: s.name }, ...s.also].map((c) => ({ code: c.code, label: datumLabel(c.name) }));
+}
+
+/** Short label for how well a suggestion fits the photos. */
+export function fitText(s: Pick<CrsSuggestion, 'close'>): string {
+  return s.close ? 'Close fit' : 'Possible fit';
 }
 
 /** True when the drawing's unit is known, which a known system needs to convert its numbers. */

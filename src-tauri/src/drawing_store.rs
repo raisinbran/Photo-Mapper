@@ -565,6 +565,30 @@ impl Store {
         Ok(placement)
     }
 
+    /// Catalog systems that would put the drawing near the library's located photos, best first.
+    pub fn suggest_drawing_crs(&self, id: i64) -> Result<crate::cad::suggest::Suggestions> {
+        let (units, bounds): (String, Option<String>) = self
+            .conn()
+            .query_row(
+                "SELECT units, bounds FROM drawing WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(StoreError::UnknownId(id))?;
+        let bad = |_| StoreError::InvalidValue("stored drawing data is unreadable");
+        let units: Units = serde_json::from_str(&units).map_err(bad)?;
+        let bounds: Option<[f64; 4]> = bounds
+            .map(|b| serde_json::from_str(&b))
+            .transpose()
+            .map_err(bad)?;
+        Ok(crate::cad::suggest::suggest(
+            &self.located_lonlat()?,
+            bounds,
+            units,
+        ))
+    }
+
     /// Takes the drawing off the map again; its controls are forgotten.
     pub fn clear_drawing_registration(&self, id: i64) -> Result<()> {
         self.changed(
@@ -793,6 +817,55 @@ mod tests {
         assert!(s
             .set_drawing_registration(id, &controls, &rev(&s, id))
             .is_ok());
+    }
+
+    #[test]
+    fn suggestions_use_located_photos_and_never_place_the_drawing() {
+        use crate::catalog::{Gps, NewPhoto};
+        let dir = Scratch::new("drw-suggest");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/fabricated/site").unwrap();
+        // Fabricated drawing in Florida East, US survey feet, near downtown Fort Lauderdale.
+        let mut d = drawing(&[("ROAD", true)], 937100.0);
+        d.bounds = Some([937100.0, 651000.0, 937200.0, 651200.0]);
+        let id = add_h(&mut s, root, "a.dxf", &d, "h1").id;
+        let none = s.suggest_drawing_crs(id).unwrap();
+        assert!(none.items.is_empty() && none.note.unwrap().contains("No photo"));
+        let photo = |rel: &str, gps| NewPhoto {
+            rel_path: rel.into(),
+            size_bytes: 1,
+            content_hash: rel.into(),
+            gps,
+            captured: None,
+            make: None,
+            model: None,
+            orientation: None,
+            width: None,
+            height: None,
+            stamp: None,
+        };
+        s.import_batch(
+            root,
+            &[
+                photo(
+                    "a.jpg",
+                    Gps::Located {
+                        lat: 26.1224,
+                        lon: -80.1437,
+                    },
+                ),
+                photo("b.jpg", Gps::Absent),
+            ],
+        )
+        .unwrap();
+        let got = s.suggest_drawing_crs(id).unwrap();
+        assert_eq!(got.items[0].plain, "Florida East, US survey feet");
+        let info = &s.drawings().unwrap()[0];
+        assert!(info.known_crs.is_none() && info.registration.is_none());
+        assert!(matches!(
+            s.suggest_drawing_crs(999),
+            Err(StoreError::UnknownId(999))
+        ));
     }
 
     fn add_h(store: &mut Store, root: i64, rel: &str, d: &Drawing, hash: &str) -> Added {

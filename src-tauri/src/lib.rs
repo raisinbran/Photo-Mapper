@@ -906,6 +906,18 @@ fn suggest_known_crs(region: [f64; 4]) -> Vec<cad::crs::CrsDef> {
     cad::crs::candidates(region)
 }
 
+/// Systems that would put a drawing near the library's located photos, ranked. A suggestion only:
+/// placing still needs a region or places the person knows.
+#[tauri::command]
+fn suggest_crs_for_drawing(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+) -> CmdResult<cad::suggest::Suggestions> {
+    lock(&state)?
+        .suggest_drawing_crs(id)
+        .map_err(|e| e.to_string())
+}
+
 /// Places a drawing with a catalog coordinate system. Refused unless the person's region or known
 /// places agree with where the system puts the drawing.
 #[tauri::command]
@@ -1142,6 +1154,7 @@ pub fn run() {
             register_drawing,
             list_known_crs,
             suggest_known_crs,
+            suggest_crs_for_drawing,
             place_drawing_with_crs,
             clear_drawing_registration,
             drawing_map_geometry,

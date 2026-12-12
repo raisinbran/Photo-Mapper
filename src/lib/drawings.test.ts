@@ -3,6 +3,9 @@ import type { DrawingFeature, DrawingInfo, Registration } from './api';
 import {
   confirmationText,
   crsHintText,
+  datumChoices,
+  datumLabel,
+  fitText,
   controlsSnapshot,
   createLatestRun,
   createPlacementGuards,
@@ -630,5 +633,26 @@ describe('crsHintText', () => {
     expect(crsHintText({ name: '  Local  ', epsg: null })).toBe('Local');
     expect(crsHintText({ name: ' ', epsg: null })).toBeNull();
     expect(crsHintText(null)).toBeNull();
+  });
+});
+
+describe('suggestion helpers', () => {
+  it('names the datum and keeps the suggested code first', () => {
+    expect(datumLabel('NAD83(HARN) / Florida East (US survey feet)')).toBe('NAD83(HARN)');
+    expect(datumLabel('Plain')).toBe('Plain');
+    const s = {
+      code: 'EPSG:2236',
+      name: 'NAD83 / Florida East (US survey feet)',
+      also: [{ code: 'EPSG:2881', name: 'NAD83(HARN) / Florida East (US survey feet)' }],
+    };
+    expect(datumChoices(s)).toEqual([
+      { code: 'EPSG:2236', label: 'NAD83' },
+      { code: 'EPSG:2881', label: 'NAD83(HARN)' },
+    ]);
+  });
+
+  it('labels the fit without calling it proof', () => {
+    expect(fitText({ close: true })).toBe('Close fit');
+    expect(fitText({ close: false })).toBe('Possible fit');
   });
 });

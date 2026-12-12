@@ -652,7 +652,7 @@
         onlayer={(id, name, on) => changeDrawing(() => api.setDrawingLayerVisible(id, name, on))}
         onpreview={(controls) => api.previewRegistration(controls)}
         onregister={registerDrawing}
-        crs={{ list: api.listKnownCrs, suggest: api.suggestKnownCrs, place: placeWithCrs }}
+        crs={{ list: api.listKnownCrs, suggest: api.suggestKnownCrs, fromPhotos: api.suggestCrsForDrawing, place: placeWithCrs }}
         {placing}
         drawn={zoomableIds(mapLayers)}
         onzoom={zoomToDrawing}
