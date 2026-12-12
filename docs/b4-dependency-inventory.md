@@ -16,7 +16,7 @@ are inspected, so every package here should be treated as a possible notice obli
   runtime is), so "dev dependency" is not "does not ship".
 
 - Rust: 471 registry packages, 453 normal or build and 18 test-only.
-- npm: 128 packages, 26 runtime and 102 dev.
+- npm: 135 packages, 26 runtime and 109 dev.
 
 ## Rust packages
 
@@ -552,6 +552,8 @@ are inspected, so every package here should be treated as a possible notice obli
 | @types/estree | 1.0.11 | MIT | dev dependency (may still be bundled) |
 | @types/geojson | 7946.0.16 | MIT | runtime dependency |
 | @types/node | 24.19.4 | MIT | dev dependency (may still be bundled) |
+| @types/whatwg-mimetype | 3.0.2 | MIT | dev dependency (may still be bundled) |
+| @types/ws | 8.18.2 | MIT | dev dependency (may still be bundled) |
 | @vitest/mocker | 5.1.2 | MIT | dev dependency (may still be bundled) |
 | @vitest/spy | 5.1.2 | MIT | dev dependency (may still be bundled) |
 | acorn | 8.19.0 | MIT | dev dependency (may still be bundled) |
@@ -559,12 +561,14 @@ are inspected, so every package here should be treated as a possible notice obli
 | assertion-error | 2.0.1 | MIT | dev dependency (may still be bundled) |
 | axobject-query | 4.1.0 | Apache-2.0 | dev dependency (may still be bundled) |
 | bidi-js | 1.1.0 | MIT | runtime dependency |
+| buffer-image-size | 0.6.4 | MIT | dev dependency (may still be bundled) |
 | chai | 6.3.0 | MIT | dev dependency (may still be bundled) |
 | chokidar | 4.0.3 | MIT | dev dependency (may still be bundled) |
 | clsx | 2.1.1 | MIT | dev dependency (may still be bundled) |
 | detect-libc | 2.1.2 | Apache-2.0 | dev dependency (may still be bundled) |
 | devalue | 6.0.4 | MIT | dev dependency (may still be bundled) |
 | earcut | 3.2.4 | ISC | runtime dependency |
+| entities | 7.0.1 | BSD-2-Clause | dev dependency (may still be bundled) |
 | es-module-lexer | 2.3.2 | MIT | dev dependency (may still be bundled) |
 | esm-env | 1.2.2 | MIT | dev dependency (may still be bundled) |
 | esrap | 2.4.2 | MIT | dev dependency (may still be bundled) |
@@ -573,6 +577,7 @@ are inspected, so every package here should be treated as a possible notice obli
 | fdir | 6.5.0 | MIT | dev dependency (may still be bundled) |
 | fsevents | 2.3.3 | MIT | dev dependency (may still be bundled) |
 | gl-matrix | 3.4.4 | MIT | runtime dependency |
+| happy-dom | 21.0.4 | MIT | dev dependency (may still be bundled) |
 | is-reference | 3.0.3 | MIT | dev dependency (may still be bundled) |
 | json-stringify-pretty-compact | 4.0.0 | MIT | runtime dependency |
 | kdbush | 4.1.0 | ISC | runtime dependency |
@@ -623,6 +628,8 @@ are inspected, so every package here should be treated as a possible notice obli
 | vite | 8.4.1 | MIT | dev dependency (may still be bundled) |
 | vitefu | 1.1.4 | MIT | dev dependency (may still be bundled) |
 | vitest | 5.1.2 | MIT | dev dependency (may still be bundled) |
+| whatwg-mimetype | 3.0.0 | MIT | dev dependency (may still be bundled) |
 | why-is-node-running | 3.2.1 | MIT | dev dependency (may still be bundled) |
+| ws | 8.23.2 | MIT | dev dependency (may still be bundled) |
 | zimmerframe | 1.1.5 | MIT | dev dependency (may still be bundled) |
 | zustand | 5.1.0 | MIT | runtime dependency |
