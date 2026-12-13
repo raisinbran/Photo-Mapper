@@ -44,6 +44,11 @@ const COMMANDS: &[&str] = &[
     "place_drawing_with_crs",
     "prepare_print",
     "save_print",
+    "list_groups",
+    "create_group",
+    "rename_group",
+    "delete_group",
+    "set_group_members",
 ];
 
 fn main() {

@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -206,6 +206,22 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
        ALTER TABLE drawing ADD COLUMN effective_units TEXT AS (coalesce(unit_override, units));
        ALTER TABLE drawing ADD COLUMN drawing_revision TEXT AS
           (content_hash || ':' || reader_version || coalesce(':' || unit_override, ''));"#,
+    // v10: #143. Projects and tags: named groups of photos; a photo may be in any number of each.
+    // AUTOINCREMENT so a deleted group's id is never given to a new one, and a stale request
+    // cannot reach the wrong group. Deleting a group or a photo removes only its links.
+    "CREATE TABLE photo_group (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         kind TEXT NOT NULL CHECK (kind IN ('project', 'tag')),
+         name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+         name_key TEXT NOT NULL CHECK (name_key <> ''),
+         UNIQUE (kind, name_key)
+     );
+     CREATE TABLE photo_group_member (
+         group_id INTEGER NOT NULL REFERENCES photo_group(id) ON DELETE CASCADE,
+         photo_id INTEGER NOT NULL REFERENCES photo(id) ON DELETE CASCADE,
+         PRIMARY KEY (group_id, photo_id)
+     ) WITHOUT ROWID;
+     CREATE INDEX photo_group_member_photo ON photo_group_member (photo_id);",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.
