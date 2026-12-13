@@ -7,9 +7,9 @@ its version and the date of the commit it was built from in **Settings > About**
 
 - Stay on `0.x` until the V1 acceptance gate passes; V1 is `1.0.0`.
 - Every PR that changes what the app does bumps the version in that PR:
-  - **Minor** (`0.3.0` to `0.4.0`) for a new feature or a change in behaviour, a file format or the
+  - **Minor** (`0.4.0` to `0.5.0`) for a new feature or a change in behaviour, a file format or the
     library schema.
-  - **Patch** (`0.4.0` to `0.4.1`) for a fix that adds nothing new.
+  - **Patch** (`0.5.0` to `0.5.1`) for a fix that adds nothing new.
 - A PR that changes only docs, tests, CI or repository tools does not bump the version.
 - The version lives in five places that must agree: `package.json`, both `version` fields at the
   top of `package-lock.json`, `src-tauri/Cargo.toml`, the `photo-mapper` entry in
@@ -19,6 +19,10 @@ its version and the date of the commit it was built from in **Settings > About**
   test checks only that the files agree, not that the number went up. So whenever an app-changing
   PR is updated from `main`, check that its version is still higher than `main`'s, and take the
   next number if it is not.
+- The date in the history below is the day the PR merged into `main`, as the merge commit records
+  it (`git log -1 --format=%cs` on that commit). It follows the time zone of whoever merged, not
+  UTC, and it is the date **Settings > About** shows for a build of that commit. A PR writes the day
+  it expects to merge; if it merges on another day, the next PR that adds a history row corrects it.
 - The "last updated" date is the date of the commit being built (`git log -1 --format=%cs`, read by
   `vite.config.ts`). A build from a folder without Git history shows "Not recorded".
 
@@ -26,6 +30,7 @@ its version and the date of the commit it was built from in **Settings > About**
 
 | Version | Date | Change |
 | --- | --- | --- |
+| 0.4.0 | 2026-12-12 | Choose the units of a DXF drawing that declares none; library schema 9 (#139). |
 | 0.3.0 | 2026-12-12 | About section in Settings; these numbering rules written down (#126). |
 | 0.2.0 | 2026-12-11 | Print the map view to PDF (#132). Merged later on 0.2.0 without their own bump: print panel fixes (#134), coordinate-system suggestions from photo locations and Florida State Plane (#135), and the worldwide coordinate-system catalog (#136). |
 | 0.1.0 | 2026-12-11 | Everything up to and including PR #125 (LandXML import, schema 8, solid DXF fills, the issue handoff publisher). The version was not bumped before this. |

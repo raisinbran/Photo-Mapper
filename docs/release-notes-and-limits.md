@@ -1,6 +1,6 @@
 # Internal beta release notes and limits
 
-Scope: implementation on main at `802221e5d6234ebf326e02239eada6ba343f48db` (2026-12-10).
+Scope: implementation on main at `802221e5d6234ebf326e02239eada6ba343f48db` (2026-12-10), updated at `8c2cae464a9108326614ddb8c7505952e70ad3d4` (version 0.4.0) for print to PDF and the DXF unit override only. The other sections were not inspected again at that commit.
 The version shown in Settings > About follows [Version numbering](versioning.md); these notes are a feature summary, not a declaration that the beta acceptance gate has passed or that a public release exists. See [Help](help.md) for instructions. Code and earlier test records were inspected; no new native, build, performance or live-service tests were run for these notes. **Unverified** means the stated evidence does not establish the behavior on the relevant system or current revision.
 
 ## Included in this beta
@@ -9,10 +9,11 @@ The version shown in Settings > About follows [Version numbering](versioning.md)
 - Interactive map with clustered markers, a photo list, All/In current view scopes, and shared camera/date filters including undated photos.
 - Export of unchanged originals from a fixed snapshot of the filtered list, with a name-conflict preview, skip, keep both, opt-in replace and cancellation.
 - Checked library backup, staged restore on restart, preservation of the previous library, and source-folder relinking for photos and drawings.
-- Read-only ASCII DXF and LandXML alignment linework overlays, placement by a limited coordinate-system list or matched control points, visibility, opacity and layer controls.
+- Read-only ASCII DXF and LandXML alignment linework overlays, placement by a limited coordinate-system list or matched control points, visibility, opacity and layer controls, and a unit choice for a DXF that declares none.
+- Print of the current map view to a one-page vector PDF (photos and drawings, no background map), with a preview read back from the PDF itself.
 - Optional OpenStreetMap street tiles, local tile cache and a clear-cache control. Local map display is the default.
 
-Not included: direct DWG/DGN or binary DXF import, full CAD drawing/editing, general coordinate-system support, satellite/terrain/other online providers, bulk offline tile downloads, and map printing or PDF export. The app is for internal use; no automatic updater or public distribution is claimed.
+Not included: direct DWG/DGN or binary DXF import, full CAD drawing/editing, general coordinate-system support, satellite/terrain/other online providers, bulk offline tile downloads, a background map on printed pages, and printing more than one page at a time. The app is for internal use; no automatic updater or public distribution is claimed.
 
 ## Photo and map limits
 
@@ -110,7 +111,7 @@ Sources: [register.rs](../src-tauri/src/cad/register.rs), [crs.rs](../src-tauri/
 | Local control fit | At least 2 distinct controls, with a third recommended to check the fit; 12 rows maximum in the UI, 1000 controls maximum in the solver. |
 | Local fit radius | 50,000.0 m from the tangent point; local-plane error is about half a metre there. Not intended for drawings spanning regions. |
 | Local fit warning | More than 0.5 m largest control miss prompts checking; scale disagreement of more than 2% from a declared unit prompts a warning. These are not survey accuracy guarantees. |
-| Known coordinate systems | About 2,000 projected systems, listed in `src-tauri/src/cad/crs_catalog.tsv` (made by `tools/gen_crs_catalog.py` from the EPSG registry as shipped with PROJ) and in `cad/crs.rs`: WGS84 UTM zones 1-60 north and south; US State Plane (NAD83, NAD83(HARN) and NAD83(2011), in metres and US survey feet, by zone); NAD83(CSRS) and Canadian MTM; ETRS89 UTM, Lambert-93 and other ETRS89 national grids; GDA94 and GDA2020 MGA; NZGD2000 including NZTM; SIRGAS, MAGNA-SIRGAS, JGD2000/2011 where easting and northing are listed, CGCS2000, and other modern-datum grids. Their datums are treated as identical to WGS84 and no datum grid is applied, so a real survey can differ by a metre or more depending on the datum realization and epoch. A short curated list on older datums (British National Grid, Irish Grid, RD New, Swiss and German Gauss-Kruger) is moved to WGS84 with one published Helmert shift (the app's own approximation, not EPSG data), which can be several metres off. Not included: systems that need a shift grid (NAD27, ETRS89-to-ED50, Pulkovo and similar), oblique Mercator systems (proj4rs does not reproduce them), local urban grids, and systems whose axes are not easting and northing. Every generated system is checked against PROJ at three points in the tests, and each code keeps its own area of use. The catalog is reproducible with `tools/gen_crs_catalog.py --check` using the pinned versions in `tools/crs-catalog-requirements.txt`. "Suggest from my photos" ranks them by how near the drawing lands to places where photos were taken: it compares up to 100,000 distinct places (about 100 m cells), says so when the library had more, supports drawings in metres, feet or US survey feet only, and is a guess that still needs a region or known places to confirm. Unknown units prevent known-system placement. |
+| Known coordinate systems | About 2,000 projected systems, listed in `src-tauri/src/cad/crs_catalog.tsv` (made by `tools/gen_crs_catalog.py` from the EPSG registry as shipped with PROJ) and in `cad/crs.rs`: WGS84 UTM zones 1-60 north and south; US State Plane (NAD83, NAD83(HARN) and NAD83(2011), in metres and US survey feet, by zone); NAD83(CSRS) and Canadian MTM; ETRS89 UTM, Lambert-93 and other ETRS89 national grids; GDA94 and GDA2020 MGA; NZGD2000 including NZTM; SIRGAS, MAGNA-SIRGAS, JGD2000/2011 where easting and northing are listed, CGCS2000, and other modern-datum grids. Their datums are treated as identical to WGS84 and no datum grid is applied, so a real survey can differ by a metre or more depending on the datum realization and epoch. A short curated list on older datums (British National Grid, Irish Grid, RD New, Swiss and German Gauss-Kruger) is moved to WGS84 with one published Helmert shift (the app's own approximation, not EPSG data), which can be several metres off. Not included: systems that need a shift grid (NAD27, ETRS89-to-ED50, Pulkovo and similar), oblique Mercator systems (proj4rs does not reproduce them), local urban grids, and systems whose axes are not easting and northing. Every generated system is checked against PROJ at three points in the tests, and each code keeps its own area of use. The catalog is reproducible with `tools/gen_crs_catalog.py --check` using the pinned versions in `tools/crs-catalog-requirements.txt`. "Suggest from my photos" ranks them by how near the drawing lands to places where photos were taken: it compares up to 100,000 distinct places (about 100 m cells), says so when the library had more, supports drawings in metres, feet or US survey feet only, and is a guess that still needs a region or known places to confirm. Unknown units prevent known-system placement unless a DXF unit override is chosen. |
 | Known-system region confirmation | At most 2 degrees on each side; checks the drawing's center against the box. |
 | Known-system control confirmation | At least 1 place; UI maximum 8 rows, backend maximum 20 controls; every control must land within 50 m. |
 | Datum approximation | NAD83 is treated as identical to WGS84; they differ by about one to two metres in North America, and no datum grid is applied. |
@@ -118,11 +119,31 @@ Sources: [register.rs](../src-tauri/src/cad/register.rs), [crs.rs](../src-tauri/
 
 Region confirmation and a successful mathematical fit are not proof that a coordinate system or controls are correct. Local fitting is translation, rotation and uniform scale, not rubber-sheeting. Check known independent locations. No survey-grade accuracy is claimed. Real project drawing compatibility, large-overlay performance and native display/reload/placement at the current head are unverified.
 
+### DXF unit override
+
+Sources: [drawing store](../src-tauri/src/drawing_store.rs), [db.rs](../src-tauri/src/db.rs) (library schema **9**) and [DrawingCard.svelte](../src/lib/DrawingCard.svelte).
+
+- Offered only for a DXF whose unit is unknown. The choices are metres, international feet and US survey feet, or no override. LandXML drawings and DXF files that declare a unit cannot be overridden.
+- The choice is stored in the library catalog with the drawing, so a catalog backup carries it. It is never written to the source file. The app cannot check that the chosen unit is the one the drawing was made in; a wrong choice scales the drawing wrongly.
+- Changing the unit changes the drawing's revision. A placed drawing is taken off the map after a confirmation: a known-system placement is cleared, and control points are kept as a proposal to check and save again.
+- Unverified: native display and placement after a unit change, and restoring a library with an override on another operating system.
+
+## Print to PDF limits
+
+Sources: [Print to PDF: known limits](print-limits.md), the [print module](../src-tauri/src/print/) and [PrintPanel.svelte](../src/lib/PrintPanel.svelte).
+
+- One page at a time, on Letter, Legal, Tabloid, A4 or A3, landscape or portrait, with half-inch margins. The page prints the map's current area as read from the map when **Preview page** is pressed; it is refused while the map is loading, moving, turned or tilted. A view wider than one world is printed as one world.
+- Vector drawing of photos and drawings only: each photo is its own dot, drawings are orange with light fills whatever their map opacity, and no background map (local or online) is printed.
+- A page holds at most 100,000 drawing lines and 2,000,000 drawing points in all; a larger page is refused.
+- The page is rebuilt from the library and refused if a photo or drawing no longer matches what the map showed. The preview is read back from the PDF bytes that Save writes, and Save is offered only once the preview has been shown.
+- Saving uses a hard link like export, so FAT, exFAT and some network shares are refused. An existing file is replaced only after the app's own confirmation and only while it is still that exact file.
+- Unverified: native save and replace dialogs on Windows and macOS, and that the preview matches the saved file on those systems.
+
 ## Online maps and privacy
 
 Sources: [provider evidence](b3-provider-evidence.md), [tiles.rs](../src-tauri/src/tiles.rs) and [Settings.svelte](../src/lib/Settings.svelte).
 
-- Only OpenStreetMap standard street tiles from `https://tile.openstreetmap.org` are enabled; no key, no charge, best effort, no SLA. The provider may refuse access. No prefetch, pre-seeding, `.mbtiles` creation or offline download; print rights are unverified (display only).
+- Only OpenStreetMap standard street tiles from `https://tile.openstreetmap.org` are enabled; no key, no charge, best effort, no SLA. The provider may refuse access. No prefetch, pre-seeding, `.mbtiles` creation or offline download; print rights are unverified (display only), and the street map is never printed.
 - Opt-in is off by default and per library. Only tile coordinates are passed to the fixed native request route; the provider can see the network address and viewed area. No photo files, photo details or local paths are sent in tile requests. Turn the option off to stop new requests. A request admitted before opt-out may still open its connection afterwards (the accepted boundary is logical admission, not transport-level cancellation), and data already sent cannot be recalled. Restoring a backup resets online maps to off. Cached tiles remain until cleared and are not shown while disabled. Attribution is displayed; opening the credit link intentionally opens the provider's copyright page.
 
 | Tile handling limit | Value |
