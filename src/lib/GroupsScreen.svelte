@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { GroupKind, PhotoGroup } from './api';
 
   type Props = {
@@ -22,6 +23,25 @@
   let draft = $state<Record<GroupKind, string>>({ project: '', tag: '' });
   let editing = $state<{ id: number; name: string } | null>(null);
   let deleting = $state<number | null>(null);
+  let root = $state<HTMLElement>();
+
+  /** Moves focus after the inline editor or question opens or closes, so keyboard users keep their place. */
+  async function focus(selector: string) {
+    await tick();
+    root?.querySelector<HTMLElement>(selector)?.focus();
+  }
+
+  function open(edit: { id: number; name: string } | null, del: number | null) {
+    editing = edit;
+    deleting = del;
+    void focus(edit ? `[data-edit="${edit.id}"]` : `[data-cancel="${del}"]`);
+  }
+
+  function close(id: number, back: 'rename' | 'delete') {
+    editing = null;
+    deleting = null;
+    void focus(`[data-${back}="${id}"]`);
+  }
 
   async function run(action: () => Promise<unknown>, done: string) {
     if (busy) return false;
@@ -47,23 +67,26 @@
   async function rename(g: PhotoGroup) {
     if (!editing) return;
     const name = editing.name;
-    if (await run(() => onrename(g.kind, g.id, name), `Renamed to "${name.trim()}".`)) editing = null;
+    if (await run(() => onrename(g.kind, g.id, name), `Renamed to "${name.trim()}".`)) close(g.id, 'rename');
   }
 
   async function remove(g: PhotoGroup) {
-    if (await run(() => ondelete(g.kind, g.id), `Deleted "${g.name}". Its photos are still in the library.`))
+    if (await run(() => ondelete(g.kind, g.id), `Deleted "${g.name}". Its photos are still in the library.`)) {
       deleting = null;
+      void focus(`[data-new="${g.kind}"]`);
+    }
   }
 
   const count = (n: number) => (n === 1 ? '1 photo' : `${n} photos`);
 </script>
 
-<div class="screen">
+<div class="screen" bind:this={root}>
   <h1>Projects and tags</h1>
   <p class="intro">
     Group photos without moving or changing them. Add photos on the Map screen: choose the selected
     photo or every listed photo, then a project or tag. Then filter the list by project or tag. Names
-    can be up to 128 characters, and names that differ only in capital letters count as the same.
+    can be up to 128 characters. Two projects, or two tags, can't have names that differ only in
+    capital letters; a project and a tag may share a name.
   </p>
   {#if !enabled}
     <p class="problem" role="status">Import photos first. The sample points can't be put in projects or tagged.</p>
@@ -83,7 +106,7 @@
           void create(k.kind, k.one);
         }}
       >
-        <input aria-label={`New ${k.one} name`} maxlength="128" bind:value={draft[k.kind]} disabled={!enabled || busy} />
+        <input data-new={k.kind} aria-label={`New ${k.one} name`} bind:value={draft[k.kind]} disabled={!enabled || busy} />
         <button class="button primary" type="submit" disabled={!enabled || busy || draft[k.kind].trim() === ''}>
           Add {k.one}
         </button>
@@ -102,32 +125,52 @@
                     void rename(g);
                   }}
                 >
-                  <input aria-label={`New name for ${g.name}`} maxlength="128" bind:value={editing.name} disabled={busy} />
+                  <input
+                    data-edit={g.id}
+                    onkeydown={(e) => e.key === 'Escape' && close(g.id, 'rename')}
+                    aria-label={`New name for ${g.name}`}
+                    bind:value={editing.name}
+                    disabled={busy}
+                  />
                   <button class="button primary" type="submit" disabled={busy || editing.name.trim() === ''}>Save</button>
-                  <button class="button" type="button" onclick={() => (editing = null)}>Cancel</button>
+                  <button class="button" type="button" onclick={() => close(g.id, 'rename')}>Cancel</button>
                 </form>
               {:else if deleting === g.id}
-                <span class="name">Delete "{g.name}"? Its {count(g.photoIds.length)} stay in the library.</span>
-                <button class="button danger" disabled={busy} onclick={() => remove(g)}>Delete</button>
-                <button class="button" onclick={() => (deleting = null)}>Cancel</button>
+                <div
+                  class="line"
+                  role="group"
+                  aria-labelledby={`delete-${g.id}`}
+                >
+                  <span class="name" id={`delete-${g.id}`}>Delete "{g.name}"? Its {count(g.photoIds.length)} stay in the library.</span>
+                  <button
+                    class="button danger"
+                    disabled={busy}
+                    onkeydown={(e) => e.key === 'Escape' && close(g.id, 'delete')}
+                    onclick={() => remove(g)}>Delete</button
+                  >
+                  <button
+                    class="button"
+                    data-cancel={g.id}
+                    onkeydown={(e) => e.key === 'Escape' && close(g.id, 'delete')}
+                    onclick={() => close(g.id, 'delete')}>Cancel</button
+                  >
+                </div>
               {:else}
                 <span class="name">{g.name}</span>
                 <span class="muted">{count(g.photoIds.length)}</span>
                 <button
                   class="button"
+                  data-rename={g.id}
+                  aria-label={`Rename ${g.name}`}
                   disabled={!enabled || busy}
-                  onclick={() => {
-                    deleting = null;
-                    editing = { id: g.id, name: g.name };
-                  }}>Rename</button
+                  onclick={() => open({ id: g.id, name: g.name }, null)}>Rename</button
                 >
                 <button
                   class="button"
+                  data-delete={g.id}
+                  aria-label={`Delete ${g.name}…`}
                   disabled={!enabled || busy}
-                  onclick={() => {
-                    editing = null;
-                    deleting = g.id;
-                  }}>Delete…</button
+                  onclick={() => open(null, g.id)}>Delete…</button
                 >
               {/if}
             </li>

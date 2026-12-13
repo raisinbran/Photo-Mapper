@@ -12,14 +12,14 @@ const groups: PhotoGroup[] = [
 
 function bar(selected: number | null, listed = [5, 6, 7]) {
   const ids = box(listed);
+  const sel = box(selected);
   const onapply = vi.fn(async (_k: string, _id: number, photoIds: number[]) => photoIds.length - 1);
-  const onmanage = vi.fn();
   const m = render(OrganizeBar, {
     groups,
     get listed() { return ids.value; },
-    selectedId: selected,
+    get selectedId() { return sel.value; },
     onapply,
-    onmanage,
+    onmanage: vi.fn(),
   } as never);
   const button = (text: string) => [...m.target.querySelectorAll('button')].find((b) => b.textContent?.trim() === text)!;
   const choose = (label: string, value: string) => {
@@ -27,52 +27,129 @@ function bar(selected: number | null, listed = [5, 6, 7]) {
     s.value = value;
     s.dispatchEvent(new Event('change', { bubbles: true }));
   };
-  return { ...m, ids, onapply, onmanage, button, choose };
+  const text = () => m.target.textContent ?? '';
+  return { ...m, ids, sel, onapply, button, choose, text };
 }
 
-it('shows what the selected photo is in and changes it at once', async () => {
+it('shows what the selected photo is in and changes only that photo, at once', async () => {
   const m = bar(5);
   try {
-    expect(m.target.textContent).toContain('Projects: Site A.');
-    expect(m.target.textContent).toContain('Tags: Damage.');
+    expect(m.text()).toContain('Projects: Site A.');
+    expect(m.text()).toContain('Tags: Damage.');
     m.choose('Project or tag', 'tag:2');
     m.button('Remove').click();
     await m.settle();
     expect(m.onapply).toHaveBeenCalledWith('tag', 2, [5], false);
-    expect(m.target.textContent).toContain('Removed 0 photos from tag "Damage". 1 photo was not in it.');
+    expect(m.text()).toContain('Removed 0 photos from tag "Damage". 1 photo was not in it.');
+    expect(document.activeElement).toBe(m.button('Remove'));
   } finally {
     m.destroy();
   }
 });
 
-it('asks before changing the listed photos, and a list change cancels the question', async () => {
+it('never widens Selected photo to the list when the selection goes', async () => {
+  for (const listed of [[5, 6, 7], [6]]) {
+    const m = bar(5, listed.includes(5) ? listed : [5, ...listed]);
+    try {
+      m.sel.value = null;
+      m.ids.value = listed;
+      await m.settle();
+      expect(m.target.querySelector<HTMLSelectElement>('select[aria-label="Which photos"]')!.value).toBe('selected');
+      expect(m.button('Add').disabled).toBe(true);
+      expect(m.text()).toContain('Select a photo in the list');
+      m.button('Add').click();
+      await m.settle();
+      expect(m.onapply).not.toHaveBeenCalled();
+    } finally {
+      m.destroy();
+    }
+  }
+});
+
+it('does not change a selected photo that is not listed, such as one outside the map view', () => {
+  const m = bar(9, [5, 6]);
+  try {
+    expect(m.button('Add').disabled).toBe(true);
+    expect(m.button('Remove').disabled).toBe(true);
+  } finally {
+    m.destroy();
+  }
+});
+
+it('always asks before changing the listed photos, even one', async () => {
+  const m = bar(null, [6]);
+  try {
+    m.choose('Which photos', 'listed');
+    await m.settle();
+    m.button('Add').click();
+    await m.settle();
+    expect(m.onapply).not.toHaveBeenCalled();
+    const question = m.target.querySelector('[role="status"]')!;
+    expect(question.textContent).toContain('Add the 1 listed photo to project "Site A"?');
+    expect(m.target.querySelector('[aria-labelledby="organize-question"]')).not.toBeNull();
+    expect(document.activeElement?.textContent?.trim()).toBe('Add');
+    m.button('Add').click();
+    await m.settle();
+    expect(m.onapply).toHaveBeenCalledWith('project', 1, [6], true);
+    expect(m.text()).toContain('Added 0 photos to project "Site A". 1 photo was already in it.');
+  } finally {
+    m.destroy();
+  }
+});
+
+it('cancels the question when the list changes, even to the same count', async () => {
   const m = bar(null);
   try {
-    m.button('Add').click();
+    m.choose('Which photos', 'listed');
     await m.settle();
-    expect(m.onapply).not.toHaveBeenCalled();
-    expect(m.target.textContent).toContain('Add the 3 listed photos to project "Site A"?');
-    m.ids.value = [5, 6];
+    m.button('Remove').click();
     await m.settle();
-    expect(m.target.textContent).not.toContain('listed photos to');
-    m.button('Add').click();
+    expect(m.text()).toContain('Remove the 3 listed photos from project "Site A"?');
+    expect(document.activeElement?.textContent?.trim()).toBe('Cancel');
+    m.ids.value = [5, 6, 8];
     await m.settle();
-    m.button('Add').click();
+    expect(m.text()).not.toContain('listed photos from');
+    m.button('Remove').click();
     await m.settle();
-    expect(m.onapply).toHaveBeenCalledWith('project', 1, [5, 6], true);
-    expect(m.target.textContent).toContain('Added 1 photo to project "Site A". 1 photo was already in it.');
+    m.button('Remove').click();
+    await m.settle();
+    expect(m.onapply).toHaveBeenCalledWith('project', 1, [5, 6, 8], false);
   } finally {
     m.destroy();
   }
 });
 
-it('refuses more photos than one change may touch', async () => {
-  const m = bar(null, Array.from({ length: 10_001 }, (_, i) => i + 1));
+it('Escape and Cancel close the question and return to the button that opened it', async () => {
+  const m = bar(null);
   try {
+    m.choose('Which photos', 'listed');
+    await m.settle();
+    m.button('Add').click();
+    await m.settle();
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await m.settle();
+    expect(m.text()).not.toContain('listed photos to');
+    expect(document.activeElement).toBe(m.button('Add'));
+    expect(m.onapply).not.toHaveBeenCalled();
+  } finally {
+    m.destroy();
+  }
+});
+
+it('allows 10,000 listed photos and refuses more', async () => {
+  const m = bar(null, Array.from({ length: 10_000 }, (_, i) => i + 1));
+  try {
+    m.choose('Which photos', 'listed');
+    await m.settle();
+    m.button('Add').click();
+    await m.settle();
+    expect(m.text()).toContain('Add the 10000 listed photos');
+    m.ids.value = Array.from({ length: 10_001 }, (_, i) => i + 1);
+    await m.settle();
     m.button('Add').click();
     await m.settle();
     expect(m.onapply).not.toHaveBeenCalled();
-    expect(m.target.textContent).toContain('Filter the list to 10,000 or fewer');
+    expect(m.text()).toContain('Filter the list to 10,000 or fewer');
   } finally {
     m.destroy();
   }

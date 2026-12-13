@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { GroupKind, PhotoGroup } from './api';
 
   /** The most photos one change may touch; the library refuses more. */
@@ -20,14 +21,19 @@
   const photos = (n: number) => (n === 1 ? '1 photo' : `${n} photos`);
 
   let targetKey = $state('');
+  // Chosen by the person and never switched for them: a lost selection disables the buttons
+  // rather than widening the change to the whole list.
   let which = $state<'selected' | 'listed'>('selected');
   let busy = $state(false);
   let note = $state<{ text: string; error: boolean } | null>(null);
   let pending = $state<{ group: PhotoGroup; ids: number[]; member: boolean } | null>(null);
+  let root = $state<HTMLElement>();
 
   // A deleted project or tag falls back to the first one left.
   const target = $derived(groups.find((g) => key(g) === targetKey) ?? groups[0] ?? null);
-  const scope = $derived(which === 'selected' && selectedId !== null ? 'selected' : 'listed');
+  // The selected photo counts only while it is one of the listed photos.
+  const selectedListed = $derived(selectedId !== null && listed.includes(selectedId) ? selectedId : null);
+  const ids = $derived(which === 'selected' ? (selectedListed === null ? [] : [selectedListed]) : listed);
   const memberOf = $derived(selectedId === null ? [] : groups.filter((g) => g.photoIds.includes(selectedId)));
 
   // The confirmed ids must be the ones the person saw counted: any change to the list cancels.
@@ -36,11 +42,14 @@
     pending = null;
   });
 
+  async function focus(selector: string) {
+    await tick();
+    root?.querySelector<HTMLElement>(selector)?.focus();
+  }
+
   function start(member: boolean) {
-    if (!target || busy) return;
+    if (!target || busy || ids.length === 0) return;
     note = null;
-    const ids = scope === 'selected' && selectedId !== null ? [selectedId] : [...listed];
-    if (ids.length === 0) return;
     if (ids.length > MAX_BATCH) {
       note = {
         text: `That is ${ids.length} photos. Filter the list to ${MAX_BATCH.toLocaleString('en-US')} or fewer and try again.`,
@@ -48,11 +57,22 @@
       };
       return;
     }
-    if (ids.length === 1) void apply({ group: target, ids, member });
-    else pending = { group: target, ids, member };
+    const p = { group: target, ids: [...ids], member };
+    if (which === 'selected') {
+      void apply(p, member);
+      return;
+    }
+    pending = p;
+    void focus(member ? '[data-confirm]' : '[data-cancel]');
   }
 
-  async function apply(p: { group: PhotoGroup; ids: number[]; member: boolean }) {
+  function cancel() {
+    const member = pending?.member ?? true;
+    pending = null;
+    void focus(member ? '[data-add]' : '[data-remove]');
+  }
+
+  async function apply(p: { group: PhotoGroup; ids: number[]; member: boolean }, member = p.member) {
     pending = null;
     busy = true;
     try {
@@ -69,13 +89,14 @@
       note = { text: `Nothing was changed: ${e}`, error: true };
     } finally {
       busy = false;
+      void focus(member ? '[data-add]' : '[data-remove]');
     }
   }
 </script>
 
-<div class="organize" role="group" aria-label="Projects and tags">
+<div class="organize" role="group" aria-label="Projects and tags" bind:this={root}>
   {#if selectedId !== null}
-    <p class="hint">
+    <p class="hint summary">
       {#if memberOf.length === 0}
         This photo is in no project and has no tags.
       {:else}
@@ -92,12 +113,20 @@
       <button class="link" onclick={onmanage}>Projects and tags…</button>
     </p>
   {:else if pending}
-    <p class="confirm">
-      {`${pending.member ? 'Add' : 'Remove'} the ${pending.ids.length} listed photos ${pending.member ? 'to' : 'from'} ${label(pending.group)}?`}
-    </p>
-    <div class="row">
-      <button class="primary" onclick={() => pending && apply(pending)}>{pending.member ? 'Add' : 'Remove'}</button>
-      <button onclick={() => (pending = null)}>Cancel</button>
+    <div
+      class="confirm"
+      role="group"
+      aria-labelledby="organize-question"
+    >
+      <p id="organize-question" role="status">
+        {`${pending.member ? 'Add' : 'Remove'} the ${pending.ids.length} listed ${pending.ids.length === 1 ? 'photo' : 'photos'} ${pending.member ? 'to' : 'from'} ${label(pending.group)}?`}
+      </p>
+      <div class="row">
+        <button class="primary" data-confirm onkeydown={(e) => e.key === 'Escape' && cancel()} onclick={() => pending && apply(pending)}>
+          {pending.member ? 'Add' : 'Remove'}
+        </button>
+        <button data-cancel onkeydown={(e) => e.key === 'Escape' && cancel()} onclick={cancel}>Cancel</button>
+      </div>
     </div>
   {:else}
     <div class="row">
@@ -113,16 +142,23 @@
           {/if}
         {/each}
       </select>
-      <select aria-label="Which photos" bind:value={which}>
-        <option value="selected" disabled={selectedId === null}>Selected photo</option>
+      <select
+        aria-label="Which photos"
+        value={which}
+        onchange={(e) => (which = e.currentTarget.value === 'listed' ? 'listed' : 'selected')}
+      >
+        <option value="selected">Selected photo</option>
         <option value="listed">Listed photos ({listed.length})</option>
       </select>
     </div>
     <div class="row">
-      <button disabled={busy || (scope === 'listed' && listed.length === 0)} onclick={() => start(true)}>Add</button>
-      <button disabled={busy || (scope === 'listed' && listed.length === 0)} onclick={() => start(false)}>Remove</button>
+      <button data-add disabled={busy || ids.length === 0} onclick={() => start(true)}>Add</button>
+      <button data-remove disabled={busy || ids.length === 0} onclick={() => start(false)}>Remove</button>
       <button class="link" onclick={onmanage}>Manage…</button>
     </div>
+    {#if which === 'selected' && selectedListed === null}
+      <p class="hint">Select a photo in the list to add or remove it.</p>
+    {/if}
   {/if}
   {#if note}
     <p class="hint" class:problem={note.error} role={note.error ? 'alert' : 'status'}>{note.text}</p>
@@ -142,13 +178,23 @@
     gap: var(--space-2);
   }
   .hint,
-  .confirm {
+  .confirm p {
     margin: 0;
     font-size: var(--text-sm);
     color: var(--color-text-muted);
     overflow-wrap: anywhere;
   }
+  /* Many or long names scroll here instead of pushing the photo list out of the card. */
+  .summary {
+    max-height: 3.2em;
+    overflow-y: auto;
+  }
   .confirm {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .confirm p {
     color: var(--color-text);
   }
   .problem {

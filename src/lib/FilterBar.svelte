@@ -76,7 +76,7 @@
   {#if tags.length > 0}
     <div class="tags" role="group" aria-label="Tags (a photo needs every one chosen)">
       {#each tags as t (t.id)}
-        <button class="tag" aria-pressed={filters.tags.includes(t.id)} onclick={() => toggleTag(t.id)}>
+        <button class="tag" title={t.name} aria-pressed={filters.tags.includes(t.id)} onclick={() => toggleTag(t.id)}>
           {t.name}
         </button>
       {/each}
@@ -134,10 +134,21 @@
     cursor: default;
     opacity: 0.6;
   }
+  /* Many tags scroll inside about two rows, so the photo list and Clear stay in reach. */
   .tags {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-1);
+    max-height: calc(2 * var(--control-height) + var(--space-1));
+    overflow-y: auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .tag {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .tag[aria-pressed='true'] {
     border-color: var(--color-accent);

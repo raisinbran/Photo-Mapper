@@ -58,9 +58,11 @@ const noGroups: GroupIndex = { members: new Map(), inAProject: new Set() };
 export function pruneGroups(f: Filters, groups: readonly PhotoGroup[]) {
   const ids = new Set(groups.map((g) => g.id));
   const lostProject = typeof f.project === 'number' && !ids.has(f.project);
+  // With no projects left the picker is hidden, so "in no project" would be an invisible filter.
+  const noneLeft = f.project === 'none' && !groups.some((g) => g.kind === 'project');
   const tags = f.tags.filter((t) => ids.has(t));
-  if (!lostProject && tags.length === f.tags.length) return { filters: f, lostProject: false };
-  return { filters: { ...f, project: lostProject ? null : f.project, tags }, lostProject };
+  if (!lostProject && !noneLeft && tags.length === f.tags.length) return { filters: f, lostProject: false };
+  return { filters: { ...f, project: lostProject || noneLeft ? null : f.project, tags }, lostProject };
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;

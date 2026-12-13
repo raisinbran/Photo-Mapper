@@ -37,8 +37,8 @@ The filters above the list apply to both the map and the photo list. Export uses
 
 Projects and tags group photos without moving, renaming or changing the originals. A photo can be in several projects and have several tags. They are kept in the library and come back with a backup.
 
-1. Choose **Projects** in the sidebar. Type a name and click **Add project** or **Add tag**. Names can be up to 128 characters. Names that differ only in capital letters count as the same name, so "Site A" and "site a" can't both exist. **Rename** and **Delete…** are on each row; deleting a project or tag keeps its photos in the library.
-2. On the **Map** screen, under the photo list's filters, choose a project or tag and either **Selected photo** or **Listed photos (N)**, then click **Add** or **Remove**. A change to more than one photo asks first and names the count. The listed photos follow the filters and scope, so filter the list first to pick a set. One change can cover up to 10,000 photos; filter the list further for more.
+1. Choose **Projects** in the sidebar. Type a name and click **Add project** or **Add tag**. Names can be up to 128 characters. Within projects, and within tags, names that differ only in capital letters count as the same name, so two projects can't be called "Site A" and "site a". A project and a tag may share a name. **Rename** and **Delete…** are on each row; deleting a project or tag keeps its photos in the library.
+2. On the **Map** screen, under the photo list's filters, choose a project or tag and either **Selected photo** or **Listed photos (N)**, then click **Add** or **Remove**. **Selected photo** changes only the photo selected in the list; if no listed photo is selected, Add and Remove stay off. **Listed photos** always asks first and names the count, and the question is cancelled if the list changes. The listed photos follow the filters and scope, so filter the list first to pick a set. One change can cover up to 10,000 photos; filter the list further for more.
 3. The selected photo's projects and tags are shown above those controls.
 
 The sample points shown before any import can't be put in projects or tagged.

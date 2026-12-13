@@ -85,6 +85,8 @@ describe('project and tag filters', () => {
     const left = groups.filter((g) => g.id !== 11 && g.id !== 21);
     expect(pruneGroups(f, left)).toEqual({ filters: { ...f, project: null, tags: [20] }, lostProject: true });
     expect(pruneGroups({ ...f, project: 'none' }, left).lostProject).toBe(false);
+    const noProjects = groups.filter((g) => g.kind === 'tag');
+    expect(pruneGroups({ ...noFilters, project: 'none' }, noProjects)).toEqual({ filters: noFilters, lostProject: false });
   });
 });
 

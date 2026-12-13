@@ -75,6 +75,37 @@ it('renames inline and asks before deleting', async () => {
   }
 });
 
+it('names each row action, moves focus into the editor or question, and back on Escape', async () => {
+  const m = screen();
+  const named = (label: string) => m.target.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  try {
+    expect(named('Rename Site A')).not.toBeNull();
+    expect(named('Delete Damage…')).not.toBeNull();
+    named('Rename Site A').click();
+    await m.settle();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('New name for Site A');
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await m.settle();
+    expect(document.activeElement).toBe(named('Rename Site A'));
+    named('Delete Site A…').click();
+    await m.settle();
+    expect(document.activeElement?.textContent?.trim()).toBe('Cancel');
+    expect(m.target.querySelector('[role="group"][aria-labelledby="delete-1"]')).not.toBeNull();
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await m.settle();
+    expect(document.activeElement).toBe(named('Delete Site A…'));
+    expect(m.ondelete).not.toHaveBeenCalled();
+    named('Delete Site A…').click();
+    await m.settle();
+    m.button('Delete').click();
+    await m.settle();
+    expect(m.ondelete).toHaveBeenCalledWith('project', 1);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('New project name');
+  } finally {
+    m.destroy();
+  }
+});
+
 it('offers no changes for the sample points', () => {
   const m = screen(false);
   try {
