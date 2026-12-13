@@ -79,3 +79,52 @@ W1–W3 are anonymous labels local to this pair. **All five external app allows 
 Polling can miss short processes, endpoint transitions and sockets between samples. UDP endpoint polling gives local bindings only. Browser NetLog cannot inventory all native traffic. No packet capture, interception, remote debugging or payload inspection. These results leave R10 open. A paired diagnostic using reopened WebView2 stores would target the unresolved browser sockets.
 
 Deleted all temporary profiles, raw socket and process records, filtered audit extracts, NetLogs and the temporary control project. Verified the temporary directory was gone. No raw logs were uploaded. Windows Security log records were left intact.
+
+## Follow-up on 0.7.0 with NetLog on both reused stores
+
+**INCONCLUSIVE for the browser sockets.** Both hosts again opened two browser-process TCP sockets about four seconds after launch. In an additional pair with NetLog enabled, neither host logged those browser connections. Both did log a matching network-service connection and two component-update POSTs. The pattern can occur without Photo Mapper. The purpose of the browser sockets and the contents of the POSTs remain unknown.
+
+This is a separate measurement. The original observations above still refer to 0.4.0. Built current main `fadbaae38038cdee5e7e5f85f2a1883d2982a10f` separately from the reporting branch. Repeated the locked release procedure above with the same tool versions. Verified the executable after returning to the report branch. SHA-256 `A65AF17BF4B482C63D316B016620B6BC5B24DA1EB5B1D0D363B0A585D4BD7F88`. Windows 11 x64 build 26300.10248 and WebView2 158.0.4370.61 throughout. Maps stayed off, libraries were empty and all launches used isolated temporary directories.
+
+### Positive controls
+
+- **PASS, TCP and UDP.** Repeated the tracked example.com connection and one DNS datagram to the configured resolver. Four-second holds, 22 polls in 10.43 s, nine observations of each socket. No OS DNS events. DNS Client Operational stayed disabled.
+- **PASS, Default NetLog.** The temporary WinForms control made one intentional GET to example.com with null initiator. Resolver job 35 and its system task completed at +0.89 s, TCP socket 37 connected at +0.90 s and HTTP/2 session 39 referenced that socket at +0.95 s. Two additional GETs to config.edge.skype.com at +0.74 and +2.17 s had initiator `not an origin`. Only the latter connection appeared in polling. The run lasted 25.21 s with 35 polls and 754 events in 412,990 bytes. Recompiled without the fetch before all other runs.
+
+### Three pairs and a separate diagnostic pair
+
+**PASS for collection.** Same sampling and socket counting as above. All rows requested close after 180 seconds, observed host exit and found no remaining tracked descendants. Pairs 1 and 2 started with empty browser stores. Pair 3 used copies of the corresponding closed pair-1 stores. The diagnostic pair used copies of the closed pair-2 stores, keeping the same host and runtime but changing the storage path. This tests reused data without reopening the literal old directory.
+
+Every entry below is one distinct TCP socket to port 443 unless marked twice. N and B retain their meanings above. R labels compare remote addresses within this follow-up only. Seconds are relative to launch.
+
+| Run | Exit (s) | Polls | Max gap (s) | Processes | First observation (s) |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 1 control | 180.85 | 276 | 1.81 | 11 | N R1 at 61.49, 118.80 and R2 at 143.44 |
+| 1 app | 181.23 | 281 | 1.00 | 8 | N R3 at 2.33, R2 at 61.09, 102.93 and R1 at 123.37 |
+| 2 control | 181.31 | 284 | 0.99 | 8 | N R2 at 61.45, 102.45, 147.77 |
+| 2 app | 180.95 | 285 | 0.98 | 9 | N R2 at 61.43, 102.70, 123.29 |
+| 3 control | 181.36 | 283 | 0.95 | 9 | B R4 twice at 4.02, N R1 at 61.20 |
+| 3 app | 181.09 | 286 | 0.98 | 7 | B R5 twice at 4.59, N R2 at 61.25 |
+| Diagnostic control | 181.00 | 281 | 0.95 | 8 | B R6 twice at 3.94, N R2 at 60.73 |
+| Diagnostic app | 181.21 | 287 | 0.99 | 8 | B R7 twice at 4.54, N R2 at 61.24 |
+
+- No sampled remote TCP socket belonged to the native hosts. There were no UDP bindings in the samples. Three control-1 descendants had unreadable type arguments. Polling can miss short-lived processes and sockets.
+- R1 and R2 were shared. R3 appeared in app 1 and the separate positive control only. The latter logged configuration traffic, but that cannot identify app 1's request. No hostname is assigned to an unlogged connection.
+- R4 and R6 appeared only in controls, R5 and R7 only in Photo Mapper. The two sockets per browser used distinct local ports. Last observations were +113.31, +113.66, +113.30 and +113.84 s for R4, R5, R6 and R7 respectively. None of these labels can be linked to the original D4 or D5.
+
+### Reused-store diagnostics
+
+Both browser command lines carried the requested log path and Default mode. Both files confirmed Default. The app retained its autoplay, language and disable-features switches, including the same Wry defaults described above. No security switches were added. Control recorded 506 events in 234,930 bytes through +180.39 s. Photo Mapper recorded 683 events in 266,856 bytes through +180.61 s.
+
+| Evidence | Static control | Photo Mapper |
+| --- | --- | --- |
+| Successful external TCP connects in NetLog | One R2 at +60.44 s | One R2 at +60.45 s |
+| HTTP/2 POST to edge.microsoft.com under /componentupdater/api | +60.41 and +89.05 s | +60.42 and +89.05 s |
+| UDP_CONNECT starts to the same anonymous destination on port 443 | 4 | 4 |
+| Failed local TCP preconnect attempts | 0 | 6 |
+
+Both successful logged TCP connections matched a sampled network-service socket by local port and remote address. Both logs showed initiator `not an origin`, HTTP/2 send data and response headers for the POSTs. Neither recorded configuration GETs, UDP send events or established QUIC sessions. Photo Mapper alone showed two tauri.localhost preconnect controllers at about +0.55 s with six loopback failures on port 80.
+
+The R6 and R7 address strings were absent from the respective event sets. The logs contained no successful TCP connect corresponding to either browser pair. This leaves an observation gap even with paired Default NetLogs. A similar lifetime alone cannot establish a common service or exclude application input.
+
+**Event 5156 — NOT RUN in this follow-up.** The prior authorization covered the earlier pair only. No further audit or security changes were made. Deleted the temporary host, SDK copy, all profiles, process and endpoint records and NetLogs. Verified removal. No raw captures were uploaded. R10 remains open for owner disposition and the unresolved browser traffic.
