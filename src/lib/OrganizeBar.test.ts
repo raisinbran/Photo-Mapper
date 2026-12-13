@@ -136,6 +136,39 @@ it('Escape and Cancel close the question and return to the button that opened it
   }
 });
 
+it('moves focus to the photo choice when the question it was in goes away', async () => {
+  const m = bar(null);
+  try {
+    m.choose('Which photos', 'listed');
+    await m.settle();
+    m.button('Remove').click();
+    await m.settle();
+    expect(document.activeElement?.textContent?.trim()).toBe('Cancel');
+    m.ids.value = [5, 6];
+    await m.settle();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Which photos');
+  } finally {
+    m.destroy();
+  }
+});
+
+it('moves focus to the photo choice when the change leaves the button it came from disabled', async () => {
+  const m = bar(5);
+  m.onapply.mockImplementationOnce(async () => {
+    m.sel.value = null;
+    return 1;
+  });
+  try {
+    m.button('Remove').click();
+    await m.settle();
+    await m.settle();
+    expect(m.button('Remove').disabled).toBe(true);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Which photos');
+  } finally {
+    m.destroy();
+  }
+});
+
 it('allows 10,000 listed photos and refuses more', async () => {
   const m = bar(null, Array.from({ length: 10_000 }, (_, i) => i + 1));
   try {

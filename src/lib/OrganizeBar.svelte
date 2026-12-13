@@ -27,7 +27,7 @@
   let busy = $state(false);
   let note = $state<{ text: string; error: boolean } | null>(null);
   let pending = $state<{ group: PhotoGroup; ids: number[]; member: boolean } | null>(null);
-  let root = $state<HTMLElement>();
+  let root: HTMLElement | undefined;
 
   // A deleted project or tag falls back to the first one left.
   const target = $derived(groups.find((g) => key(g) === targetKey) ?? groups[0] ?? null);
@@ -37,14 +37,19 @@
   const memberOf = $derived(selectedId === null ? [] : groups.filter((g) => g.photoIds.includes(selectedId)));
 
   // The confirmed ids must be the ones the person saw counted: any change to the list cancels.
+  // If the question had focus, focus moves to the photo choice rather than being lost.
   $effect(() => {
     void listed;
+    const owned = root?.querySelector('.confirm')?.contains(document.activeElement) ?? false;
     pending = null;
+    if (owned) void focus('[aria-label="Which photos"]');
   });
 
+  /** Focuses the control, or the photo choice when that control is disabled now. */
   async function focus(selector: string) {
     await tick();
-    root?.querySelector<HTMLElement>(selector)?.focus();
+    const el = root?.querySelector<HTMLButtonElement>(selector);
+    (el && !el.disabled ? el : root?.querySelector<HTMLElement>('[aria-label="Which photos"]'))?.focus();
   }
 
   function start(member: boolean) {

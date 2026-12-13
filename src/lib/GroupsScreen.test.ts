@@ -87,6 +87,11 @@ it('names each row action, moves focus into the editor or question, and back on 
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await m.settle();
     expect(document.activeElement).toBe(named('Rename Site A'));
+    named('Rename Site A').click();
+    await m.settle();
+    m.button('Cancel').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await m.settle();
+    expect(document.activeElement).toBe(named('Rename Site A'));
     named('Delete Site A…').click();
     await m.settle();
     expect(document.activeElement?.textContent?.trim()).toBe('Cancel');

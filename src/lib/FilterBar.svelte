@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { PhotoGroup } from './api';
   import { isActive, noFilters, type Filters } from './filters';
+  import { tooltip } from './tooltip';
 
   type Props = {
     filters: Filters;
@@ -76,7 +77,7 @@
   {#if tags.length > 0}
     <div class="tags" role="group" aria-label="Tags (a photo needs every one chosen)">
       {#each tags as t (t.id)}
-        <button class="tag" title={t.name} aria-pressed={filters.tags.includes(t.id)} onclick={() => toggleTag(t.id)}>
+        <button class="tag" use:tooltip={t.name} aria-pressed={filters.tags.includes(t.id)} onclick={() => toggleTag(t.id)}>
           {t.name}
         </button>
       {/each}

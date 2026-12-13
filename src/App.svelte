@@ -855,10 +855,15 @@
     padding: var(--space-card-pad);
     gap: var(--space-2);
   }
+  /* The controls above the list can outgrow the card (many tags, the preview, a question open).
+     They then scroll on their own, and the list keeps the space PointList reserves for itself. */
   .list-head {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
   }
   h1 {
     font-size: var(--text-lg);

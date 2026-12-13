@@ -132,8 +132,18 @@
                     bind:value={editing.name}
                     disabled={busy}
                   />
-                  <button class="button primary" type="submit" disabled={busy || editing.name.trim() === ''}>Save</button>
-                  <button class="button" type="button" onclick={() => close(g.id, 'rename')}>Cancel</button>
+                  <button
+                    class="button primary"
+                    type="submit"
+                    disabled={busy || editing.name.trim() === ''}
+                    onkeydown={(e) => e.key === 'Escape' && close(g.id, 'rename')}>Save</button
+                  >
+                  <button
+                    class="button"
+                    type="button"
+                    onkeydown={(e) => e.key === 'Escape' && close(g.id, 'rename')}
+                    onclick={() => close(g.id, 'rename')}>Cancel</button
+                  >
                 </form>
               {:else if deleting === g.id}
                 <div
