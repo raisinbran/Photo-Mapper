@@ -90,6 +90,39 @@ describe('project and tag filters', () => {
   });
 });
 
+describe('file name search and map area', () => {
+  const at = (id: number, label: string, lon: number | null, lat: number | null): Point => ({
+    ...pt(id, null, null), label, lon, lat,
+  });
+  const places = [
+    at(1, 'Site_A-001.JPG', 179.5, 10),
+    at(2, 'site_a-002.jpg', -179.5, 10),
+    at(3, 'Ölbrücke.png', 0, 10),
+    at(4, 'no-gps.jpg', null, null),
+    at(5, 'edge.jpg', 170, 20),
+  ];
+  it('matches a literal part of the file name, ignoring letter case and spaces around it', () => {
+    expect(ids(applyFilters(places, { ...noFilters, search: ' SITE_A ' }))).toEqual([1, 2]);
+    expect(ids(applyFilters(places, { ...noFilters, search: 'ölbrücke'.normalize('NFD') }))).toEqual([3]);
+    // Pattern characters are plain text, not a pattern.
+    expect(applyFilters(places, { ...noFilters, search: 'site.a' })).toEqual([]);
+    expect(isActive({ ...noFilters, search: '   ' })).toBe(false);
+  });
+  it('keeps located photos inside the area, across the antimeridian, edges included', () => {
+    const area = { west: 170, south: 0, east: 190, north: 20 };
+    expect(isActive({ ...noFilters, area })).toBe(true);
+    expect(ids(applyFilters(places, { ...noFilters, area }))).toEqual([1, 2, 5]);
+  });
+  it('never treats a photo without a location as inside an area', () => {
+    const world = { west: -180, south: -90, east: 180, north: 90 };
+    expect(ids(applyFilters(places, { ...noFilters, area: world }))).toEqual([1, 2, 3, 5]);
+  });
+  it('combines search and area with the other filters', () => {
+    const area = { west: 170, south: 0, east: 190, north: 20 };
+    expect(ids(applyFilters(places, { ...noFilters, area, search: '002' }))).toEqual([2]);
+  });
+});
+
 describe('cameras', () => {
   it('lists distinct recorded cameras, sorted', () => {
     expect(cameras(all)).toEqual(['Canon R5', 'Pixel 8']);

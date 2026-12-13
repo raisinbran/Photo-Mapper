@@ -1,4 +1,5 @@
 import type { PhotoGroup, Point } from './api';
+import { inBounds, isLocated, type Bounds } from './geo';
 
 /** Shared by the map and the list. Empty fields do not filter. */
 export type Filters = {
@@ -17,6 +18,10 @@ export type Filters = {
   project: number | 'none' | null;
   /** Tag ids a photo must all have. Replace the array; never change it in place. */
   tags: readonly number[];
+  /** Text the file name must contain, ignoring letter case. Not a path search or a pattern. */
+  search: string;
+  /** A map area set by the person; only located photos inside it match. Separate from list scope. */
+  area: Bounds | null;
 };
 
 export const noFilters: Filters = {
@@ -26,6 +31,8 @@ export const noFilters: Filters = {
   undated: 'hide',
   project: null,
   tags: [],
+  search: '',
+  area: null,
 };
 
 export const isActive = (f: Filters) =>
@@ -34,7 +41,12 @@ export const isActive = (f: Filters) =>
   f.to !== '' ||
   f.undated !== 'hide' ||
   f.project !== null ||
-  f.tags.length > 0;
+  f.tags.length > 0 ||
+  f.search.trim() !== '' ||
+  f.area !== null;
+
+/** Text folded the same way for the search and the file name: NFC, then lower case. */
+const fold = (s: string) => s.normalize('NFC').toLowerCase();
 
 /** Member photo ids of each project and tag, and every photo in at least one project. */
 export type GroupIndex = { members: Map<number, Set<number>>; inAProject: Set<number> };
@@ -77,6 +89,8 @@ export function applyFilters(points: Point[], f: Filters, groups: GroupIndex = n
   if (!isActive(f)) return points;
   const project = typeof f.project === 'number' ? (groups.members.get(f.project) ?? new Set()) : null;
   const tags = f.tags.map((t) => groups.members.get(t) ?? new Set<number>());
+  const search = fold(f.search.trim());
+  const area = f.area;
   const from = DATE.test(f.from) ? f.from : '';
   const to = DATE.test(f.to) ? f.to : '';
   return points.filter((p) => {
@@ -84,6 +98,8 @@ export function applyFilters(points: Point[], f: Filters, groups: GroupIndex = n
     if (project !== null && !project.has(p.id)) return false;
     if (f.project === 'none' && groups.inAProject.has(p.id)) return false;
     if (!tags.every((t) => t.has(p.id))) return false;
+    if (search !== '' && !fold(p.label).includes(search)) return false;
+    if (area !== null && !(isLocated(p) && inBounds(p, area))) return false;
     if (f.undated === 'only') return p.taken === null;
     if (from !== '' || to !== '') {
       if (p.taken === null) return f.undated === 'include';
