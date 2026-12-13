@@ -61,10 +61,21 @@ Parsed locally by NetLog source ID, event type and phase. Converted ticks using 
 - Both had three successful system resolver tasks for those external hosts and five unsuccessful proxy auto-discovery lookups. The app logged eight UDP_CONNECT starts and the static control nine, all targeting the same anonymous destination on port 443. The fetch control also logged three there. No UDP send events or established QUIC sessions were identified. UDP_CONNECT alone cannot establish packet transmission. The endpoint sampler missed these short-lived operations.
 - **App only, local.** Two preconnect controllers for tauri.localhost led to six failed loopback TCP attempts on port 80 at +0.62 s (error -102). Neither control logged these attempts. They did not establish an external connection.
 
-## Limits and cleanup
+## Authorized event 5156 pair
 
-**Event 5156 — NOT RUN.** The owner authorized one pair. The unelevated auditpol query returned 0x522 (required privilege missing). Windows reported the elevation request canceled before the helper started. The original policy could not be read. No policy change, additional pair or event collection occurred. There was no change to restore.
+**PASS for collection and restoration.** After an earlier elevation cancellation, the owner authorized a retry. Saved the output of `auditpol /get /subcategory:"Filtering Platform Connection"` before changing anything. Two preliminary helper attempts stopped before changing policy. The working helper enabled only success auditing, verified Success, ran one control-then-app pair and restored No Auditing in a finally block. The enable-through-verification interval was 363.93 s. The before and after outputs were byte-identical. DNS Client Operational remained off.
+
+Both hosts ran unelevated in normal windows with fresh isolated profiles, the same build and runtime, maps off and no NetLog flags. Windows generated system-wide Security events while auditing was active. After restoration the helper queried only event 5156 for observed test PIDs from each process start through its run end, checked the executable name and correlated protocol and both endpoints with the sampler. All 17 matching records were outbound TCP allows for the WebView2 network-service utility. None were for either native host. No UDP allows or sampled UDP bindings appeared.
+
+| Host | Seconds to exit | Polls / largest gap | Processes | External TCP 443 allows by destination at seconds from launch | Loopback TCP 80 allows |
+| --- | ---: | --- | ---: | --- | --- |
+| Static control | 181.75 | 230 / 2.49 s | 8 | W1 at 0.69, 1.89 · W2 at 60.58, 79.58 · W3 at 120.90, 166.17 | 0 |
+| Photo Mapper | 181.43 | 244 / 1.22 s | 9 | W1 at 0.51, 1.72 · W2 at 60.53, 102.01 · W3 at 122.71 | 6 at 0.586–0.592 s |
+
+W1–W3 are anonymous labels local to this pair. **All five external app allows had control counterparts.** The first W1 allow in each run escaped polling. The other five control and four app external records matched sampled TCP sockets by PID and endpoint tuple. The six app-only loopback allows were absent from polling and consistent with the separate diagnostic's failed local preconnects. An allow does not establish connection success or bytes sent. This pair supplies no hostnames or payloads. Short-lived processes missed by the sampler would be missing from the event query too. Fresh profiles do not resolve the earlier D4/D5 question.
+
+## Limits and cleanup
 
 Polling can miss short processes, endpoint transitions and sockets between samples. UDP endpoint polling gives local bindings only. Browser NetLog cannot inventory all native traffic. No packet capture, interception, remote debugging or payload inspection. These results leave R10 open. A paired diagnostic using reopened WebView2 stores would target the unresolved browser sockets.
 
-Deleted all temporary profiles, raw socket and process records, NetLogs and the temporary control project. Verified the temporary directory was gone. No raw logs were uploaded.
+Deleted all temporary profiles, raw socket and process records, filtered audit extracts, NetLogs and the temporary control project. Verified the temporary directory was gone. No raw logs were uploaded. Windows Security log records were left intact.
