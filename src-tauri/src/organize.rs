@@ -56,6 +56,8 @@ pub struct PhotoGroup {
 /// are the same name, so "Site A" and "site a" cannot both exist as tags. The key is Unicode
 /// canonical caseless matching (NFD, default case folding, then NFC): lowercasing alone misses
 /// pairs such as "οδοσ"/"ΟΔΟΣ" and "straße"/"STRAẞE".
+/// Keys are stored and re-checked on read, so upgrading `caseless` or `unicode-normalization`
+/// needs a check that existing keys are unchanged, or a migration that rebuilds them.
 pub fn clean_name(raw: &str) -> Result<(String, String)> {
     let name: String = raw.trim().nfc().collect();
     if name.is_empty() {
