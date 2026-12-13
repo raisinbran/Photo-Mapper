@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { emptyLine, idleRelink, refreshRoots, relinkLine, relinkRoot, rootLine } from './relinkJob';
 
 const root = { id: 1, label: 'src', path: '/old', photos: 3, missing: 2 };
-const done = { applied: true, redirected: true, matched: 2, absent: 1, different: 0, reason: null };
+const done = {
+  applied: true,
+  redirected: true,
+  matched: 2,
+  absent: 1,
+  different: 0,
+  matchedDrawings: 0,
+  absentDrawings: 0,
+  reason: null,
+};
 
 const calls = (over = {}) => ({
   list: async () => [root],
@@ -29,7 +38,7 @@ describe('relinking a source folder', () => {
     const v = idleRelink();
     let reloaded = 0;
     const reason = 'Some files there have the same names but different content, so nothing was changed.';
-    const refused = { applied: false, redirected: false, matched: 1, absent: 0, different: 1, reason };
+    const refused = { applied: false, redirected: false, matched: 1, absent: 0, different: 1, matchedDrawings: 0, absentDrawings: 0, reason };
     await relinkRoot(v, 1, calls({ relink: async () => refused, changed: async () => void reloaded++ }));
     expect(reloaded).toBe(0);
     expect(v.note).toEqual({ text: reason, error: true });
@@ -131,6 +140,18 @@ describe('relinking a source folder', () => {
     expect(relinkLine({ ...done, absent: 0, matched: 1 })).toBe('Relinked. 1 photo found with identical content.');
     expect(relinkLine({ ...done, redirected: false, absent: 0, matched: 2 })).toBe(
       'Rechecked. 2 photos found with identical content.',
+    );
+  });
+
+  it('names drawings apart from photos in a mixed folder (#155)', () => {
+    expect(relinkLine({ ...done, matched: 3, matchedDrawings: 1, absent: 0 })).toBe(
+      'Relinked. 2 photos and 1 drawing found with identical content.',
+    );
+    expect(relinkLine({ ...done, matched: 2, matchedDrawings: 2, absent: 0 })).toBe(
+      'Relinked. 2 drawings found with identical content.',
+    );
+    expect(relinkLine({ ...done, matched: 1, absent: 2, absentDrawings: 1 })).toBe(
+      'Relinked. 1 photo found with identical content. Not found there, so still missing: 1 photo and 1 drawing. Copy them there, then choose this same folder again to recheck.',
     );
   });
 

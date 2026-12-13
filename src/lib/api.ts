@@ -251,6 +251,10 @@ export type Relinked = {
   matched: number;
   absent: number;
   different: number;
+  /** How many of `matched` are drawings; the rest are photos. */
+  matchedDrawings: number;
+  /** How many of `absent` are drawings. */
+  absentDrawings: number;
   reason: string | null;
 };
 
