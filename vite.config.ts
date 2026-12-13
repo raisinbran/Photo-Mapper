@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { execFileSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
 
 /** The date of the commit being built, shown in Settings > About. */
 function lastUpdated(): string {
@@ -12,10 +13,33 @@ function lastUpdated(): string {
   }
 }
 
+/** The short id of the commit being built, or '' when Git is not available. */
+function buildCommit(): string {
+  try {
+    const id = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return /^[0-9a-f]{7,12}$/.test(id) ? id : '';
+  } catch {
+    return '';
+  }
+}
+
+/** How many change notes in `changes/` are waiting for the next release. */
+function pendingChanges(): number {
+  try {
+    return readdirSync('changes').filter((n) => n.endsWith('.md') && n !== 'README.md').length;
+  } catch {
+    return 0;
+  }
+}
+
 // Tauri serves the built files from its own protocol; the dev server is only for `tauri dev`.
 export default defineConfig({
   plugins: [svelte()],
-  define: { __PM_LAST_UPDATED__: JSON.stringify(lastUpdated()) },
+  define: {
+    __PM_LAST_UPDATED__: JSON.stringify(lastUpdated()),
+    __PM_BUILD_COMMIT__: JSON.stringify(buildCommit()),
+    __PM_PENDING_CHANGES__: JSON.stringify(pendingChanges()),
+  },
   clearScreen: false,
   server: { port: 5173, strictPort: true, host: '127.0.0.1' },
   build: { target: ['safari15', 'chrome110'], sourcemap: false, chunkSizeWarningLimit: 1500 },

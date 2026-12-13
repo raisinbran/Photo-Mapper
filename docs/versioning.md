@@ -16,8 +16,11 @@ its version and the date of the commit it was built from in **Settings > About**
   - sets that number in the five places below and adds one history row that sums up the notes, with
     their PR or issue numbers;
   - deletes the notes it gathered.
-- So **Settings > About** shows the version of the last release, and the date of the commit the
-  build came from; changes merged since the last release are listed in `changes/`.
+- **Settings > About** shows the version of the last release, then how many change notes the build
+  has beyond it and the short id of the commit it was built from, then that commit's date, for
+  example `Photo Mapper 0.8.1 + 3 changes (abc1234), last updated 2026-12-13`. The count and the
+  id are read at build time by `vite.config.ts`; a build from a folder without Git history leaves
+  out the id. The notes themselves list what changed.
 - The version lives in five places that must agree: `package.json`, both `version` fields at the
   top of `package-lock.json`, `src-tauri/Cargo.toml`, the `photo-mapper` entry in
   `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json`. `src/lib/about.test.ts` fails if they

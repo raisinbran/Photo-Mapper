@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { LAST_UPDATED, versionLine } from './about';
+import { BUILD_COMMIT, LAST_UPDATED, PENDING_CHANGES, versionLine } from './about';
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 
@@ -38,8 +38,19 @@ describe('about text', () => {
     expect(LAST_UPDATED).toMatch(/^(\d{4}-\d{2}-\d{2}|Not recorded)$/);
   });
 
-  it('names the app, version and date', () => {
-    expect(versionLine('1.2.3', '2026-12-11')).toBe('Photo Mapper 1.2.3, last updated 2026-12-11');
-    expect(versionLine(null, 'Not recorded')).toBe('Photo Mapper -, last updated Not recorded');
+  it('records the commit and the changes since the last release at build time', () => {
+    expect(BUILD_COMMIT).toMatch(/^([0-9a-f]{7,12})?$/);
+    const notes = readdirSync(new URL('../../changes/', import.meta.url)).filter((n) => n !== 'README.md');
+    expect(PENDING_CHANGES).toBe(notes.length);
+  });
+
+  it('names the app, version, changes since the release, commit and date', () => {
+    expect(versionLine('1.2.3', '2026-12-11', 0, '')).toBe('Photo Mapper 1.2.3, last updated 2026-12-11');
+    expect(versionLine(null, 'Not recorded', 0, '')).toBe('Photo Mapper -, last updated Not recorded');
+    expect(versionLine('0.8.1', '2026-12-13', 3, 'abc1234')).toBe(
+      'Photo Mapper 0.8.1 + 3 changes (abc1234), last updated 2026-12-13',
+    );
+    expect(versionLine('0.8.1', '2026-12-13', 1, '')).toBe('Photo Mapper 0.8.1 + 1 change, last updated 2026-12-13');
+    expect(versionLine('0.8.1', '2026-12-13', 0, 'abc1234')).toBe('Photo Mapper 0.8.1 (abc1234), last updated 2026-12-13');
   });
 });
