@@ -13,17 +13,24 @@
     type ConflictPolicy,
     type ImportProgress,
     type ImportReport,
+    type PhotoGroup,
     type Point,
     type PointSource,
   } from './lib/api';
   import FilterBar from './lib/FilterBar.svelte';
-  import { applyFilters, cameras, noFilters, type Filters } from './lib/filters';
+  import { applyFilters, areaFromCamera, cameras, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
+  import GroupsScreen from './lib/GroupsScreen.svelte';
+  import { SORTS, isSortKey, sortPoints, type SortKey } from './lib/sort';
+  import OrganizeBar from './lib/OrganizeBar.svelte';
+  import RemovePhotos from './lib/RemovePhotos.svelte';
+  import { runRemoval } from './lib/removeJob';
   import { runFilterBench } from './lib/filterBench';
   import { createFlagger } from './lib/flags';
   import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
   import {
     canOpenExport,
+    canRemovePhotos,
     canStartExport,
     canRunExport,
     canBackup,
@@ -52,7 +59,7 @@
 
   type Scope = 'all' | 'view';
 
-  let screen = $state<'map' | 'settings' | 'drawings'>('map');
+  let screen = $state<'map' | 'settings' | 'drawings' | 'groups'>('map');
   let theme = $state(loadThemeSetting());
   let info = $state<AppInfo | null>(null);
   let points = $state.raw<Point[]>([]);
@@ -64,6 +71,10 @@
   let bounds = $state<Bounds | null>(null);
   let scope = $state<Scope>(localStorage.getItem('pm.scope') === 'view' ? 'view' : 'all');
   let filters = $state<Filters>({ ...noFilters });
+  const savedSort = localStorage.getItem('pm.sort');
+  let sort = $state<SortKey>(isSortKey(savedSort) ? savedSort : 'added');
+  let groups = $state.raw<PhotoGroup[]>([]);
+  let groupNote = $state<string | null>(null);
   let online = $state(false);
   let onlineError = $state<string | null>(null);
   let showMissing = $state(localStorage.getItem('pm.showMissing') !== 'false');
@@ -107,23 +118,36 @@
   let exportSnapshot = $state<ExportSnapshot>({ items: [], missing: 0 });
   let exportCancelling = $state(false);
   let printOpen = $state(false);
+  let removing = $state(false);
+  let removeNote = $state<{ text: string; error: boolean } | null>(null);
   // Kept while the app is open, so the next page starts from the last title and paper.
   let printSettings = $state(defaultPrintSettings());
 
   /** Photos without a usable location are listed but cannot be drawn. */
   /** Photos whose original is missing are shown unless the person hides them. */
   const unfiltered = $derived(withMissing(points, showMissing));
-  const shown = $derived(applyFilters(unfiltered, filters));
+  const groupIndex = $derived(indexGroups(groups));
+  const shown = $derived(applyFilters(unfiltered, filters, groupIndex));
   const cameraList = $derived(cameras(points));
   // A camera that left the catalogue can't stay selected: the picker would show blank while filtering.
   $effect(() => {
     if (filters.camera !== '' && !cameraList.includes(filters.camera)) filters.camera = '';
   });
+  // A deleted project or tag can't stay in the filters: its picker would show blank while filtering.
+  $effect(() => {
+    const pruned = pruneGroups(filters, groups);
+    if (pruned.filters === filters) return;
+    filters = pruned.filters;
+    if (pruned.lostProject) groupNote = 'The project you filtered by was deleted, so all projects are shown.';
+  });
   const plottable = $derived(shown.filter(isLocated));
   const framed = $derived(unfiltered.filter(isLocated));
   const mapMounted = $derived(framed.length > 0 || mapLayers.length > 0 || holdsMap(drawings));
   // Bounds belong to a mounted map; with nothing to draw there is no map and so no view.
-  const visible = $derived(listed(shown, scope, framed.length > 0 ? bounds : null));
+  // Sorting orders the list only: the map draws `shown` as is, and export copies in catalog order.
+  const sorted = $derived(source === 'fixtures' ? shown : sortPoints(shown, sort));
+  const visible = $derived(listed(sorted, scope, framed.length > 0 ? bounds : null));
+  const visibleIds = $derived(visible.map((p) => p.id));
   const selected = $derived(points.find((a) => a.id === selectedId) ?? null);
   const fixtures = $derived(source === 'fixtures');
   const listName = $derived(fixtures ? 'Fixture points' : 'Photos');
@@ -132,6 +156,7 @@
 
   $effect(() => applyTheme(theme));
   $effect(() => localStorage.setItem('pm.scope', scope));
+  $effect(() => localStorage.setItem('pm.sort', sort));
   $effect(() => localStorage.setItem('pm.showMissing', String(showMissing)));
   // A photo hidden by the toggle or a filter can't stay selected: its header and preview would linger.
   $effect(() => {
@@ -147,6 +172,7 @@
     void refreshRestore(restore, restoreCalls);
     void refreshRoots(relink, relinkCalls);
     void refreshDrawings();
+    void refreshGroups();
     try {
       info = await api.appInfo();
       await loadPoints();
@@ -177,6 +203,9 @@
       selectedId = null;
       bounds = null;
       flagger.reset();
+      // Photo filters mean nothing to fixture points, whose filter bar is hidden: a tag or name
+      // filter left on could hide every point with no way to clear it.
+      filters = { ...noFilters };
     }
     flagged.clear();
     for (const p of result.points) if (p.flagged) flagged.add(p.id);
@@ -184,6 +213,29 @@
     counts = result.counts;
     points = result.points;
     if (selectedId !== null && !points.some((p) => p.id === selectedId)) selectedId = null;
+  }
+
+  // Each change reloads the list; only the newest request may apply its answer.
+  let groupSeq = 0;
+  async function refreshGroups() {
+    const seq = ++groupSeq;
+    try {
+      const list = await api.listGroups();
+      if (seq !== groupSeq) return;
+      groupNote = null;
+      groups = list;
+    } catch (e) {
+      if (seq === groupSeq) groupNote = `Projects and tags could not be loaded: ${e}`;
+    }
+  }
+
+  /** Saves one project or tag change, then reloads the list whether or not it worked. */
+  async function changeGroups<T>(action: () => Promise<T>): Promise<T> {
+    try {
+      return await action();
+    } finally {
+      await refreshGroups();
+    }
   }
 
   // Several quick changes can overlap; only the newest request may apply its answer.
@@ -309,7 +361,33 @@
     relinking: relink.busy,
     backingUp: backup.running,
     restoring: restore.busy,
+    removing,
   });
+
+  /**
+   * Removes photos from the library, then reloads the list and the projects and tags. The outcome
+   * is kept here, not in the panel, which may leave the page once the list is empty. A reload that
+   * fails after a removal went through is reported on its own and never as "nothing removed".
+   * Export, import and relink stay off until the reload finishes.
+   */
+  async function removePhotos(ids: number[]): Promise<void> {
+    if (!canRemovePhotos(jobs)) return;
+    removing = true;
+    removeNote = null;
+    try {
+      const outcome = await runRemoval(ids, {
+        remove: (chosen) => api.removePhotos(chosen),
+        reload: async () => {
+          await loadPoints();
+          await refreshGroups();
+        },
+      });
+      removeNote = outcome.note;
+      if (outcome.reloadError) error = outcome.reloadError;
+    } finally {
+      removing = false;
+    }
+  }
 
   function openExport() {
     if (!canOpenExport(jobs) || printOpen) return;
@@ -479,6 +557,9 @@
     <button class="nav" aria-current={screen === 'drawings' ? 'page' : undefined} onclick={() => (screen = 'drawings')}>
       <Icon name="drawing" /> Drawings
     </button>
+    <button class="nav" aria-current={screen === 'groups' ? 'page' : undefined} onclick={() => (screen = 'groups')}>
+      <Icon name="folder" /> Projects
+    </button>
     <button
       class="nav"
       disabled={printWhyNot !== null || printOpen || exportStage !== null}
@@ -575,11 +656,34 @@
             </label>
           {/if}
           {#if !fixtures && points.length > 0}
-            <FilterBar bind:filters cameras={cameraList} matched={shown.length} total={unfiltered.length} />
+            <FilterBar
+              bind:filters
+              cameras={cameraList}
+              matched={shown.length}
+              total={unfiltered.length}
+              {groups}
+              takearea={framed.length > 0 ? () => areaFromCamera(mapView?.camera() ?? null) : undefined}
+              onshowarea={(a) => mapView?.frameBox([[a.west, a.south], [a.east, a.north]])}
+            />
           {/if}
-          <div class="segmented" role="group" aria-label="List scope">
-            <button aria-pressed={scope === 'all'} onclick={() => (scope = 'all')}>All</button>
-            <button aria-pressed={scope === 'view'} onclick={() => (scope = 'view')}>In current view</button>
+          {#if groupNote}
+            <p class="hint" role="status">{groupNote}</p>
+          {/if}
+          <div class="list-tools">
+            <div class="segmented" role="group" aria-label="List scope">
+              <button aria-pressed={scope === 'all'} onclick={() => (scope = 'all')}>All</button>
+              <button aria-pressed={scope === 'view'} onclick={() => (scope = 'view')}>In current view</button>
+            </div>
+            {#if !fixtures && points.length > 1}
+              <label class="sort">
+                Sort
+                <select bind:value={sort}>
+                  {#each Object.entries(SORTS) as [key, text] (key)}
+                    <option value={key}>{text}</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
           </div>
           {#if !fixtures && points.length > 0}
             {#if selected}
@@ -605,6 +709,15 @@
               <span class="hint">Select {fixtures ? 'a point' : 'a photo'}. Enter shows it on the map.</span>
             {/if}
           </div>
+          {#if !fixtures && points.length > 0}
+            <OrganizeBar
+              {groups}
+              listed={visibleIds}
+              {selectedId}
+              onapply={(kind, id, ids, member) => changeGroups(() => api.setGroupMembers(kind, id, ids, member))}
+              onmanage={() => (screen = 'groups')}
+            />
+          {/if}
           <p class="hint count">{visible.length} of {points.length} shown</p>
           {#if !fixtures && visible.length > 0}
             <button
@@ -615,6 +728,17 @@
             >
               Export originals ({visible.length})…
             </button>
+            <RemovePhotos
+              listed={visibleIds}
+              {selectedId}
+              blocked={!canRemovePhotos(jobs)}
+              onremove={removePhotos}
+            />
+          {/if}
+          {#if removeNote}
+            <p class="hint" class:remove-problem={removeNote.error} role={removeNote.error ? 'alert' : 'status'}>
+              {removeNote.text}
+            </p>
           {/if}
         </header>
         {#if visible.length > 0}
@@ -663,6 +787,16 @@
         onclear={(id) =>
           placementGuards.run(id, () => changeDrawing(() => api.clearDrawingRegistration(id)))}
         onremove={(id) => changeDrawing(() => api.removeDrawing(id))}
+      />
+    {/if}
+
+    {#if screen === 'groups'}
+      <GroupsScreen
+        {groups}
+        enabled={!fixtures}
+        oncreate={(kind, name) => changeGroups(() => api.createGroup(kind, name))}
+        onrename={(kind, id, name) => changeGroups(() => api.renameGroup(kind, id, name))}
+        ondelete={(kind, id) => changeGroups(() => api.deleteGroup(kind, id))}
       />
     {/if}
 
@@ -768,6 +902,9 @@
     position: relative;
     overflow: hidden;
   }
+  .remove-problem {
+    color: var(--color-danger);
+  }
   .error {
     position: absolute;
     left: 50%;
@@ -792,10 +929,38 @@
     padding: var(--space-card-pad);
     gap: var(--space-2);
   }
+  /* The controls above the list can outgrow the card (many tags, the preview, a question open).
+     They then scroll on their own, and the list keeps the space PointList reserves for itself. */
+  .list-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .sort {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+  }
+  .sort select {
+    height: var(--control-height);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+    font: inherit;
+    max-width: 100%;
+  }
   .list-head {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
   }
   h1 {
     font-size: var(--text-lg);

@@ -472,6 +472,41 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), good);
     }
 
+    /// A cached preview is an ordinary file that can itself be imported as an original, so
+    /// removing a photo never deletes its preview: here that would delete another photo's original.
+    #[test]
+    fn removing_a_photo_leaves_its_preview_which_may_be_another_photos_original() {
+        let lib = Scratch::new("thumb-lib");
+        let src = Scratch::new("thumb-src");
+        let cache = lib.path().join("thumbs");
+        let (store, a) = imported(&lib, &src, &source_png());
+        let preview = get(&store, &cache, a).unwrap();
+        let hash = store.lock().unwrap().photo_files().unwrap()[0]
+            .content_hash
+            .clone();
+        let path = cache_path(&cache, &hash).unwrap();
+        let report = crate::import::run(
+            &store,
+            std::slice::from_ref(&path),
+            &std::sync::atomic::AtomicBool::new(false),
+            |_| {},
+        );
+        assert_eq!(report.added, 1, "the preview file imports as photo B");
+        store.lock().unwrap().remove_photos(&[a]).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            preview,
+            "B's original is untouched"
+        );
+        assert!(
+            src.path().join("p.png").exists(),
+            "A's original is untouched"
+        );
+        assert_eq!(get(&store, &cache, a), Err(ThumbError::UnknownPhoto));
+        let b = store.lock().unwrap().photo_files().unwrap()[0].id;
+        assert!(get(&store, &cache, b).is_ok());
+    }
+
     #[test]
     fn concurrent_requests_for_one_uncached_photo_agree_and_leave_one_valid_file() {
         let lib = Scratch::new("thumb-lib");

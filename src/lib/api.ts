@@ -22,6 +22,17 @@ export type Point = {
 
 export type PointSource = 'photos' | 'fixtures';
 
+export type GroupKind = 'project' | 'tag';
+
+/** A project or tag. Names differ by more than letter case within one kind. */
+export type PhotoGroup = {
+  id: number;
+  kind: GroupKind;
+  name: string;
+  /** Member photo ids, ascending. Fixture points are never members. */
+  photoIds: number[];
+};
+
 export type AppInfo = {
   appVersion: string;
   sqliteVersion: string;
@@ -349,4 +360,21 @@ export const api = {
   preparePrint: (request: PrintRequest) => invoke<PrintPreview>('prepare_print', { request }),
   /** Saves the previewed page through the native dialog; null when the person cancels. */
   savePrint: (token: number) => invoke<PrintSaved | null>('save_print', { token }),
+  /** Projects first, then tags, each in name order. */
+  listGroups: () => invoke<PhotoGroup[]>('list_groups'),
+  /** Rejects an empty, over-long or already used name (letter case ignored). */
+  createGroup: (kind: GroupKind, name: string) => invoke<PhotoGroup>('create_group', { kind, name }),
+  /** Resolves to the name as stored (trimmed). */
+  renameGroup: (kind: GroupKind, id: number, name: string) =>
+    invoke<string>('rename_group', { kind, id, name }),
+  /** Removes the project or tag and its links only; no photo is removed. */
+  deleteGroup: (kind: GroupKind, id: number) => invoke<void>('delete_group', { kind, id }),
+  /** Adds or removes up to 10,000 photos, all or nothing; resolves to how many links changed. */
+  setGroupMembers: (kind: GroupKind, id: number, photoIds: number[], member: boolean) =>
+    invoke<number>('set_group_members', { kind, id, photoIds, member }),
+  /**
+   * Removes up to 10,000 photos from the library, all or nothing; their files are not touched.
+   * Resolves to how many were removed. Refused while a file job runs.
+   */
+  removePhotos: (ids: number[]) => invoke<number>('remove_photos', { ids }),
 };
