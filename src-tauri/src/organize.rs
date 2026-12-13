@@ -53,10 +53,9 @@ pub struct PhotoGroup {
 }
 
 /// The name as stored (trimmed, NFC) and its comparison key. Names differing only in letter case
-/// are the same name, so "Site A" and "site a" cannot both exist as tags. Lowercasing alone is not
-/// enough ("ΟΔΟΣ" lowercases with a final "ς", "οδοσ" keeps "σ"), so the key is the lowercase of
-/// the uppercase: names with the same uppercase form get the same key. This groups names as Unicode
-/// full case folding does, except that dotless "ı" also matches "i".
+/// are the same name, so "Site A" and "site a" cannot both exist as tags. The key is Unicode
+/// canonical caseless matching (NFD, default case folding, then NFC): lowercasing alone misses
+/// pairs such as "οδοσ"/"ΟΔΟΣ" and "straße"/"STRAẞE".
 pub fn clean_name(raw: &str) -> Result<(String, String)> {
     let name: String = raw.trim().nfc().collect();
     if name.is_empty() {
@@ -72,7 +71,9 @@ pub fn clean_name(raw: &str) -> Result<(String, String)> {
             "A name can be at most 128 characters.",
         ));
     }
-    let key = name.to_uppercase().to_lowercase().nfc().collect();
+    let key = caseless::default_case_fold_str(&name.nfd().collect::<String>())
+        .nfc()
+        .collect();
     Ok((name, key))
 }
 
@@ -303,14 +304,23 @@ mod tests {
         // These differ only in case, but plain lowercasing keeps "οδοσ" apart from the others.
         assert_eq!(clean_name("ΟΔΟΣ").unwrap().1, clean_name("οδος").unwrap().1);
         assert_eq!(clean_name("ΟΔΟΣ").unwrap().1, clean_name("οδοσ").unwrap().1);
-        assert_eq!(
-            clean_name("Straße").unwrap().1,
-            clean_name("STRASSE").unwrap().1
-        );
+        for same in ["STRASSE", "STRAẞE", "strasse"] {
+            assert_eq!(
+                clean_name("Straße").unwrap().1,
+                clean_name(same).unwrap().1,
+                "{same}"
+            );
+        }
+        // Dotless i is a different letter, not a case of "i".
+        assert_ne!(clean_name("ı").unwrap().1, clean_name("i").unwrap().1);
         store.create_group(GroupKind::Tag, "οδος").unwrap();
         assert!(store.create_group(GroupKind::Tag, "ΟΔΟΣ").is_err());
         assert!(store.create_group(GroupKind::Tag, "οδοσ").is_err());
         assert!(store.rename_group(GroupKind::Tag, b.id, "ΟΔΟΣ").is_err());
+        store.create_group(GroupKind::Tag, "Straße").unwrap();
+        assert!(store.create_group(GroupKind::Tag, "STRAẞE").is_err());
+        assert!(store.create_group(GroupKind::Tag, "STRASSE").is_err());
+        assert!(store.rename_group(GroupKind::Tag, b.id, "STRAẞE").is_err());
     }
 
     #[test]
@@ -428,8 +438,13 @@ mod tests {
     fn a_stored_name_or_key_that_clean_name_would_not_produce_is_refused() {
         let dir = Scratch::new("org-tampered");
         let store = store_with_photos(&dir, 0);
-        // Untrimmed, and a key made by lowercasing alone.
-        for (name, key) in [(" padded", " padded"), ("οδοσ", "οδοσ")] {
+        // Untrimmed, and keys that are not the case fold (final sigma and sharp s kept).
+        for (name, key) in [
+            (" padded", " padded"),
+            ("οδος", "οδος"),
+            ("Straße", "straße"),
+            ("STRAẞE", "straße"),
+        ] {
             store.conn().execute("DELETE FROM photo_group", []).unwrap();
             store
                 .conn()
