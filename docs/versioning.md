@@ -31,7 +31,7 @@ its version and the date of the commit it was built from in **Settings > About**
 
 | Version | Date | Change |
 | --- | --- | --- |
-| 0.8.2 | 2026-12-13 | Relinking a folder that holds both photos and drawings counts them separately, so drawings are no longer called photos (#155). |
+| 0.8.1 | 2026-12-13 | Relinking a folder that holds both photos and drawings counts them separately, so drawings are no longer called photos (#155). |
 | 0.8.0 | 2026-12-13 | Remove photos from the library without touching their files; a removed photo's id is never reused; library schema 11 (#143, slice 4). |
 | 0.7.1 | 2026-12-13 | After adding or removing photos from a project or tag, keyboard focus stays where you moved it during a slow change. |
 | 0.7.0 | 2026-12-13 | File name search, list sort and a map area filter (#143, slice 3). |
