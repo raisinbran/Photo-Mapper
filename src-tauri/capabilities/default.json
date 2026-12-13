@@ -8,6 +8,6 @@
     "allow-thumbnail", "allow-online-maps", "allow-set-online-maps", "allow-online-tile", "allow-clear-tile-cache", "allow-backup-library", "allow-restore-state", "allow-stage-restore", "allow-discard-restore", "allow-list-roots", "allow-relink-root", "allow-open-osm-copyright",
     "allow-import-drawing", "allow-list-drawings", "allow-drawing-geometry", "allow-set-drawing-visible", "allow-set-drawing-opacity", "allow-set-drawing-layer-visible", "allow-remove-drawing",
     "allow-preview-registration", "allow-register-drawing", "allow-clear-drawing-registration", "allow-drawing-map-geometry",
-    "allow-list-known-crs", "allow-suggest-known-crs", "allow-place-drawing-with-crs",
+    "allow-list-known-crs", "allow-suggest-known-crs", "allow-suggest-crs-for-drawing", "allow-place-drawing-with-crs",
     "allow-prepare-print", "allow-save-print"]
 }

@@ -20973,3 +20973,42 @@ https://crates.io/crates/<name>/<version> and from these repositories:
   dtoa-short: https://github.com/upsuper/dtoa-short
   option-ext: https://github.com/soc/option-ext
   selectors: https://github.com/servo/stylo
+
+5. Coordinate-system data (src-tauri/src/cad/crs_catalog.tsv, and the codes, names and area boxes in src-tauri/src/cad/crs.rs)
+These are a selection from the EPSG Geodetic Parameter Dataset, published by the International
+Association of Oil & Gas Producers (IOGP), taken from the copy distributed with PROJ (pyproj 3.8.0,
+PROJ 9.8.1, EPSG dataset v12.029 of 2025-10-02; see the first lines of the file and
+tools/gen_crs_catalog.py). IOGP owns the EPSG dataset and publishes it at no charge under its terms
+of use (https://epsg.org/terms-of-use.html): the data comes with no warranty and is used at the
+user's own risk, and those terms apply to anyone who is given it. The terms allow the data in commercial packages
+only where the package's value comes from what its provider adds, not from the free dataset itself
+(the data must not be sold as such). This application does not claim IOGP's endorsement.
+This is a subset. It holds each system's code, name, projection definition, unit and area of use
+(boxes rounded to 0.01 degree). It does not carry the complete EPSG datum definitions: the app treats
+modern datums as identical to WGS 84, and for a short list marked "helmert" (British National Grid,
+Irish Grid, RD New, the Swiss grids and the German Gauss-Krueger zones) it applies one approximate
+Helmert shift. Those shifts are the application's own approximation, not EPSG data, and the names
+and codes of those systems must not be read as a statement that EPSG defines that shift.
+The PROJ software and its database layout are available under this licence:
+
+--------------
+
+ Copyright (c) 2000, Frank Warmerdam
+
+ Permission is hereby granted, free of charge, to any person obtaining a
+ copy of this software and associated documentation files (the "Software"),
+ to deal in the Software without restriction, including without limitation
+ the rights to use, copy, modify, merge, publish, distribute, sublicense,
+ and/or sell copies of the Software, and to permit persons to whom the
+ Software is furnished to do so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included
+ in all copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+ OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+ THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ DEALINGS IN THE SOFTWARE.

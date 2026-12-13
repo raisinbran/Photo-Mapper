@@ -1,6 +1,13 @@
 // Pure helpers for showing CAD drawings on the map and entering control points. No DOM and no
 // MapLibre import, so they are tested directly.
-import type { Control, CrsDef, DrawingFeature, DrawingInfo, Registration } from './api';
+import type {
+  Control,
+  CrsDef,
+  CrsSuggestion,
+  DrawingFeature,
+  DrawingInfo,
+  Registration,
+} from './api';
 
 export type LineFeature = {
   type: 'Feature';
@@ -488,6 +495,35 @@ export function filterCrs(list: CrsDef[], query: string): CrsDef[] {
     const hay = `${c.code} ${c.name}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
+}
+
+/** "NAD83(HARN) / Florida East (US survey feet)" is "NAD83(HARN)". */
+export function datumLabel(name: string): string {
+  const i = name.indexOf(' / ');
+  return i > 0 ? name.slice(0, i) : name;
+}
+
+/** What follows the datum, such as "Florida East (US survey feet)". */
+function zoneName(name: string): string {
+  const i = name.indexOf(' / ');
+  return i > 0 ? name.slice(i + 3) : name;
+}
+
+/**
+ * The choices for one suggestion, the suggested code first. When the names differ only by datum the
+ * label is the datum; when the grid is shared by differently named systems (New York East and New
+ * Jersey in US survey feet) every choice shows its full name and EPSG code, because the code that is
+ * saved must be the one on the person's survey.
+ */
+export function datumChoices(s: Pick<CrsSuggestion, 'code' | 'name' | 'also'>): { code: string; label: string }[] {
+  const all = [{ code: s.code, name: s.name }, ...s.also];
+  const same = all.every((c) => zoneName(c.name) === zoneName(all[0].name));
+  return all.map((c) => ({ code: c.code, label: same ? datumLabel(c.name) : `${c.name} (${c.code})` }));
+}
+
+/** Short label for how well a suggestion fits the photos. */
+export function fitText(s: Pick<CrsSuggestion, 'close'>): string {
+  return s.close ? 'Close fit' : 'Possible fit';
 }
 
 /** True when the drawing's unit is known, which a known system needs to convert its numbers. */

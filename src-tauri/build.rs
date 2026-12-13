@@ -39,6 +39,7 @@ const COMMANDS: &[&str] = &[
     "drawing_map_geometry",
     "list_known_crs",
     "suggest_known_crs",
+    "suggest_crs_for_drawing",
     "place_drawing_with_crs",
     "prepare_print",
     "save_print",
