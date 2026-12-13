@@ -23,13 +23,12 @@ function buildCommit(): string {
   }
 }
 
-/** How many change notes in `changes/` are waiting for the next release. */
+/**
+ * How many change notes in `changes/` are waiting for the next release. The folder always holds
+ * its README, so a build that cannot read it fails rather than claiming zero changes.
+ */
 function pendingChanges(): number {
-  try {
-    return readdirSync('changes').filter((n) => n.endsWith('.md') && n !== 'README.md').length;
-  } catch {
-    return 0;
-  }
+  return readdirSync('changes').filter((n) => n.endsWith('.md') && n !== 'README.md').length;
 }
 
 // Tauri serves the built files from its own protocol; the dev server is only for `tauri dev`.

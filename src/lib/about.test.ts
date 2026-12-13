@@ -10,6 +10,9 @@ const tauri = JSON.parse(read('src-tauri/tauri.conf.json')).version as string;
 const cargo = /^\[package\][^[]*?^version = "([^"]+)"/m.exec(read('src-tauri/Cargo.toml'))?.[1];
 const cargoLock = /name = "photo-mapper"\nversion = "([^"]+)"/.exec(read('src-tauri/Cargo.lock'))?.[1];
 
+/** Two lines, LF or CRLF, one optional final line ending; the change ends with its (#N ...) reference. */
+const isNote = (text: string) => /^Kind: (minor|patch)\r?\nChange: \S[^\r\n]*\(#\d+[^)\r\n]*\)\.?(\r?\n)?$/.test(text);
+
 describe('version numbering', () => {
   it('is one semantic version in every file that states it', () => {
     expect(pkg).toMatch(/^\d+\.\d+\.\d+$/);
@@ -21,15 +24,22 @@ describe('version numbering', () => {
     expect(history).toContain(`| ${pkg} |`);
   });
 
-  it('keeps every change note to one kind and one change line', () => {
+  it('keeps every change note to one kind and one change line with its reference', () => {
     const notes = readdirSync(new URL('../../changes/', import.meta.url)).filter((n) => n !== 'README.md');
     for (const name of notes) {
       expect(name, name).toMatch(/^[a-z0-9][a-z0-9-]*\.md$/);
-      const lines = read(`changes/${name}`).trimEnd().split('\n');
-      expect(lines, name).toHaveLength(2);
-      expect(lines[0], name).toMatch(/^Kind: (minor|patch)$/);
-      expect(lines[1], name).toMatch(/^Change: \S.*$/);
+      expect(isNote(read(`changes/${name}`)), name).toBe(true);
     }
+  });
+
+  it('accepts only well-formed change notes', () => {
+    expect(isNote('Kind: patch\nChange: Fix the count (#155).\n')).toBe(true);
+    expect(isNote('Kind: minor\r\nChange: Add a filter (#143, slice 3).\r\n')).toBe(true);
+    expect(isNote('Kind: patch\nChange: Fix the count (#155).')).toBe(true);
+    expect(isNote('Kind: patch\nChange: Fix the count.\n')).toBe(false);
+    expect(isNote('Kind: major\nChange: Fix the count (#155).\n')).toBe(false);
+    expect(isNote('Kind: patch\nChange: Fix the count (#155).\n\n')).toBe(false);
+    expect(isNote('Kind: patch\n\nChange: Fix the count (#155).\n')).toBe(false);
   });
 });
 

@@ -9,13 +9,19 @@ its version and the date of the commit it was built from in **Settings > About**
 - A PR that changes what the app does no longer bumps the version. It adds one change note in
   [`changes/`](../changes/README.md) instead: a new file of its own, so two open PRs never touch the
   same line. A PR that changes only docs, tests, CI or repository tools adds no note.
-- A release is its own small PR, opened when the owner asks for a new version. It:
-  - picks the next number from the notes: **minor** (`0.8.0` to `0.9.0`) if any note is a feature, a
-    change in behaviour, a file format or the library schema; otherwise **patch** (`0.8.0` to
-    `0.8.1`);
+- A release is its own small PR, opened when the owner asks for a new version. Only one release PR
+  is open at a time. It:
+  - picks the next number from the notes: **minor** (`0.8.0` to `0.9.0`) if any note is `minor`,
+    otherwise **patch** (`0.8.0` to `0.8.1`);
   - sets that number in the five places below and adds one history row that sums up the notes, with
     their PR or issue numbers;
-  - deletes the notes it gathered.
+  - deletes every note in `changes/` except the README.
+- Notes can merge into `main` while a release PR is open, and updating the release branch brings
+  them in without a conflict. So after every update from `main`, and again just before it is
+  reviewed for merging, the release PR is redone from what is now in its `changes/` folder: pick
+  the number again (a new `minor` note turns a patch release into a minor one), rewrite the history
+  row from all of the notes, and delete all of them. The folder must hold only the README at the
+  head that is reviewed and merged.
 - **Settings > About** shows the version of the last release, then how many change notes the build
   has beyond it and the short id of the commit it was built from, then that commit's date, for
   example `Photo Mapper 0.8.1 + 3 changes (abc1234), last updated 2026-12-13`. The count and the
