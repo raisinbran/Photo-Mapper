@@ -17,7 +17,7 @@ The catalog references your files rather than copying them. Identical files unde
 - Drag to pan and scroll to zoom. The plain background works without internet access. There is no satellite or terrain layer.
 - Click a cluster to zoom in. Photos at the same location can be chosen from a group without moving their coordinates. Hover over a photo marker for a small preview; click a marker or list row to select a photo. The selected preview appears above the list. With the list focused, use the arrow keys to select and Enter to go to a located photo.
 - Use **All** for matching photos anywhere, including photos with no location. **In current view** limits the list to matching photos whose coordinates are within the visible map. Pan or zoom to change that list; the scope does not filter the map itself.
-- **Sort** orders the list by order added, date taken, file name or camera. Photos with no date or camera come last either way. Sorting changes the list and the file order of an export, not which photos match or are on the map.
+- **Sort** orders the list by order added, date taken, file name or camera. Photos with no date or camera come last either way. File names compare numbers by value (IMG_9 before IMG_10) and follow your computer's language settings for letters. Sorting changes the order of the list only: it does not change which photos match, the map, or the order in which an export copies files.
 - Select a photo and click **Flag** to mark it for later, or **Flagged** to unmark it. Flags are saved locally.
 - If originals are missing, **Show photos whose original is missing** controls whether their records are included in the map and list. A cached preview may still be available; that is not a copy of the full original.
 
@@ -27,13 +27,13 @@ If the map has no points, check the import summary, the missing-original toggle 
 
 The filters above the list apply to both the map and the photo list. Export uses the resulting list, including its selected scope.
 
-- **File name contains:** type part of a file name. Letter case is ignored, and the text is matched as typed: it is not a folder search or a pattern.
+- **File name contains:** type part of a file name. Capital and small letters match each other, including Greek and other alphabets; spaces before and after the text are ignored. Otherwise the text is matched exactly: it is not a folder search or a pattern, and a letter is not matched by a spelled-out form (ß does not match "ss").
 - **Camera:** select a camera from the catalog, or **Any**.
 - **From** and **To:** set either or both calendar dates. Both endpoints are included. Dates are the camera's recorded calendar dates; no time-zone conversion is applied to this filter.
 - **No date:** **Hide when dated** includes undated photos when no date range is set, and hides them when a date bound is set. **Include** keeps undated photos alongside matching dated photos. **Only these** shows only undated photos and ignores From/To.
 - **Project:** shown once you have a project. Choose one project, **In no project**, or **Any**.
 - **Tags:** shown once you have a tag. Click a tag to turn it on or off. With more than one on, a photo needs every one of them.
-- **Map area:** move the map to the place you want, then click **Use map view as area**. Only photos with a location inside that area match, edges included; photos without a location are left out. Moving the map later does not change the area. **Show area** moves the map back to it, and **Remove area** removes it. This is separate from **In current view**, which follows the map as it moves and changes the list only.
+- **Map area:** move the map to the place you want, wait for it to stop moving, then click **Use map view as area**. Only photos with a location inside that area match, edges included; photos without a location are left out. Moving the map later does not change the area. **Show area** moves the map back to it, and **Remove area** removes it. This is separate from **In current view**, which follows the map as it moves and changes the list only.
 - **Clear:** remove the file name, camera, date, map area, project and tag filters. It does not change the list scope or missing-original toggle.
 
 ## Group photos in projects and tags

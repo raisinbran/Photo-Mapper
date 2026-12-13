@@ -23,7 +23,7 @@ describe('sortPoints', () => {
     expect(ids(sortPoints(all, 'taken-asc'))).toEqual([1, 2, 4, 3]);
     expect(ids(sortPoints(all, 'taken-desc'))).toEqual([2, 4, 1, 3]);
   });
-  it('sorts file names by number value, ignoring letter case and accents', () => {
+  it('sorts file names by number value and letter case (accents as the test locale sees them)', () => {
     expect(ids(sortPoints(all, 'name-asc'))).toEqual([3, 1, 2, 4]);
     expect(ids(sortPoints(all, 'name-desc'))).toEqual([4, 1, 2, 3]);
   });

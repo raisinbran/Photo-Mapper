@@ -5,6 +5,7 @@ import { box } from '../test/reactive.svelte';
 import FilterBar from './FilterBar.svelte';
 import { noFilters, type Filters } from './filters';
 import type { PhotoGroup } from './api';
+import type { Bounds } from './geo';
 
 const groups: PhotoGroup[] = [
   { id: 1, kind: 'project', name: 'Site A', photoIds: [] },
@@ -52,14 +53,14 @@ it('offers no project or tag controls before there are any', () => {
   }
 });
 
-it('searches file names and sets a map area from the view, separate from moving the map', async () => {
+it('searches file names and sets a map area from the camera as it is now', async () => {
   const filters = box<Filters>({ ...noFilters });
-  const view = box<{ west: number; south: number; east: number; north: number } | null>(null);
+  const camera = box<Bounds | string>('The map is still moving. Use it as the area once it stops.');
   const onshowarea = vi.fn();
   const m = render(FilterBar, {
     get filters() { return filters.value; },
     set filters(f: Filters) { filters.value = f; },
-    get view() { return view.value; },
+    takearea: () => camera.value,
     cameras: [], matched: 0, total: 3, onshowarea,
   } as never);
   const button = (t: string) => [...m.target.querySelectorAll('button')].find((b) => b.textContent?.trim() === t);
@@ -69,25 +70,37 @@ it('searches file names and sets a map area from the view, separate from moving 
     search.dispatchEvent(new Event('input', { bubbles: true }));
     await m.settle();
     expect(filters.value.search).toBe('IMG_00');
-    expect(button('Use map view as area')!.disabled).toBe(true);
-    view.value = { west: 170, south: 0, east: 190, north: 20 };
+    // A moving map is refused and the filter is left as it was.
+    button('Use map view as area')!.click();
     await m.settle();
+    expect(filters.value.area).toBeNull();
+    expect(m.target.querySelector('[role="alert"]')?.textContent).toContain('still moving');
+    camera.value = { west: 170, south: 0, east: 190, north: 20 };
     button('Use map view as area')!.click();
     await m.settle();
     expect(filters.value.area).toEqual({ west: 170, south: 0, east: 190, north: 20 });
-    // Moving the map afterwards leaves the area as it was set.
-    view.value = { west: 0, south: 0, east: 1, north: 1 };
-    await m.settle();
-    expect(filters.value.area).toEqual({ west: 170, south: 0, east: 190, north: 20 });
+    expect(m.target.querySelector('[role="alert"]')).toBeNull();
+    expect(document.activeElement).toBe(button('Remove area'));
     expect(m.target.textContent).toContain('Photos without a location are left out');
     button('Show area')!.click();
     expect(onshowarea).toHaveBeenCalledWith({ west: 170, south: 0, east: 190, north: 20 });
     button('Remove area')!.click();
     await m.settle();
     expect(filters.value.area).toBeNull();
+    expect(document.activeElement).toBe(button('Use map view as area'));
     button('Clear')!.click();
     await m.settle();
     expect(filters.value).toEqual(noFilters);
+  } finally {
+    m.destroy();
+  }
+});
+
+it('offers no area without a map', () => {
+  const m = render(FilterBar, { filters: { ...noFilters }, cameras: [], matched: 0, total: 0 } as never);
+  try {
+    const b = [...m.target.querySelectorAll('button')].find((x) => x.textContent?.trim() === 'Use map view as area')!;
+    expect(b.disabled).toBe(true);
   } finally {
     m.destroy();
   }

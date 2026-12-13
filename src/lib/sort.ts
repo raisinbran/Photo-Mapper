@@ -14,7 +14,8 @@ export type SortKey = keyof typeof SORTS;
 
 export const isSortKey = (v: string | null): v is SortKey => v !== null && Object.hasOwn(SORTS, v);
 
-// Numbers inside names compare by value (IMG_9 before IMG_10); letter case and accents are ignored.
+// Numbers inside names compare by value (IMG_9 before IMG_10). Letters follow the computer's own
+// language settings (base sensitivity), so whether accents count can differ between languages.
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 /**

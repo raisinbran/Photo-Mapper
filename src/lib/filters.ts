@@ -1,5 +1,6 @@
 import type { PhotoGroup, Point } from './api';
 import { inBounds, isLocated, type Bounds } from './geo';
+import type { CameraState } from './printJob';
 
 /** Shared by the map and the list. Empty fields do not filter. */
 export type Filters = {
@@ -18,7 +19,10 @@ export type Filters = {
   project: number | 'none' | null;
   /** Tag ids a photo must all have. Replace the array; never change it in place. */
   tags: readonly number[];
-  /** Text the file name must contain, ignoring letter case. Not a path search or a pattern. */
+  /**
+   * Text the file name must contain, ignoring letter case (see `nameMatcher`), with spaces around it
+   * trimmed. Not a path search or a pattern.
+   */
   search: string;
   /** A map area set by the person; only located photos inside it match. Separate from list scope. */
   area: Bounds | null;
@@ -45,8 +49,31 @@ export const isActive = (f: Filters) =>
   f.search.trim() !== '' ||
   f.area !== null;
 
-/** Text folded the same way for the search and the file name: NFC, then lower case. */
-const fold = (s: string) => s.normalize('NFC').toLowerCase();
+/**
+ * A literal, case-insensitive test for part of a file name. Both sides are NFC, and letters match
+ * under Unicode simple case folding (a JavaScript `iu` regular expression with every character
+ * escaped), so Σ, σ and ς match, and ẞ matches ß. Folds that change length are not applied: "ß"
+ * does not match "ss", and Turkish İ does not match i. Returns null for an empty search.
+ */
+export function nameMatcher(search: string): ((name: string) => boolean) | null {
+  const text = search.trim().normalize('NFC');
+  if (text === '') return null;
+  const re = new RegExp(text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), 'iu');
+  return (name) => re.test(name.normalize('NFC'));
+}
+
+/**
+ * The map area from the camera as it is now, or why it can't be taken. The bounds MapView last
+ * reported can lag a moving map, so only a loaded, settled, north-up and flat view is used.
+ */
+export function areaFromCamera(camera: CameraState | null): Bounds | string {
+  if (!camera) return 'The map is still loading. Try again in a moment.';
+  if (camera.moving) return 'The map is still moving. Use it as the area once it stops.';
+  if (Math.abs(camera.bearing) > 1e-9 || Math.abs(camera.pitch) > 1e-9) {
+    return 'The map is turned or tilted, so its view cannot be used as an area.';
+  }
+  return { ...camera.bounds };
+}
 
 /** Member photo ids of each project and tag, and every photo in at least one project. */
 export type GroupIndex = { members: Map<number, Set<number>>; inAProject: Set<number> };
@@ -89,7 +116,7 @@ export function applyFilters(points: Point[], f: Filters, groups: GroupIndex = n
   if (!isActive(f)) return points;
   const project = typeof f.project === 'number' ? (groups.members.get(f.project) ?? new Set()) : null;
   const tags = f.tags.map((t) => groups.members.get(t) ?? new Set<number>());
-  const search = fold(f.search.trim());
+  const matchName = nameMatcher(f.search);
   const area = f.area;
   const from = DATE.test(f.from) ? f.from : '';
   const to = DATE.test(f.to) ? f.to : '';
@@ -98,7 +125,7 @@ export function applyFilters(points: Point[], f: Filters, groups: GroupIndex = n
     if (project !== null && !project.has(p.id)) return false;
     if (f.project === 'none' && groups.inAProject.has(p.id)) return false;
     if (!tags.every((t) => t.has(p.id))) return false;
-    if (search !== '' && !fold(p.label).includes(search)) return false;
+    if (matchName && !matchName(p.label)) return false;
     if (area !== null && !(isLocated(p) && inBounds(p, area))) return false;
     if (f.undated === 'only') return p.taken === null;
     if (from !== '' || to !== '') {

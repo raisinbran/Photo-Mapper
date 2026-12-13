@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { PhotoGroup } from './api';
   import type { Bounds } from './geo';
   import { isActive, noFilters, type Filters } from './filters';
@@ -11,12 +12,35 @@
     total: number;
     /** Projects and tags, offered only when there are some. */
     groups?: PhotoGroup[];
-    /** The map's current view, or null with no map; "Use map view" copies it into the filter. */
-    view?: Bounds | null;
+    /** The map's view as it is now, or why it can't be used; absent when there is no map. */
+    takearea?: () => Bounds | string;
     /** Moves the map to show the area that is set. */
     onshowarea?: (area: Bounds) => void;
   };
-  let { filters = $bindable(), cameras, matched, total, groups = [], view = null, onshowarea }: Props = $props();
+  let { filters = $bindable(), cameras, matched, total, groups = [], takearea, onshowarea }: Props = $props();
+
+  let areaNote = $state<string | null>(null);
+  let areaBox = $state<HTMLElement>();
+
+  async function focusArea(text: string) {
+    await tick();
+    [...(areaBox?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.trim() === text)?.focus();
+  }
+  function useView() {
+    if (!takearea) return;
+    const r = takearea();
+    if (typeof r === 'string') {
+      areaNote = r;
+      return;
+    }
+    areaNote = null;
+    filters = { ...filters, area: r };
+    void focusArea('Remove area');
+  }
+  function removeArea() {
+    filters = { ...filters, area: null };
+    void focusArea('Use map view as area');
+  }
 
   const projects = $derived(groups.filter((g) => g.kind === 'project'));
   const tags = $derived(groups.filter((g) => g.kind === 'tag'));
@@ -83,23 +107,26 @@
       <option value="only">Only these</option>
     </select>
   </label>
-  <div class="area" role="group" aria-label="Map area">
+  <div class="area" role="group" aria-label="Map area" bind:this={areaBox}>
     {#if filters.area}
       <span class="area-state">Map area set</span>
       {#if onshowarea}
         <button onclick={() => filters.area && onshowarea(filters.area)}>Show area</button>
       {/if}
-      <button onclick={() => (filters = { ...filters, area: null })}>Remove area</button>
+      <button onclick={removeArea}>Remove area</button>
     {:else}
       <button
-        disabled={view === null}
-        use:tooltip={view === null
+        disabled={!takearea}
+        use:tooltip={!takearea
           ? 'There is no map to take an area from.'
           : 'Keep only photos inside the map as it is shown now. Moving the map later does not change it.'}
-        onclick={() => view && (filters = { ...filters, area: { ...view } })}>Use map view as area</button
+        onclick={useView}>Use map view as area</button
       >
     {/if}
   </div>
+  {#if areaNote && !filters.area}
+    <p class="area-note" role="alert">{areaNote}</p>
+  {/if}
   {#if tags.length > 0}
     <div class="tags" role="group" aria-label="Tags (a photo needs every one chosen)">
       {#each tags as t (t.id)}
@@ -173,6 +200,12 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1);
+  }
+  .area-note {
+    flex: 1 1 100%;
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-danger);
   }
   .area-state {
     font-size: var(--text-sm);

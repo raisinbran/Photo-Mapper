@@ -18,7 +18,7 @@
     type PointSource,
   } from './lib/api';
   import FilterBar from './lib/FilterBar.svelte';
-  import { applyFilters, cameras, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
+  import { applyFilters, areaFromCamera, cameras, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
   import GroupsScreen from './lib/GroupsScreen.svelte';
   import { SORTS, isSortKey, sortPoints, type SortKey } from './lib/sort';
   import OrganizeBar from './lib/OrganizeBar.svelte';
@@ -139,7 +139,7 @@
   const framed = $derived(unfiltered.filter(isLocated));
   const mapMounted = $derived(framed.length > 0 || mapLayers.length > 0 || holdsMap(drawings));
   // Bounds belong to a mounted map; with nothing to draw there is no map and so no view.
-  // Sorting orders the list (and so an export's file order) only; the map shows `shown` as is.
+  // Sorting orders the list only: the map draws `shown` as is, and export copies in catalog order.
   const sorted = $derived(source === 'fixtures' ? shown : sortPoints(shown, sort));
   const visible = $derived(listed(sorted, scope, framed.length > 0 ? bounds : null));
   const visibleIds = $derived(visible.map((p) => p.id));
@@ -628,7 +628,7 @@
               matched={shown.length}
               total={unfiltered.length}
               {groups}
-              view={framed.length > 0 ? bounds : null}
+              takearea={framed.length > 0 ? () => areaFromCamera(mapView?.camera() ?? null) : undefined}
               onshowarea={(a) => mapView?.frameBox([[a.west, a.south], [a.east, a.north]])}
             />
           {/if}

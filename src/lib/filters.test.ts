@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PhotoGroup, Point } from './api';
-import { applyFilters, cameras, indexGroups, isActive, noFilters, pruneGroups } from './filters';
+import { applyFilters, areaFromCamera, cameras, indexGroups, isActive, nameMatcher, noFilters, pruneGroups } from './filters';
 
 const pt = (id: number, camera: string | null, taken: string | null): Point => ({
   id, label: `p${id}`, lon: 0, lat: 0, flagged: false, missing: false, rev: null, camera, taken,
@@ -107,6 +107,26 @@ describe('file name search and map area', () => {
     // Pattern characters are plain text, not a pattern.
     expect(applyFilters(places, { ...noFilters, search: 'site.a' })).toEqual([]);
     expect(isActive({ ...noFilters, search: '   ' })).toBe(false);
+  });
+  it('matches letters under simple case folding, not longer folds', () => {
+    const has = (name: string, q: string) => nameMatcher(q)!(name);
+    expect(has('ΟΣ_001.jpg', 'οσ')).toBe(true);
+    expect(has('οδος.jpg', 'ΟΔΟΣ')).toBe(true);
+    expect(has('ẞ.jpg', 'ß')).toBe(true);
+    expect(has('Straße.jpg', 'STRASSE')).toBe(false);
+    expect(has('a.b(1)[x]/y|z^$.jpg', '.B(1)[X]/Y|Z^$')).toBe(true);
+    expect(has('ab.jpg', 'a.')).toBe(false);
+    expect(nameMatcher('  ')).toBeNull();
+  });
+  it('takes the area from the camera only when the map is loaded, still, north-up and flat', () => {
+    const bounds = { west: 170, south: 0, east: 190, north: 20 };
+    const cam = { moving: false, bearing: 0, pitch: 0, bounds };
+    expect(areaFromCamera(null)).toContain('still loading');
+    expect(areaFromCamera({ ...cam, moving: true })).toContain('still moving');
+    expect(areaFromCamera({ ...cam, pitch: 10 })).toContain('turned or tilted');
+    const area = areaFromCamera(cam);
+    expect(area).toEqual(bounds);
+    expect(area).not.toBe(bounds);
   });
   it('keeps located photos inside the area, across the antimeridian, edges included', () => {
     const area = { west: 170, south: 0, east: 190, north: 20 };
