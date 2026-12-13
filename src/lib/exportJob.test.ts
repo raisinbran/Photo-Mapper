@@ -101,6 +101,14 @@ describe('job gating', () => {
     expect(canRelink(removing)).toBe(false);
     expect(canRemovePhotos(removing)).toBe(false);
   });
+  it('keeps export and removal off while the list may show removed photos, but lets a reload job run', () => {
+    const stale = { importing: false, exportStage: null, listStale: true } as const;
+    expect(canOpenExport(stale)).toBe(false);
+    expect(canRemovePhotos(stale)).toBe(false);
+    // Import and relink reload the list themselves, which can clear the problem.
+    expect(canStartImport(stale)).toBe(true);
+    expect(canRelink(stale)).toBe(true);
+  });
   it('keeps relink and the backup and restore pickers from overlapping, both ways', () => {
     const idle = { importing: false, exportStage: null } as const;
     expect(canRelink({ ...idle, backingUp: true })).toBe(false);

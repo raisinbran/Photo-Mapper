@@ -24,6 +24,8 @@
   import OrganizeBar from './lib/OrganizeBar.svelte';
   import RemovePhotos from './lib/RemovePhotos.svelte';
   import { runRemoval } from './lib/removeJob';
+  import { listLoads } from './lib/listLoads';
+  import RemoveNote from './lib/RemoveNote.svelte';
   import { runFilterBench } from './lib/filterBench';
   import { createFlagger } from './lib/flags';
   import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
@@ -120,6 +122,11 @@
   let printOpen = $state(false);
   let removing = $state(false);
   let removeNote = $state<{ text: string; error: boolean } | null>(null);
+  // True from the moment a removal commits until a newer list load applies its rows: the list may
+  // still show photos that are gone, so export and removal stay off. The warning and the reload
+  // button appear only if the newest load fails.
+  let listBehind = $state(false);
+  let reloadProblem = $state<string | null>(null);
   // Kept while the app is open, so the next page starts from the last title and paper.
   let printSettings = $state(defaultPrintSettings());
 
@@ -191,12 +198,16 @@
     }
   });
 
-  // Startup check and import can both reload; only the newest request may apply its answer.
-  let loadSeq = 0;
-  async function loadPoints() {
-    const seq = ++loadSeq;
-    const result = await api.listPoints();
-    if (seq !== loadSeq) return;
+  // Startup check, import, relink and removal can all reload; only the newest request may apply
+  // its answer, and only it decides whether the list has caught up with a removal.
+  const loads = listLoads({
+    behind: (behind) => (listBehind = behind),
+    problem: (problem) => (reloadProblem = problem),
+  });
+  function loadPoints(): Promise<void> {
+    return loads.load(() => api.listPoints(), applyPoints);
+  }
+  function applyPoints(result: Awaited<ReturnType<typeof api.listPoints>>) {
     if (result.source !== source) {
       // Ids from the old source name different items: drop the selection, the map's last
       // bounds (its map is rebuilt) and any flag write still in flight.
@@ -362,12 +373,13 @@
     backingUp: backup.running,
     restoring: restore.busy,
     removing,
+    listStale: listBehind,
   });
 
   /**
    * Removes photos from the library, then reloads the list and the projects and tags. The outcome
-   * is kept here, not in the panel, which may leave the page once the list is empty. A reload that
-   * fails after a removal went through is reported on its own and never as "nothing removed".
+   * is kept here, not in the panel, which may leave the page once the list is empty. Whether the
+   * list caught up with the removal is decided by the newest list load, not by this reload alone.
    * Export, import and relink stay off until the reload finishes.
    */
   async function removePhotos(ids: number[]): Promise<void> {
@@ -378,14 +390,24 @@
       const outcome = await runRemoval(ids, {
         remove: (chosen) => api.removePhotos(chosen),
         reload: async () => {
+          loads.removed();
           await loadPoints();
           await refreshGroups();
         },
       });
       removeNote = outcome.note;
-      if (outcome.reloadError) error = outcome.reloadError;
     } finally {
       removing = false;
+    }
+  }
+
+  /** Reloads the list again; the newest list load sets or clears the problem, not this call. */
+  async function retryReload(): Promise<void> {
+    try {
+      await loadPoints();
+      await refreshGroups();
+    } catch {
+      // Reported by the list's load state, only if this was still the newest load.
     }
   }
 
@@ -735,11 +757,7 @@
               onremove={removePhotos}
             />
           {/if}
-          {#if removeNote}
-            <p class="hint" class:remove-problem={removeNote.error} role={removeNote.error ? 'alert' : 'status'}>
-              {removeNote.text}
-            </p>
-          {/if}
+          <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} />
         </header>
         {#if visible.length > 0}
           <PointList
@@ -901,9 +919,6 @@
   .map-card {
     position: relative;
     overflow: hidden;
-  }
-  .remove-problem {
-    color: var(--color-danger);
   }
   .error {
     position: absolute;
