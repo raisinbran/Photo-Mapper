@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Point } from './api';
-import { applyFilters, cameras, isActive, noFilters } from './filters';
+import type { PhotoGroup, Point } from './api';
+import { applyFilters, cameras, indexGroups, isActive, noFilters, pruneGroups } from './filters';
 
 const pt = (id: number, camera: string | null, taken: string | null): Point => ({
   id, label: `p${id}`, lon: 0, lat: 0, flagged: false, missing: false, rev: null, camera, taken,
@@ -40,11 +40,51 @@ describe('applyFilters', () => {
     expect(ids(applyFilters(all, { ...noFilters, undated: 'include' }))).toEqual([1, 2, 3, 4]);
   });
   it('combines camera and date', () => {
-    expect(ids(applyFilters(all, { camera: 'Canon R5', from: '2024-06-10', to: '', undated: 'hide' }))).toEqual([2]);
+    expect(ids(applyFilters(all, { ...noFilters, camera: 'Canon R5', from: '2024-06-10' }))).toEqual([2]);
   });
   it('matches nothing for a reversed range and ignores half-typed dates', () => {
     expect(applyFilters(all, { ...noFilters, from: '2024-06-15', to: '2024-06-01' })).toEqual([]);
     expect(ids(applyFilters(all, { ...noFilters, from: '2024-06' }))).toEqual([1, 2, 3, 4]);
+  });
+});
+
+const groups: PhotoGroup[] = [
+  { id: 10, kind: 'project', name: 'Site A', photoIds: [1, 2] },
+  { id: 11, kind: 'project', name: 'Site B', photoIds: [2] },
+  { id: 20, kind: 'tag', name: 'Damage', photoIds: [2, 3] },
+  { id: 21, kind: 'tag', name: 'Roof', photoIds: [3, 4] },
+];
+const index = indexGroups(groups);
+
+describe('project and tag filters', () => {
+  it('counts as active', () => {
+    expect(isActive({ ...noFilters, project: 10 })).toBe(true);
+    expect(isActive({ ...noFilters, project: 'none' })).toBe(true);
+    expect(isActive({ ...noFilters, tags: [20] })).toBe(true);
+  });
+  it('filters by one project, or by photos in no project', () => {
+    expect(ids(applyFilters(all, { ...noFilters, project: 10 }, index))).toEqual([1, 2]);
+    expect(ids(applyFilters(all, { ...noFilters, project: 11 }, index))).toEqual([2]);
+    expect(ids(applyFilters(all, { ...noFilters, project: 'none' }, index))).toEqual([3, 4]);
+  });
+  it('needs every chosen tag', () => {
+    expect(ids(applyFilters(all, { ...noFilters, tags: [20] }, index))).toEqual([2, 3]);
+    expect(ids(applyFilters(all, { ...noFilters, tags: [20, 21] }, index))).toEqual([3]);
+  });
+  it('combines with camera and project', () => {
+    expect(ids(applyFilters(all, { ...noFilters, camera: 'Canon R5', tags: [20] }, index))).toEqual([2]);
+    expect(applyFilters(all, { ...noFilters, project: 10, tags: [21] }, index)).toEqual([]);
+  });
+  it('matches nothing for a project or tag it does not know', () => {
+    expect(applyFilters(all, { ...noFilters, project: 99 }, index)).toEqual([]);
+    expect(applyFilters(all, { ...noFilters, tags: [99] })).toEqual([]);
+  });
+  it('drops deleted projects and tags and says when the project went', () => {
+    const f = { ...noFilters, project: 11, tags: [20, 21] };
+    expect(pruneGroups(f, groups).filters).toBe(f);
+    const left = groups.filter((g) => g.id !== 11 && g.id !== 21);
+    expect(pruneGroups(f, left)).toEqual({ filters: { ...f, project: null, tags: [20] }, lostProject: true });
+    expect(pruneGroups({ ...f, project: 'none' }, left).lostProject).toBe(false);
   });
 });
 

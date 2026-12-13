@@ -1,8 +1,28 @@
 <script lang="ts">
+  import type { PhotoGroup } from './api';
   import { isActive, noFilters, type Filters } from './filters';
 
-  type Props = { filters: Filters; cameras: string[]; matched: number; total: number };
-  let { filters = $bindable(), cameras, matched, total }: Props = $props();
+  type Props = {
+    filters: Filters;
+    cameras: string[];
+    matched: number;
+    total: number;
+    /** Projects and tags, offered only when there are some. */
+    groups?: PhotoGroup[];
+  };
+  let { filters = $bindable(), cameras, matched, total, groups = [] }: Props = $props();
+
+  const projects = $derived(groups.filter((g) => g.kind === 'project'));
+  const tags = $derived(groups.filter((g) => g.kind === 'tag'));
+  const projectValue = $derived(filters.project === null ? '' : String(filters.project));
+
+  function pickProject(v: string) {
+    filters = { ...filters, project: v === '' ? null : v === 'none' ? 'none' : Number(v) };
+  }
+  function toggleTag(id: number) {
+    const on = filters.tags.includes(id);
+    filters = { ...filters, tags: on ? filters.tags.filter((t) => t !== id) : [...filters.tags, id] };
+  }
 </script>
 
 <div class="filters" role="group" aria-label="Photo filters">
@@ -15,6 +35,18 @@
       {/each}
     </select>
   </label>
+  {#if projects.length > 0}
+    <label>
+      Project
+      <select value={projectValue} onchange={(e) => pickProject(e.currentTarget.value)}>
+        <option value="">Any</option>
+        <option value="none">In no project</option>
+        {#each projects as p (p.id)}
+          <option value={String(p.id)}>{p.name}</option>
+        {/each}
+      </select>
+    </label>
+  {/if}
   <label>
     From
     <input
@@ -41,6 +73,15 @@
       <option value="only">Only these</option>
     </select>
   </label>
+  {#if tags.length > 0}
+    <div class="tags" role="group" aria-label="Tags (a photo needs every one chosen)">
+      {#each tags as t (t.id)}
+        <button class="tag" aria-pressed={filters.tags.includes(t.id)} onclick={() => toggleTag(t.id)}>
+          {t.name}
+        </button>
+      {/each}
+    </div>
+  {/if}
   <button disabled={!isActive(filters)} onclick={() => (filters = { ...noFilters })}>Clear</button>
 </div>
 <p class="hint" role="status">
@@ -50,6 +91,9 @@
       Showing only photos without a date; From and To are not used.
     {:else}
       Photos without a date are hidden while a date is set, unless "No date" says otherwise.
+    {/if}
+    {#if filters.tags.length > 1}
+      A photo needs every chosen tag.
     {/if}
   {:else}
     Dates are the camera's own calendar date, no time zone applied.
@@ -89,6 +133,15 @@
   button:disabled {
     cursor: default;
     opacity: 0.6;
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+  .tag[aria-pressed='true'] {
+    border-color: var(--color-accent);
+    color: var(--color-accent);
   }
   .hint {
     margin: 0;
