@@ -7,9 +7,9 @@ its version and the date of the commit it was built from in **Settings > About**
 
 - Stay on `0.x` until the V1 acceptance gate passes; V1 is `1.0.0`.
 - Every PR that changes what the app does bumps the version in that PR:
-  - **Minor** (`0.3.0` to `0.4.0`) for a new feature or a change in behaviour, a file format or the
+  - **Minor** (`0.4.0` to `0.5.0`) for a new feature or a change in behaviour, a file format or the
     library schema.
-  - **Patch** (`0.4.0` to `0.4.1`) for a fix that adds nothing new.
+  - **Patch** (`0.5.0` to `0.5.1`) for a fix that adds nothing new.
 - A PR that changes only docs, tests, CI or repository tools does not bump the version.
 - The version lives in five places that must agree: `package.json`, both `version` fields at the
   top of `package-lock.json`, `src-tauri/Cargo.toml`, the `photo-mapper` entry in
@@ -26,6 +26,7 @@ its version and the date of the commit it was built from in **Settings > About**
 
 | Version | Date | Change |
 | --- | --- | --- |
+| 0.4.0 | 2026-12-13 | Choose the units of a DXF drawing that declares none; library schema 9 (#139). |
 | 0.3.0 | 2026-12-12 | About section in Settings; these numbering rules written down (#126). |
 | 0.2.0 | 2026-12-11 | Print the map view to PDF (#132). Merged later on 0.2.0 without their own bump: print panel fixes (#134), coordinate-system suggestions from photo locations and Florida State Plane (#135), and the worldwide coordinate-system catalog (#136). |
 | 0.1.0 | 2026-12-11 | Everything up to and including PR #125 (LandXML import, schema 8, solid DXF fills, the issue handoff publisher). The version was not bumped before this. |
