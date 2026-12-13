@@ -53,7 +53,10 @@ pub struct PhotoGroup {
 }
 
 /// The name as stored (trimmed, NFC) and its comparison key. Names differing only in letter case
-/// are the same name, so "Site A" and "site a" cannot both exist as tags.
+/// are the same name, so "Site A" and "site a" cannot both exist as tags. Lowercasing alone is not
+/// enough ("ΟΔΟΣ" lowercases with a final "ς", "οδοσ" keeps "σ"), so the key is the lowercase of
+/// the uppercase: names with the same uppercase form get the same key. This groups names as Unicode
+/// full case folding does, except that dotless "ı" also matches "i".
 pub fn clean_name(raw: &str) -> Result<(String, String)> {
     let name: String = raw.trim().nfc().collect();
     if name.is_empty() {
@@ -69,7 +72,7 @@ pub fn clean_name(raw: &str) -> Result<(String, String)> {
             "A name can be at most 128 characters.",
         ));
     }
-    let key = name.to_lowercase().nfc().collect();
+    let key = name.to_uppercase().to_lowercase().nfc().collect();
     Ok((name, key))
 }
 
@@ -296,6 +299,18 @@ mod tests {
         );
         let b = store.create_group(GroupKind::Tag, "Other").unwrap();
         assert!(store.rename_group(GroupKind::Tag, b.id, "site a").is_err());
+
+        // These differ only in case, but plain lowercasing keeps "οδοσ" apart from the others.
+        assert_eq!(clean_name("ΟΔΟΣ").unwrap().1, clean_name("οδος").unwrap().1);
+        assert_eq!(clean_name("ΟΔΟΣ").unwrap().1, clean_name("οδοσ").unwrap().1);
+        assert_eq!(
+            clean_name("Straße").unwrap().1,
+            clean_name("STRASSE").unwrap().1
+        );
+        store.create_group(GroupKind::Tag, "οδος").unwrap();
+        assert!(store.create_group(GroupKind::Tag, "ΟΔΟΣ").is_err());
+        assert!(store.create_group(GroupKind::Tag, "οδοσ").is_err());
+        assert!(store.rename_group(GroupKind::Tag, b.id, "ΟΔΟΣ").is_err());
     }
 
     #[test]
@@ -354,6 +369,11 @@ mod tests {
             1
         );
         assert_eq!(members(&store, p1), vec![1, 2]);
+        // A removal naming an unknown photo after a real member also changes nothing.
+        assert!(store
+            .set_group_members(GroupKind::Project, p1, &[1, 999], false)
+            .is_err());
+        assert_eq!(members(&store, p1), vec![1, 2]);
 
         let order: Vec<_> = store
             .groups()
@@ -368,8 +388,9 @@ mod tests {
     fn deleting_a_group_keeps_photos_and_its_id_is_not_reused() {
         let dir = Scratch::new("org-delete");
         let mut store = store_with_photos(&dir, 3);
-        let p = store.create_group(GroupKind::Project, "Old").unwrap().id;
         let keep = store.create_group(GroupKind::Project, "Keep").unwrap().id;
+        // The highest id so far, which plain rowid allocation would hand out again.
+        let p = store.create_group(GroupKind::Project, "Old").unwrap().id;
         store
             .set_group_members(GroupKind::Project, p, &[1, 2], true)
             .unwrap();
@@ -390,7 +411,7 @@ mod tests {
         assert_eq!(photos, 3);
         assert_eq!(members(&store, keep), vec![2]);
         let new = store.create_group(GroupKind::Project, "Old").unwrap().id;
-        assert!(new > keep, "a deleted group's id is never handed out again");
+        assert!(new > p, "a deleted group's id is never handed out again");
         assert!(store
             .set_group_members(GroupKind::Project, p, &[1], true)
             .is_err());
@@ -404,17 +425,21 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_name_that_clean_name_would_not_produce_is_refused() {
+    fn a_stored_name_or_key_that_clean_name_would_not_produce_is_refused() {
         let dir = Scratch::new("org-tampered");
         let store = store_with_photos(&dir, 0);
-        store
-            .conn()
-            .execute(
-                "INSERT INTO photo_group (kind, name, name_key) VALUES ('tag', ' padded', ' padded')",
-                [],
-            )
-            .unwrap();
-        assert!(store.groups().is_err());
+        // Untrimmed, and a key made by lowercasing alone.
+        for (name, key) in [(" padded", " padded"), ("οδοσ", "οδοσ")] {
+            store.conn().execute("DELETE FROM photo_group", []).unwrap();
+            store
+                .conn()
+                .execute(
+                    "INSERT INTO photo_group (kind, name, name_key) VALUES ('tag', ?1, ?2)",
+                    [name, key],
+                )
+                .unwrap();
+            assert!(store.groups().is_err(), "{name:?}");
+        }
     }
 
     #[test]
