@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -200,6 +200,12 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
      INSERT INTO drawing_layer (drawing_id, name, visible)
          SELECT drawing_id, name, visible FROM drawing_layer_keep;
      DROP TABLE drawing_layer_keep;",
+    r#"ALTER TABLE drawing ADD COLUMN unit_override TEXT
+        CHECK (unit_override IS NULL OR (format = 'dxf' AND units = '"unitless"'
+            AND unit_override IN ('"meters"', '"feet"', '"us_survey_feet"')));
+       ALTER TABLE drawing ADD COLUMN effective_units TEXT AS (coalesce(unit_override, units));
+       ALTER TABLE drawing ADD COLUMN drawing_revision TEXT AS
+          (content_hash || ':' || reader_version || coalesce(':' || unit_override, ''));"#,
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.
@@ -461,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn v7_library_upgrades_to_v8_keeping_drawings_layers_and_placements() {
+    fn v7_library_upgrades_to_current_keeping_drawings_layers_and_placements() {
         let dir = Scratch::new("v7-to-v8");
         let path = dir.path().join("library.sqlite3");
         {
@@ -487,6 +493,10 @@ mod tests {
         }
         let store = Store::open(&path).unwrap();
         assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        let unchanged: i64 = store.conn().query_row(
+            "SELECT count(*) FROM drawing WHERE unit_override IS NULL AND effective_units = units",
+            [], |r| r.get(0)).unwrap();
+        assert_eq!(unchanged, 2);
         type Row = (
             i64,
             String,

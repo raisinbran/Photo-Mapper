@@ -527,12 +527,14 @@ impl Temp {
     /// setuid, setgid and sticky; the read-only flag on Windows), set through the open handle and
     /// never by path, so a link put at this name since cannot redirect the change.
     pub(crate) fn take_permissions_of(&self, target: &Path) -> std::io::Result<()> {
-        let mut permissions = std::fs::symlink_metadata(target)?.permissions();
+        let permissions = std::fs::symlink_metadata(target)?.permissions();
         #[cfg(unix)]
-        {
+        let permissions = {
+            let mut permissions = permissions;
             use std::os::unix::fs::PermissionsExt;
             permissions.set_mode(permissions.mode() & 0o777);
-        }
+            permissions
+        };
         self.file
             .as_ref()
             .ok_or_else(|| std::io::Error::other("the file is no longer open"))?

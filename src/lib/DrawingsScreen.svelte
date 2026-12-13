@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Control, DrawingInfo, Registration } from './api';
+  import type { Control, DrawingInfo, Registration, UnitChoice } from './api';
   import type { CrsApi } from './KnownCrsPicker.svelte';
   import DrawingCard from './DrawingCard.svelte';
 
@@ -18,6 +18,7 @@
     onopacity: (id: number, value: number) => void;
     onlayer: (id: number, name: string, on: boolean) => void;
     onpreview: (controls: Control[]) => Promise<Registration>;
+    onunit: (id: number, unit: UnitChoice, revision: string) => Promise<void>;
     onregister: (id: number, controls: Control[], revision: string) => Promise<Registration>;
     crs: Omit<CrsApi, 'place' | 'fromPhotos'> & {
       fromPhotos: (id: number) => ReturnType<CrsApi['fromPhotos']>;
@@ -31,7 +32,7 @@
     onzoom: (id: number) => void;
     onremove: (id: number) => void;
   };
-  let { drawings, broken, reasons, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onregister, crs, placing, onclear, drawn, onzoom, onremove }: Props =
+  let { drawings, broken, reasons, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onunit, onregister, crs, placing, onclear, drawn, onzoom, onremove }: Props =
     $props();
 </script>
 
@@ -73,6 +74,7 @@
         fromPhotos: () => crs.fromPhotos(d.id),
       }}
       locked={placing.includes(d.id)}
+      onunit={(unit, revision) => onunit(d.id, unit, revision)}
       onclear={() => onclear(d.id)}
       zoomable={drawn.includes(d.id)}
       onzoom={() => onzoom(d.id)}

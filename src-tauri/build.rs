@@ -35,6 +35,7 @@ const COMMANDS: &[&str] = &[
     "remove_drawing",
     "preview_registration",
     "register_drawing",
+    "set_drawing_unit",
     "clear_drawing_registration",
     "drawing_map_geometry",
     "list_known_crs",

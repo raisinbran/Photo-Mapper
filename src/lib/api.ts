@@ -131,6 +131,7 @@ export type RootInfo = { id: number; label: string; path: string; photos: number
 
 export type DrawingWarning = { code: string; subject: string; count: number };
 export type DrawingLayer = { name: string; visible: boolean };
+export type UnitChoice = 'meters' | 'feet' | 'us_survey_feet' | 'unitless';
 export type DrawingUnits =
   | 'unitless'
   | 'inches'
@@ -155,6 +156,7 @@ export type DrawingInfo = {
   /** The last reload failed; what is shown is from the last good read. */
   stale: boolean;
   units: DrawingUnits;
+  canOverrideUnits: boolean;
   featureCount: number;
   /** [minX, minY, maxX, maxY] in drawing coordinates. */
   bounds: [number, number, number, number] | null;
@@ -320,6 +322,8 @@ export const api = {
   previewRegistration: (controls: Control[]) =>
     invoke<Registration>('preview_registration', { controls }),
   /** `expectedRevision` is the drawing's revision when the person placed it; a reload since is refused. */
+  setDrawingUnit: (id: number, unit: UnitChoice, expectedRevision: string) =>
+    invoke<void>('set_drawing_unit', { id, unit, expectedRevision }),
   registerDrawing: (id: number, controls: Control[], expectedRevision: string) =>
     invoke<Registration>('register_drawing', { id, controls, expectedRevision }),
   listKnownCrs: () => invoke<CrsDef[]>('list_known_crs'),
