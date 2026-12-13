@@ -83,6 +83,15 @@ export async function relinkRoot(
 }
 
 const photos = (n: number) => `${n} ${n === 1 ? 'photo' : 'photos'}`;
+const drawings = (n: number) => `${n} ${n === 1 ? 'drawing' : 'drawings'}`;
+
+/** A count of files split by kind: "2 photos", "1 drawing" or "2 photos and 1 drawing". */
+function files(total: number, drawn: number): string {
+  const shot = total - drawn;
+  if (drawn === 0) return photos(shot);
+  if (shot === 0) return drawings(drawn);
+  return `${photos(shot)} and ${drawings(drawn)}`;
+}
 
 /** The sentence Settings shows after a relink attempt. */
 export function relinkLine(r: Relinked): string {
@@ -91,10 +100,10 @@ export function relinkLine(r: Relinked): string {
   }
   const rest =
     r.absent > 0
-      ? ` Not found there, so still missing: ${photos(r.absent)}. Copy them there, then choose this same folder again to recheck.`
+      ? ` Not found there, so still missing: ${files(r.absent, r.absentDrawings)}. Copy them there, then choose this same folder again to recheck.`
       : '';
   const head = r.redirected ? 'Relinked.' : 'Rechecked.';
-  return `${head} ${photos(r.matched)} found with identical content.${rest}`;
+  return `${head} ${files(r.matched, r.matchedDrawings)} found with identical content.${rest}`;
 }
 
 /** One folder's line in the list. */

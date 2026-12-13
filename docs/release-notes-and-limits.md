@@ -127,6 +127,7 @@ Sources: [drawing store](../src-tauri/src/drawing_store.rs), [db.rs](../src-taur
 
 - Offered only for a DXF whose unit is unknown. The choices are metres, international feet and US survey feet, or no override. LandXML drawings and DXF files that declare a unit cannot be overridden.
 - The choice is stored in the library catalog with the drawing, so a catalog backup carries it. It is never written to the source file. The app cannot check that the chosen unit is the one the drawing was made in; a wrong choice scales the drawing wrongly.
+- Curves keep the detail they were read with (0.01 drawing units for a file without a unit). Changing the unit does not read the file again or recalculate that detail.
 - Changing the unit changes the drawing's revision. A placed drawing is taken off the map after a confirmation: a known-system placement is cleared, and control points are kept as a proposal to check and save again.
 - Unverified: native display and placement after a unit change, and restoring a library with an override on another operating system.
 
