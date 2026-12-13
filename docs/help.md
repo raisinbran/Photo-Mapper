@@ -46,6 +46,19 @@ Projects and tags group photos without moving, renaming or changing the original
 
 The sample points shown before any import can't be put in projects or tagged.
 
+## Remove photos from the library
+
+Removing a photo takes it out of the library only. The original file on your disk is not changed, moved or deleted.
+
+1. Under the photo list, click **Remove from library…**. Choose **Selected photo** or **Listed photos (N)**; the listed photos follow the filters and scope. The question names the count, and it closes without removing anything if the list or the selection changes.
+2. Click **Remove**. One removal can cover up to 10,000 photos.
+
+A removed photo's flag and its project and tag links are removed with it. Its source folder stays listed. To bring a photo back, import the file again: it comes back as a new photo, without its old flag, projects or tags.
+
+Its small preview stays in the library folder's preview cache: the app deletes no files when removing photos, because a cached preview is an ordinary file that could itself have been imported as a photo. Previews hold no location or camera details.
+
+Removal is not queued: while an import, file check, export, relink, backup or restore is running, the button is off, or the app says to try again once it finishes. Export, import and relink stay off until the list has reloaded after a removal. An export that was opened before a removal has to be opened again. A PDF page that was already prepared for printing can still be saved as it was.
+
 ## Export original photos
 
 1. Choose **All** or **In current view**, set the filters, and check the list and count. Click **Export originals (N)…**. Known missing originals are excluded; the selection is fixed when the export panel opens.
