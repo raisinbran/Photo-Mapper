@@ -24,6 +24,7 @@
   import OrganizeBar from './lib/OrganizeBar.svelte';
   import RemovePhotos from './lib/RemovePhotos.svelte';
   import { runRemoval } from './lib/removeJob';
+  import RemoveNote from './lib/RemoveNote.svelte';
   import { runFilterBench } from './lib/filterBench';
   import { createFlagger } from './lib/flags';
   import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
@@ -120,6 +121,9 @@
   let printOpen = $state(false);
   let removing = $state(false);
   let removeNote = $state<{ text: string; error: boolean } | null>(null);
+  // Set when the list could not be reloaded after a removal went through: the list still shows
+  // photos that are gone, so export and removal stay off until a reload works.
+  let reloadProblem = $state<string | null>(null);
   // Kept while the app is open, so the next page starts from the last title and paper.
   let printSettings = $state(defaultPrintSettings());
 
@@ -213,6 +217,7 @@
     counts = result.counts;
     points = result.points;
     if (selectedId !== null && !points.some((p) => p.id === selectedId)) selectedId = null;
+    reloadProblem = null;
   }
 
   // Each change reloads the list; only the newest request may apply its answer.
@@ -362,6 +367,7 @@
     backingUp: backup.running,
     restoring: restore.busy,
     removing,
+    listStale: reloadProblem !== null,
   });
 
   /**
@@ -383,9 +389,19 @@
         },
       });
       removeNote = outcome.note;
-      if (outcome.reloadError) error = outcome.reloadError;
+      reloadProblem = outcome.reloadError;
     } finally {
       removing = false;
+    }
+  }
+
+  /** Reloads the list after a reload that failed following a removal; a success clears the problem. */
+  async function retryReload(): Promise<void> {
+    try {
+      await loadPoints();
+      await refreshGroups();
+    } catch (e) {
+      reloadProblem = `The list could still not be reloaded: ${e}`;
     }
   }
 
@@ -735,11 +751,7 @@
               onremove={removePhotos}
             />
           {/if}
-          {#if removeNote}
-            <p class="hint" class:remove-problem={removeNote.error} role={removeNote.error ? 'alert' : 'status'}>
-              {removeNote.text}
-            </p>
-          {/if}
+          <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} />
         </header>
         {#if visible.length > 0}
           <PointList
@@ -901,9 +913,6 @@
   .map-card {
     position: relative;
     overflow: hidden;
-  }
-  .remove-problem {
-    color: var(--color-danger);
   }
   .error {
     position: absolute;

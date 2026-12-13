@@ -30,6 +30,8 @@ Source: [import.rs](../src-tauri/src/import.rs), [decode.rs](../src-tauri/src/de
 
 Photos without usable GPS can be listed but not mapped. Date filters compare camera calendar dates inclusively, without time-zone conversion. Original bytes are not stored in the catalog. Missing originals may have a cached preview but cannot be exported from the cache. Large real-world catalogs and responsiveness on the current native build are unverified; historical benchmark evidence is not an acceptance result for this revision.
 
+Removing photos deletes no files: each removed photo's cached preview stays, a small copy of the picture without its location or camera details. Within one library, a removed photo's internal number is never given to another photo, so a request that still names it is refused. Restoring a backup returns the library to that backup's numbers, so a photo added after the restore can get the number of one added after the backup was made; a restore applies on restart, so nothing opened before it carries over. Native keyboard focus after a removal empties the list, and the schema 11 upgrade time on a large library, are unverified.
+
 ## Export limits
 
 Source: [Export: known limits](export-limits.md) and [export.rs](../src-tauri/src/export.rs). The constraints below apply to original-file export, not map printing.

@@ -55,9 +55,11 @@ Removing a photo takes it out of the library only. The original file on your dis
 
 A removed photo's flag and its project and tag links are removed with it. Its source folder stays listed. To bring a photo back, import the file again: it comes back as a new photo, without its old flag, projects or tags.
 
-Its small preview stays in the library folder's preview cache: the app deletes no files when removing photos, because a cached preview is an ordinary file that could itself have been imported as a photo. Previews hold no location or camera details.
+Its small preview stays in the library folder's preview cache: the app deletes no files when removing photos, because a cached preview is an ordinary file that could itself have been imported as a photo. A preview is a small copy of the picture itself, without its location or camera details.
 
 Removal is not queued: while an import, file check, export, relink, backup or restore is running, the button is off, or the app says to try again once it finishes. Export, import and relink stay off until the list has reloaded after a removal. An export that was opened before a removal has to be opened again. A PDF page that was already prepared for printing can still be saved as it was.
+
+If the list cannot be reloaded after a removal, the app says the photos were removed and offers **Reload the list**. Until a reload works, the list may still show the removed photos, so export and removal stay off.
 
 ## Export original photos
 

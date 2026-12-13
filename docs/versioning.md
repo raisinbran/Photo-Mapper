@@ -30,6 +30,7 @@ its version and the date of the commit it was built from in **Settings > About**
 
 | Version | Date | Change |
 | --- | --- | --- |
+| 0.8.1 | 2026-12-13 | Reload the list again after it fails to reload following a removal, with export and removal off until it works; help and limits say what a cached preview holds and how removed photos' numbers behave across a restore (#143). |
 | 0.8.0 | 2026-12-13 | Remove photos from the library without touching their files; a removed photo's id is never reused; library schema 11 (#143, slice 4). |
 | 0.7.1 | 2026-12-13 | After adding or removing photos from a project or tag, keyboard focus stays where you moved it during a slow change. |
 | 0.7.0 | 2026-12-13 | File name search, list sort and a map area filter (#143, slice 3). |
