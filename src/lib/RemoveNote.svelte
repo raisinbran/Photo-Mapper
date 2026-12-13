@@ -15,9 +15,10 @@
   let root = $state<HTMLElement>();
 
   /**
-   * Reloads the list again. When it works, the button goes away with the problem; if focus was
-   * on it, focus moves to the outcome line so a keyboard user is not dropped at the top of the
-   * page. A person who moved elsewhere in the meantime keeps their place.
+   * Reloads the list again. If focus was lost while the button was disabled, it goes back to the
+   * button when the reload failed, or to the outcome line when the button went away with the
+   * problem, so a keyboard user is not dropped at the top of the page. A person who moved
+   * elsewhere in the meantime keeps their place.
    */
   async function retry() {
     if (retrying) return;
@@ -30,7 +31,9 @@
     await tick();
     const now = document.activeElement;
     if (now && now !== document.body) return;
-    root?.querySelector<HTMLElement>('[data-outcome]')?.focus();
+    const button = root?.querySelector<HTMLButtonElement>('[data-retry]');
+    if (button && !button.disabled) button.focus();
+    else root?.querySelector<HTMLElement>('[data-outcome]')?.focus();
   }
 </script>
 
@@ -63,7 +66,28 @@
     align-items: flex-start;
     gap: var(--space-1);
   }
+  p {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+    overflow-wrap: anywhere;
+  }
   .problem {
     color: var(--color-danger);
+  }
+  button {
+    height: var(--control-height);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+    font: inherit;
+    max-width: 100%;
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+    opacity: 0.6;
   }
 </style>

@@ -68,12 +68,15 @@ it('keeps the outcome and offers a reload when the list could not be reloaded', 
 it('says so and offers the reload again when the retry also fails', async () => {
   const m = note('The photos were removed, but the list could not be reloaded: disk busy', ['still busy', null]);
   try {
+    m.retry()!.focus();
     m.retry()!.click();
     await m.settle();
     m.finish();
     await m.settle();
     expect(m.text()).toContain('The list could still not be reloaded: still busy');
     expect(m.retry()!.disabled).toBe(false);
+    // Focus was lost while the button was disabled, so it returns to the button that remains.
+    expect(document.activeElement).toBe(m.retry());
     m.retry()!.click();
     await m.settle();
     m.finish();

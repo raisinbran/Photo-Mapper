@@ -1,15 +1,14 @@
-/** What a removal tells the person: its outcome, and separately any reload that failed after it. */
+/** What a removal tells the person. A reload that fails afterwards is reported by the list's loads. */
 export type RemovalOutcome = {
   note: { text: string; error: boolean };
-  /** Set only when the removal went through but the list could not be reloaded. */
-  reloadError: string | null;
 };
 
 const photos = (n: number) => (n === 1 ? '1 photo' : `${n} photos`);
 
 /**
  * Removes the photos, then reloads. A refused removal is "nothing removed"; a removal that went
- * through stays reported as done even if the reload after it fails, which is reported on its own.
+ * through stays reported as done even if the reload after it fails. That failure is reported by
+ * the list's own loads, which know whether a newer load has already caught up.
  */
 export async function runRemoval(
   ids: number[],
@@ -19,13 +18,13 @@ export async function runRemoval(
   try {
     removed = await calls.remove(ids);
   } catch (e) {
-    return { note: { text: `Nothing was removed: ${e}`, error: true }, reloadError: null };
+    return { note: { text: `Nothing was removed: ${e}`, error: true } };
   }
   const note = { text: `Removed ${photos(removed)} from the library. Their files were not changed.`, error: false };
   try {
     await calls.reload();
-    return { note, reloadError: null };
-  } catch (e) {
-    return { note, reloadError: `The photos were removed, but the list could not be reloaded: ${e}` };
+  } catch {
+    // Not "nothing removed": the removal went through, and the failed reload is shown on its own.
   }
+  return { note };
 }

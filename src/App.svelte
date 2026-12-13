@@ -24,6 +24,7 @@
   import OrganizeBar from './lib/OrganizeBar.svelte';
   import RemovePhotos from './lib/RemovePhotos.svelte';
   import { runRemoval } from './lib/removeJob';
+  import { listLoads } from './lib/listLoads';
   import RemoveNote from './lib/RemoveNote.svelte';
   import { runFilterBench } from './lib/filterBench';
   import { createFlagger } from './lib/flags';
@@ -195,12 +196,13 @@
     }
   });
 
-  // Startup check and import can both reload; only the newest request may apply its answer.
-  let loadSeq = 0;
-  async function loadPoints() {
-    const seq = ++loadSeq;
-    const result = await api.listPoints();
-    if (seq !== loadSeq) return;
+  // Startup check, import, relink and removal can all reload; only the newest request may apply
+  // its answer, and only it decides whether the list has caught up with a removal.
+  const loads = listLoads((problem) => (reloadProblem = problem));
+  function loadPoints(): Promise<void> {
+    return loads.load(() => api.listPoints(), applyPoints);
+  }
+  function applyPoints(result: Awaited<ReturnType<typeof api.listPoints>>) {
     if (result.source !== source) {
       // Ids from the old source name different items: drop the selection, the map's last
       // bounds (its map is rebuilt) and any flag write still in flight.
@@ -217,7 +219,6 @@
     counts = result.counts;
     points = result.points;
     if (selectedId !== null && !points.some((p) => p.id === selectedId)) selectedId = null;
-    reloadProblem = null;
   }
 
   // Each change reloads the list; only the newest request may apply its answer.
@@ -372,8 +373,8 @@
 
   /**
    * Removes photos from the library, then reloads the list and the projects and tags. The outcome
-   * is kept here, not in the panel, which may leave the page once the list is empty. A reload that
-   * fails after a removal went through is reported on its own and never as "nothing removed".
+   * is kept here, not in the panel, which may leave the page once the list is empty. Whether the
+   * list caught up with the removal is decided by the newest list load, not by this reload alone.
    * Export, import and relink stay off until the reload finishes.
    */
   async function removePhotos(ids: number[]): Promise<void> {
@@ -384,24 +385,24 @@
       const outcome = await runRemoval(ids, {
         remove: (chosen) => api.removePhotos(chosen),
         reload: async () => {
+          loads.removed();
           await loadPoints();
           await refreshGroups();
         },
       });
       removeNote = outcome.note;
-      reloadProblem = outcome.reloadError;
     } finally {
       removing = false;
     }
   }
 
-  /** Reloads the list after a reload that failed following a removal; a success clears the problem. */
+  /** Reloads the list again; the newest list load sets or clears the problem, not this call. */
   async function retryReload(): Promise<void> {
     try {
       await loadPoints();
       await refreshGroups();
-    } catch (e) {
-      reloadProblem = `The list could still not be reloaded: ${e}`;
+    } catch {
+      // Reported by the list's load state, only if this was still the newest load.
     }
   }
 
