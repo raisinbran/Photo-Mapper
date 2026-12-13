@@ -5,20 +5,13 @@
 use crate::db::{Result, Store, StoreError};
 use crate::organize::MAX_BATCH;
 
-/// What one removal did.
-#[derive(Debug, PartialEq)]
-pub struct Removed {
-    /// How many photos left the library.
-    pub count: usize,
-    /// Content hashes no remaining photo has, whose cached previews can be thrown away.
-    pub unused_hashes: Vec<String>,
-}
-
 impl Store {
-    /// Removes the given photos, all or nothing: an id the library does not have (already removed,
-    /// or never a photo) changes nothing. Their project and tag links go with them; source folders,
-    /// drawings and every other photo stay as they are.
-    pub fn remove_photos(&mut self, ids: &[i64]) -> Result<Removed> {
+    /// Removes the given photos, all or nothing, and returns how many went: an id the library
+    /// does not have (already removed, or never a photo) changes nothing. Their project and tag
+    /// links go with them; source folders, drawings and every other photo stay as they are. No
+    /// file is deleted, cached previews included: a preview is an ordinary file that may itself
+    /// have been imported as another photo's original.
+    pub fn remove_photos(&mut self, ids: &[i64]) -> Result<usize> {
         if ids.len() > MAX_BATCH {
             return Err(StoreError::InvalidValue(
                 "At most 10,000 photos can be removed at once.",
@@ -28,34 +21,16 @@ impl Store {
         ids.sort_unstable();
         ids.dedup();
         let tx = self.conn_mut().transaction()?;
-        let mut hashes = Vec::with_capacity(ids.len());
         {
-            let mut hash_of = tx.prepare("SELECT content_hash FROM photo WHERE id = ?1")?;
             let mut delete = tx.prepare("DELETE FROM photo WHERE id = ?1")?;
             for &id in &ids {
-                let hash: String = hash_of.query_row([id], |r| r.get(0)).map_err(|e| match e {
-                    rusqlite::Error::QueryReturnedNoRows => StoreError::UnknownId(id),
-                    e => e.into(),
-                })?;
-                delete.execute([id])?;
-                hashes.push(hash);
-            }
-            hashes.sort_unstable();
-            hashes.dedup();
-            let mut in_use = tx.prepare("SELECT 1 FROM photo WHERE content_hash = ?1")?;
-            let mut unused = Vec::new();
-            for h in hashes {
-                if !in_use.exists([&h])? {
-                    unused.push(h);
+                if delete.execute([id])? == 0 {
+                    return Err(StoreError::UnknownId(id));
                 }
             }
-            hashes = unused;
         }
         tx.commit()?;
-        Ok(Removed {
-            count: ids.len(),
-            unused_hashes: hashes,
-        })
+        Ok(ids.len())
     }
 }
 
@@ -107,15 +82,7 @@ mod tests {
             .set_group_members(GroupKind::Project, p, &[a, b, c], true)
             .unwrap();
 
-        let removed = store.remove_photos(&[c, a, c]).unwrap();
-        // `hb` is still used by `b`, so only `ha` lost its last photo.
-        assert_eq!(
-            removed,
-            Removed {
-                count: 2,
-                unused_hashes: vec!["ha".into()]
-            }
-        );
+        assert_eq!(store.remove_photos(&[c, a, c]).unwrap(), 2);
         assert_eq!(ids(&store), [b]);
         let group = store.groups().unwrap();
         assert_eq!(group[0].photo_ids, [b], "links of removed photos are gone");

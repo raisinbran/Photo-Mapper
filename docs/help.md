@@ -53,7 +53,11 @@ Removing a photo takes it out of the library only. The original file on your dis
 1. Under the photo list, click **Remove from library…**. Choose **Selected photo** or **Listed photos (N)**; the listed photos follow the filters and scope. The question names the count, and it closes without removing anything if the list or the selection changes.
 2. Click **Remove**. One removal can cover up to 10,000 photos.
 
-A removed photo's flag and its project and tag links are removed with it, and so is its cached preview. Its source folder stays listed. To bring a photo back, import the file again: it comes back as a new photo, without its old flag, projects or tags. Removal waits while an import, file check, export, relink, backup or restore is running. A PDF page that was already prepared for printing can still be saved as it was.
+A removed photo's flag and its project and tag links are removed with it. Its source folder stays listed. To bring a photo back, import the file again: it comes back as a new photo, without its old flag, projects or tags.
+
+Its small preview stays in the library folder's preview cache: the app deletes no files when removing photos, because a cached preview is an ordinary file that could itself have been imported as a photo. Previews hold no location or camera details.
+
+Removal is not queued: while an import, file check, export, relink, backup or restore is running, the button is off, or the app says to try again once it finishes. Export, import and relink stay off until the list has reloaded after a removal. An export that was opened before a removal has to be opened again. A PDF page that was already prepared for printing can still be saved as it was.
 
 ## Export original photos
 

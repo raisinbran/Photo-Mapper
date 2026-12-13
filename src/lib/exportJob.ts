@@ -56,19 +56,22 @@ export type JobState = {
   backingUp?: boolean;
   /** A restore backup picker or staging is running. */
   restoring?: boolean;
+  /** Photos are being removed, or the list is reloading after a removal. */
+  removing?: boolean;
 };
 
 /** Import and export never overlap: either one blocks the other from starting. */
 export const canStartImport = (s: JobState): boolean =>
-  !s.importing && s.exportStage === null && !s.relinking;
+  !s.importing && s.exportStage === null && !s.relinking && !s.removing;
+/** An export never opens on a list that a removal is still changing. */
 export const canOpenExport = (s: JobState): boolean =>
-  !s.importing && s.exportStage === null && !s.relinking;
+  !s.importing && s.exportStage === null && !s.relinking && !s.removing;
 /** A relink never overlaps an import or an export, or another relink. */
 export const canRelink = (s: JobState): boolean =>
-  !s.importing && s.exportStage === null && !s.relinking && !s.backingUp && !s.restoring;
+  !s.importing && s.exportStage === null && !s.relinking && !s.backingUp && !s.restoring && !s.removing;
 /** Removing photos waits for every job that reads the library's photos or their files. */
 export const canRemovePhotos = (s: JobState): boolean =>
-  !s.importing && s.exportStage === null && !s.relinking && !s.backingUp && !s.restoring;
+  !s.importing && s.exportStage === null && !s.relinking && !s.backingUp && !s.restoring && !s.removing;
 /** Native pickers for backup and restore never overlap a relink picker, in either direction. */
 export const canBackup = (s: JobState): boolean => !s.backingUp && !s.relinking;
 export const canChooseRestore = (s: JobState): boolean => !s.restoring && !s.relinking;

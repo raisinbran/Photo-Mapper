@@ -23,6 +23,7 @@
   import { SORTS, isSortKey, sortPoints, type SortKey } from './lib/sort';
   import OrganizeBar from './lib/OrganizeBar.svelte';
   import RemovePhotos from './lib/RemovePhotos.svelte';
+  import { runRemoval } from './lib/removeJob';
   import { runFilterBench } from './lib/filterBench';
   import { createFlagger } from './lib/flags';
   import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
@@ -117,6 +118,8 @@
   let exportSnapshot = $state<ExportSnapshot>({ items: [], missing: 0 });
   let exportCancelling = $state(false);
   let printOpen = $state(false);
+  let removing = $state(false);
+  let removeNote = $state<{ text: string; error: boolean } | null>(null);
   // Kept while the app is open, so the next page starts from the last title and paper.
   let printSettings = $state(defaultPrintSettings());
 
@@ -200,6 +203,9 @@
       selectedId = null;
       bounds = null;
       flagger.reset();
+      // Photo filters mean nothing to fixture points, whose filter bar is hidden: a tag or name
+      // filter left on could hide every point with no way to clear it.
+      filters = { ...noFilters };
     }
     flagged.clear();
     for (const p of result.points) if (p.flagged) flagged.add(p.id);
@@ -355,15 +361,31 @@
     relinking: relink.busy,
     backingUp: backup.running,
     restoring: restore.busy,
+    removing,
   });
 
-  /** Removes photos from the library, then reloads the list and the projects and tags. */
-  async function removePhotos(ids: number[]): Promise<number> {
+  /**
+   * Removes photos from the library, then reloads the list and the projects and tags. The outcome
+   * is kept here, not in the panel, which may leave the page once the list is empty. A reload that
+   * fails after a removal went through is reported on its own and never as "nothing removed".
+   * Export, import and relink stay off until the reload finishes.
+   */
+  async function removePhotos(ids: number[]): Promise<void> {
+    if (!canRemovePhotos(jobs)) return;
+    removing = true;
+    removeNote = null;
     try {
-      return await api.removePhotos(ids);
+      const outcome = await runRemoval(ids, {
+        remove: (chosen) => api.removePhotos(chosen),
+        reload: async () => {
+          await loadPoints();
+          await refreshGroups();
+        },
+      });
+      removeNote = outcome.note;
+      if (outcome.reloadError) error = outcome.reloadError;
     } finally {
-      await loadPoints();
-      await refreshGroups();
+      removing = false;
     }
   }
 
@@ -713,6 +735,11 @@
               onremove={removePhotos}
             />
           {/if}
+          {#if removeNote}
+            <p class="hint" class:remove-problem={removeNote.error} role={removeNote.error ? 'alert' : 'status'}>
+              {removeNote.text}
+            </p>
+          {/if}
         </header>
         {#if visible.length > 0}
           <PointList
@@ -874,6 +901,9 @@
   .map-card {
     position: relative;
     overflow: hidden;
+  }
+  .remove-problem {
+    color: var(--color-danger);
   }
   .error {
     position: absolute;

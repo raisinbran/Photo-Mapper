@@ -170,41 +170,8 @@ pub fn get(store: &Mutex<Store>, cache: &Path, id: i64) -> Result<Vec<u8>, Thumb
     // the preview is still returned, just not cached.
     if cache_dir_ok(cache, &path, true) {
         write_atomic(&path, &thumb).map_err(|e| ThumbError::Io(e.to_string()))?;
-        // The photo may have been removed while its preview was made, and that removal's cleanup
-        // may already have run: keep no preview that no photo in the library has.
-        if !hash_in_use(store, &src.content_hash) {
-            forget(cache, std::slice::from_ref(&src.content_hash));
-        }
     }
     Ok(thumb)
-}
-
-/// Whether any photo has this content. An unreadable library counts as in use, so nothing is
-/// thrown away on a guess.
-fn hash_in_use(store: &Mutex<Store>, hash: &str) -> bool {
-    let Ok(store) = store.lock() else {
-        return true;
-    };
-    store
-        .conn()
-        .prepare_cached("SELECT 1 FROM photo WHERE content_hash = ?1")
-        .and_then(|mut s| s.exists([hash]))
-        .unwrap_or(true)
-}
-
-/// Deletes the cached previews of these contents, for photos that left the library. Only files
-/// inside the app's own cache folders are deleted, never through a link, and never an original.
-pub fn forget(cache: &Path, hashes: &[String]) {
-    for hash in hashes {
-        let Some(path) = cache_path(cache, hash) else {
-            continue;
-        };
-        if cache_dir_ok(cache, &path, false)
-            && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
-        {
-            let _ = std::fs::remove_file(&path);
-        }
-    }
 }
 
 /// Reads a regular file of at most `cap` bytes. `Ok(None)` when it is larger: the size is checked
@@ -505,30 +472,39 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), good);
     }
 
+    /// A cached preview is an ordinary file that can itself be imported as an original, so
+    /// removing a photo never deletes its preview: here that would delete another photo's original.
     #[test]
-    fn a_removed_photos_preview_is_deleted_and_nothing_else() {
+    fn removing_a_photo_leaves_its_preview_which_may_be_another_photos_original() {
         let lib = Scratch::new("thumb-lib");
         let src = Scratch::new("thumb-src");
         let cache = lib.path().join("thumbs");
-        let (store, id) = imported(&lib, &src, &source_png());
-        get(&store, &cache, id).unwrap();
+        let (store, a) = imported(&lib, &src, &source_png());
+        let preview = get(&store, &cache, a).unwrap();
         let hash = store.lock().unwrap().photo_files().unwrap()[0]
             .content_hash
             .clone();
         let path = cache_path(&cache, &hash).unwrap();
-        let other = cache_path(&cache, &"ab".repeat(32)).unwrap();
-        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
-        std::fs::write(&other, b"kept").unwrap();
-        let removed = store.lock().unwrap().remove_photos(&[id]).unwrap();
-        assert_eq!(removed.unused_hashes, std::slice::from_ref(&hash));
-        forget(&cache, &[hash, "../../p.png".into()]);
-        assert!(!path.exists());
-        assert!(other.exists());
+        let report = crate::import::run(
+            &store,
+            std::slice::from_ref(&path),
+            &std::sync::atomic::AtomicBool::new(false),
+            |_| {},
+        );
+        assert_eq!(report.added, 1, "the preview file imports as photo B");
+        store.lock().unwrap().remove_photos(&[a]).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            preview,
+            "B's original is untouched"
+        );
         assert!(
             src.path().join("p.png").exists(),
-            "the original is never touched"
+            "A's original is untouched"
         );
-        assert_eq!(get(&store, &cache, id), Err(ThumbError::UnknownPhoto));
+        assert_eq!(get(&store, &cache, a), Err(ThumbError::UnknownPhoto));
+        let b = store.lock().unwrap().photo_files().unwrap()[0].id;
+        assert!(get(&store, &cache, b).is_ok());
     }
 
     #[test]

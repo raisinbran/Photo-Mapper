@@ -8,10 +8,10 @@
     /** Ids of the photos listed now, in list order. */
     listed: readonly number[];
     selectedId: number | null;
-    /** True while an import, export, relink, backup or restore runs. */
+    /** True while an import, export, relink, backup, restore or removal runs. */
     blocked: boolean;
-    /** Removes the photos and reloads; resolves to how many were removed. */
-    onremove: (ids: number[]) => Promise<number>;
+    /** Removes the photos, reloads and reports the outcome itself; never rejects. */
+    onremove: (ids: number[]) => Promise<void>;
   };
   let { listed, selectedId, blocked, onremove }: Props = $props();
 
@@ -21,7 +21,7 @@
   // Chosen by the person and never switched for them, as in the projects and tags bar.
   let which = $state<'selected' | 'listed'>('selected');
   let busy = $state(false);
-  let note = $state<{ text: string; error: boolean } | null>(null);
+  let note = $state<string | null>(null);
   let root: HTMLElement | undefined;
 
   const selectedListed = $derived(selectedId !== null && listed.includes(selectedId) ? selectedId : null);
@@ -34,14 +34,24 @@
   let askedFor = '';
   $effect(() => {
     if (asking && !busy && seen !== askedFor) {
-      close();
-      note = { text: 'The list changed, so nothing was removed.', error: false };
+      void close(false);
+      note = 'The list changed, so nothing was removed.';
     }
   });
 
-  async function focus(selector: string) {
+  /**
+   * Closes the question. Cancel and Escape move focus back to the button that opened it. When it
+   * closes by itself (the removal finished, or the list changed), focus moves only if it was lost
+   * with the question, and only to that button while it is still there and enabled; a person
+   * who moved elsewhere in the meantime keeps their place.
+   */
+  async function close(byPerson: boolean) {
+    asking = false;
     await tick();
-    root?.querySelector<HTMLElement>(selector)?.focus();
+    const now = document.activeElement;
+    if (!byPerson && now && now !== document.body) return;
+    const opener = root?.querySelector<HTMLButtonElement>('[data-open]');
+    if (opener && !opener.disabled) opener.focus();
   }
 
   function open() {
@@ -50,12 +60,7 @@
     which = 'selected';
     askedFor = seen;
     asking = true;
-    void focus('[aria-label="Which photos to remove"]');
-  }
-
-  function close() {
-    asking = false;
-    void focus('[data-open]');
+    void tick().then(() => root?.querySelector<HTMLElement>('[aria-label="Which photos to remove"]')?.focus());
   }
 
   async function remove() {
@@ -63,18 +68,15 @@
     const chosen = [...ids];
     busy = true;
     try {
-      const removed = await onremove(chosen);
-      note = { text: `Removed ${photos(removed)} from the library. Their files were not changed.`, error: false };
-    } catch (e) {
-      note = { text: `Nothing was removed: ${e}`, error: true };
+      await onremove(chosen);
     } finally {
       busy = false;
-      close();
+      void close(false);
     }
   }
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && !busy) close();
+    if (e.key === 'Escape' && !busy) void close(true);
   }
 </script>
 
@@ -108,14 +110,14 @@
         <button class="danger" data-confirm disabled={busy || blocked || ids.length === 0 || tooMany} {onkeydown} onclick={remove}>
           {busy ? 'Removing…' : 'Remove'}
         </button>
-        <button data-cancel disabled={busy} {onkeydown} onclick={close}>Cancel</button>
+        <button data-cancel disabled={busy} {onkeydown} onclick={() => close(true)}>Cancel</button>
       </div>
     </div>
   {:else}
     <button data-open disabled={blocked || busy || listed.length === 0} onclick={open}>Remove from library…</button>
   {/if}
   {#if note}
-    <p class="hint" class:problem={note.error} role={note.error ? 'alert' : 'status'}>{note.text}</p>
+    <p class="hint" role="status">{note}</p>
   {/if}
 </div>
 
@@ -139,9 +141,6 @@
   }
   .hint {
     color: var(--color-text-muted);
-  }
-  .problem {
-    color: var(--color-danger);
   }
   select,
   button {

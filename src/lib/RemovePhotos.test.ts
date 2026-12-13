@@ -8,7 +8,7 @@ function panel(selected: number | null, listed = [5, 6, 7], blocked = false) {
   const ids = box(listed);
   const sel = box(selected);
   const stop = box(blocked);
-  const onremove = vi.fn(async (photoIds: number[]) => photoIds.length);
+  const onremove = vi.fn(async (_photoIds: number[]) => {});
   const m = render(RemovePhotos, {
     get listed() { return ids.value; },
     get selectedId() { return sel.value; },
@@ -38,7 +38,7 @@ it('asks first, says the files stay, and removes only the selected photo', async
     m.button('Remove').click();
     await m.settle();
     expect(m.onremove).toHaveBeenCalledWith([6]);
-    expect(m.text()).toContain('Removed 1 photo from the library. Their files were not changed.');
+    expect(m.target.querySelector('[data-confirm]')).toBeNull();
     expect(document.activeElement).toBe(m.button('Remove from library…'));
   } finally {
     m.destroy();
@@ -58,7 +58,6 @@ it('removes the listed photos only when the person chooses them', async () => {
     m.button('Remove').click();
     await m.settle();
     expect(m.onremove).toHaveBeenCalledWith([5, 6, 7]);
-    expect(m.text()).toContain('Removed 3 photos');
   } finally {
     m.destroy();
   }
@@ -121,17 +120,54 @@ it('Escape and Cancel close the question; a running job blocks removal', async (
   }
 });
 
-it('reports a refused removal as nothing removed', async () => {
+it('leaves focus where the person moved it during a slow removal', async () => {
   const m = panel(5);
-  m.onremove.mockRejectedValueOnce('Wait for the import, file check or export to finish, then try again.');
+  const elsewhere = document.body.appendChild(document.createElement('button'));
+  let finish = () => {};
+  m.onremove.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)));
   try {
     m.button('Remove from library…').click();
     await m.settle();
     m.button('Remove').click();
     await m.settle();
-    expect(m.target.querySelector('[role="alert"]')?.textContent).toContain(
-      'Nothing was removed: Wait for the import, file check or export to finish',
-    );
+    elsewhere.focus();
+    finish();
+    await m.settle();
+    await m.settle();
+    expect(m.target.querySelector('[data-confirm]')).toBeNull();
+    expect(document.activeElement).toBe(elsewhere);
+  } finally {
+    elsewhere.remove();
+    m.destroy();
+  }
+});
+
+it('leaves focus alone when the list changes and the person is elsewhere', async () => {
+  const m = panel(5);
+  const elsewhere = document.body.appendChild(document.createElement('button'));
+  try {
+    m.button('Remove from library…').click();
+    await m.settle();
+    elsewhere.focus();
+    m.ids.value = [5, 6];
+    await m.settle();
+    expect(m.text()).toContain('The list changed, so nothing was removed.');
+    expect(document.activeElement).toBe(elsewhere);
+  } finally {
+    elsewhere.remove();
+    m.destroy();
+  }
+});
+
+it('allows exactly 10,000 listed photos', async () => {
+  const m = panel(null, Array.from({ length: 10_000 }, (_, i) => i + 1));
+  try {
+    m.button('Remove from library…').click();
+    await m.settle();
+    m.choose('listed');
+    await m.settle();
+    expect(m.text()).toContain('Remove 10000 photos from the library?');
+    expect(m.button('Remove').disabled).toBe(false);
   } finally {
     m.destroy();
   }

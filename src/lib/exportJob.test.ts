@@ -94,6 +94,13 @@ describe('job gating', () => {
       expect(canRemovePhotos({ ...idle, ...busy }), JSON.stringify(busy)).toBe(false);
     }
   });
+  it('keeps export, import and relink from starting while photos are removed or reloading', () => {
+    const removing = { importing: false, exportStage: null, removing: true } as const;
+    expect(canOpenExport(removing)).toBe(false);
+    expect(canStartImport(removing)).toBe(false);
+    expect(canRelink(removing)).toBe(false);
+    expect(canRemovePhotos(removing)).toBe(false);
+  });
   it('keeps relink and the backup and restore pickers from overlapping, both ways', () => {
     const idle = { importing: false, exportStage: null } as const;
     expect(canRelink({ ...idle, backingUp: true })).toBe(false);
