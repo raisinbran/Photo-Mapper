@@ -94,7 +94,10 @@
       note = { text: `Nothing was changed: ${e}`, error: true };
     } finally {
       busy = false;
-      void focus(member ? '[data-add]' : '[data-remove]');
+      // Bring focus back only if it was lost (its button was disabled or removed) or is still in the
+      // bar; a person who moved to another control during a slow write keeps their place.
+      const now = document.activeElement;
+      if (!now || now === document.body || root?.contains(now)) void focus(member ? '[data-add]' : '[data-remove]');
     }
   }
 </script>

@@ -169,6 +169,44 @@ it('moves focus to the photo choice when the change leaves the button it came fr
   }
 });
 
+it('leaves focus where the person moved it during a slow change', async () => {
+  const m = bar(5);
+  const elsewhere = document.body.appendChild(document.createElement('button'));
+  let finish = (_n: number) => {};
+  m.onapply.mockImplementationOnce(() => new Promise<number>((r) => (finish = r)));
+  try {
+    m.button('Add').click();
+    await m.settle();
+    elsewhere.focus();
+    finish(1);
+    await m.settle();
+    await m.settle();
+    expect(m.text()).toContain('Added 1 photo');
+    expect(document.activeElement).toBe(elsewhere);
+  } finally {
+    elsewhere.remove();
+    m.destroy();
+  }
+});
+
+it('brings focus back to the bar when the change took it away', async () => {
+  const m = bar(5);
+  let finish = (_n: number) => {};
+  m.onapply.mockImplementationOnce(() => new Promise<number>((r) => (finish = r)));
+  try {
+    m.button('Add').focus();
+    m.button('Add').click();
+    await m.settle();
+    (document.activeElement as HTMLElement | null)?.blur();
+    finish(1);
+    await m.settle();
+    await m.settle();
+    expect(document.activeElement).toBe(m.button('Add'));
+  } finally {
+    m.destroy();
+  }
+});
+
 it('allows 10,000 listed photos and refuses more', async () => {
   const m = bar(null, Array.from({ length: 10_000 }, (_, i) => i + 1));
   try {

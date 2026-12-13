@@ -30,6 +30,7 @@ its version and the date of the commit it was built from in **Settings > About**
 
 | Version | Date | Change |
 | --- | --- | --- |
+| 0.7.1 | 2026-12-13 | After adding or removing photos from a project or tag, keyboard focus stays where you moved it during a slow change. |
 | 0.6.0 | 2026-12-13 | Projects screen; add photos to projects and tags from the photo list; filter by project and tag (#143, slice 2). |
 | 0.5.0 | 2026-12-13 | Projects and tags stored in the library, with commands to manage them (no screens yet); library schema 10 (#143, slice 1). |
 | 0.4.0 | 2026-12-12 | Choose the units of a DXF drawing that declares none; library schema 9 (#139). |
