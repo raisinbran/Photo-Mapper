@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -222,6 +222,60 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
          PRIMARY KEY (group_id, photo_id)
      ) WITHOUT ROWID;
      CREATE INDEX photo_group_member_photo ON photo_group_member (photo_id);",
+    // v11: #143. Photos can now be removed from the library, so a removed photo's id must never be
+    // given to a later import: a preview, flag or project change still on its way would otherwise
+    // reach a different photo. Only AUTOINCREMENT promises that, and SQLite cannot add it in
+    // place, so the table is rebuilt with every row and id kept (the sequence starts at the
+    // highest id). Dropping `photo` would cascade to project and tag links, so those are set
+    // aside first, as v8 did for drawing layers.
+    "CREATE TEMP TABLE photo_group_member_keep AS SELECT group_id, photo_id FROM photo_group_member;
+     DROP TABLE photo_group_member;
+     CREATE TABLE photo_v11 (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         root_id INTEGER NOT NULL REFERENCES source_root(id),
+         rel_path TEXT NOT NULL
+             CHECK (rel_path <> '' AND substr(rel_path, 1, 1) <> '/' AND instr(rel_path, ':') = 0),
+         size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+         content_hash TEXT NOT NULL,
+         file_state TEXT NOT NULL DEFAULT 'present' CHECK (file_state IN ('present', 'missing')),
+         gps_state TEXT NOT NULL CHECK (gps_state IN ('located', 'absent', 'invalid')),
+         lat REAL CHECK (lat BETWEEN -90 AND 90),
+         lon REAL CHECK (lon BETWEEN -180 AND 180),
+         captured_wall TEXT,
+         captured_offset TEXT,
+         captured_utc TEXT,
+         make TEXT,
+         model TEXT,
+         orientation INTEGER CHECK (orientation BETWEEN 1 AND 8),
+         width INTEGER CHECK (width > 0),
+         height INTEGER CHECK (height > 0),
+         flagged INTEGER NOT NULL DEFAULT 0,
+         imported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+         file_stamp INTEGER,
+         UNIQUE (root_id, rel_path),
+         CHECK ((gps_state = 'located' AND lat IS NOT NULL AND lon IS NOT NULL)
+             OR (gps_state <> 'located' AND lat IS NULL AND lon IS NULL))
+     );
+     INSERT INTO photo_v11 (id, root_id, rel_path, size_bytes, content_hash, file_state, gps_state,
+         lat, lon, captured_wall, captured_offset, captured_utc, make, model, orientation, width,
+         height, flagged, imported_at, file_stamp)
+     SELECT id, root_id, rel_path, size_bytes, content_hash, file_state, gps_state, lat, lon,
+         captured_wall, captured_offset, captured_utc, make, model, orientation, width, height,
+         flagged, imported_at, file_stamp
+     FROM photo;
+     DROP TABLE photo;
+     ALTER TABLE photo_v11 RENAME TO photo;
+     CREATE INDEX photo_hash ON photo (content_hash);
+     CREATE INDEX photo_located ON photo (gps_state, file_state);
+     CREATE TABLE photo_group_member (
+         group_id INTEGER NOT NULL REFERENCES photo_group(id) ON DELETE CASCADE,
+         photo_id INTEGER NOT NULL REFERENCES photo(id) ON DELETE CASCADE,
+         PRIMARY KEY (group_id, photo_id)
+     ) WITHOUT ROWID;
+     CREATE INDEX photo_group_member_photo ON photo_group_member (photo_id);
+     INSERT INTO photo_group_member (group_id, photo_id)
+         SELECT group_id, photo_id FROM photo_group_member_keep;
+     DROP TABLE photo_group_member_keep;",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.

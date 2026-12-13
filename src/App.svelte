@@ -22,12 +22,14 @@
   import GroupsScreen from './lib/GroupsScreen.svelte';
   import { SORTS, isSortKey, sortPoints, type SortKey } from './lib/sort';
   import OrganizeBar from './lib/OrganizeBar.svelte';
+  import RemovePhotos from './lib/RemovePhotos.svelte';
   import { runFilterBench } from './lib/filterBench';
   import { createFlagger } from './lib/flags';
   import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
   import Icon from './lib/Icon.svelte';
   import {
     canOpenExport,
+    canRemovePhotos,
     canStartExport,
     canRunExport,
     canBackup,
@@ -354,6 +356,16 @@
     backingUp: backup.running,
     restoring: restore.busy,
   });
+
+  /** Removes photos from the library, then reloads the list and the projects and tags. */
+  async function removePhotos(ids: number[]): Promise<number> {
+    try {
+      return await api.removePhotos(ids);
+    } finally {
+      await loadPoints();
+      await refreshGroups();
+    }
+  }
 
   function openExport() {
     if (!canOpenExport(jobs) || printOpen) return;
@@ -694,6 +706,12 @@
             >
               Export originals ({visible.length})…
             </button>
+            <RemovePhotos
+              listed={visibleIds}
+              {selectedId}
+              blocked={!canRemovePhotos(jobs)}
+              onremove={removePhotos}
+            />
           {/if}
         </header>
         {#if visible.length > 0}

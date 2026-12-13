@@ -10,6 +10,7 @@ import {
   canBackup,
   canChooseRestore,
   canRelink,
+  canRemovePhotos,
   canStartImport,
   resultRows,
   runningView,
@@ -80,6 +81,19 @@ describe('running state', () => {
 });
 
 describe('job gating', () => {
+  it('lets photos be removed only while no import, export, relink, backup or restore runs', () => {
+    const idle = { importing: false, exportStage: null } as const;
+    expect(canRemovePhotos(idle)).toBe(true);
+    for (const busy of [
+      { importing: true },
+      { exportStage: 'confirm' as const },
+      { relinking: true },
+      { backingUp: true },
+      { restoring: true },
+    ]) {
+      expect(canRemovePhotos({ ...idle, ...busy }), JSON.stringify(busy)).toBe(false);
+    }
+  });
   it('keeps relink and the backup and restore pickers from overlapping, both ways', () => {
     const idle = { importing: false, exportStage: null } as const;
     expect(canRelink({ ...idle, backingUp: true })).toBe(false);

@@ -14,6 +14,7 @@ mod organize;
 pub mod print;
 mod profile;
 mod relink;
+mod remove;
 mod restore;
 #[cfg(test)]
 mod test_support;
@@ -992,6 +993,46 @@ fn remove_drawing(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
     lock(&state)?.remove_drawing(id).map_err(|e| e.to_string())
 }
 
+/// Removes the given photos from the library, all or nothing, and returns how many went. The
+/// original files are not touched. Refused while an import, file check, relink or export is
+/// running, so a file job never loses a photo part-way. A previewed export that included any of
+/// them has to be chosen again, and their cached previews are deleted.
+#[tauri::command]
+async fn remove_photos(app: tauri::AppHandle, ids: Vec<i64>) -> CmdResult<usize> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let busy = "Wait for the import, file check or export to finish, then try again.";
+        let _ops = match state.file_ops.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Err(busy.to_string()),
+        };
+        let running =
+            |job: &Mutex<Option<Arc<AtomicBool>>>| job.lock().map(|j| j.is_some()).unwrap_or(true);
+        if running(&state.import) || running(&state.export) {
+            return Err(busy.to_string());
+        }
+        let removed = lock(&state)?
+            .remove_photos(&ids)
+            .map_err(|e| e.to_string())?;
+        let mut pending = state
+            .export_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if pending
+            .as_ref()
+            .is_some_and(|p| p.ids.iter().any(|id| ids.contains(id)))
+        {
+            *pending = None;
+        }
+        drop(pending);
+        thumbs::forget(&state.thumbs_dir, &removed.unused_hashes);
+        Ok(removed.count)
+    })
+    .await
+    .map_err(|e| format!("Removing photos stopped unexpectedly: {e}"))?
+}
+
 /// Every project and tag with its member photo ids.
 #[tauri::command]
 fn list_groups(state: tauri::State<'_, AppState>) -> CmdResult<Vec<organize::PhotoGroup>> {
@@ -1243,6 +1284,7 @@ pub fn run() {
             rename_group,
             delete_group,
             set_group_members,
+            remove_photos,
             preview_registration,
             register_drawing,
             set_drawing_unit,
@@ -1373,6 +1415,16 @@ mod tests {
             store.set_photo_flag(999, true),
             Err(StoreError::UnknownId(999))
         ));
+
+        // Removing every photo returns an isolated profile to its fixtures, marked as such, and
+        // leaves a real library empty; the flag on a fixture is its own, not the removed photo's.
+        let ids: Vec<i64> = p.points.iter().map(|q| q.id).collect();
+        store.remove_photos(&ids).unwrap();
+        let p = map_points(&store, true).unwrap();
+        assert_eq!(p.source, PointSource::Fixtures);
+        assert!(!p.points.iter().any(|q| q.flagged));
+        let p = map_points(&store, false).unwrap();
+        assert_eq!((p.source, p.points.len()), (PointSource::Photos, 0));
     }
 
     /// One original disappears while another comes back: the missing count is unchanged, but the

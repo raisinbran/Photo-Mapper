@@ -49,6 +49,7 @@ const COMMANDS: &[&str] = &[
     "rename_group",
     "delete_group",
     "set_group_members",
+    "remove_photos",
 ];
 
 fn main() {

@@ -66,6 +66,9 @@ export const canOpenExport = (s: JobState): boolean =>
 /** A relink never overlaps an import or an export, or another relink. */
 export const canRelink = (s: JobState): boolean =>
   !s.importing && s.exportStage === null && !s.relinking && !s.backingUp && !s.restoring;
+/** Removing photos waits for every job that reads the library's photos or their files. */
+export const canRemovePhotos = (s: JobState): boolean =>
+  !s.importing && s.exportStage === null && !s.relinking && !s.backingUp && !s.restoring;
 /** Native pickers for backup and restore never overlap a relink picker, in either direction. */
 export const canBackup = (s: JobState): boolean => !s.backingUp && !s.relinking;
 export const canChooseRestore = (s: JobState): boolean => !s.restoring && !s.relinking;
