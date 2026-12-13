@@ -63,7 +63,7 @@ Parsed locally by NetLog source ID, event type and phase. Converted ticks using 
 
 ## Limits and cleanup
 
-**Event 5156 — NOT RUN.** No authorization received for elevation or audit changes at report time. Zero audit runs. No Windows audit policy changes.
+**Event 5156 — NOT RUN.** The owner authorized one pair. The unelevated auditpol query returned 0x522 (required privilege missing). Windows reported the elevation request canceled before the helper started. The original policy could not be read. No policy change, additional pair or event collection occurred. There was no change to restore.
 
 Polling can miss short processes, endpoint transitions and sockets between samples. UDP endpoint polling gives local bindings only. Browser NetLog cannot inventory all native traffic. No packet capture, interception, remote debugging or payload inspection. These results leave R10 open. A paired diagnostic using reopened WebView2 stores would target the unresolved browser sockets.
 
