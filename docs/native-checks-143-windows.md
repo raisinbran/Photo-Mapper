@@ -10,4 +10,6 @@ Windows · C PASS — Search b012 returned 100 by 0.31 s. Escape cleared it. All
 Windows · C PASS — Fable-1 returned 6,666 by 0.30 s. From 1 Jan 2025 reduced this to 3,293 by 0.30 s after the last digit, matching SQLite. Alt+F4 with date focus opened the calendar. Dismissed it and used Close.
 Windows · D PASS — Schema 10 imported 20,000 in 13.6 s. After quit, seeded three tags, three projects, 18 links and four flags in the closed test catalog. Current build showed 20,000 at 1.24 s from process start. Schema 11 quick_check passed and ordered photo, group and link row digests matched before and after.
 
-Windows · A, B, E NOT RUN at this checkpoint.
+Windows · B PASS — Center s00, zoom out until both clusters of three appear, pan across 180° and select Use map view as area. Exactly 6 of 60 shown, s00–s05 at ±179.50°, ±179.75° and ±179.99°. Zero distant matches.
+Windows · E PASS — Import five JPEGs and one ASCII DXF together, save two-point placement, quit, move the folder and relink after restart. “Relinked. 5 photos and 1 drawing found with identical content.” Preview loaded, Zoom to drawing showed the line and registration remained stored.
+Windows · A NOT RUN — Layout and keyboard checks pending. All 60 imported, 50 located, three cameras, three folders and two years. Seeded 40 tags and eight projects with 144 links in the closed catalog.
