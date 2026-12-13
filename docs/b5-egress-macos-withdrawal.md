@@ -74,3 +74,90 @@ and the new connections reached 157707 and 172701 received bytes.
 unchanged sampled counters during each off period, including the roughly
 31.7 seconds after run 3 covering deletion and panning. This does not prove
 absence of all network activity.
+
+## Throttled rerun, 2026-12-13 UTC
+
+**PASS for the three qualifying withdrawal and revival observations.**
+Each time, two more PNGs appeared after the first off reading. The same
+two connections remained open with unchanged sampled counters after the
+last completions. Re-enabling reused them and produced only zoom-4 PNGs.
+Cache clearing was not repeated.
+
+Fresh clone, main unchanged at the commit above. Built PR head
+`6c14818212e5933a9e5eeea02c12ac6da7200a2a` by the same locked procedure
+on macOS 27.0.1 (26A434), arm64. Clean tree, matching notices, ad-hoc
+signature verified, expected Gatekeeper rejection. Executable SHA-256
+`d74fda40d0171c078477378cfd2b8bc9f832a34c1bdb406b3e42c2d152aa25f0`.
+
+**0 — PASS.** At 08:36:37 both tools matched the same curl socket to
+example.com (HTTP 200, 162 ms, 3978 bytes in and 530 out sampled).
+
+**1 — PASS.** Resolved tile.openstreetmap.org immediately before loading
+a temporary PF anchor. One shared dnctl pipe limited inbound and outbound
+TCP traffic on remote port 443 for the resolved IPv4 and IPv6 addresses
+to 64 kbit/s. Only the IPv6 peer appeared in the app samples. IP matching
+can also affect other HTTPS traffic sharing those addresses. No interception
+or TLS changes. Removed the anchor rules and pipe and released the PF enable
+reference. The before and after snapshots matched exactly.
+
+| State | Before | After |
+|---|---|---|
+| PF / starter references | Disabled / none | Disabled / none |
+| Filter and scrub | Empty filter anchor and system scrub anchor | Same |
+| NAT, redirect, dummynet | System anchor points only | Same |
+| Pipes | None | None |
+
+Each launch used a new empty temporary profile, built-in synthetic points
+and the foreground release window. Same external tools and process scope
+as above. Median intervals were 52 ms for sqlite3 -readonly plus cache
+enumeration, 122 ms for lsof and 302 ms for nettop in the qualifying runs.
+The first attempt used 77 ms TCP sampling. Only the app showed sockets.
+Times below omit 08 hours. Settings time marks dispatch of the click,
+not the instant the view changed. Off is the first completed off sample.
+The preceding on samples ended 50, 54 and 56 ms earlier respectively.
+
+**2 — PASS in each qualifying run.** After the initial level loaded, zoomed
+to uncached level 3. The last two completed nettop samples before Settings
+showed increasing combined received bytes in every run. A and B identify
+each run's two connections in ascending local port order.
+
+| Run | Received bytes at last two sample times | Settings | Off | All files at off → settled | New PNGs while off and first seen |
+|---|---|---|---|---|---|
+| 1 | 106161 at 41:31.715 → 109010 at 41:32.016 | 41:32.312 | 41:33.016 | 38 → 42 | `3/4/2.png` 41:34.328, `3/5/4.png` 41:34.699 |
+| 2 | 101470 at 42:22.614 → 104126 at 42:22.917 | 42:23.209 | 42:23.899 | 36 → 40 | `3/5/2.png` 42:24.853, `3/4/4.png` 42:25.057 |
+| 3 | 108234 at 43:20.516 → 111697 at 43:20.821 | 43:21.055 | 43:21.723 | 38 → 42 | `3/4/4.png` 43:21.771, `3/6/4.png` 43:22.613 |
+
+Each PNG has an expiry file. No new socket appeared while off. Cumulative
+received/sent bytes below compare the first TCP sample after off with
+the final change before re-enable. Both counters then stayed unchanged
+in the samples until re-enable.
+
+| Run | First TCP sample after off | A | B | Last change | On again |
+|---|---|---|---|---|---|
+| 1 | 41:33.222 | 57049/3910 → 66439/3910 | 59191/8134 → 60573/8498 | 41:34.731 | 41:42.166 |
+| 2 | 42:24.133 | 62411/5548 → 67066/5548 | 48372/7946 → 52538/7946 | 42:25.334 | 42:32.464 |
+| 3 | 43:21.731 | 64764/4398 → 66274/4398 | 53440/4008 → 59174/4008 | 43:22.637 | 43:29.240 |
+
+**3 — PASS by file observation.** Zoomed in once while off, then enabled
+maps. No further level-3 PNG appeared. Runs 1 and 2 each added only
+`4/10/7.png` and `4/9/7.png`. Run 3 added 12 PNGs, all at level 4
+(x 8 through 11, y 6 through 8).
+
+**4 — PASS for observation.** Neither original socket disappeared on
+re-enable. Both carried more bytes and remained visible until quit.
+The last paired lsof readings were 41:47.345, 42:39.581 and 44:05.532
+(5.2, 7.1 and 36.3 seconds after re-enable). The first empty readings
+during quit were 41:47.492, 42:40.178 and 44:05.664. Exact TCP close
+times are unknown.
+
+**Earlier attempt — INCONCLUSIVE.** The last two pre-Settings readings
+at 40:40.024 and 40:40.099 both showed 22768 received bytes before the
+40:40.154 click. Initial level 2 was still loading. After off at 40:40.912,
+`2/2/1.png` and `2/3/3.png` appeared. Only level 4 followed re-enable.
+Replaced this attempt with a fresh run and used a longer TCP interval
+to measure progress across gaps between packets.
+
+Polling cannot prove request start times, distinguish queue cancellation
+from a view change or rule out brief sockets and requests without a file
+write. The results cover the observed windows only. Deleted all four
+profiles, their matching WebKit stores and temporary measurement logs.
