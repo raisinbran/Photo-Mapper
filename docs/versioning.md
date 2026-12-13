@@ -17,11 +17,20 @@ its version and the date of the commit it was built from in **Settings > About**
     their PR or issue numbers;
   - deletes every note in `changes/` except the README.
 - Notes can merge into `main` while a release PR is open, and updating the release branch brings
-  them in without a conflict. So after every update from `main`, and again just before it is
-  reviewed for merging, the release PR is redone from what is now in its `changes/` folder: pick
-  the number again (a new `minor` note turns a patch release into a minor one), rewrite the history
-  row from all of the notes, and delete all of them. The folder must hold only the README at the
-  head that is reviewed and merged.
+  them in without a conflict. The release branch has already deleted the notes it used and already
+  carries a new version, so neither its own `changes/` folder nor its own version can be used to
+  redo the release. After every update from `main`, the release PR is redone from the **latest
+  `main`** instead:
+  - start from `main`'s version and the full list of notes on `main`
+    (`git ls-tree --name-only origin/main changes/`, each read with
+    `git show origin/main:changes/<name>`), including those the release branch already deleted;
+  - pick the number again from that version and all of those notes (a new `minor` note turns a patch
+    release into a minor one), set it in the five places, and rewrite the history row from all of
+    those notes;
+  - delete every note, so the release branch's `changes/` holds only the README.
+- The release head that is reviewed and merged must contain the latest `main`. If `main` moves
+  before the merge, update and redo the release as above, then wait for green checks and a new
+  review at the new head.
 - **Settings > About** shows the version of the last release, then how many change notes the build
   has beyond it and the short id of the commit it was built from, then that commit's date, for
   example `Photo Mapper 0.8.1 + 3 changes (abc1234), last updated 2026-12-13`. The count and the
