@@ -19,6 +19,10 @@ its version and the date of the commit it was built from in **Settings > About**
   test checks only that the files agree, not that the number went up. So whenever an app-changing
   PR is updated from `main`, check that its version is still higher than `main`'s, and take the
   next number if it is not.
+- The date in the history below is the day the PR merged into `main`, as the merge commit records
+  it (`git log -1 --format=%cs` on that commit). It follows the time zone of whoever merged, not
+  UTC, and it is the date **Settings > About** shows for a build of that commit. A PR writes the day
+  it expects to merge; if it merges on another day, the next PR that adds a history row corrects it.
 - The "last updated" date is the date of the commit being built (`git log -1 --format=%cs`, read by
   `vite.config.ts`). A build from a folder without Git history shows "Not recorded".
 
@@ -26,7 +30,7 @@ its version and the date of the commit it was built from in **Settings > About**
 
 | Version | Date | Change |
 | --- | --- | --- |
-| 0.4.0 | 2026-12-13 | Choose the units of a DXF drawing that declares none; library schema 9 (#139). |
+| 0.4.0 | 2026-12-12 | Choose the units of a DXF drawing that declares none; library schema 9 (#139). |
 | 0.3.0 | 2026-12-12 | About section in Settings; these numbering rules written down (#126). |
 | 0.2.0 | 2026-12-11 | Print the map view to PDF (#132). Merged later on 0.2.0 without their own bump: print panel fixes (#134), coordinate-system suggestions from photo locations and Florida State Plane (#135), and the worldwide coordinate-system catalog (#136). |
 | 0.1.0 | 2026-12-11 | Everything up to and including PR #125 (LandXML import, schema 8, solid DXF fills, the issue handoff publisher). The version was not bumped before this. |
