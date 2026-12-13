@@ -6,26 +6,30 @@ its version and the date of the commit it was built from in **Settings > About**
 ## Rules
 
 - Stay on `0.x` until the V1 acceptance gate passes; V1 is `1.0.0`.
-- Every PR that changes what the app does bumps the version in that PR:
-  - **Minor** (`0.4.0` to `0.5.0`) for a new feature or a change in behaviour, a file format or the
-    library schema.
-  - **Patch** (`0.5.0` to `0.5.1`) for a fix that adds nothing new.
-- A PR that changes only docs, tests, CI or repository tools does not bump the version.
+- A PR that changes what the app does no longer bumps the version. It adds one change note in
+  [`changes/`](../changes/README.md) instead: a new file of its own, so two open PRs never touch the
+  same line. A PR that changes only docs, tests, CI or repository tools adds no note.
+- A release is its own small PR, opened when the owner asks for a new version. It:
+  - picks the next number from the notes: **minor** (`0.8.0` to `0.9.0`) if any note is a feature, a
+    change in behaviour, a file format or the library schema; otherwise **patch** (`0.8.0` to
+    `0.8.1`);
+  - sets that number in the five places below and adds one history row that sums up the notes, with
+    their PR or issue numbers;
+  - deletes the notes it gathered.
+- So **Settings > About** shows the version of the last release, and the date of the commit the
+  build came from; changes merged since the last release are listed in `changes/`.
 - The version lives in five places that must agree: `package.json`, both `version` fields at the
   top of `package-lock.json`, `src-tauri/Cargo.toml`, the `photo-mapper` entry in
   `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json`. `src/lib/about.test.ts` fails if they
-  differ or if the version is missing from the history below.
-- When two open PRs bump the version, Git can merge identical edits without a conflict, and the
-  test checks only that the files agree, not that the number went up. So whenever an app-changing
-  PR is updated from `main`, check that its version is still higher than `main`'s, and take the
-  next number if it is not.
-- The date in the history below is the day the PR merged into `main`: the committer date recorded
-  in the merge commit (`git log -1 --format=%cs` on that commit). That date is in the time zone
-  recorded with the commit, not converted to UTC, and it is the date **Settings > About** shows for
-  a build of that commit. A PR writes the day
-  it expects to merge; if it merges on another day, the next PR that adds a history row corrects it.
+  differ, if the version is missing from the history below, or if a change note is malformed.
+- The date in the history below is the day the release PR merged into `main`: the committer date
+  recorded in the merge commit (`git log -1 --format=%cs` on that commit). That date is in the time
+  zone recorded with the commit, not converted to UTC, and it is the date **Settings > About** shows
+  for a build of that commit. A release PR writes the day it expects to merge; if it merges on
+  another day, the next release corrects it.
 - The "last updated" date is the date of the commit being built (`git log -1 --format=%cs`, read by
   `vite.config.ts`). A build from a folder without Git history shows "Not recorded".
+- Rows up to 0.8.1 come from the earlier rule, when every app-changing PR bumped the version itself.
 
 ## History
 

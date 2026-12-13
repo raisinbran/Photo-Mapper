@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { LAST_UPDATED, versionLine } from './about';
 
@@ -19,6 +19,17 @@ describe('version numbering', () => {
   it('has an entry in the version history', () => {
     const history = read('docs/versioning.md');
     expect(history).toContain(`| ${pkg} |`);
+  });
+
+  it('keeps every change note to one kind and one change line', () => {
+    const notes = readdirSync(new URL('../../changes/', import.meta.url)).filter((n) => n !== 'README.md');
+    for (const name of notes) {
+      expect(name, name).toMatch(/^[a-z0-9][a-z0-9-]*\.md$/);
+      const lines = read(`changes/${name}`).trimEnd().split('\n');
+      expect(lines, name).toHaveLength(2);
+      expect(lines[0], name).toMatch(/^Kind: (minor|patch)$/);
+      expect(lines[1], name).toMatch(/^Change: \S.*$/);
+    }
   });
 });
 
