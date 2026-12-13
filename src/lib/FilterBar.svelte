@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { PhotoGroup } from './api';
+  import type { Bounds } from './geo';
   import { isActive, noFilters, type Filters } from './filters';
   import { tooltip } from './tooltip';
 
@@ -10,8 +12,35 @@
     total: number;
     /** Projects and tags, offered only when there are some. */
     groups?: PhotoGroup[];
+    /** The map's view as it is now, or why it can't be used; absent when there is no map. */
+    takearea?: () => Bounds | string;
+    /** Moves the map to show the area that is set. */
+    onshowarea?: (area: Bounds) => void;
   };
-  let { filters = $bindable(), cameras, matched, total, groups = [] }: Props = $props();
+  let { filters = $bindable(), cameras, matched, total, groups = [], takearea, onshowarea }: Props = $props();
+
+  let areaNote = $state<string | null>(null);
+  let areaBox = $state<HTMLElement>();
+
+  async function focusArea(text: string) {
+    await tick();
+    [...(areaBox?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.trim() === text)?.focus();
+  }
+  function useView() {
+    if (!takearea) return;
+    const r = takearea();
+    if (typeof r === 'string') {
+      areaNote = r;
+      return;
+    }
+    areaNote = null;
+    filters = { ...filters, area: r };
+    void focusArea('Remove area');
+  }
+  function removeArea() {
+    filters = { ...filters, area: null };
+    void focusArea('Use map view as area');
+  }
 
   const projects = $derived(groups.filter((g) => g.kind === 'project'));
   const tags = $derived(groups.filter((g) => g.kind === 'tag'));
@@ -27,6 +56,10 @@
 </script>
 
 <div class="filters" role="group" aria-label="Photo filters">
+  <label class="search">
+    File name contains
+    <input type="search" bind:value={filters.search} placeholder="Any" />
+  </label>
   <label>
     Camera
     <select bind:value={filters.camera}>
@@ -74,6 +107,26 @@
       <option value="only">Only these</option>
     </select>
   </label>
+  <div class="area" role="group" aria-label="Map area" bind:this={areaBox}>
+    {#if filters.area}
+      <span class="area-state">Map area set</span>
+      {#if onshowarea}
+        <button onclick={() => filters.area && onshowarea(filters.area)}>Show area</button>
+      {/if}
+      <button onclick={removeArea}>Remove area</button>
+    {:else}
+      <button
+        disabled={!takearea}
+        use:tooltip={!takearea
+          ? 'There is no map to take an area from.'
+          : 'Keep only photos inside the map as it is shown now. Moving the map later does not change it.'}
+        onclick={useView}>Use map view as area</button
+      >
+    {/if}
+  </div>
+  {#if areaNote && !filters.area}
+    <p class="area-note" role="alert">{areaNote}</p>
+  {/if}
   {#if tags.length > 0}
     <div class="tags" role="group" aria-label="Tags (a photo needs every one chosen)">
       {#each tags as t (t.id)}
@@ -95,6 +148,9 @@
     {/if}
     {#if filters.tags.length > 1}
       A photo needs every chosen tag.
+    {/if}
+    {#if filters.area}
+      Photos without a location are left out while a map area is set.
     {/if}
   {:else}
     Dates are the camera's own calendar date, no time zone applied.
@@ -136,6 +192,25 @@
     opacity: 0.6;
   }
   /* Many tags scroll inside about two rows, so the photo list and Clear stay in reach. */
+  .search {
+    flex: 1 1 100%;
+  }
+  .area {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+  }
+  .area-note {
+    flex: 1 1 100%;
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-danger);
+  }
+  .area-state {
+    font-size: var(--text-sm);
+    color: var(--color-text);
+  }
   .tags {
     display: flex;
     flex-wrap: wrap;

@@ -18,8 +18,9 @@
     type PointSource,
   } from './lib/api';
   import FilterBar from './lib/FilterBar.svelte';
-  import { applyFilters, cameras, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
+  import { applyFilters, areaFromCamera, cameras, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
   import GroupsScreen from './lib/GroupsScreen.svelte';
+  import { SORTS, isSortKey, sortPoints, type SortKey } from './lib/sort';
   import OrganizeBar from './lib/OrganizeBar.svelte';
   import { runFilterBench } from './lib/filterBench';
   import { createFlagger } from './lib/flags';
@@ -67,6 +68,8 @@
   let bounds = $state<Bounds | null>(null);
   let scope = $state<Scope>(localStorage.getItem('pm.scope') === 'view' ? 'view' : 'all');
   let filters = $state<Filters>({ ...noFilters });
+  const savedSort = localStorage.getItem('pm.sort');
+  let sort = $state<SortKey>(isSortKey(savedSort) ? savedSort : 'added');
   let groups = $state.raw<PhotoGroup[]>([]);
   let groupNote = $state<string | null>(null);
   let online = $state(false);
@@ -136,7 +139,9 @@
   const framed = $derived(unfiltered.filter(isLocated));
   const mapMounted = $derived(framed.length > 0 || mapLayers.length > 0 || holdsMap(drawings));
   // Bounds belong to a mounted map; with nothing to draw there is no map and so no view.
-  const visible = $derived(listed(shown, scope, framed.length > 0 ? bounds : null));
+  // Sorting orders the list only: the map draws `shown` as is, and export copies in catalog order.
+  const sorted = $derived(source === 'fixtures' ? shown : sortPoints(shown, sort));
+  const visible = $derived(listed(sorted, scope, framed.length > 0 ? bounds : null));
   const visibleIds = $derived(visible.map((p) => p.id));
   const selected = $derived(points.find((a) => a.id === selectedId) ?? null);
   const fixtures = $derived(source === 'fixtures');
@@ -146,6 +151,7 @@
 
   $effect(() => applyTheme(theme));
   $effect(() => localStorage.setItem('pm.scope', scope));
+  $effect(() => localStorage.setItem('pm.sort', sort));
   $effect(() => localStorage.setItem('pm.showMissing', String(showMissing)));
   // A photo hidden by the toggle or a filter can't stay selected: its header and preview would linger.
   $effect(() => {
@@ -616,14 +622,34 @@
             </label>
           {/if}
           {#if !fixtures && points.length > 0}
-            <FilterBar bind:filters cameras={cameraList} matched={shown.length} total={unfiltered.length} {groups} />
+            <FilterBar
+              bind:filters
+              cameras={cameraList}
+              matched={shown.length}
+              total={unfiltered.length}
+              {groups}
+              takearea={framed.length > 0 ? () => areaFromCamera(mapView?.camera() ?? null) : undefined}
+              onshowarea={(a) => mapView?.frameBox([[a.west, a.south], [a.east, a.north]])}
+            />
           {/if}
           {#if groupNote}
             <p class="hint" role="status">{groupNote}</p>
           {/if}
-          <div class="segmented" role="group" aria-label="List scope">
-            <button aria-pressed={scope === 'all'} onclick={() => (scope = 'all')}>All</button>
-            <button aria-pressed={scope === 'view'} onclick={() => (scope = 'view')}>In current view</button>
+          <div class="list-tools">
+            <div class="segmented" role="group" aria-label="List scope">
+              <button aria-pressed={scope === 'all'} onclick={() => (scope = 'all')}>All</button>
+              <button aria-pressed={scope === 'view'} onclick={() => (scope = 'view')}>In current view</button>
+            </div>
+            {#if !fixtures && points.length > 1}
+              <label class="sort">
+                Sort
+                <select bind:value={sort}>
+                  {#each Object.entries(SORTS) as [key, text] (key)}
+                    <option value={key}>{text}</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
           </div>
           {#if !fixtures && points.length > 0}
             {#if selected}
@@ -857,6 +883,29 @@
   }
   /* The controls above the list can outgrow the card (many tags, the preview, a question open).
      They then scroll on their own, and the list keeps the space PointList reserves for itself. */
+  .list-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .sort {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+  }
+  .sort select {
+    height: var(--control-height);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+    font: inherit;
+    max-width: 100%;
+  }
   .list-head {
     display: flex;
     flex-direction: column;
