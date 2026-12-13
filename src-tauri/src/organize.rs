@@ -478,7 +478,7 @@ mod tests {
             .unwrap();
         }
         let mut store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 10);
+        assert_eq!(store.schema_version().unwrap(), crate::db::SCHEMA_VERSION);
         let rows: Vec<(i64, bool)> = store
             .conn()
             .prepare("SELECT id, flagged FROM photo ORDER BY id")

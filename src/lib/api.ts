@@ -372,4 +372,9 @@ export const api = {
   /** Adds or removes up to 10,000 photos, all or nothing; resolves to how many links changed. */
   setGroupMembers: (kind: GroupKind, id: number, photoIds: number[], member: boolean) =>
     invoke<number>('set_group_members', { kind, id, photoIds, member }),
+  /**
+   * Removes up to 10,000 photos from the library, all or nothing; their files are not touched.
+   * Resolves to how many were removed. Refused while a file job runs.
+   */
+  removePhotos: (ids: number[]) => invoke<number>('remove_photos', { ids }),
 };
