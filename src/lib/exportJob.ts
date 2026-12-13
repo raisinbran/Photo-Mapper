@@ -58,7 +58,7 @@ export type JobState = {
   restoring?: boolean;
   /** Photos are being removed, or the list is reloading after a removal. */
   removing?: boolean;
-  /** The list could not be reloaded after a removal, so it may still show removed photos. */
+  /** No list load has applied since a removal, so the list may still show removed photos. */
   listStale?: boolean;
 };
 

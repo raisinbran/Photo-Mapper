@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { canOpenExport, canRemovePhotos } from './exportJob';
 import { listLoads } from './listLoads';
 
 /** A load whose answer the test releases by hand, in any order. */
@@ -15,14 +16,15 @@ function deferred<T>() {
 function setup() {
   const problems: (string | null)[] = [];
   const applied: string[] = [];
-  const loads = listLoads((p) => problems.push(p));
+  const state = { behind: false };
+  const loads = listLoads({ behind: (b) => (state.behind = b), problem: (p) => problems.push(p) });
   const problem = () => (problems.length ? problems[problems.length - 1] : null);
   const start = (rows: string) => {
     const answer = deferred<string>();
     const done = loads.load(() => answer.promise, (r) => applied.push(r)).catch(() => 'failed');
     return { answer, done, rows };
   };
-  return { loads, problems, applied, problem, start };
+  return { loads, problems, applied, problem, start, state };
 }
 
 it('reports a failed reload after a removal and clears it when a retry applies', async () => {
@@ -89,4 +91,32 @@ it('reports nothing for an ordinary failed load when no photos were removed', as
   load.answer.reject('disk busy');
   expect(await load.done).toBe('failed');
   expect(t.problems).toEqual([]);
+});
+
+it('reports the list as behind from the removal until a newer load applies, even before any failure', async () => {
+  const t = setup();
+  expect(t.state.behind).toBe(false);
+  t.loads.removed();
+  expect(t.state.behind).toBe(true);
+  const removalReload = t.start('removal');
+  const startupReload = t.start('startup');
+  // The jobs as the app builds them once the removal call itself has finished.
+  const jobs = () => ({ importing: false, exportStage: null, removing: false, listStale: t.state.behind });
+  // The superseded reload finishes first: it applies nothing, and the list is still behind, so
+  // export and removal stay off although no warning is shown.
+  removalReload.answer.resolve('rows A');
+  await removalReload.done;
+  expect(t.applied).toEqual([]);
+  expect(t.state.behind).toBe(true);
+  expect(t.problems).toEqual([]);
+  expect(canOpenExport(jobs())).toBe(false);
+  expect(canRemovePhotos(jobs())).toBe(false);
+  // The newest reload applies: the list has caught up, with no warning shown at any point.
+  startupReload.answer.resolve('rows B');
+  await startupReload.done;
+  expect(t.applied).toEqual(['rows B']);
+  expect(t.state.behind).toBe(false);
+  expect(t.problems).toEqual([null]);
+  expect(canOpenExport(jobs())).toBe(true);
+  expect(canRemovePhotos(jobs())).toBe(true);
 });

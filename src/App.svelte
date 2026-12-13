@@ -122,8 +122,10 @@
   let printOpen = $state(false);
   let removing = $state(false);
   let removeNote = $state<{ text: string; error: boolean } | null>(null);
-  // Set when the list could not be reloaded after a removal went through: the list still shows
-  // photos that are gone, so export and removal stay off until a reload works.
+  // True from the moment a removal commits until a newer list load applies its rows: the list may
+  // still show photos that are gone, so export and removal stay off. The warning and the reload
+  // button appear only if the newest load fails.
+  let listBehind = $state(false);
   let reloadProblem = $state<string | null>(null);
   // Kept while the app is open, so the next page starts from the last title and paper.
   let printSettings = $state(defaultPrintSettings());
@@ -198,7 +200,10 @@
 
   // Startup check, import, relink and removal can all reload; only the newest request may apply
   // its answer, and only it decides whether the list has caught up with a removal.
-  const loads = listLoads((problem) => (reloadProblem = problem));
+  const loads = listLoads({
+    behind: (behind) => (listBehind = behind),
+    problem: (problem) => (reloadProblem = problem),
+  });
   function loadPoints(): Promise<void> {
     return loads.load(() => api.listPoints(), applyPoints);
   }
@@ -368,7 +373,7 @@
     backingUp: backup.running,
     restoring: restore.busy,
     removing,
-    listStale: reloadProblem !== null,
+    listStale: listBehind,
   });
 
   /**
