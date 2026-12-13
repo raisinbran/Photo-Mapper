@@ -128,3 +128,7 @@ Both successful logged TCP connections matched a sampled network-service socket 
 The R6 and R7 address strings were absent from the respective event sets. The logs contained no successful TCP connect corresponding to either browser pair. This leaves an observation gap even with paired Default NetLogs. A similar lifetime alone cannot establish a common service or exclude application input.
 
 **Event 5156 — NOT RUN in this follow-up.** The prior authorization covered the earlier pair only. No further audit or security changes were made. Deleted the temporary host, SDK copy, all profiles, process and endpoint records and NetLogs. Verified removal. No raw captures were uploaded. R10 remains open for owner disposition and the unresolved browser traffic.
+
+## Owner decision, 2026-12-13
+
+The owner accepted the runtime's own traffic recorded here (configuration GETs, component-updater POSTs and the two unattributed browser sockets after a reused store) as WebView2's own, outside Photo Mapper's privacy promise. It is stated as a known limit in the [release notes](release-notes-and-limits.md#online-maps-and-privacy). The traffic was not decrypted, so its contents, and the purpose of the two browser sockets, remain unknown; this is a disposition, not a measured pass. Turning off WebView2's update and safe-browsing lookups for the app's window is a possible follow-up and was not started.
