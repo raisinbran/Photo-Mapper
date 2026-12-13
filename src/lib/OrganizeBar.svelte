@@ -94,11 +94,21 @@
       note = { text: `Nothing was changed: ${e}`, error: true };
     } finally {
       busy = false;
-      // Bring focus back only if it was lost (its button was disabled or removed) or is still in the
-      // bar; a person who moved to another control during a slow write keeps their place.
-      const now = document.activeElement;
-      if (!now || now === document.body || root?.contains(now)) void focus(member ? '[data-add]' : '[data-remove]');
+      void restore(member ? '[data-add]' : '[data-remove]');
     }
+  }
+
+  /**
+   * After a change, puts focus back on its action only if focus was lost (the button was disabled or
+   * the question removed) or still sits on that action. A person who moved to any other control
+   * during a slow write, inside the bar or out of it, keeps their place. Checked after the update
+   * renders, so nothing queued earlier overrides where focus is by then.
+   */
+  async function restore(selector: string) {
+    await tick();
+    const now = document.activeElement;
+    const action = root?.querySelector(selector);
+    if (!now || now === document.body || now === action) void focus(selector);
   }
 </script>
 

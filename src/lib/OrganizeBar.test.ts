@@ -189,6 +189,28 @@ it('leaves focus where the person moved it during a slow change', async () => {
   }
 });
 
+it('leaves focus on a picker in the bar that the person moved to during a slow change', async () => {
+  for (const name of ['Project or tag', 'Which photos']) {
+    const m = bar(5);
+    let finish = (_n: number) => {};
+    m.onapply.mockImplementationOnce(() => new Promise<number>((r) => (finish = r)));
+    try {
+      m.button('Add').focus();
+      m.button('Add').click();
+      await m.settle();
+      const picker = m.target.querySelector<HTMLSelectElement>(`[aria-label="${name}"]`)!;
+      picker.focus();
+      finish(1);
+      await m.settle();
+      await m.settle();
+      expect(m.text()).toContain('Added 1 photo');
+      expect(document.activeElement).toBe(picker);
+    } finally {
+      m.destroy();
+    }
+  }
+});
+
 it('brings focus back to the bar when the change took it away', async () => {
   const m = bar(5);
   let finish = (_n: number) => {};
