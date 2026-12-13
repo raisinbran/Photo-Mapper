@@ -1,6 +1,6 @@
 [package]
 name = "photo-mapper"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.89"
 license = "UNLICENSED"
@@ -31,6 +31,8 @@ proj4rs = { version = "=0.3.1", default-features = false }
 quick-xml = { version = "=0.42.0", default-features = false }
 # Name comparison only: NFC and NFD spellings are one name on macOS file systems.
 unicode-normalization = { version = "=0.1.25", default-features = false, features = ["std"] }
+# Unicode default case folding for project and tag name keys (MIT, unicode-rs; Unicode 16 tables).
+caseless = "=0.2.2"
 
 
 # Windows only: reads a file's change time (not exposed by stable std) for the startup file check.

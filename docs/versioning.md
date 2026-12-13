@@ -30,6 +30,7 @@ its version and the date of the commit it was built from in **Settings > About**
 
 | Version | Date | Change |
 | --- | --- | --- |
+| 0.5.0 | 2026-12-13 | Projects and tags stored in the library, with commands to manage them (no screens yet); library schema 10 (#143, slice 1). |
 | 0.4.0 | 2026-12-12 | Choose the units of a DXF drawing that declares none; library schema 9 (#139). |
 | 0.3.0 | 2026-12-12 | About section in Settings; these numbering rules written down (#126). |
 | 0.2.0 | 2026-12-11 | Print the map view to PDF (#132). Merged later on 0.2.0 without their own bump: print panel fixes (#134), coordinate-system suggestions from photo locations and Florida State Plane (#135), and the worldwide coordinate-system catalog (#136). |

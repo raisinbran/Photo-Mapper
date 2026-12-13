@@ -10,6 +10,7 @@ mod import;
 mod link;
 mod lock;
 mod metadata;
+mod organize;
 pub mod print;
 mod profile;
 mod relink;
@@ -991,6 +992,62 @@ fn remove_drawing(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
     lock(&state)?.remove_drawing(id).map_err(|e| e.to_string())
 }
 
+/// Every project and tag with its member photo ids.
+#[tauri::command]
+fn list_groups(state: tauri::State<'_, AppState>) -> CmdResult<Vec<organize::PhotoGroup>> {
+    lock(&state)?.groups().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_group(
+    state: tauri::State<'_, AppState>,
+    kind: organize::GroupKind,
+    name: String,
+) -> CmdResult<organize::PhotoGroup> {
+    lock(&state)?
+        .create_group(kind, &name)
+        .map_err(|e| e.to_string())
+}
+
+/// Returns the name as stored.
+#[tauri::command]
+fn rename_group(
+    state: tauri::State<'_, AppState>,
+    kind: organize::GroupKind,
+    id: i64,
+    name: String,
+) -> CmdResult<String> {
+    lock(&state)?
+        .rename_group(kind, id, &name)
+        .map_err(|e| e.to_string())
+}
+
+/// Removes the project or tag and its links; the photos stay in the library.
+#[tauri::command]
+fn delete_group(
+    state: tauri::State<'_, AppState>,
+    kind: organize::GroupKind,
+    id: i64,
+) -> CmdResult<()> {
+    lock(&state)?
+        .delete_group(kind, id)
+        .map_err(|e| e.to_string())
+}
+
+/// Adds or removes the listed photos, all or nothing. Returns how many links changed.
+#[tauri::command]
+fn set_group_members(
+    state: tauri::State<'_, AppState>,
+    kind: organize::GroupKind,
+    id: i64,
+    photo_ids: Vec<i64>,
+    member: bool,
+) -> CmdResult<usize> {
+    lock(&state)?
+        .set_group_members(kind, id, &photo_ids, member)
+        .map_err(|e| e.to_string())
+}
+
 /// Cancels a staged restore; the current library stays as it is.
 #[tauri::command]
 fn discard_restore(state: tauri::State<'_, AppState>) -> CmdResult<()> {
@@ -1181,6 +1238,11 @@ pub fn run() {
             set_drawing_opacity,
             set_drawing_layer_visible,
             remove_drawing,
+            list_groups,
+            create_group,
+            rename_group,
+            delete_group,
+            set_group_members,
             preview_registration,
             register_drawing,
             set_drawing_unit,

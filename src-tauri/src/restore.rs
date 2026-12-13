@@ -126,6 +126,9 @@ fn validate(path: &Path) -> Result<i64, String> {
     let photos = store.all_photos().map_err(bad)?;
     let files = store.photo_files().map_err(bad)?;
     store.online_maps().map_err(bad)?;
+    store.groups().map_err(|_| {
+        "That backup's projects or tags are unreadable and it was not used.".to_string()
+    })?;
     store
         .check_drawings()
         .map_err(|_| "That backup's drawings are unreadable and it was not used.".to_string())?;
@@ -152,7 +155,8 @@ fn validate(path: &Path) -> Result<i64, String> {
         .map_err(bad_sql)?;
     if broken != 0 {
         return Err(
-            "That backup has photos that point at missing source folders and was not used.".into(),
+            "That backup links to photos or source folders it does not have and was not used."
+                .into(),
         );
     }
     // The migrated copy is checked again, including CHECK and NOT NULL constraints, and its
@@ -1520,6 +1524,59 @@ mod tests {
     }
 
     #[test]
+    fn projects_and_tags_come_back_from_a_backup_and_broken_ones_are_refused() {
+        use crate::organize::GroupKind;
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let src = Scratch::new("rs-bk-src");
+        let mut store = Store::open(&src.path().join(LIBRARY)).unwrap();
+        fill(&mut store, 3);
+        let p = store.create_group(GroupKind::Project, "North").unwrap().id;
+        let t = store.create_group(GroupKind::Tag, "Damage").unwrap().id;
+        store
+            .set_group_members(GroupKind::Project, p, &[1, 3], true)
+            .unwrap();
+        store
+            .set_group_members(GroupKind::Tag, t, &[3], true)
+            .unwrap();
+        let expected = store.groups().unwrap();
+        let store = Mutex::new(store);
+        let file = bk
+            .path()
+            .join(backup::create(&store, bk.path()).unwrap().file_name);
+
+        stage(lib.path(), &file).unwrap();
+        let copy = Store::open(&lib.path().join(PENDING)).unwrap();
+        assert_eq!(copy.groups().unwrap(), expected);
+        drop(copy);
+        discard(lib.path()).unwrap();
+
+        // A link to a photo that is not there, written with foreign keys off.
+        let orphan = bk.path().join("orphan.sqlite3");
+        std::fs::copy(&file, &orphan).unwrap();
+        let c = Connection::open(&orphan).unwrap();
+        c.pragma_update(None, "foreign_keys", false).unwrap();
+        c.execute("INSERT INTO photo_group_member VALUES (?1, 99)", [p])
+            .unwrap();
+        drop(c);
+        assert!(stage(lib.path(), &orphan)
+            .unwrap_err()
+            .contains("links to photos or source folders"));
+
+        // A name the app would never store.
+        let named = bk.path().join("named.sqlite3");
+        std::fs::copy(&file, &named).unwrap();
+        let c = Connection::open(&named).unwrap();
+        c.execute("UPDATE photo_group SET name = 'North ' WHERE id = ?1", [p])
+            .unwrap();
+        drop(c);
+        assert!(stage(lib.path(), &named)
+            .unwrap_err()
+            .contains("projects or tags"));
+        assert!(staged(lib.path()).is_none());
+    }
+
+    #[test]
     fn a_readable_database_missing_a_required_unique_key_is_rejected() {
         let lib = Scratch::new("rs-lib");
         let bk = Scratch::new("rs-bk");
@@ -1710,7 +1767,7 @@ mod tests {
         let bk = Scratch::new("rs-bk");
         let file = backup_with_drawings(bk.path(), false);
         // Turn the backup back into a v7 library: the drawing table as v7 defined it (DXF only,
-        // no hint column), with the same rows. Foreign keys are turned off first, so replacing
+        // no hint column), with the same rows, and no v10 tables. Foreign keys are turned off first, so replacing
         // the table leaves the layer rows alone.
         {
             let v8 = crate::db::MIGRATIONS[7];
@@ -1735,6 +1792,8 @@ mod tests {
                  FROM drawing;
                  DROP TABLE drawing;
                  ALTER TABLE drawing_v7 RENAME TO drawing;
+                 DROP TABLE photo_group_member;
+                 DROP TABLE photo_group;
                  PRAGMA user_version = 7;"
             ))
             .unwrap();
@@ -1869,7 +1928,7 @@ mod tests {
         let mut live = Store::open(&lib.path().join(LIBRARY)).unwrap();
         fill(&mut live, 1);
         let err = stage(lib.path(), &file).unwrap_err();
-        assert!(err.contains("missing source folders"), "{err}");
+        assert!(err.contains("links to photos or source folders"), "{err}");
         assert!(staged(lib.path()).is_none());
         assert_eq!(live.catalog_counts().unwrap().total, 1);
     }
@@ -1883,7 +1942,7 @@ mod tests {
         stage(lib.path(), &file).unwrap();
         drop_source_roots(&lib.path().join(PENDING));
         let err = apply_pending(lib.path(), "t").unwrap_err();
-        assert!(err.contains("missing source folders"), "{err}");
+        assert!(err.contains("links to photos or source folders"), "{err}");
         assert!(!lib.path().join(JOURNAL).exists() && holders(lib.path()).is_empty());
         assert!(
             lib.path().join(LIBRARY).exists() && lib.path().join("library.sqlite3-wal").exists()
