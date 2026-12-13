@@ -30,6 +30,10 @@ pub struct Relinked {
     pub absent: usize,
     /// Photos and drawings whose file there has the same name but different content.
     pub different: usize,
+    /// How many of `matched` are drawings, so the photos are `matched - matched_drawings`.
+    pub matched_drawings: usize,
+    /// How many of `absent` are drawings.
+    pub absent_drawings: usize,
     /// Why nothing changed, when `applied` is false.
     pub reason: Option<String>,
 }
@@ -59,12 +63,14 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
             .collect();
         (old, files, drawings, others)
     };
-    let refuse = |reason: &str, counts: (usize, usize, usize)| Relinked {
+    let refuse = |reason: &str, counts: (usize, usize, usize), drawn: (usize, usize)| Relinked {
         applied: false,
         redirected: false,
         matched: counts.0,
         absent: counts.1,
         different: counts.2,
+        matched_drawings: drawn.0,
+        absent_drawings: drawn.1,
         reason: Some(reason.to_string()),
     };
 
@@ -81,6 +87,7 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
         return Ok(refuse(
             "Another source folder already uses that location.",
             (0, 0, 0),
+            (0, 0),
         ));
     }
 
@@ -101,6 +108,7 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
             },
         }
     }
+    let (photos_matched, photos_absent) = (matched, absent);
     let mut drawing_states: Vec<(i64, bool)> = Vec::with_capacity(drawings.len());
     for d in &drawings {
         match resolve_original(&new_path, &d.rel_path) {
@@ -118,16 +126,19 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
         }
     }
     let counts = (matched, absent, different);
+    let drawn = (matched - photos_matched, absent - photos_absent);
     if different > 0 {
         return Ok(refuse(
             "Some files there have the same names but different content, so nothing was changed.",
             counts,
+            drawn,
         ));
     }
     if matched == 0 {
         return Ok(refuse(
             "None of this folder's files were found there, so nothing was changed.",
             counts,
+            drawn,
         ));
     }
     // One transaction: the new path and every verified state, or nothing.
@@ -147,6 +158,8 @@ pub fn relink(store: &Mutex<Store>, root_id: i64, picked: &Path) -> Result<Relin
         matched,
         absent,
         different,
+        matched_drawings: drawn.0,
+        absent_drawings: drawn.1,
         reason: None,
     })
 }
@@ -360,7 +373,7 @@ mod tests {
 
         let r = relink(&store, 1, new.path()).unwrap();
         assert!(!r.applied);
-        assert_eq!((r.matched, r.different), (2, 1));
+        assert_eq!((r.matched, r.different, r.matched_drawings), (2, 1, 0));
         assert_eq!(store.lock().unwrap().roots().unwrap()[0].path, before);
         assert!(store.lock().unwrap().drawings().unwrap()[0].file_present);
     }
@@ -383,6 +396,8 @@ mod tests {
         let r = relink(&store, 1, new.path()).unwrap();
         assert!(r.applied && r.redirected);
         assert_eq!((r.matched, r.absent, r.different), (2, 1, 0));
+        // One of the two matches and the one absent file are drawings, not photos (#155).
+        assert_eq!((r.matched_drawings, r.absent_drawings), (1, 1));
         let list = store.lock().unwrap().drawings().unwrap();
         let present = |id| list.iter().find(|d| d.id == id).unwrap().file_present;
         assert!(present(kept) && !present(gone));
@@ -396,7 +411,7 @@ mod tests {
         let new = Scratch::new("rl-new");
         fs::copy(old.path().join("keep.dxf"), new.path().join("keep.dxf")).unwrap();
         let r = relink(&store, 1, new.path()).unwrap();
-        assert!(r.applied && r.matched == 1);
+        assert!(r.applied && r.matched == 1 && r.matched_drawings == 1);
     }
 
     #[test]

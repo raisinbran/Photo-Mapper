@@ -105,7 +105,8 @@
 <style>
   .viewport {
     flex: 1;
-    min-height: 0;
+    /* At least four rows stay visible however tall the controls above it get. */
+    min-height: calc(4 * var(--list-row-height));
     overflow-y: auto;
     border-radius: var(--radius-control);
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Point } from './api';
-import { applyFilters, cameras, isActive, noFilters } from './filters';
+import type { PhotoGroup, Point } from './api';
+import { applyFilters, areaFromCamera, cameras, indexGroups, isActive, nameMatcher, noFilters, pruneGroups } from './filters';
 
 const pt = (id: number, camera: string | null, taken: string | null): Point => ({
   id, label: `p${id}`, lon: 0, lat: 0, flagged: false, missing: false, rev: null, camera, taken,
@@ -40,11 +40,106 @@ describe('applyFilters', () => {
     expect(ids(applyFilters(all, { ...noFilters, undated: 'include' }))).toEqual([1, 2, 3, 4]);
   });
   it('combines camera and date', () => {
-    expect(ids(applyFilters(all, { camera: 'Canon R5', from: '2024-06-10', to: '', undated: 'hide' }))).toEqual([2]);
+    expect(ids(applyFilters(all, { ...noFilters, camera: 'Canon R5', from: '2024-06-10' }))).toEqual([2]);
   });
   it('matches nothing for a reversed range and ignores half-typed dates', () => {
     expect(applyFilters(all, { ...noFilters, from: '2024-06-15', to: '2024-06-01' })).toEqual([]);
     expect(ids(applyFilters(all, { ...noFilters, from: '2024-06' }))).toEqual([1, 2, 3, 4]);
+  });
+});
+
+const groups: PhotoGroup[] = [
+  { id: 10, kind: 'project', name: 'Site A', photoIds: [1, 2] },
+  { id: 11, kind: 'project', name: 'Site B', photoIds: [2] },
+  { id: 20, kind: 'tag', name: 'Damage', photoIds: [2, 3] },
+  { id: 21, kind: 'tag', name: 'Roof', photoIds: [3, 4] },
+];
+const index = indexGroups(groups);
+
+describe('project and tag filters', () => {
+  it('counts as active', () => {
+    expect(isActive({ ...noFilters, project: 10 })).toBe(true);
+    expect(isActive({ ...noFilters, project: 'none' })).toBe(true);
+    expect(isActive({ ...noFilters, tags: [20] })).toBe(true);
+  });
+  it('filters by one project, or by photos in no project', () => {
+    expect(ids(applyFilters(all, { ...noFilters, project: 10 }, index))).toEqual([1, 2]);
+    expect(ids(applyFilters(all, { ...noFilters, project: 11 }, index))).toEqual([2]);
+    expect(ids(applyFilters(all, { ...noFilters, project: 'none' }, index))).toEqual([3, 4]);
+  });
+  it('needs every chosen tag', () => {
+    expect(ids(applyFilters(all, { ...noFilters, tags: [20] }, index))).toEqual([2, 3]);
+    expect(ids(applyFilters(all, { ...noFilters, tags: [20, 21] }, index))).toEqual([3]);
+  });
+  it('combines with camera and project', () => {
+    expect(ids(applyFilters(all, { ...noFilters, camera: 'Canon R5', tags: [20] }, index))).toEqual([2]);
+    expect(applyFilters(all, { ...noFilters, project: 10, tags: [21] }, index)).toEqual([]);
+  });
+  it('matches nothing for a project or tag it does not know', () => {
+    expect(applyFilters(all, { ...noFilters, project: 99 }, index)).toEqual([]);
+    expect(applyFilters(all, { ...noFilters, tags: [99] })).toEqual([]);
+  });
+  it('drops deleted projects and tags and says when the project went', () => {
+    const f = { ...noFilters, project: 11, tags: [20, 21] };
+    expect(pruneGroups(f, groups).filters).toBe(f);
+    const left = groups.filter((g) => g.id !== 11 && g.id !== 21);
+    expect(pruneGroups(f, left)).toEqual({ filters: { ...f, project: null, tags: [20] }, lostProject: true });
+    expect(pruneGroups({ ...f, project: 'none' }, left).lostProject).toBe(false);
+    const noProjects = groups.filter((g) => g.kind === 'tag');
+    expect(pruneGroups({ ...noFilters, project: 'none' }, noProjects)).toEqual({ filters: noFilters, lostProject: false });
+  });
+});
+
+describe('file name search and map area', () => {
+  const at = (id: number, label: string, lon: number | null, lat: number | null): Point => ({
+    ...pt(id, null, null), label, lon, lat,
+  });
+  const places = [
+    at(1, 'Site_A-001.JPG', 179.5, 10),
+    at(2, 'site_a-002.jpg', -179.5, 10),
+    at(3, 'Ölbrücke.png', 0, 10),
+    at(4, 'no-gps.jpg', null, null),
+    at(5, 'edge.jpg', 170, 20),
+  ];
+  it('matches a literal part of the file name, ignoring letter case and spaces around it', () => {
+    expect(ids(applyFilters(places, { ...noFilters, search: ' SITE_A ' }))).toEqual([1, 2]);
+    expect(ids(applyFilters(places, { ...noFilters, search: 'ölbrücke'.normalize('NFD') }))).toEqual([3]);
+    // Pattern characters are plain text, not a pattern.
+    expect(applyFilters(places, { ...noFilters, search: 'site.a' })).toEqual([]);
+    expect(isActive({ ...noFilters, search: '   ' })).toBe(false);
+  });
+  it('matches letters under simple case folding, not longer folds', () => {
+    const has = (name: string, q: string) => nameMatcher(q)!(name);
+    expect(has('ΟΣ_001.jpg', 'οσ')).toBe(true);
+    expect(has('οδος.jpg', 'ΟΔΟΣ')).toBe(true);
+    expect(has('ẞ.jpg', 'ß')).toBe(true);
+    expect(has('Straße.jpg', 'STRASSE')).toBe(false);
+    expect(has('a.b(1)[x]/y|z^$.jpg', '.B(1)[X]/Y|Z^$')).toBe(true);
+    expect(has('ab.jpg', 'a.')).toBe(false);
+    expect(nameMatcher('  ')).toBeNull();
+  });
+  it('takes the area from the camera only when the map is loaded, still, north-up and flat', () => {
+    const bounds = { west: 170, south: 0, east: 190, north: 20 };
+    const cam = { moving: false, bearing: 0, pitch: 0, bounds };
+    expect(areaFromCamera(null)).toContain('still loading');
+    expect(areaFromCamera({ ...cam, moving: true })).toContain('still moving');
+    expect(areaFromCamera({ ...cam, pitch: 10 })).toContain('turned or tilted');
+    const area = areaFromCamera(cam);
+    expect(area).toEqual(bounds);
+    expect(area).not.toBe(bounds);
+  });
+  it('keeps located photos inside the area, across the antimeridian, edges included', () => {
+    const area = { west: 170, south: 0, east: 190, north: 20 };
+    expect(isActive({ ...noFilters, area })).toBe(true);
+    expect(ids(applyFilters(places, { ...noFilters, area }))).toEqual([1, 2, 5]);
+  });
+  it('never treats a photo without a location as inside an area', () => {
+    const world = { west: -180, south: -90, east: 180, north: 90 };
+    expect(ids(applyFilters(places, { ...noFilters, area: world }))).toEqual([1, 2, 3, 5]);
+  });
+  it('combines search and area with the other filters', () => {
+    const area = { west: 170, south: 0, east: 190, north: 20 };
+    expect(ids(applyFilters(places, { ...noFilters, area, search: '002' }))).toEqual([2]);
   });
 });
 
