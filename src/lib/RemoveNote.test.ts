@@ -105,3 +105,39 @@ it('leaves focus where the person moved it during a slow reload', async () => {
     m.destroy();
   }
 });
+
+it('moves lost focus to the outcome after a removal that emptied the list', async () => {
+  const m = note(null);
+  try {
+    m.shown.value = null;
+    await m.settle();
+    (document.activeElement as HTMLElement | null)?.blur();
+    m.shown.value = { text: 'Removed 51 photos from the library. Their files were not changed.', error: false };
+    await m.settle();
+    await m.settle();
+    expect(document.activeElement).toBe(m.target.querySelector('[data-outcome]'));
+    expect(m.text()).toContain('Removed 51 photos');
+  } finally {
+    m.destroy();
+  }
+});
+
+it('leaves focus on a control that the remove panel gave it back to', async () => {
+  const m = note(null);
+  const opener = document.createElement('button');
+  document.body.append(opener);
+  try {
+    m.shown.value = null;
+    await m.settle();
+    m.shown.value = { text: 'Removed 1 photo from the library. Their files were not changed.', error: false };
+    // The panel puts focus back on its button a tick after the outcome is set.
+    await Promise.resolve();
+    opener.focus();
+    await m.settle();
+    await m.settle();
+    expect(document.activeElement).toBe(opener);
+  } finally {
+    opener.remove();
+    m.destroy();
+  }
+});
