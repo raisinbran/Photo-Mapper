@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushSync } from 'svelte';
 import { expect, it } from 'vitest';
 import { render } from '../test/dom';
 import { box } from '../test/reactive.svelte';
@@ -138,6 +139,21 @@ it('leaves focus on a control that the remove panel gave it back to', async () =
     expect(document.activeElement).toBe(opener);
   } finally {
     opener.remove();
+    m.destroy();
+  }
+});
+
+it('gives the outcome line a live-region role and an accessible name', () => {
+  const m = note(null);
+  try {
+    const line = m.target.querySelector('[data-outcome]')!;
+    expect(line.getAttribute('role')).toBe('status');
+    expect(line.getAttribute('aria-label')).toBe(removed.text);
+    m.shown.value = { text: 'Nothing was removed.', error: true };
+    flushSync();
+    expect(line.getAttribute('role')).toBe('alert');
+    expect(line.getAttribute('aria-label')).toBe('Nothing was removed.');
+  } finally {
     m.destroy();
   }
 });
