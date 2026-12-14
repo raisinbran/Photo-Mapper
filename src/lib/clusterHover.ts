@@ -1,0 +1,91 @@
+// Decides which map cluster the hover card is about. Its photos are read asynchronously, so a card
+// is shown only if the pointer is still on the cluster that asked for it.
+
+/** How many photos a cluster card pictures. The preview cache keeps two loads running plus the newest waiting one, so more would be dropped. */
+export const CLUSTER_PREVIEW_MAX = 3;
+
+export type ClusterTarget = {
+  clusterId: number;
+  /** Photos in the cluster. A cluster that gains or loses photos is a different card. */
+  count: number;
+  /** Where the cluster is drawn, in the stored world copy. */
+  lon: number;
+  lat: number;
+  /** World copy under the pointer, in degrees. */
+  shift: number;
+};
+
+export class ClusterHover {
+  private current: ClusterTarget | null = null;
+  private shown = false;
+  private dismissed = false;
+  /** Bumped on every change of target, so a late answer for an old one is ignored. */
+  private turn = 0;
+
+  constructor(
+    private load: (t: ClusterTarget) => Promise<number[]>,
+    private show: (t: ClusterTarget, ids: number[]) => void,
+    private hide: () => void,
+  ) {}
+
+  /** The pointer is over this cluster. */
+  move(t: ClusterTarget) {
+    const c = this.current;
+    if (c && c.clusterId === t.clusterId && c.count === t.count && c.shift === t.shift) return;
+    this.reset();
+    this.current = t;
+    const mine = this.turn;
+    this.load(t).then(
+      (ids) => {
+        if (mine !== this.turn || this.dismissed || ids.length === 0) return;
+        this.shown = true;
+        this.show(t, ids);
+      },
+      () => {
+        // No card is better than a wrong one.
+      },
+    );
+  }
+
+  /** Escape: hide the card, and keep it hidden until the pointer reaches a different cluster. */
+  dismiss() {
+    if (!this.current || this.dismissed) return;
+    this.dismissed = true;
+    this.turn++;
+    this.hideIfShown();
+  }
+
+  /** The pointer left the cluster, pressed, or the map changed under it. */
+  leave() {
+    this.reset();
+    this.current = null;
+  }
+
+  private reset() {
+    this.turn++;
+    this.dismissed = false;
+    this.hideIfShown();
+  }
+
+  private hideIfShown() {
+    if (!this.shown) return;
+    this.shown = false;
+    this.hide();
+  }
+}
+
+/** The ids of up to `CLUSTER_PREVIEW_MAX` photos from rendered or source features, skipping any without a numeric id. */
+export function leafIds(leaves: { properties?: Record<string, unknown> | null }[]): number[] {
+  const ids: number[] = [];
+  for (const l of leaves) {
+    const id = l.properties?.id;
+    if (typeof id === 'number' && !ids.includes(id)) ids.push(id);
+    if (ids.length === CLUSTER_PREVIEW_MAX) break;
+  }
+  return ids;
+}
+
+/** Keeps a card of `half` pixels each side inside a map `width` pixels wide. */
+export function clampCardX(x: number, half: number, width: number): number {
+  return Math.min(Math.max(x, half), Math.max(width - half, half));
+}
