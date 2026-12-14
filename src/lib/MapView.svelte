@@ -20,7 +20,7 @@
   import { ThumbCache } from './thumbCache';
   import { HoverTracker, worldShift } from './hover';
   import ClusterPreview from './ClusterPreview.svelte';
-  import { chooseMarkers, loadForMarker, MarkerLoader, THUMB_SPACING_PX, ThumbLayer } from './thumbMarkers';
+  import { chooseMarkers, loadForMarker, MarkerLoader, nearestCopy, THUMB_SPACING_PX, ThumbLayer } from './thumbMarkers';
   import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, pickHover, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
@@ -343,11 +343,13 @@
   function updateThumbs() {
     if (!map || !loaded || map.isMoving() || !map.getSource('items') || !map.isSourceLoaded('items')) return;
     const byId = new Map(points.map((p) => [p.id, p]));
+    const centreLon = map.getCenter().lng;
     const candidates = [];
     for (const f of map.queryRenderedFeatures({ layers: ['points'] })) {
       const p = byId.get(f.properties.id as number);
       if (!p || stacked.has(p.id)) continue;
-      const { x, y } = map.project([p.lon, p.lat]);
+      // The picture is drawn on the world copy nearest the view's centre, so spacing uses that copy.
+      const { x, y } = map.project([nearestCopy(p.lon, centreLon), p.lat]);
       candidates.push({ id: p.id, x, y });
     }
     const ids = chooseMarkers(
@@ -367,7 +369,15 @@
   function renderThumbs() {
     if (!map) return;
     const byId = new Map(points.map((p) => [p.id, p]));
-    thumbLayer.render((w) => thumbs.peek(w.id, w.rev), (id) => byId.get(id), selectedId);
+    const centreLon = map.getCenter().lng;
+    thumbLayer.render(
+      (w) => thumbs.peek(w.id, w.rev),
+      (id) => {
+        const p = byId.get(id);
+        return p && { lon: nearestCopy(p.lon, centreLon), lat: p.lat };
+      },
+      selectedId,
+    );
   }
 
   /** Opens the stack for a spot holding several photos; false when it holds only one. */
@@ -552,7 +562,18 @@
     });
     const themeWatch = new MutationObserver(applyPalette);
     themeWatch.observe(document.documentElement, { attributeFilter: ['data-theme'] });
+    // Picture loading that gave way to a hover card starts again shortly after the last card goes,
+    // not between two cards the pointer is sliding across.
+    let resume: ReturnType<typeof setTimeout> | undefined;
+    const stopWatchingCards = thumbs.onForegroundIdle(() => {
+      clearTimeout(resume);
+      resume = setTimeout(() => {
+        if (!thumbs.foregroundActive) updateThumbs();
+      }, 250);
+    });
     return () => {
+      clearTimeout(resume);
+      stopWatchingCards();
       startGuard.dispose();
       themeWatch.disconnect();
       tracker.leave();
@@ -571,6 +592,7 @@
     tracker.leave();
     clusterTracker.leave();
     retireThumbs();
+    markerLoader.forgetMissing();
     (map?.getSource('items') as GeoJSONSource | undefined)?.setData(toFeatureCollection(points));
   });
   $effect(() => {

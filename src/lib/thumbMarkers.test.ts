@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { chooseMarkers, markerAction, MarkerLoader, ThumbLayer, type Wanted } from './thumbMarkers';
 import { stackedIds } from './geo';
+import { nearestCopy } from './thumbMarkers';
 import type { PreviewResult } from './thumbCache';
 
 const at = (id: number, x: number, y: number) => ({ id, x, y });
@@ -126,6 +127,21 @@ describe('MarkerLoader', () => {
     expect(changed).not.toHaveBeenCalled();
   });
 
+  it('asks again after the catalog is refreshed for a preview that was missing', async () => {
+    const { loader, gates, load } = setup({ 1: 'missing' });
+    loader.want(w(1));
+    await flush();
+    gates[0].resolve();
+    await flush();
+    loader.want(w(1));
+    await flush();
+    expect(load).toHaveBeenCalledTimes(1);
+    loader.forgetMissing();
+    loader.want(w(1));
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it('requests nothing more after stop', async () => {
     const { loader, gates } = setup();
     loader.want(w(1, 2));
@@ -231,5 +247,26 @@ describe('ThumbLayer', () => {
     layer.render(() => 'a', pos, null);
     layer.render(() => 'b', pos, null);
     expect(log).toEqual(['create 1 a', 'update 1 b']);
+  });
+});
+
+describe('nearestCopy and spacing across the antimeridian', () => {
+  it('picks the world copy nearest the centre', () => {
+    expect(nearestCopy(-179.9999, 179.99)).toBeCloseTo(180.0001, 6);
+    expect(nearestCopy(179.9999, 179.99)).toBeCloseTo(179.9999, 6);
+    expect(nearestCopy(10, 10 + 720)).toBe(730);
+  });
+
+  it('spaces photos on either side of the meridian by where they are drawn', () => {
+    const centre = 179.99;
+    const px = (lon: number) => (nearestCopy(lon, centre) - centre) * 40000; // about 9 px apart
+    const c = [
+      { id: 1, x: px(179.9999), y: 0 },
+      { id: 2, x: px(-179.9999), y: 0 },
+      { id: 3, x: px(179.9999), y: 500 },
+    ];
+    expect(c[1].x - c[0].x).toBeLessThan(60);
+    expect(chooseMarkers(c, { x: 0, y: 0 }, null, 24, 60)).toEqual([1, 3]);
+    expect(chooseMarkers(c, { x: 0, y: 0 }, 2, 24, 60)).toEqual([2, 3]);
   });
 });

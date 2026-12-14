@@ -156,6 +156,11 @@ export class MarkerLoader {
     private changed: () => void,
   ) {}
 
+  /** A catalog or availability refresh: a preview that was missing may be there now. */
+  forgetMissing(): void {
+    this.missing.clear();
+  }
+
   private key = (w: Wanted) => `${w.id}:${w.rev ?? ''}`;
 
   /** Starts loading the pictures not yet in the cache, in order. */
@@ -180,5 +185,11 @@ export class MarkerLoader {
   }
 }
 
+/** Automatic loading: it starts nothing, and retries nothing, while a card the person asked for is showing. */
 export const loadForMarker = (cache: ThumbCache) => (id: number, rev: string | null, stale: () => boolean) =>
-  loadPreview(cache, id, rev, stale);
+  loadPreview(cache, id, rev, () => stale() || cache.foregroundActive);
+
+/** The copy of a longitude, a whole number of worlds away, that is nearest `centreLon`. */
+export function nearestCopy(lon: number, centreLon: number): number {
+  return lon + 360 * Math.round((centreLon - lon) / 360);
+}

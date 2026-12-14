@@ -39,4 +39,16 @@ describe('HoverPreview', () => {
     expect(mounted.target.textContent).not.toContain('No preview');
     expect(mounted.target.textContent).toContain('Not loaded');
   });
+
+  it('holds automatic loading back while it shows and lets it resume when it goes', async () => {
+    const cache = new ThumbCache(async () => new ArrayBuffer(2));
+    const idle = vi.fn();
+    cache.onForegroundIdle(idle);
+    mounted = render(HoverPreview, props(cache));
+    expect(cache.foregroundActive).toBe(true);
+    mounted.destroy();
+    mounted = undefined;
+    expect(cache.foregroundActive).toBe(false);
+    expect(idle).toHaveBeenCalledTimes(1);
+  });
 });
