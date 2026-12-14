@@ -1,4 +1,4 @@
-# macOS native V1 checks, 2026-12 (partial)
+# macOS native V1 checks, 2026-12
 
 Build: main `404aea22411a22df88056e451253a2494dc42839`, `npx tauri build --no-bundle` (one build).
 Release binary SHA-256: `7dce8df57df97abdfd7e67e02543073f271f16cb63ca1a5698b00aead5d8cee3`.
@@ -25,4 +25,8 @@ The first session stopped after the section 1 import; a second session ran the r
 - macOS · `kill -9` during a large export PASS — killed the app by pid about a second after starting an export of 2,020 files (1,008 finished files then). One leftover partial file remained in the destination (`.pm-export-<pid>-….part`, about 1 MB, hidden). All 1,008 finished files match their originals. All originals (the 20 and the 2,000) unchanged by hash and the two 444 modes unchanged. After relaunch the library still had 2,020 photos and the Map showed no message about the interrupted export; Settings was not checked for one. The leftover partial file was not cleaned up by the relaunch.
 
 ## Section 4 (10,000-photo catalog)
-- macOS · import time, search, sort, filters, scrolling NOT RUN
+- macOS · import of 10,000 synthetic photos (3 cameras, 2024 and 2025 dates, random locations, 96x80 pixels) PASS — fresh `<profile>`, Dark theme. Message: "Import finished for 10000 selected files. 10000 new photos added. 10000 photos in the library, 9997 with a location." All 10,000 were listed ("10000 of 10000 shown"). Time: finished within the 10 s wait after pressing Open (the first screenshot already showed the result); I did not measure finer than that.
+- macOS · search, camera filter, date filter and sort orders PASS — single observations, each result was on screen in the first screenshot after the action (about 1 s of tool latency, not a p95). Search "p0123": "10 of 10000 match". Camera filter (first camera): "3334 of 10000 match". Date filter from 06/30/2025: "2498 of 10000 match". The date field needs all three parts set; typing digits did not work through the automation, so the arrow keys were used. All five sort orders (date oldest, date newest, file name A to Z, Z to A, camera A to Z) changed the list order as labelled; the first rows were checked by eye, not the whole order.
+- macOS · scrolling the list and panning the map PASS — scrolled about 30 wheel ticks down the 10,000-row list and dragged the map twice at the world view; both responded with no visible lag, blank rows or errors. This is by eye, with no frame timing.
+- macOS · re-hash of originals PASS — 100 sampled originals (every 100th) match; all 10,000 also match. The 60 section 1 and 6 date-line originals also still match.
+
