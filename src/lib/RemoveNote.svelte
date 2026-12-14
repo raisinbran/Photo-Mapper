@@ -15,6 +15,21 @@
   let root = $state<HTMLElement>();
 
   /**
+   * A removal can empty the list, taking the Remove button and the list with it. Once the panel has
+   * had its turn to put focus back, focus that was lost moves to the outcome line, so a keyboard
+   * user hears the result and keeps a place on the page.
+   */
+  $effect(() => {
+    if (!note) return;
+    const timer = setTimeout(() => {
+      const now = document.activeElement;
+      if (now && now !== document.body) return;
+      root?.querySelector<HTMLElement>('[data-outcome]')?.focus();
+    }, 0);
+    return () => clearTimeout(timer);
+  });
+
+  /**
    * Reloads the list again. If focus was lost while the button was disabled, it goes back to the
    * button when the reload failed, or to the outcome line when the button went away with the
    * problem, so a keyboard user is not dropped at the top of the page. A person who moved

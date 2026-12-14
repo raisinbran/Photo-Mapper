@@ -41,6 +41,13 @@
     filters = { ...filters, area: null };
     void focusArea('Use map view as area');
   }
+  let searchBox = $state<HTMLInputElement>();
+  /** Clear turns itself off, so focus moves to the first filter instead of falling to the page. */
+  async function clearAll() {
+    filters = { ...noFilters };
+    await tick();
+    searchBox?.focus();
+  }
 
   const projects = $derived(groups.filter((g) => g.kind === 'project'));
   const tags = $derived(groups.filter((g) => g.kind === 'tag'));
@@ -58,7 +65,7 @@
 <div class="filters" role="group" aria-label="Photo filters">
   <label class="search">
     File name contains
-    <input type="search" bind:value={filters.search} placeholder="Any" />
+    <input type="search" bind:value={filters.search} bind:this={searchBox} placeholder="Any" />
   </label>
   <label>
     Camera
@@ -136,7 +143,7 @@
       {/each}
     </div>
   {/if}
-  <button disabled={!isActive(filters)} onclick={() => (filters = { ...noFilters })}>Clear</button>
+  <button disabled={!isActive(filters)} onclick={clearAll}>Clear</button>
 </div>
 <p class="hint" role="status">
   {#if isActive(filters)}
@@ -183,6 +190,8 @@
     color: var(--color-text);
     font: inherit;
     max-width: 100%;
+    /* A select or date box may shrink below its widest option instead of widening the list panel. */
+    min-width: 0;
   }
   button {
     cursor: pointer;
@@ -200,6 +209,8 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
   }
   .area-note {
     flex: 1 1 100%;
