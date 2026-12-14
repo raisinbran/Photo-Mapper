@@ -97,3 +97,31 @@ export class ThumbCache {
     this.urls.clear();
   }
 }
+
+export type PreviewResult =
+  | { kind: "ok"; url: string }
+  | { kind: "missing" }
+  /** Pushed out by a newer read twice: never tried, so not a missing preview. */
+  | { kind: "late" };
+
+const isAbort = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
+
+/**
+ * Loads a preview for a card. A read pushed out of the cache's single waiting slot by a newer one
+ * was never tried, so it is asked for once more; a second push-out is reported as late, never as
+ * a missing file.
+ */
+export async function loadPreview(
+  cache: ThumbCache,
+  id: number,
+  rev: string | null,
+): Promise<PreviewResult> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return { kind: "ok", url: await cache.load(id, rev) };
+    } catch (e) {
+      if (!isAbort(e)) return { kind: "missing" };
+    }
+  }
+  return { kind: "late" };
+}

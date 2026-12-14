@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ThumbCache } from './thumbCache';
+  import { loadPreview, type ThumbCache } from './thumbCache';
 
   type Item = { id: number; rev: string | null; label: string };
   type Props = {
@@ -16,12 +16,15 @@
 
   /** One entry per item: an address, `null` while loading, `false` when no preview exists. */
   let urls = $state<(string | null | false)[]>([]);
+  /** Reads that were pushed out by newer ones twice and never ran. */
+  let late = $state<boolean[]>([]);
   const more = $derived(Math.max(0, count - items.length));
 
   $effect(() => {
     const list = items;
     const first = list.map((it) => cache.peek(it.id, it.rev) ?? null);
     urls = first;
+    late = first.map(() => false);
     let stale = false;
     // One read at a time: the shared cache keeps a single waiting read, so asking for all three
     // at once would make them cancel each other. A dismissed card schedules nothing more.
@@ -29,13 +32,11 @@
       for (let i = 0; i < list.length; i++) {
         if (stale) return;
         if (first[i]) continue;
-        try {
-          const u = await cache.load(list[i].id, list[i].rev);
-          if (!stale) urls[i] = u;
-        } catch (e) {
-          // A read pushed out by a newer one was never tried, so it is not a missing preview.
-          if (!stale && !(e instanceof DOMException && e.name === 'AbortError')) urls[i] = false;
-        }
+        const r = await loadPreview(cache, list[i].id, list[i].rev);
+        if (stale) return;
+        if (r.kind === 'ok') urls[i] = r.url;
+        else if (r.kind === 'missing') urls[i] = false;
+        else late[i] = true;
       }
     })();
     return () => {
@@ -53,6 +54,8 @@
         <img src={urls[i] as string} alt="" />
       {:else if urls[i] === false}
         <div class="tile">No preview</div>
+      {:else if late[i]}
+        <div class="tile">Not loaded</div>
       {:else}
         <div class="tile wait"></div>
       {/if}

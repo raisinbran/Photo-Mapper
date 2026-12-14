@@ -90,3 +90,29 @@ export function clampCardX(x: number, half: number, width: number): number {
   if (width < 2 * half) return width / 2;
   return Math.min(Math.max(x, half), width - half);
 }
+
+export type HoverHit =
+  | { kind: 'cluster'; clusterId: number; count: number; lon: number; lat: number }
+  | { kind: 'point'; id: number }
+  | null;
+
+/**
+ * The one marker a hover is about, from the rendered features under the pointer, topmost first.
+ * Cluster circles and photo circles can overlap, and only the topmost may own a card.
+ */
+export function pickHover(
+  features: { layer?: { id?: string }; properties?: Record<string, unknown> | null; geometry?: unknown }[],
+): HoverHit {
+  for (const f of features) {
+    const props = f.properties ?? {};
+    const coords = (f.geometry as { coordinates?: number[] } | undefined)?.coordinates;
+    if (f.layer?.id === 'clusters') {
+      const { cluster_id, point_count } = props;
+      if (typeof cluster_id === 'number' && typeof point_count === 'number' && coords && coords.length >= 2)
+        return { kind: 'cluster', clusterId: cluster_id, count: point_count, lon: coords[0], lat: coords[1] };
+    } else if (f.layer?.id === 'points') {
+      if (typeof props.id === 'number') return { kind: 'point', id: props.id };
+    }
+  }
+  return null;
+}

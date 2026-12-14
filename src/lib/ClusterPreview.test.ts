@@ -77,15 +77,47 @@ describe('ClusterPreview', () => {
     expect(mounted.target.textContent).not.toContain('No preview');
   });
 
-  it('does not call a read pushed out by a newer one a missing preview', async () => {
-    const cache = new ThumbCache(() => new Promise<ArrayBuffer>(() => {}));
+  it('asks again for a read pushed out by a newer one, and completes it', async () => {
+    const gates = new Map<number, () => void>();
+    const cache = new ThumbCache(
+      (id) => new Promise<ArrayBuffer>((resolve) => gates.set(id, () => resolve(new ArrayBuffer(2)))),
+    );
     cache.load(100, null).catch(() => {});
     cache.load(101, null).catch(() => {});
     mounted = render(ClusterPreview, props(cache, 3));
     await mounted.settle();
+    // A competing read takes the waiting slot, so the card's first read is pushed out.
     cache.load(200, null).catch(() => {});
     await mounted.settle();
     expect(mounted.target.textContent).not.toContain('No preview');
+    gates.get(100)!();
+    gates.get(101)!();
+    const released = new Set<number>();
+    for (let i = 0; i < 12; i++) {
+      await mounted.settle();
+      for (const id of [1, 2, 3, 200]) {
+        if (gates.has(id) && !released.has(id)) {
+          released.add(id);
+          gates.get(id)!();
+        }
+      }
+    }
+    expect(mounted.target.querySelectorAll('img')).toHaveLength(3);
+    expect(mounted.target.textContent).not.toContain('No preview');
+  });
+
+  it('says a read was never run, not that its preview is missing, when it is pushed out twice', async () => {
+    const cache = new ThumbCache(() => new Promise<ArrayBuffer>(() => {}));
+    cache.load(100, null).catch(() => {});
+    cache.load(101, null).catch(() => {});
+    mounted = render(ClusterPreview, props(cache, 3));
+    for (let i = 0; i < 3; i++) {
+      await mounted.settle();
+      cache.load(200 + i, null).catch(() => {});
+    }
+    await mounted.settle();
+    expect(mounted.target.textContent).not.toContain('No preview');
+    expect(mounted.target.textContent).toContain('Not loaded');
   });
 
   it('schedules nothing more once the card is gone', async () => {

@@ -20,7 +20,7 @@
   import { ThumbCache } from './thumbCache';
   import { HoverTracker, worldShift } from './hover';
   import ClusterPreview from './ClusterPreview.svelte';
-  import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, type ClusterTarget } from './clusterHover';
+  import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, pickHover, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
@@ -453,20 +453,22 @@
         clusterTracker.leave();
       });
     }
-    m.on('mousemove', 'clusters', (e: MapLayerMouseEvent) => {
-      const f = e.features?.[0];
-      const clusterId = f?.properties.cluster_id;
-      const count = f?.properties.point_count;
-      if (!f || typeof clusterId !== 'number' || typeof count !== 'number') return;
-      const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
-      clusterTracker.move({ clusterId, count, lon, lat, shift: worldShift(e.lngLat.lng, lon) });
-    });
-    m.on('mousemove', 'points', (e: MapLayerMouseEvent) => {
-      const f = e.features?.[0];
-      const id = f?.properties.id;
-      if (!f || typeof id !== 'number') return;
-      const p = points.find((x) => x.id === id);
-      if (p) tracker.move(id, worldShift(e.lngLat.lng, p.lon));
+    // One owner for the hover card: the topmost marker under the pointer, whichever layer it is on.
+    m.on('mousemove', (e: MapMouseEvent) => {
+      if (!loaded) return;
+      const hit = pickHover(m.queryRenderedFeatures(e.point, { layers: ['clusters', 'points'] }));
+      if (hit?.kind === 'cluster') {
+        tracker.leave();
+        const { clusterId, count, lon, lat } = hit;
+        clusterTracker.move({ clusterId, count, lon, lat, shift: worldShift(e.lngLat.lng, lon) });
+      } else if (hit?.kind === 'point') {
+        clusterTracker.leave();
+        const p = points.find((x) => x.id === hit.id);
+        if (p) tracker.move(hit.id, worldShift(e.lngLat.lng, p.lon));
+      } else {
+        tracker.leave();
+        clusterTracker.leave();
+      }
     });
     m.on('mousedown', () => {
       tracker.leave();

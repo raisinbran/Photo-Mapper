@@ -121,3 +121,21 @@ describe('clampCardX', () => {
     expect(clampCardX(50, 100, 150)).toBe(75);
   });
 });
+
+import { pickHover } from './clusterHover';
+
+describe('pickHover', () => {
+  const cluster = { layer: { id: 'clusters' }, properties: { cluster_id: 7, point_count: 12 }, geometry: { coordinates: [1, 2] } };
+  const point = { layer: { id: 'points' }, properties: { id: 3 }, geometry: { coordinates: [1, 2] } };
+
+  it('gives the topmost marker to one owner when circles overlap', () => {
+    expect(pickHover([point, cluster])).toEqual({ kind: 'point', id: 3 });
+    expect(pickHover([cluster, point])).toEqual({ kind: 'cluster', clusterId: 7, count: 12, lon: 1, lat: 2 });
+  });
+
+  it('skips features that cannot be hovered and reports nothing over empty map', () => {
+    expect(pickHover([{ layer: { id: 'points' }, properties: {} }, point])).toEqual({ kind: 'point', id: 3 });
+    expect(pickHover([{ layer: { id: 'clusters' }, properties: { cluster_id: 1 } }])).toBeNull();
+    expect(pickHover([])).toBeNull();
+  });
+});
