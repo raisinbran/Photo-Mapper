@@ -87,5 +87,6 @@ export function leafIds(leaves: { properties?: Record<string, unknown> | null }[
 
 /** Keeps a card of `half` pixels each side inside a map `width` pixels wide. */
 export function clampCardX(x: number, half: number, width: number): number {
-  return Math.min(Math.max(x, half), Math.max(width - half, half));
+  if (width < 2 * half) return width / 2;
+  return Math.min(Math.max(x, half), width - half);
 }

@@ -23,17 +23,21 @@
     const first = list.map((it) => cache.peek(it.id, it.rev) ?? null);
     urls = first;
     let stale = false;
-    list.forEach((it, i) => {
-      if (first[i]) return;
-      cache
-        .load(it.id, it.rev)
-        .then((u) => {
+    // One read at a time: the shared cache keeps a single waiting read, so asking for all three
+    // at once would make them cancel each other. A dismissed card schedules nothing more.
+    (async () => {
+      for (let i = 0; i < list.length; i++) {
+        if (stale) return;
+        if (first[i]) continue;
+        try {
+          const u = await cache.load(list[i].id, list[i].rev);
           if (!stale) urls[i] = u;
-        })
-        .catch(() => {
-          if (!stale) urls[i] = false;
-        });
-    });
+        } catch (e) {
+          // A read pushed out by a newer one was never tried, so it is not a missing preview.
+          if (!stale && !(e instanceof DOMException && e.name === 'AbortError')) urls[i] = false;
+        }
+      }
+    })();
     return () => {
       stale = true;
     };

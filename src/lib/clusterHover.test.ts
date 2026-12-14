@@ -118,6 +118,6 @@ describe('clampCardX', () => {
     expect(clampCardX(5, 100, 600)).toBe(100);
     expect(clampCardX(590, 100, 600)).toBe(500);
     expect(clampCardX(300, 100, 600)).toBe(300);
-    expect(clampCardX(50, 100, 150)).toBe(100);
+    expect(clampCardX(50, 100, 150)).toBe(75);
   });
 });
