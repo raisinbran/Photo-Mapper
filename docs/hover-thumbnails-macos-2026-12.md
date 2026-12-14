@@ -86,14 +86,14 @@ held only during the session.
 | Thumbnails across repeated world copies | PASS (see note) | A lone photo drawn in two world copies got a picture on one copy only, the one nearer the map centre; it moved to the other copy when the map was panned. No picture was drawn on a wrong dot. Whether one picture per photo is the intended rule was not checked against the spec. |
 | Pictures vanish during pan or zoom and return after | PASS | Pressing and dragging the map removed them; they were back within about 1 s of release. A scroll-wheel zoom did the same and they were back within 3 s. |
 | A filter change removes and restores pictures | PASS | A file-name filter with no matches removed every dot and picture; typing the filter back restored all of them within 1 s. A camera-filter change was not repeated. |
-| Thumbnail loading does not break the hover card | PASS (limited) | One uncached lone photo was selected and hovered at once; the card showed immediately and stayed unchanged for 7 s while its picture loaded beneath it. The card hides the picture, so the moment the picture appeared was not seen. One photo only. |
+| Hover card stays steady on one uncached photo | PASS (limited) | One uncached lone photo was selected and hovered at once; the card showed immediately and stayed unchanged for 7 s. The card hides the picture, so whether a picture loaded beneath it during those 7 s is INCONCLUSIVE. One photo only. |
 | Top-edge hover flip | PASS | A lone dot 78 px below the map's top edge, with its picture above it: the card opened below the dot and stayed fully inside the map. The cluster-card case from the first run was not repeated. |
 
 Other observations:
 
 - A freshly selected lone photo had no picture above its dot for at least 7 s after the map flew to
-  it; the picture appeared after the map was zoomed. This was seen once, with Low Power Mode on, so
-  it may be slowness rather than a fault; it was not re-run with it off.
+  it; the picture appeared after the map was zoomed. This was seen once, with Low Power Mode on.
+  An uncached selection was not repeated with it off.
 - Picture borders, selection accent border and the hover card were readable in the dark theme. The
   light theme was not rechecked.
 - Antimeridian clusters were not retested for merging; the "3" and "5" overlap in observation 1 above
@@ -116,7 +116,7 @@ profile, wrapper `.app`, its data and the photos were deleted.
 
 | Check | Result | Notes |
 | --- | --- | --- |
-| Freshly selected lone photo showed no picture for about 7 s | NOT REPRODUCED | Selected a photo from the list twice: the map flew in, and the picture appeared about 1 s after the flight ended, without any zoom or other input. The earlier delay was probably Low Power Mode. Only warm-cache selections were tried; a truly uncached selection was not repeated. |
+| Freshly selected lone photo showed no picture for about 7 s | NOT REPRODUCED (warm cache only) | Selected a photo from the list twice: the map flew in, and the picture appeared about 1 s after the flight ended, without any zoom or other input. Low Power Mode was off, but the photos, profile and cache state were different. The cause of the earlier delay is unknown; an uncached selection was not repeated. |
 | Pan/zoom smoothness with 24 pictures | NOT RUN | No frame counter covers the thumbnails and no tool was available to count frames from a screen recording. By eye, pictures vanished during motion and returned when it stopped; that is not a measurement. |
 | Built-in scripted bench (`PHOTO_MAPPER_BENCH=1`, 1000 fixture points, no thumbnails) | PASS | `frames=299 p50_ms=17.0 p95_ms=17.0 max_ms=19.0 webgl2=true`, `launch_to_map_ms=1645`, `filter_valid=10/10`. This is the map without photo thumbnails, so it says nothing about 24 pictures. |
 | Cached preview appearance time | NOT RUN (upper bounds only) | No latency counter in the release build and screenshots are about a second apart. All 24 pictures were on screen within 5 s of the import finishing, and within about 7 s of relaunching the app on the same profile. |
