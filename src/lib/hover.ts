@@ -44,3 +44,15 @@ export class HoverTracker {
 export function worldShift(pointerLng: number, storedLng: number): number {
   return Math.round((pointerLng - storedLng) / 360) * 360;
 }
+
+/**
+ * Where the card goes. `lift` is how far above the dot the card is wanted (a picture's height and
+ * gap); with room above, the card sits there. Without room it goes below: for a dot, just under
+ * the dot; for a picture, just under the picture's lower edge, never over the picture.
+ */
+export function hoverCardAnchor(dotY: number, lift: number, need: number, gap = 8): { y: number; below: boolean } {
+  const above = dotY - lift;
+  if (above >= need) return { y: above, below: false };
+  // The card's top sits 14px under y; a picture's lower edge is `gap` above the dot.
+  return lift === 0 ? { y: dotY, below: true } : { y: dotY - gap - 14 + 6, below: true };
+}
