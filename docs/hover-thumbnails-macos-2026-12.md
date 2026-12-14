@@ -65,3 +65,44 @@ The original files hash identically before and after (113 SHA-256 values compare
 profile, the `.app` wrapper and its LaunchServices entry, its preferences, WebKit data and caches,
 the fabricated photos and the generator were deleted. The app was quit by process id; no other
 application was quit.
+
+## Recheck on current main (2026-12-14)
+
+A second manual check of a real app window on the same Mac (macOS 27.0.1), measurement only, after
+PR #165 and PR #166 were squashed into main at `c1a4ba9`. Same method as above: `npx tauri build
+--no-bundle` release binary in a throwaway `.app` wrapper with its own bundle id, an isolated
+`PHOTO_MAPPER_PROFILE` in the OS temp directory, online maps off, and no other Photo Mapper process
+running before launch. 69 new fabricated 320×240 JPEGs with invented GPS, camera and date tags, all
+imported with a location: a stack of 3 photos at one exact point, a 5×4 grid of 20 well-separated
+photos from two cameras, 6 + 6 photos either side of the antimeridian, 2 lone photos either side of
+it, a 20-photo and a 12-photo cluster. Low Power Mode was **on** for this run, so the map was slow to
+respond and no timing is claimed. Driving the pointer and the Open panel needed full-screen control,
+held only during the session.
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| Selected photo in a 3-photo stack gets no picture above the stack dot | PASS | Fixes the earlier FAIL (minor). Selected a stack photo from the list: the map flew to the stack dot, which showed the selection ring and no picture. After zooming out the stack drew as a "3" bubble, again with no picture. Unselected stacks also had none. |
+| Thumbnails across the antimeridian | PASS | 12 photos in two columns either side of the line: 12 thumbnails, each above its own dot, none overlapping. |
+| Thumbnails across repeated world copies | PASS (see note) | A lone photo drawn in two world copies got a picture on one copy only, the one nearer the map centre; it moved to the other copy when the map was panned. No picture was drawn on a wrong dot. Whether one picture per photo is the intended rule was not checked against the spec. |
+| Pictures vanish during pan or zoom and return after | PASS | Pressing and dragging the map removed them; they were back within about 1 s of release. A scroll-wheel zoom did the same and they were back within 3 s. |
+| A filter change removes and restores pictures | PASS | A file-name filter with no matches removed every dot and picture; typing the filter back restored all of them within 1 s. A camera-filter change was not repeated. |
+| Thumbnail loading does not break the hover card | PASS (limited) | One uncached lone photo was selected and hovered at once; the card showed immediately and stayed unchanged for 7 s while its picture loaded beneath it. The card hides the picture, so the moment the picture appeared was not seen. One photo only. |
+| Top-edge hover flip | PASS | A lone dot 78 px below the map's top edge, with its picture above it: the card opened below the dot and stayed fully inside the map. The cluster-card case from the first run was not repeated. |
+
+Other observations:
+
+- A freshly selected lone photo had no picture above its dot for at least 7 s after the map flew to
+  it; the picture appeared after the map was zoomed. This was seen once, with Low Power Mode on, so
+  it may be slowness rather than a fault; it was not re-run with it off.
+- Picture borders, selection accent border and the hover card were readable in the dark theme. The
+  light theme was not rechecked.
+- Antimeridian clusters were not retested for merging; the "3" and "5" overlap in observation 1 above
+  was not looked at again.
+
+### Cleanup
+
+The 69 originals hash identically before and after (SHA-256 compared). The profile, the `.app`
+wrapper and its LaunchServices entry, its preferences, WebKit data and caches, and the fabricated
+photos were deleted. The app was quit by process id; no other application was quit. Three empty
+WebKit service folders for the wrapper's bundle id in the OS temp directory could not be removed
+(permission refused) and are left for the OS to clear.
