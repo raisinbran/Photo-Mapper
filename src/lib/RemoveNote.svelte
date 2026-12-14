@@ -59,6 +59,7 @@
         class="hint"
         class:problem={note.error}
         role={note.error ? 'alert' : 'status'}
+        aria-label={note.text}
         tabindex="-1"
         data-outcome
       >
