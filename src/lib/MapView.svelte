@@ -21,6 +21,7 @@
   import { HoverTracker, hoverCardAnchor, worldShift } from './hover';
   import ClusterPreview from './ClusterPreview.svelte';
   import { buildThumbElement, overThumbnail, routeMove, ThumbHoverOwner, thumbShift } from './thumbElement';
+  import { runPictureBench } from './pictureBench';
   import { chooseMarkers, loadForMarker, MarkerLoader, nearestCopy, THUMB_SPACING_PX, ThumbLayer } from './thumbMarkers';
   import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, pickHover, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
@@ -720,6 +721,69 @@
       };
       m.once('idle', done);
     });
+  }
+
+  /**
+   * Short moves around the current view, as a person panning over photos would make, timing how
+   * long the pictures take to come back after each stop. Frame intervals are taken during the moves
+   * only. The view is put back afterwards.
+   */
+  export async function timePictures() {
+    if (!map) return null;
+    const m = map;
+    const home = { center: m.getCenter(), zoom: m.getZoom() };
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    const at = (dx: number, dy: number, dz: number) => ({ center: m.unproject([w / 2 + dx, h / 2 + dy]), zoom: home.zoom + dz });
+    // Home, a pan right, a pan down and in, and a pan up-left and out, all within about a screen.
+    const places = [at(0, 0, 0), at(w * 0.25, 0, 0), at(w * 0.25, h * 0.2, 0.5), at(-w * 0.2, -h * 0.15, -0.5)];
+    const intervals: number[] = [];
+    let last = 0;
+    const onRender = () => {
+      const t = performance.now();
+      if (last) intervals.push(t - last);
+      last = t;
+    };
+    let settledSinceStop = false;
+    const result = await runPictureBench({
+      now: () => performance.now(),
+      move: (place) =>
+        new Promise<void>((resolve) => {
+          settledSinceStop = false;
+          last = 0;
+          m.on('render', onRender);
+          let ended = false;
+          const end = () => {
+            if (ended) return;
+            ended = true;
+            clearTimeout(fallback);
+            m.off('moveend', end);
+            m.off('render', onRender);
+            m.once('idle', () => (settledSinceStop = true));
+            resolve();
+          };
+          // A move to where the camera already is may end without a moveend event.
+          const fallback = setTimeout(end, 1500);
+          m.on('moveend', end);
+          m.easeTo({ ...places[place], duration: 400 });
+        }),
+      state: () => {
+        if (m.isMoving()) return 'waiting';
+        const chosen = thumbLayer.wanted.length;
+        if (chosen > 0 && thumbLayer.drawn === chosen) return 'shown';
+        // Pictures are chosen at the end of a move once the photo dots are loaded, else at idle.
+        return chosen === 0 && (settledSinceStop || m.loaded()) ? 'none' : 'waiting';
+      },
+      pictures: () => thumbLayer.drawn,
+      nextFrame: () => new Promise((r) => requestAnimationFrame(() => r())),
+    });
+    m.jumpTo(home);
+    return {
+      ...result,
+      frames: intervals.length,
+      frameP50Ms: percentile(intervals, 50),
+      frameP95Ms: percentile(intervals, 95),
+    };
   }
 
   /** Scripted pan/zoom for a fixed time; returns render-to-render frame intervals in ms. */

@@ -86,6 +86,8 @@
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
   let bench = $state<BenchResult | null>(null);
   let benchRunning = $state(false);
+  type PictureTiming = NonNullable<Awaited<ReturnType<MapView['timePictures']>>>;
+  let pictureTiming = $state<PictureTiming | null>(null);
   let counts = $state<CatalogCounts | null>(null);
   let importing = $state(false);
   let cancelling = $state(false);
@@ -524,6 +526,20 @@
     }
   }
 
+  /** Times the map pictures around the map's current view, then comes back to Settings. */
+  async function timePictures() {
+    if (benchRunning || !mapView) return;
+    benchRunning = true;
+    try {
+      screen = 'map';
+      await tick();
+      pictureTiming = await mapView.timePictures();
+    } finally {
+      benchRunning = false;
+      screen = 'settings';
+    }
+  }
+
   /**
    * Times the filter path in bench runs: a date bound that hides every photo, then clearing it,
    * repeated. Each sample starts from a confirmed settled map, offline, and counts only if the map
@@ -843,6 +859,8 @@
         {bench}
         {benchRunning}
         onrunbench={() => runBench('settings')}
+        {pictureTiming}
+        ontimepictures={timePictures}
       />
     {/if}
   </main>

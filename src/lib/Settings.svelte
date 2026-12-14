@@ -8,6 +8,19 @@
   import type { ThemeSetting } from './theme';
 
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
+  type PictureTiming = {
+    stops: number;
+    timed: number;
+    noPictures: number;
+    timedOut: number;
+    p50Ms: number;
+    p95Ms: number;
+    maxMs: number;
+    mostPictures: number;
+    frames: number;
+    frameP50Ms: number;
+    frameP95Ms: number;
+  };
   type Props = {
     theme: ThemeSetting;
     info: AppInfo | null;
@@ -38,8 +51,10 @@
     bench: BenchResult | null;
     benchRunning: boolean;
     onrunbench: () => void;
+    pictureTiming: PictureTiming | null;
+    ontimepictures: () => void;
   };
-  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench }: Props =
+  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
     $props();
 
   function probeWebGl() {
@@ -207,10 +222,37 @@
           Not run
         {/if}
       </dd>
+      <dt>Map pictures test</dt>
+      <dd>
+        {#if pictureTiming}
+          {#if pictureTiming.timed > 0}
+            Pictures back after a stop: median {ms(pictureTiming.p50Ms)}, 95th percentile
+            {ms(pictureTiming.p95Ms)}, slowest {ms(pictureTiming.maxMs)}, over {pictureTiming.timed} of
+            {pictureTiming.stops} stops (up to {pictureTiming.mostPictures} pictures).
+          {:else}
+            No pictures came back in {pictureTiming.stops} stops.
+          {/if}
+          {#if pictureTiming.noPictures > 0}
+            {pictureTiming.noPictures} stops had no pictures to show.
+          {/if}
+          {#if pictureTiming.timedOut > 0}
+            {pictureTiming.timedOut} stops were still missing a picture after 3 seconds.
+          {/if}
+          Moving: {pictureTiming.frames} frames, median {ms(pictureTiming.frameP50Ms)}, 95th percentile
+          {ms(pictureTiming.frameP95Ms)}.
+        {:else}
+          Not run
+        {/if}
+      </dd>
     </dl>
-    <button class="button" onclick={onrunbench} disabled={benchRunning || readyMs === null}>
-      {benchRunning ? 'Running…' : 'Run 5-second test'}
-    </button>
+    <div class="actions">
+      <button class="button" onclick={onrunbench} disabled={benchRunning || readyMs === null}>
+        {benchRunning ? 'Running…' : 'Run 5-second test'}
+      </button>
+      <button class="button" onclick={ontimepictures} disabled={benchRunning || readyMs === null}>
+        Time pictures here
+      </button>
+    </div>
   </section>
 
   <section class="card" aria-labelledby="about">
@@ -308,6 +350,11 @@
   }
   dd {
     margin: 0;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
   }
   .mono {
     font-family: var(--font-mono);

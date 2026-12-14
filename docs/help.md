@@ -126,3 +126,7 @@ The PDF shows where your photos were taken, so keep it as private as the photos.
 ## Check the version
 
 **Settings > About** shows the app's version, how many changes have been added since that version and the short id of the commit it was built from (for example `0.8.1 + 3 changes (abc1234)`), the date of the last update it was built from, the author and where the third-party licences are listed. Quote the whole version line when you report a problem.
+
+## Time the map
+
+**Settings > Diagnostics** has two timing tests for performance reports. **Run 5-second test** moves the map along a fixed path around the world and reports frame times. **Time pictures here** makes short moves around the map's current view and reports how long the small photo pictures take to come back after each stop, with frame times while moving. Before running it, zoom to an area where pictures show above the photo dots. The first round of moves loads the pictures and is not counted, so the result is for pictures already loaded. Both tests put the map back where it was.

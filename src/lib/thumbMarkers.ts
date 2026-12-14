@@ -108,6 +108,11 @@ export class ThumbLayer<E> {
     return this.chosen;
   }
 
+  /** How many pictures are on the map now. */
+  get drawn(): number {
+    return this.entries.size;
+  }
+
   /** Draws a picture for each chosen photo whose preview is loaded; removes the others. */
   render(
     urlOf: (w: Wanted) => string | undefined,
