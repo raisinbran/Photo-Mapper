@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -276,6 +276,33 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
      INSERT INTO photo_group_member (group_id, photo_id)
          SELECT group_id, photo_id FROM photo_group_member_keep;
      DROP TABLE photo_group_member_keep;",
+    // v12: #103. Named sets of print areas, each set independent of the others. An area is a
+    // rectangle in degrees (east may pass 180 when it crosses the antimeridian) with its own page
+    // settings; `scale` is a fixed scale denominator, or NULL to fit the area to its page.
+    // `revision` grows on every change, so a prepared publish can tell its areas changed.
+    "CREATE TABLE print_set (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+         name_key TEXT NOT NULL UNIQUE CHECK (name_key <> '')
+     );
+     CREATE TABLE print_area (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         set_id INTEGER NOT NULL REFERENCES print_set(id) ON DELETE CASCADE,
+         position INTEGER NOT NULL CHECK (position >= 0),
+         name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+         name_key TEXT NOT NULL CHECK (name_key <> ''),
+         west REAL NOT NULL CHECK (west >= -180 AND west < 180),
+         south REAL NOT NULL CHECK (south >= -90),
+         east REAL NOT NULL CHECK (east > west AND east - west <= 360),
+         north REAL NOT NULL CHECK (north > south AND north <= 90),
+         paper TEXT NOT NULL CHECK (paper IN ('letter', 'legal', 'tabloid', 'a4', 'a3')),
+         landscape INTEGER NOT NULL CHECK (landscape IN (0, 1)),
+         scale INTEGER CHECK (scale IS NULL OR scale IN (240, 480, 600, 1200, 500, 1000)),
+         included INTEGER NOT NULL DEFAULT 1 CHECK (included IN (0, 1)),
+         revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+         UNIQUE (set_id, name_key)
+     );
+     CREATE INDEX print_area_set ON print_area (set_id, position);",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.

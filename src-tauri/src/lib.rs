@@ -93,6 +93,32 @@ impl PrintSlot {
         self.last
     }
 
+    /// Draws page `index` (from 0) of the file named by `token`, if it is still the newest one
+    /// kept, with that page's summary.
+    fn page(
+        &self,
+        token: u64,
+        index: usize,
+    ) -> CmdResult<(print::preview::Preview, print::Summary)> {
+        match &self.page {
+            Some(p) if p.token == token => {
+                let summary = p
+                    .prepared
+                    .summaries
+                    .get(index)
+                    .cloned()
+                    .ok_or_else(|| "That page is not in this file.".to_string())?;
+                Ok((
+                    print::preview::preview_page(&p.prepared.pdf, index)?,
+                    summary,
+                ))
+            }
+            _ => {
+                Err("This page is no longer the one being previewed. Prepare it again.".to_string())
+            }
+        }
+    }
+
     /// A copy of the bytes and suggested name of the page named by `token`, if it is still the
     /// newest one kept. An older preview, or none, is refused, so a save never writes a page
     /// that was not the one on screen.
@@ -683,6 +709,36 @@ struct PrintPreview {
     summary: print::Summary,
     suggested_name: String,
     bytes: usize,
+    /// Pages in the file; the preview shows the first.
+    pages: usize,
+}
+
+/// Keeps a composed file for saving and returns the preview of its first page.
+fn keep_print(state: &AppState, prepared: print::job::Prepared) -> CmdResult<PrintPreview> {
+    let view = print::preview::preview(&prepared.pdf)?;
+    let summary = prepared
+        .summaries
+        .first()
+        .cloned()
+        .ok_or_else(|| "The file has no pages.".to_string())?;
+    let suggested_name = prepared.suggested_name.clone();
+    let bytes = prepared.pdf.len();
+    let pages = prepared.summaries.len();
+    let token = state
+        .print_page
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .keep(prepared);
+    Ok(PrintPreview {
+        token,
+        svg: view.svg,
+        width_pt: view.width_pt,
+        height_pt: view.height_pt,
+        summary,
+        suggested_name,
+        bytes,
+        pages,
+    })
 }
 
 /// Composes the page from the library as it is now (refusing it if anything differs from what
@@ -698,27 +754,62 @@ async fn prepare_print(
         let _admitted = print_admit(&state.print_busy)?;
         // The library lock covers reading and composing only.
         let prepared = print::job::prepare(&*lock(&state)?, &request)?;
-        let view = print::preview::preview(&prepared.pdf)?;
-        let summary = prepared.summary.clone();
-        let suggested_name = prepared.suggested_name.clone();
-        let bytes = prepared.pdf.len();
-        let token = state
+        keep_print(&state, prepared)
+    })
+    .await
+    .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
+}
+
+/// Composes every included area of a print set into one file, as `prepare_print` does for one
+/// page, and keeps it for saving. Saving uses `save_print`.
+#[tauri::command]
+async fn prepare_publish(
+    app: tauri::AppHandle,
+    request: print::publish::PublishRequest,
+) -> CmdResult<PrintPreview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _admitted = print_admit(&state.print_busy)?;
+        let prepared = print::publish::prepare_publish(&*lock(&state)?, &request)?;
+        keep_print(&state, prepared)
+    })
+    .await
+    .map_err(|e| format!("Preparing the pages stopped unexpectedly: {e}"))?
+}
+
+/// One page of the file being previewed, drawn from the bytes that saving writes.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrintPagePreview {
+    svg: String,
+    width_pt: f64,
+    height_pt: f64,
+    summary: print::Summary,
+}
+
+#[tauri::command]
+async fn print_page_preview(
+    app: tauri::AppHandle,
+    token: u64,
+    page: usize,
+) -> CmdResult<PrintPagePreview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _admitted = print_admit(&state.print_busy)?;
+        let (view, summary) = state
             .print_page
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .keep(prepared);
-        Ok(PrintPreview {
-            token,
+            .page(token, page)?;
+        Ok(PrintPagePreview {
             svg: view.svg,
             width_pt: view.width_pt,
             height_pt: view.height_pt,
             summary,
-            suggested_name,
-            bytes,
         })
     })
     .await
-    .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
+    .map_err(|e| format!("Drawing the page stopped unexpectedly: {e}"))?
 }
 
 /// Saves the previewed page named by `token`. Opens the native save dialog; if a file is at the
@@ -1087,6 +1178,89 @@ fn delete_group(
         .map_err(|e| e.to_string())
 }
 
+/// Every print set with its areas in sheet order.
+#[tauri::command]
+fn list_print_sets(state: tauri::State<'_, AppState>) -> CmdResult<Vec<print::areas::PrintSet>> {
+    lock(&state)?.print_sets().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_print_set(
+    state: tauri::State<'_, AppState>,
+    name: String,
+) -> CmdResult<print::areas::PrintSet> {
+    lock(&state)?
+        .create_print_set(&name)
+        .map_err(|e| e.to_string())
+}
+
+/// Returns the name as stored.
+#[tauri::command]
+fn rename_print_set(state: tauri::State<'_, AppState>, id: i64, name: String) -> CmdResult<String> {
+    lock(&state)?
+        .rename_print_set(id, &name)
+        .map_err(|e| e.to_string())
+}
+
+/// Removes the set and its areas; nothing else changes.
+#[tauri::command]
+fn delete_print_set(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
+    lock(&state)?
+        .delete_print_set(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_print_area(
+    state: tauri::State<'_, AppState>,
+    set_id: i64,
+    area: print::areas::AreaInput,
+) -> CmdResult<print::areas::PrintArea> {
+    lock(&state)?
+        .add_print_area(set_id, &area)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_print_area(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    area: print::areas::AreaInput,
+) -> CmdResult<print::areas::PrintArea> {
+    lock(&state)?
+        .update_print_area(id, &area)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_print_area(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
+    lock(&state)?
+        .delete_print_area(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn duplicate_print_area(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+) -> CmdResult<print::areas::PrintArea> {
+    lock(&state)?
+        .duplicate_print_area(id)
+        .map_err(|e| e.to_string())
+}
+
+/// Puts a set's areas in the given order, which must list each of them once.
+#[tauri::command]
+fn reorder_print_areas(
+    state: tauri::State<'_, AppState>,
+    set_id: i64,
+    ids: Vec<i64>,
+) -> CmdResult<()> {
+    lock(&state)?
+        .reorder_print_areas(set_id, &ids)
+        .map_err(|e| e.to_string())
+}
+
 /// Adds or removes the listed photos, all or nothing. Returns how many links changed.
 #[tauri::command]
 fn set_group_members(
@@ -1307,7 +1481,18 @@ pub fn run() {
             clear_drawing_registration,
             drawing_map_geometry,
             prepare_print,
-            save_print
+            save_print,
+            list_print_sets,
+            create_print_set,
+            rename_print_set,
+            delete_print_set,
+            add_print_area,
+            update_print_area,
+            delete_print_area,
+            duplicate_print_area,
+            reorder_print_areas,
+            prepare_publish,
+            print_page_preview,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");
@@ -1338,14 +1523,47 @@ mod tests {
     fn prepared(text: &str) -> print::job::Prepared {
         print::job::Prepared {
             pdf: text.as_bytes().to_vec(),
-            summary: print::Summary {
+            summaries: vec![print::Summary {
                 photos: 0,
                 paths: 0,
                 map_box: [0.0; 4],
                 scale_bar_m: 1.0,
-            },
+            }],
             suggested_name: "map.pdf".into(),
         }
+    }
+
+    #[test]
+    fn each_page_of_the_newest_file_can_be_previewed() {
+        let page = print::Scene {
+            title: "T".into(),
+            subtitle: String::new(),
+            attribution: vec![],
+            page: print::Page {
+                paper: print::Paper::Letter,
+                landscape: false,
+                margin_pt: 36.0,
+            },
+            extent: print::Extent {
+                west: 0.0,
+                south: 0.0,
+                east: 1.0,
+                north: 1.0,
+            },
+            photos: vec![],
+            drawings: vec![],
+            outlines: vec![],
+        };
+        let (pdf, summaries) = print::render_pages([&page, &page]).unwrap();
+        let mut slot = PrintSlot::default();
+        let token = slot.keep(print::job::Prepared {
+            pdf,
+            summaries,
+            suggested_name: "map.pdf".into(),
+        });
+        assert_eq!(slot.page(token, 1).unwrap().0.width_pt, 612.0);
+        assert!(slot.page(token, 2).is_err());
+        assert!(slot.page(token + 1, 0).is_err());
     }
 
     #[test]

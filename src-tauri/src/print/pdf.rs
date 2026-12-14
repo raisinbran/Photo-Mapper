@@ -1,8 +1,8 @@
-//! A minimal single-page PDF 1.4 writer: vector paths and Helvetica text, nothing else. It embeds
+//! A minimal PDF 1.4 writer: vector paths and Helvetica text, nothing else. It embeds
 //! no fonts, files, scripts, links or metadata, and its output depends only on its input.
 
 /// Builds one page's content stream in PDF points (72 per inch, origin at the bottom left).
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Canvas {
     ops: String,
 }
@@ -18,6 +18,10 @@ fn num(v: f64) -> String {
 }
 
 impl Canvas {
+    /// Size of the content stream so far, in bytes.
+    pub(crate) fn byte_len(&self) -> usize {
+        self.ops.len()
+    }
     fn op(&mut self, s: &str) {
         self.ops.push_str(s);
         self.ops.push('\n');
@@ -189,28 +193,52 @@ pub(crate) fn wrap(s: &str, size: f64, max: f64) -> Option<Vec<String>> {
     Some(lines)
 }
 
-/// The finished file: catalog, page tree, one page, the Helvetica resource and the content.
+/// The finished one-page file.
+#[cfg(test)]
 pub(crate) fn document(width: f64, height: f64, canvas: &Canvas) -> Vec<u8> {
-    let content = canvas.ops.as_bytes();
-    let objects: Vec<Vec<u8>> = vec![
+    document_pages(&[((width, height), canvas.clone())])
+}
+
+/// The finished file: catalog, page tree, the Helvetica resource, then each page followed by its
+/// content, in order. Pages keep their own sizes.
+pub(crate) fn document_pages(pages: &[((f64, f64), Canvas)]) -> Vec<u8> {
+    // Objects: 1 catalog, 2 page tree, 3 font, then a page and its content for each page.
+    let page_id = |i: usize| 4 + 2 * i;
+    let kids: Vec<String> = (0..pages.len())
+        .map(|i| format!("{} 0 R", page_id(i)))
+        .collect();
+    let mut objects: Vec<Vec<u8>> = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] \
-             /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-            num(width),
-            num(height)
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            pages.len()
         )
         .into_bytes(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
             .to_vec(),
-        [
-            format!("<< /Length {} >>\nstream\n", content.len()).as_bytes(),
-            content,
-            b"endstream",
-        ]
-        .concat(),
     ];
+    for (i, ((width, height), canvas)) in pages.iter().enumerate() {
+        let content = canvas.ops.as_bytes();
+        objects.push(
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] \
+                 /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
+                num(*width),
+                num(*height),
+                page_id(i) + 1
+            )
+            .into_bytes(),
+        );
+        objects.push(
+            [
+                format!("<< /Length {} >>\nstream\n", content.len()).as_bytes(),
+                content,
+                b"endstream",
+            ]
+            .concat(),
+        );
+    }
     let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::new();
     for (i, body) in objects.iter().enumerate() {
@@ -309,5 +337,19 @@ mod tests {
         assert!(text.contains("/MediaBox [0 0 612 792]"));
         assert!(!text.contains("/Info"));
         assert!(pdf[pdf.len() - 6..].starts_with(b"%%EOF"));
+    }
+
+    #[test]
+    fn several_pages_share_the_font_and_keep_their_own_sizes() {
+        let mut a = Canvas::default();
+        a.text(1.0, 1.0, 10.0, "A");
+        let mut b = Canvas::default();
+        b.text(1.0, 1.0, 10.0, "B");
+        let pdf = document_pages(&[((612.0, 792.0), a), ((842.0, 595.0), b)]);
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Kids [4 0 R 6 0 R] /Count 2"));
+        assert_eq!(text.matches("/BaseFont /Helvetica").count(), 1);
+        assert!(text.find("[0 0 612 792]").unwrap() < text.find("[0 0 842 595]").unwrap());
+        assert!(text.contains("xref\n0 8\n"));
     }
 }

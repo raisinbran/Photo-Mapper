@@ -132,6 +132,9 @@ fn validate(path: &Path) -> Result<i64, String> {
     store
         .check_drawings()
         .map_err(|_| "That backup's drawings are unreadable and it was not used.".to_string())?;
+    store
+        .print_sets()
+        .map_err(|_| "That backup's print sets are unreadable and it was not used.".to_string())?;
     // Every table the app needs, and no photo pointing at a source folder that is not there.
     let bad_sql =
         |_: rusqlite::Error| "That backup is not a usable Photo Mapper library.".to_string();
@@ -1767,7 +1770,7 @@ mod tests {
         let bk = Scratch::new("rs-bk");
         let file = backup_with_drawings(bk.path(), false);
         // Turn the backup back into a v7 library: the drawing table as v7 defined it (DXF only,
-        // no hint column), with the same rows, and no v10 tables. Foreign keys are turned off first, so replacing
+        // no hint column), with the same rows, and no v10 or v12 tables. Foreign keys are turned off first, so replacing
         // the table leaves the layer rows alone.
         {
             let v8 = crate::db::MIGRATIONS[7];
@@ -1794,6 +1797,8 @@ mod tests {
                  ALTER TABLE drawing_v7 RENAME TO drawing;
                  DROP TABLE photo_group_member;
                  DROP TABLE photo_group;
+                 DROP TABLE print_area;
+                 DROP TABLE print_set;
                  PRAGMA user_version = 7;"
             ))
             .unwrap();
