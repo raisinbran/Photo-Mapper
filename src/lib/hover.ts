@@ -2,7 +2,7 @@
 // neighbour without ever leaving the layer, so the hit photo is tracked on every move. The card
 // follows the photo under the pointer at once: the requirements allow no hover delay.
 
-export type HoverTarget = { id: number; shift: number };
+export type HoverTarget = { id: number; shift: number; /** Pixels the card sits higher than the photo's dot, for a picture drawn above it. */ lift: number };
 
 export class HoverTracker {
   private current: HoverTarget | null = null;
@@ -14,11 +14,11 @@ export class HoverTracker {
   ) {}
 
   /** The pointer is over this photo. `shift` is the world copy under the pointer, in degrees. */
-  move(id: number, shift: number) {
-    if (this.current && this.current.id === id && this.current.shift === shift)
+  move(id: number, shift: number, lift = 0) {
+    if (this.current && this.current.id === id && this.current.shift === shift && this.current.lift === lift)
       return;
     const had = this.current !== null && !this.dismissed;
-    this.current = { id, shift };
+    this.current = { id, shift, lift };
     this.dismissed = false;
     if (had) this.hide();
     this.show(this.current);

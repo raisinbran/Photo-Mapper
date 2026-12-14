@@ -20,6 +20,7 @@
   import { ThumbCache } from './thumbCache';
   import { HoverTracker, worldShift } from './hover';
   import ClusterPreview from './ClusterPreview.svelte';
+  import { buildThumbElement, thumbShift } from './thumbElement';
   import { chooseMarkers, loadForMarker, MarkerLoader, nearestCopy, THUMB_SPACING_PX, ThumbLayer } from './thumbMarkers';
   import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, pickHover, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
@@ -95,10 +96,11 @@
   }
 
   /** Shows the card for the photo under the pointer, on the world copy under the pointer. */
-  function showHover({ id, shift }: { id: number; shift: number }) {
+  function showHover({ id, shift, lift }: { id: number; shift: number; lift: number }) {
     const p = points.find((x) => x.id === id);
     if (!map || !p || stack) return;
-    const { x, y } = map.project([p.lon + shift, p.lat]);
+    const { x, y: dotY } = map.project([p.lon + shift, p.lat]);
+    const y = dotY - lift;
     const w = container.clientWidth;
     hover = {
       p,
@@ -153,26 +155,38 @@
   const POPOVER_HALF = 150;
   const POPOVER_HEIGHT = 240;
   const countMarkers = new Map<number, Marker>();
-  const thumbLayer = new ThumbLayer<{ marker: Marker; el: HTMLDivElement; img: HTMLImageElement }>({
+  type ThumbEntry = { id: number; marker: Marker; el: HTMLDivElement; img: HTMLImageElement; drawnLon: number };
+  const thumbLayer = new ThumbLayer<ThumbEntry>({
     create(p) {
-      const el = document.createElement('div');
-      el.className = 'pm-thumb';
-      el.setAttribute('aria-hidden', 'true');
-      const img = document.createElement('img');
-      img.alt = '';
-      img.src = p.url;
-      el.append(img);
-      const marker = new Marker({ element: el, anchor: 'bottom', offset: [0, -8] })
+      const entry = { id: p.id, drawnLon: p.lon } as ThumbEntry;
+      const { el, img } = buildThumbElement(p.url, {
+        // The card opens above the picture, on the world copy the picture is drawn on.
+        enter: () => {
+          const stored = points.find((x) => x.id === entry.id);
+          if (!stored) return;
+          tracker.move(entry.id, thumbShift(stored.lon, entry.drawnLon), (el.offsetHeight || 48) + 8);
+        },
+        leave: () => tracker.leave(),
+        select: () => onselect(entry.id),
+      });
+      entry.el = el;
+      entry.img = img;
+      entry.marker = new Marker({ element: el, anchor: 'bottom', offset: [0, -8] })
         .setLngLat([p.lon, p.lat])
         .addTo(map!);
-      return { marker, el, img };
+      return entry;
     },
     update(e, p) {
       e.img.src = p.url;
+      e.drawnLon = p.lon;
       e.marker.setLngLat([p.lon, p.lat]);
     },
     setSelected: (e, selected) => e.el.classList.toggle('selected', selected),
-    remove: (e) => e.marker.remove(),
+    remove: (e) => {
+      // A picture that goes away under the pointer never sends a leave.
+      if (hover?.p.id === e.id) tracker.leave();
+      e.marker.remove();
+    },
   });
   /** Photos sharing an exact spot with another one: they get no picture, only their cluster or stack. */
   const stacked = $derived(stackedIds(points));
@@ -832,7 +846,7 @@
     color: var(--color-danger);
   }
   :global(.pm-thumb) {
-    pointer-events: none;
+    cursor: pointer;
     width: 3rem;
     height: 3rem;
     padding: 2px;
