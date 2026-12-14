@@ -19,6 +19,8 @@
   import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
   import { HoverTracker, worldShift } from './hover';
+  import ClusterPreview from './ClusterPreview.svelte';
+  import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, pickHover, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
@@ -107,6 +109,45 @@
   }
 
   const tracker = new HoverTracker(showHover, hideHover);
+
+  const CLUSTER_HALF = 110;
+  const CLUSTER_HEIGHT = 130;
+  let clusterCard = $state<{
+    items: { id: number; rev: string | null; label: string }[];
+    count: number;
+    x: number;
+    y: number;
+    below: boolean;
+  } | null>(null);
+
+  async function loadClusterIds(t: ClusterTarget): Promise<number[]> {
+    const source = map?.getSource('items') as GeoJSONSource | undefined;
+    if (!source) return [];
+    return leafIds(await source.getClusterLeaves(t.clusterId, CLUSTER_PREVIEW_MAX, 0));
+  }
+
+  function showCluster(t: ClusterTarget, ids: number[]) {
+    if (!map || stack) return;
+    const items = ids.flatMap((id) => {
+      const p = points.find((x) => x.id === id);
+      return p ? [{ id: p.id, rev: p.rev, label: p.label }] : [];
+    });
+    if (items.length === 0) return;
+    const { x, y } = map.project([t.lon + t.shift, t.lat]);
+    clusterCard = {
+      items,
+      count: t.count,
+      x: clampCardX(x, CLUSTER_HALF, container.clientWidth),
+      y,
+      below: y < CLUSTER_HEIGHT,
+    };
+  }
+
+  const clusterTracker = new ClusterHover(loadClusterIds, showCluster, () => (clusterCard = null));
+  const leaveHover = () => {
+    tracker.leave();
+    clusterTracker.leave();
+  };
 
   const POPOVER_HALF = 150;
   const POPOVER_HEIGHT = 240;
@@ -364,6 +405,7 @@
     m.on('movestart', () => {
       stack = null;
       tracker.leave();
+      clusterTracker.leave();
     });
     m.on('moveend', () => {
       emitBounds();
@@ -405,28 +447,43 @@
     m.on('resize', () => {
       closeStack();
       tracker.leave();
+      clusterTracker.leave();
     });
     for (const layer of ['clusters', 'points']) {
       m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
-      m.on('mouseleave', layer, () => {
-        m.getCanvas().style.cursor = '';
-        tracker.leave();
-      });
+      m.on('mouseleave', layer, () => (m.getCanvas().style.cursor = ''));
     }
-    m.on('mousemove', 'points', (e: MapLayerMouseEvent) => {
-      const f = e.features?.[0];
-      const id = f?.properties.id;
-      if (!f || typeof id !== 'number') return;
-      const p = points.find((x) => x.id === id);
-      if (p) tracker.move(id, worldShift(e.lngLat.lng, p.lon));
+    // Transitions between markers belong to the combined hit test above; only leaving the map
+    // clears both cards.
+    m.getCanvas().addEventListener('mouseleave', leaveHover);
+    // One owner for the hover card: the topmost marker under the pointer, whichever layer it is on.
+    m.on('mousemove', (e: MapMouseEvent) => {
+      if (!loaded) return;
+      const hit = pickHover(m.queryRenderedFeatures(e.point, { layers: ['clusters', 'points'] }));
+      if (hit?.kind === 'cluster') {
+        tracker.leave();
+        const { clusterId, count, lon, lat } = hit;
+        clusterTracker.move({ clusterId, count, lon, lat, shift: worldShift(e.lngLat.lng, lon) });
+      } else if (hit?.kind === 'point') {
+        clusterTracker.leave();
+        const p = points.find((x) => x.id === hit.id);
+        if (p) tracker.move(hit.id, worldShift(e.lngLat.lng, p.lon));
+      } else {
+        tracker.leave();
+        clusterTracker.leave();
+      }
     });
-    m.on('mousedown', () => tracker.leave());
+    m.on('mousedown', () => {
+      tracker.leave();
+      clusterTracker.leave();
+    });
     const themeWatch = new MutationObserver(applyPalette);
     themeWatch.observe(document.documentElement, { attributeFilter: ['data-theme'] });
     return () => {
       startGuard.dispose();
       themeWatch.disconnect();
       tracker.leave();
+      clusterTracker.leave();
       thumbs.clear();
       m.remove();
     };
@@ -438,6 +495,7 @@
     if (!loaded) return;
     stack = null;
     tracker.leave();
+    clusterTracker.leave();
     (map?.getSource('items') as GeoJSONSource | undefined)?.setData(toFeatureCollection(points));
   });
   $effect(() => {
@@ -573,7 +631,11 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && tracker.dismiss()} />
+<svelte:window onkeydown={(e) => {
+    if (e.key !== 'Escape') return;
+    tracker.dismiss();
+    clusterTracker.dismiss();
+  }} />
 <div class="map" bind:this={container} role="region" aria-label={label}></div>
 {#if online}
   <div class="credit">
@@ -601,6 +663,16 @@
     x={hover.x}
     y={hover.y}
     below={hover.below}
+  />
+{/if}
+{#if clusterCard && !stack}
+  <ClusterPreview
+    cache={thumbs}
+    items={clusterCard.items}
+    count={clusterCard.count}
+    x={clusterCard.x}
+    y={clusterCard.y}
+    below={clusterCard.below}
   />
 {/if}
 {#if stack}

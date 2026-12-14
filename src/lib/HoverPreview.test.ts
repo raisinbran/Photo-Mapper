@@ -1,0 +1,42 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render } from '../test/dom';
+import HoverPreview from './HoverPreview.svelte';
+import { ThumbCache } from './thumbCache';
+
+let mounted: ReturnType<typeof render> | undefined;
+beforeEach(() => {
+  URL.createObjectURL = vi.fn(() => 'blob:x');
+  URL.revokeObjectURL = vi.fn();
+});
+afterEach(() => {
+  mounted?.destroy();
+  mounted = undefined;
+});
+const props = (cache: ThumbCache) => ({ cache, id: 1, rev: null, label: 'IMG_1', shared: 1, x: 5, y: 5, below: false });
+
+describe('HoverPreview', () => {
+  it('shows the picture, and "No preview" only for a file that cannot be read', async () => {
+    mounted = render(HoverPreview, props(new ThumbCache(async () => new ArrayBuffer(2))));
+    await mounted.settle();
+    expect(mounted.target.querySelector('img')).not.toBeNull();
+    mounted.destroy();
+    mounted = render(HoverPreview, props(new ThumbCache(async () => Promise.reject('gone'))));
+    await mounted.settle();
+    expect(mounted.target.textContent).toContain('No preview');
+  });
+
+  it('does not call a read pushed out by newer ones a missing preview', async () => {
+    const cache = new ThumbCache(() => new Promise<ArrayBuffer>(() => {}));
+    cache.load(100, null).catch(() => {});
+    cache.load(101, null).catch(() => {});
+    mounted = render(HoverPreview, props(cache));
+    for (let i = 0; i < 3; i++) {
+      await mounted.settle();
+      cache.load(200 + i, null).catch(() => {});
+    }
+    await mounted.settle();
+    expect(mounted.target.textContent).not.toContain('No preview');
+    expect(mounted.target.textContent).toContain('Not loaded');
+  });
+});
