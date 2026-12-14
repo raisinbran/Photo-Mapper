@@ -30,6 +30,8 @@ Source: [import.rs](../src-tauri/src/import.rs), [decode.rs](../src-tauri/src/de
 
 Photos without usable GPS can be listed but not mapped. Date filters compare camera calendar dates inclusively, without time-zone conversion. Original bytes are not stored in the catalog. Missing originals may have a cached preview but cannot be exported from the cache. Large real-world catalogs and responsiveness on the current native build are unverified; historical benchmark evidence is not an acceptance result for this revision.
 
+Removing photos deletes no files: each removed photo's cached preview stays, a small copy of the picture without its location or camera details. Within one library, a removed photo's internal number is never given to another photo, so a request that still names it is refused. Restoring a backup returns the library to that backup's numbers, so a photo added after the restore can get the number of one added after the backup was made; a restore applies on restart, so nothing opened before it carries over. Native keyboard focus after a removal empties the list, and the schema 11 upgrade time on a large library, are unverified.
+
 ## Export limits
 
 Source: [Export: known limits](export-limits.md) and [export.rs](../src-tauri/src/export.rs). The constraints below apply to original-file export, not map printing.
@@ -125,6 +127,7 @@ Sources: [drawing store](../src-tauri/src/drawing_store.rs), [db.rs](../src-taur
 
 - Offered only for a DXF whose unit is unknown. The choices are metres, international feet and US survey feet, or no override. LandXML drawings and DXF files that declare a unit cannot be overridden.
 - The choice is stored in the library catalog with the drawing, so a catalog backup carries it. It is never written to the source file. The app cannot check that the chosen unit is the one the drawing was made in; a wrong choice scales the drawing wrongly.
+- Curves keep the detail they were read with (0.01 drawing units for a file without a unit). Changing the unit does not read the file again or recalculate that detail.
 - Changing the unit changes the drawing's revision. A placed drawing is taken off the map after a confirmation: a known-system placement is cleared, and control points are kept as a proposal to check and save again.
 - Unverified: native display and placement after a unit change, and restoring a library with an override on another operating system.
 
@@ -145,6 +148,7 @@ Sources: [provider evidence](b3-provider-evidence.md), [tiles.rs](../src-tauri/s
 
 - Only OpenStreetMap standard street tiles from `https://tile.openstreetmap.org` are enabled; no key, no charge, best effort, no SLA. The provider may refuse access. No prefetch, pre-seeding, `.mbtiles` creation or offline download; print rights are unverified (display only), and the street map is never printed.
 - Opt-in is off by default and per library. Only tile coordinates are passed to the fixed native request route; the provider can see the network address and viewed area. No photo files, photo details or local paths are sent in tile requests. Turn the option off to stop new requests. A request admitted before opt-out may still open its connection afterwards (the accepted boundary is logical admission, not transport-level cancellation), and data already sent cannot be recalled. Restoring a backup resets online maps to off. Cached tiles remain until cleared and are not shown while disabled. Attribution is displayed; opening the credit link intentionally opens the provider's copyright page.
+- **Known limit, Windows: network connections from WebView2.** On Windows the app's window is drawn by Microsoft Edge WebView2, a component of Windows that many apps share. With online maps off, WebView2's processes were observed making outside connections, including configuration and update requests that a static test page with no Photo Mapper code also made ([Windows attribution report](b5-egress-windows-attribution.md)). After WebView2's stored data was reused, two connections from its browser process stayed unattributed: their service, purpose and contents, and whether they carry anything from the app, are unknown. No outside connection from Photo Mapper's own native process was sampled in those runs. The owner accepted this remaining uncertainty as a limitation of the Windows privacy commitment on 2026-12-13 ([decision](https://github.com/raisinbran/Photo-Mapper/issues/142#issuecomment-7684678094)). This is a stated limitation, not a measured pass. Turning off some of WebView2's update or safe-browsing lookups for the app's window is a possible later change that would need its own decision.
 
 | Tile handling limit | Value |
 | --- | --- |

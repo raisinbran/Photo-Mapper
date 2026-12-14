@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ThumbCache } from './thumbCache';
+  import { loadPreview, type ThumbCache } from './thumbCache';
 
   type Props = {
     cache: ThumbCache;
@@ -16,22 +16,25 @@
 
   let url = $state<string | null>(null);
   let failed = $state(false);
+  let late = $state(false);
+
+  // While this card shows, automatic picture loading steps aside so its reads are not displaced.
+  $effect(() => cache.acquireForeground());
 
   $effect(() => {
     const wanted = id;
     const r = rev;
     url = shared > 1 ? null : (cache.peek(wanted, r) ?? null);
     failed = false;
+    late = false;
     if (shared > 1 || url) return;
     let stale = false;
-    cache
-      .load(wanted, r)
-      .then((u) => {
-        if (!stale) url = u;
-      })
-      .catch(() => {
-        if (!stale) failed = true;
-      });
+    loadPreview(cache, wanted, r, () => stale).then((res) => {
+      if (stale) return;
+      if (res.kind === 'ok') url = res.url;
+      else if (res.kind === 'missing') failed = true;
+      else late = true;
+    });
     return () => {
       stale = true;
     };
@@ -48,6 +51,8 @@
       <img src={url} alt="" />
     {:else if failed}
       <p>No preview</p>
+    {:else if late}
+      <p>Not loaded</p>
     {:else}
       <div class="wait"></div>
     {/if}

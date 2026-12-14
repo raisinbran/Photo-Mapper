@@ -9,5 +9,7 @@
     "allow-import-drawing", "allow-list-drawings", "allow-drawing-geometry", "allow-set-drawing-visible", "allow-set-drawing-opacity", "allow-set-drawing-layer-visible", "allow-remove-drawing",
     "allow-preview-registration", "allow-register-drawing", "allow-set-drawing-unit", "allow-clear-drawing-registration", "allow-drawing-map-geometry",
     "allow-list-known-crs", "allow-suggest-known-crs", "allow-suggest-crs-for-drawing", "allow-place-drawing-with-crs",
-    "allow-prepare-print", "allow-save-print"]
+    "allow-prepare-print", "allow-save-print",
+    "allow-list-groups", "allow-create-group", "allow-rename-group", "allow-delete-group", "allow-set-group-members",
+    "allow-remove-photos"]
 }
