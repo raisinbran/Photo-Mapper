@@ -13,14 +13,14 @@
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
   import type { Located } from './geo';
-  import { coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
+  import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
   import { api } from './api';
   import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
   import { HoverTracker, worldShift } from './hover';
   import ClusterPreview from './ClusterPreview.svelte';
-  import { chooseMarkers, loadForMarker, MarkerLoader, type Wanted } from './thumbMarkers';
+  import { chooseMarkers, loadForMarker, markerAction, MarkerLoader, THUMB_SPACING_PX, type Drawn, type Wanted } from './thumbMarkers';
   import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, pickHover, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
@@ -153,7 +153,21 @@
   const POPOVER_HALF = 150;
   const POPOVER_HEIGHT = 240;
   const countMarkers = new Map<number, Marker>();
-  const thumbMarkers = new Map<number, { marker: Marker; el: HTMLDivElement }>();
+  const thumbMarkers = new Map<number, { marker: Marker; el: HTMLDivElement; img: HTMLImageElement; drawn: Drawn }>();
+  /** Photos sharing an exact spot with another one: they get no picture, only their cluster or stack. */
+  const stacked = $derived(stackedIds(points));
+  /** A picture's width in pixels, from the page's real root size, plus a gap for its border. */
+  const thumbSpacing = () => {
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return Number.isFinite(root) && root > 0 ? root * 3 + 12 : THUMB_SPACING_PX;
+  };
+  /** Stops picture loading and drops every picture and wish; the next update starts again. */
+  function retireThumbs() {
+    markerLoader.stop();
+    chosenThumbs = [];
+    for (const { marker } of thumbMarkers.values()) marker.remove();
+    thumbMarkers.clear();
+  }
   let chosenThumbs: Wanted[] = [];
   const markerLoader = new MarkerLoader(thumbs, loadForMarker(thumbs), () => renderThumbs());
 
@@ -315,7 +329,7 @@
     const candidates = [];
     for (const f of map.queryRenderedFeatures({ layers: ['points'] })) {
       const p = byId.get(f.properties.id as number);
-      if (!p) continue;
+      if (!p || stacked.has(p.id)) continue;
       const { x, y } = map.project([p.lon, p.lat]);
       candidates.push({ id: p.id, x, y });
     }
@@ -323,6 +337,8 @@
       candidates,
       { x: container.clientWidth / 2, y: container.clientHeight / 2 },
       selectedId,
+      undefined,
+      thumbSpacing(),
     );
     chosenThumbs = ids.map((id) => ({ id, rev: byId.get(id)?.rev ?? null }));
     markerLoader.want(chosenThumbs);
@@ -338,7 +354,9 @@
       const p = points.find((x) => x.id === w.id);
       if (!url || !p) continue;
       shown.add(w.id);
+      const want: Drawn = { url, lon: p.lon, lat: p.lat };
       let entry = thumbMarkers.get(w.id);
+      const action = markerAction(entry?.drawn, want);
       if (!entry) {
         const el = document.createElement('div');
         el.className = 'pm-thumb';
@@ -350,8 +368,12 @@
         const marker = new Marker({ element: el, anchor: 'bottom', offset: [0, -8] })
           .setLngLat([p.lon, p.lat])
           .addTo(map);
-        entry = { marker, el };
+        entry = { marker, el, img, drawn: want };
         thumbMarkers.set(w.id, entry);
+      } else if (action === 'update') {
+        entry.img.src = url;
+        entry.marker.setLngLat([p.lon, p.lat]);
+        entry.drawn = want;
       }
       entry.el.classList.toggle('selected', w.id === selectedId);
     }
@@ -462,6 +484,9 @@
       );
     });
     m.on('movestart', () => {
+      // Pictures stay anchored while the map moves; only what was wanted and still loading is dropped.
+      markerLoader.stop();
+      chosenThumbs = [];
       stack = null;
       tracker.leave();
       clusterTracker.leave();
@@ -562,6 +587,7 @@
     stack = null;
     tracker.leave();
     clusterTracker.leave();
+    retireThumbs();
     (map?.getSource('items') as GeoJSONSource | undefined)?.setData(toFeatureCollection(points));
   });
   $effect(() => {

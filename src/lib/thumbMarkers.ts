@@ -4,14 +4,20 @@
 import { loadPreview, type PreviewResult, type ThumbCache } from './thumbCache';
 
 export const MAX_THUMB_MARKERS = 24;
-/** Screen distance, in pixels, under which two pictures would cover each other. */
-export const THUMB_SPACING_PX = 56;
+/**
+ * Pictures are axis-aligned squares, so two of them are apart only when their centres differ by at
+ * least a picture's width (and a gap) along one axis. This is that spacing for the default 16 px
+ * root size; the map reads the real size from the page's CSS.
+ */
+export const THUMB_SPACING_PX = 60;
 
 export type Candidate = { id: number; x: number; y: number };
 
 /**
  * The photos to picture: the selected one first, then those nearest the centre of the view, each
- * at least `spacing` pixels from every one already chosen, up to `max`. Ties go to the lower id.
+ * a full `spacing` apart from every one already chosen along the x or the y axis (a Chebyshev
+ * test, which keeps square pictures from overlapping even on a diagonal), up to `max`. Ties go to
+ * the lower id.
  */
 export function chooseMarkers(
   candidates: Candidate[],
@@ -35,9 +41,18 @@ export function chooseMarkers(
   const chosen: Candidate[] = [];
   for (const c of unique) {
     if (chosen.length === max) break;
-    if (chosen.every((o) => Math.hypot(o.x - c.x, o.y - c.y) >= spacing)) chosen.push(c);
+    if (chosen.every((o) => Math.max(Math.abs(o.x - c.x), Math.abs(o.y - c.y)) >= spacing)) chosen.push(c);
   }
   return chosen.map((c) => c.id);
+}
+
+/** What a drawn picture was made from, so a changed photo can be told from an unchanged one. */
+export type Drawn = { url: string; lon: number; lat: number };
+
+/** What to do with the marker already drawn for a photo, given what it should be now. */
+export function markerAction(drawn: Drawn | undefined, want: Drawn): 'create' | 'update' | 'keep' {
+  if (!drawn) return 'create';
+  return drawn.url === want.url && drawn.lon === want.lon && drawn.lat === want.lat ? 'keep' : 'update';
 }
 
 export type Wanted = { id: number; rev: string | null };
