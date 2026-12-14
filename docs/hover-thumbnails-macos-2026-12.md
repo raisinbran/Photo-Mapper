@@ -106,3 +106,17 @@ wrapper and its LaunchServices entry, its preferences, WebKit data and caches, a
 photos were deleted. The app was quit by process id; no other application was quit. Three empty
 WebKit service folders for the wrapper's bundle id in the OS temp directory could not be removed
 (permission refused) and are left for the OS to clear.
+
+## Rerun with Low Power Mode off (2026-12-14)
+
+Same Mac and method as the recheck above, same release build of `c1a4ba9`, Low Power Mode off
+(`pmset` showed it off). Fresh isolated profile and 24 new fabricated photos in a 6×4 grid, all
+well separated. Cleanup was the same: the 24 originals hash identically before and after, and the
+profile, wrapper `.app`, its data and the photos were deleted.
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| Freshly selected lone photo showed no picture for about 7 s | NOT REPRODUCED | Selected a photo from the list twice: the map flew in, and the picture appeared about 1 s after the flight ended, without any zoom or other input. The earlier delay was probably Low Power Mode. Only warm-cache selections were tried; a truly uncached selection was not repeated. |
+| Pan/zoom smoothness with 24 pictures | NOT RUN | No frame counter covers the thumbnails and no tool was available to count frames from a screen recording. By eye, pictures vanished during motion and returned when it stopped; that is not a measurement. |
+| Built-in scripted bench (`PHOTO_MAPPER_BENCH=1`, 1000 fixture points, no thumbnails) | PASS | `frames=299 p50_ms=17.0 p95_ms=17.0 max_ms=19.0 webgl2=true`, `launch_to_map_ms=1645`, `filter_valid=10/10`. This is the map without photo thumbnails, so it says nothing about 24 pictures. |
+| Cached preview appearance time | NOT RUN (upper bounds only) | No latency counter in the release build and screenshots are about a second apart. All 24 pictures were on screen within 5 s of the import finishing, and within about 7 s of relaunching the app on the same profile. |
