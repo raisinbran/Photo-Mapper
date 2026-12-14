@@ -952,12 +952,17 @@
     align-items: center;
     gap: var(--space-2);
   }
+  /* At the smallest window the list column is 240px: "Sort" and its longest choice do not fit on
+     one line, so the box moves under its label and may shrink rather than scroll the panel sideways. */
   .sort {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1);
     font-size: var(--text-sm);
     color: var(--color-text-muted);
+    min-width: 0;
+    max-width: 100%;
   }
   .sort select {
     height: var(--control-height);
@@ -968,6 +973,7 @@
     color: var(--color-text);
     font: inherit;
     max-width: 100%;
+    min-width: 0;
   }
   .list-head {
     display: flex;
