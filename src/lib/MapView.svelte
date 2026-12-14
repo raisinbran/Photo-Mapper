@@ -18,8 +18,9 @@
   import { api } from './api';
   import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
-  import { HoverTracker, worldShift } from './hover';
+  import { HoverTracker, hoverCardAnchor, worldShift } from './hover';
   import ClusterPreview from './ClusterPreview.svelte';
+  import { buildThumbElement, overThumbnail, routeMove, ThumbHoverOwner, thumbShift } from './thumbElement';
   import { chooseMarkers, loadForMarker, MarkerLoader, nearestCopy, THUMB_SPACING_PX, ThumbLayer } from './thumbMarkers';
   import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, pickHover, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
@@ -95,17 +96,18 @@
   }
 
   /** Shows the card for the photo under the pointer, on the world copy under the pointer. */
-  function showHover({ id, shift }: { id: number; shift: number }) {
+  function showHover({ id, shift, lift }: { id: number; shift: number; lift: number }) {
     const p = points.find((x) => x.id === id);
     if (!map || !p || stack) return;
-    const { x, y } = map.project([p.lon + shift, p.lat]);
+    const { x, y: dotY } = map.project([p.lon + shift, p.lat]);
+    const { y, below } = hoverCardAnchor(dotY, lift, HOVER_HEIGHT);
     const w = container.clientWidth;
     hover = {
       p,
       shared: coLocated(points, p.lon, p.lat).length,
       x: Math.min(Math.max(x, HOVER_HALF), w - HOVER_HALF),
       y,
-      below: y < HOVER_HEIGHT,
+      below,
     };
   }
 
@@ -153,26 +155,44 @@
   const POPOVER_HALF = 150;
   const POPOVER_HEIGHT = 240;
   const countMarkers = new Map<number, Marker>();
-  const thumbLayer = new ThumbLayer<{ marker: Marker; el: HTMLDivElement; img: HTMLImageElement }>({
+  const thumbOwner = new ThumbHoverOwner();
+  type ThumbEntry = { id: number; marker: Marker; el: HTMLDivElement; img: HTMLImageElement; drawnLon: number };
+  const thumbLayer = new ThumbLayer<ThumbEntry>({
     create(p) {
-      const el = document.createElement('div');
-      el.className = 'pm-thumb';
-      el.setAttribute('aria-hidden', 'true');
-      const img = document.createElement('img');
-      img.alt = '';
-      img.src = p.url;
-      el.append(img);
-      const marker = new Marker({ element: el, anchor: 'bottom', offset: [0, -8] })
+      const entry = { id: p.id, drawnLon: p.lon } as ThumbEntry;
+      const { el, img } = buildThumbElement(p.url, {
+        // The card opens above the picture, on the world copy the picture is drawn on.
+        enter: () => {
+          const stored = points.find((x) => x.id === entry.id);
+          if (!stored) return;
+          clusterTracker.leave();
+          thumbOwner.enter(entry.id);
+          tracker.move(entry.id, thumbShift(stored.lon, entry.drawnLon), (el.offsetHeight || 48) + 8);
+        },
+        leave: () => {
+          thumbOwner.release();
+          tracker.leave();
+        },
+        select: () => onselect(entry.id),
+      });
+      entry.el = el;
+      entry.img = img;
+      entry.marker = new Marker({ element: el, anchor: 'bottom', offset: [0, -8] })
         .setLngLat([p.lon, p.lat])
         .addTo(map!);
-      return { marker, el, img };
+      return entry;
     },
     update(e, p) {
       e.img.src = p.url;
+      e.drawnLon = p.lon;
       e.marker.setLngLat([p.lon, p.lat]);
     },
     setSelected: (e, selected) => e.el.classList.toggle('selected', selected),
-    remove: (e) => e.marker.remove(),
+    remove: (e) => {
+      // A picture that goes away under the pointer never sends a leave.
+      if (thumbOwner.dropped(e.id)) tracker.leave();
+      e.marker.remove();
+    },
   });
   /** Photos sharing an exact spot with another one: they get no picture, only their cluster or stack. */
   const stacked = $derived(stackedIds(points));
@@ -542,19 +562,29 @@
     // One owner for the hover card: the topmost marker under the pointer, whichever layer it is on.
     m.on('mousemove', (e: MapMouseEvent) => {
       if (!loaded) return;
-      const hit = pickHover(m.queryRenderedFeatures(e.point, { layers: ['clusters', 'points'] }));
-      if (hit?.kind === 'cluster') {
-        tracker.leave();
-        const { clusterId, count, lon, lat } = hit;
-        clusterTracker.move({ clusterId, count, lon, lat, shift: worldShift(e.lngLat.lng, lon) });
-      } else if (hit?.kind === 'point') {
-        clusterTracker.leave();
-        const p = points.find((x) => x.id === hit.id);
-        if (p) tracker.move(hit.id, worldShift(e.lngLat.lng, p.lon));
-      } else {
-        tracker.leave();
-        clusterTracker.leave();
-      }
+      const over = overThumbnail(e.originalEvent.target);
+      // A picture sits above the map's canvas, but its moves bubble here: the picture's own enter and
+      // leave own the card then, so the dot and cluster tests below are skipped.
+      const hit = over ? null : pickHover(m.queryRenderedFeatures(e.point, { layers: ['clusters', 'points'] }));
+      routeMove(over, hit, {
+        overPicture: () => {},
+        cluster: ({ clusterId, count, lon, lat }) => {
+          thumbOwner.release();
+          tracker.leave();
+          clusterTracker.move({ clusterId, count, lon, lat, shift: worldShift(e.lngLat.lng, lon) });
+        },
+        point: (id) => {
+          thumbOwner.release();
+          clusterTracker.leave();
+          const p = points.find((x) => x.id === id);
+          if (p) tracker.move(id, worldShift(e.lngLat.lng, p.lon));
+        },
+        nothing: () => {
+          thumbOwner.release();
+          tracker.leave();
+          clusterTracker.leave();
+        },
+      });
     });
     m.on('mousedown', () => {
       tracker.leave();
@@ -832,7 +862,7 @@
     color: var(--color-danger);
   }
   :global(.pm-thumb) {
-    pointer-events: none;
+    cursor: pointer;
     width: 3rem;
     height: 3rem;
     padding: 2px;
