@@ -18,6 +18,9 @@
   let failed = $state(false);
   let late = $state(false);
 
+  // While this card shows, automatic picture loading steps aside so its reads are not displaced.
+  $effect(() => cache.acquireForeground());
+
   $effect(() => {
     const wanted = id;
     const r = rev;

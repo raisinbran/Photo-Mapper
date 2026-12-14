@@ -20,6 +20,9 @@
   let late = $state<boolean[]>([]);
   const more = $derived(Math.max(0, count - items.length));
 
+  // While this card shows, automatic picture loading steps aside so its reads are not displaced.
+  $effect(() => cache.acquireForeground());
+
   $effect(() => {
     const list = items;
     const first = list.map((it) => cache.peek(it.id, it.rev) ?? null);
