@@ -1,7 +1,7 @@
 // Decides which map cluster the hover card is about. Its photos are read asynchronously, so a card
 // is shown only if the pointer is still on the cluster that asked for it.
 
-/** How many photos a cluster card pictures. The preview cache keeps two loads running plus the newest waiting one, so more would be dropped. */
+/** How many photos a cluster card pictures. Previews load one at a time, so this is a budget for the card's size and work, not a count of free cache slots. */
 export const CLUSTER_PREVIEW_MAX = 3;
 
 export type ClusterTarget = {

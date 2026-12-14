@@ -205,3 +205,62 @@ describe('ClusterPreview lifecycle', () => {
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 });
+
+describe('foreground priority over automatic loading', () => {
+  it('lets a showing card win the single waiting slot against marker loading, then resumes the markers', async () => {
+    const { MarkerLoader, loadForMarker } = await import('./thumbMarkers');
+    const gates = new Map<number, () => void>();
+    const fetched: number[] = [];
+    const cache = new ThumbCache((id) => {
+      fetched.push(id);
+      return new Promise<ArrayBuffer>((resolve) => gates.set(id, () => resolve(new ArrayBuffer(2))));
+    });
+    // Two older reads hold both slots.
+    cache.load(100, null).catch(() => {});
+    cache.load(101, null).catch(() => {});
+    const changed = vi.fn();
+    const loader = new MarkerLoader(cache, loadForMarker(cache), changed);
+    // The card is showing before the markers ask: they must not take or evict its waiting read.
+    mounted = render(ClusterPreview, props(cache, 3));
+    loader.want([30, 31, 32].map((id) => ({ id, rev: null })));
+    for (let i = 0; i < 4; i++) await mounted.settle();
+    gates.get(100)!();
+    gates.get(101)!();
+    const released = new Set<number>();
+    for (let i = 0; i < 12; i++) {
+      await mounted.settle();
+      for (const id of [1, 2, 3]) {
+        if (gates.has(id) && !released.has(id)) {
+          released.add(id);
+          gates.get(id)!();
+        }
+      }
+    }
+    expect(mounted.target.querySelectorAll('img')).toHaveLength(3);
+    expect(mounted.target.textContent).not.toContain('Not loaded');
+    expect(fetched.filter((id) => id >= 30 && id < 100)).toEqual([]);
+    // With the card gone the cache announces it, and the markers may load.
+    const idle = vi.fn();
+    cache.onForegroundIdle(idle);
+    mounted.destroy();
+    mounted = undefined;
+    expect(idle).toHaveBeenCalledTimes(1);
+    loader.want([30].map((id) => ({ id, rev: null })));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetched).toContain(30);
+  });
+
+  it('does not announce idle until the last of several cards is gone', () => {
+    const cache = new ThumbCache(async () => new ArrayBuffer(2));
+    const idle = vi.fn();
+    cache.onForegroundIdle(idle);
+    const a = cache.acquireForeground();
+    const b = cache.acquireForeground();
+    a();
+    a();
+    expect(idle).not.toHaveBeenCalled();
+    b();
+    expect(idle).toHaveBeenCalledTimes(1);
+    expect(cache.foregroundActive).toBe(false);
+  });
+});

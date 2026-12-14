@@ -69,6 +69,23 @@ export function coLocated(points: Located[], lon: number, lat: number): Located[
   return points.filter((p) => p.lat === lat && wrap(p.lon) === w);
 }
 
+/**
+ * Ids of photos that share their exact location with another photo (same latitude, same meridian
+ * once wrapped), found in one pass. Such a stack has no single photo to picture.
+ */
+export function stackedIds(points: Located[]): Set<number> {
+  const groups = new Map<string, number[]>();
+  for (const p of points) {
+    const key = `${wrap(p.lon)}|${p.lat}`;
+    const g = groups.get(key);
+    if (g) g.push(p.id);
+    else groups.set(key, [p.id]);
+  }
+  const out = new Set<number>();
+  for (const g of groups.values()) if (g.length > 1) for (const id of g) out.add(id);
+  return out;
+}
+
 /** True when every coordinate pair is identical, so the group can never split by zooming. */
 export function shareOneSpot(coords: number[][]): boolean {
   return coords.length > 0 && coords.every((c) => c[0] === coords[0][0] && c[1] === coords[0][1]);
