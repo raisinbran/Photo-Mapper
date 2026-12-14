@@ -57,6 +57,89 @@ export function markerAction(drawn: Drawn | undefined, want: Drawn): 'create' | 
 
 export type Wanted = { id: number; rev: string | null };
 
+export type PlacedPicture = Drawn & { id: number };
+
+/** What the map must do to show a picture; kept apart so the lifecycle can be tested without a map. */
+export type LayerOps<E> = {
+  create(p: PlacedPicture): E;
+  update(entry: E, p: PlacedPicture): void;
+  setSelected(entry: E, selected: boolean): void;
+  remove(entry: E): void;
+};
+
+/**
+ * The pictures on the map. Their sizes are fixed on screen but their anchors move with the camera,
+ * so a set chosen at one zoom is wrong at another: all camera motion retires every picture and
+ * wish, and nothing is chosen or drawn again until the motion has ended.
+ */
+export class ThumbLayer<E> {
+  private entries = new Map<number, { entry: E; drawn: Drawn }>();
+  private chosen: Wanted[] = [];
+  private moving = false;
+
+  constructor(private ops: LayerOps<E>) {}
+
+  /** The map started moving: remove every picture and forget the chosen set. */
+  begin(): void {
+    this.moving = true;
+    this.retire();
+  }
+
+  /** The map stopped moving. */
+  end(): void {
+    this.moving = false;
+  }
+
+  /** Removes every picture and forgets the chosen set (data replaced, or motion began). */
+  retire(): void {
+    this.chosen = [];
+    for (const { entry } of this.entries.values()) this.ops.remove(entry);
+    this.entries.clear();
+  }
+
+  /** Takes a freshly chosen set; refused, with false, while the map is moving. */
+  choose(list: Wanted[]): boolean {
+    if (this.moving) return false;
+    this.chosen = list;
+    return true;
+  }
+
+  get wanted(): Wanted[] {
+    return this.chosen;
+  }
+
+  /** Draws a picture for each chosen photo whose preview is loaded; removes the others. */
+  render(
+    urlOf: (w: Wanted) => string | undefined,
+    positionOf: (id: number) => { lon: number; lat: number } | undefined,
+    selectedId: number | null,
+  ): void {
+    if (this.moving) return;
+    const shown = new Set<number>();
+    for (const w of this.chosen) {
+      const url = urlOf(w);
+      const pos = positionOf(w.id);
+      if (!url || !pos) continue;
+      shown.add(w.id);
+      const want: PlacedPicture = { id: w.id, url, lon: pos.lon, lat: pos.lat };
+      const have = this.entries.get(w.id);
+      const action = markerAction(have?.drawn, want);
+      if (!have) this.entries.set(w.id, { entry: this.ops.create(want), drawn: want });
+      else if (action === 'update') {
+        this.ops.update(have.entry, want);
+        have.drawn = want;
+      }
+      this.ops.setSelected(this.entries.get(w.id)!.entry, w.id === selectedId);
+    }
+    for (const [id, { entry }] of this.entries) {
+      if (!shown.has(id)) {
+        this.ops.remove(entry);
+        this.entries.delete(id);
+      }
+    }
+  }
+}
+
 /**
  * Loads the wanted pictures one at a time, so the shared cache's single waiting slot is never
  * asked for two at once. A new `want` replaces the old list: the old loop stops after the read it

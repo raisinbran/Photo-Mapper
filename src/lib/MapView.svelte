@@ -20,7 +20,7 @@
   import { ThumbCache } from './thumbCache';
   import { HoverTracker, worldShift } from './hover';
   import ClusterPreview from './ClusterPreview.svelte';
-  import { chooseMarkers, loadForMarker, markerAction, MarkerLoader, THUMB_SPACING_PX, type Drawn, type Wanted } from './thumbMarkers';
+  import { chooseMarkers, loadForMarker, MarkerLoader, THUMB_SPACING_PX, ThumbLayer } from './thumbMarkers';
   import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, pickHover, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
@@ -153,7 +153,27 @@
   const POPOVER_HALF = 150;
   const POPOVER_HEIGHT = 240;
   const countMarkers = new Map<number, Marker>();
-  const thumbMarkers = new Map<number, { marker: Marker; el: HTMLDivElement; img: HTMLImageElement; drawn: Drawn }>();
+  const thumbLayer = new ThumbLayer<{ marker: Marker; el: HTMLDivElement; img: HTMLImageElement }>({
+    create(p) {
+      const el = document.createElement('div');
+      el.className = 'pm-thumb';
+      el.setAttribute('aria-hidden', 'true');
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = p.url;
+      el.append(img);
+      const marker = new Marker({ element: el, anchor: 'bottom', offset: [0, -8] })
+        .setLngLat([p.lon, p.lat])
+        .addTo(map!);
+      return { marker, el, img };
+    },
+    update(e, p) {
+      e.img.src = p.url;
+      e.marker.setLngLat([p.lon, p.lat]);
+    },
+    setSelected: (e, selected) => e.el.classList.toggle('selected', selected),
+    remove: (e) => e.marker.remove(),
+  });
   /** Photos sharing an exact spot with another one: they get no picture, only their cluster or stack. */
   const stacked = $derived(stackedIds(points));
   /** A picture's width in pixels, from the page's real root size, plus a gap for its border. */
@@ -161,15 +181,12 @@
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
     return Number.isFinite(root) && root > 0 ? root * 3 + 12 : THUMB_SPACING_PX;
   };
+  const markerLoader = new MarkerLoader(thumbs, loadForMarker(thumbs), () => renderThumbs());
   /** Stops picture loading and drops every picture and wish; the next update starts again. */
   function retireThumbs() {
     markerLoader.stop();
-    chosenThumbs = [];
-    for (const { marker } of thumbMarkers.values()) marker.remove();
-    thumbMarkers.clear();
+    thumbLayer.retire();
   }
-  let chosenThumbs: Wanted[] = [];
-  const markerLoader = new MarkerLoader(thumbs, loadForMarker(thumbs), () => renderThumbs());
 
   const cssVar = (name: string) =>
     getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -324,7 +341,7 @@
 
   /** Pictures above the single photo dots in view; clusters and crowded dots keep just their dots. */
   function updateThumbs() {
-    if (!map || !loaded || !map.getSource('items') || !map.isSourceLoaded('items')) return;
+    if (!map || !loaded || map.isMoving() || !map.getSource('items') || !map.isSourceLoaded('items')) return;
     const byId = new Map(points.map((p) => [p.id, p]));
     const candidates = [];
     for (const f of map.queryRenderedFeatures({ layers: ['points'] })) {
@@ -340,49 +357,17 @@
       undefined,
       thumbSpacing(),
     );
-    chosenThumbs = ids.map((id) => ({ id, rev: byId.get(id)?.rev ?? null }));
-    markerLoader.want(chosenThumbs);
+    const list = ids.map((id) => ({ id, rev: byId.get(id)?.rev ?? null }));
+    if (!thumbLayer.choose(list)) return;
+    markerLoader.want(list);
     renderThumbs();
   }
 
   /** Shows a picture for each chosen photo whose preview is already loaded, and removes the rest. */
   function renderThumbs() {
     if (!map) return;
-    const shown = new Set<number>();
-    for (const w of chosenThumbs) {
-      const url = thumbs.peek(w.id, w.rev);
-      const p = points.find((x) => x.id === w.id);
-      if (!url || !p) continue;
-      shown.add(w.id);
-      const want: Drawn = { url, lon: p.lon, lat: p.lat };
-      let entry = thumbMarkers.get(w.id);
-      const action = markerAction(entry?.drawn, want);
-      if (!entry) {
-        const el = document.createElement('div');
-        el.className = 'pm-thumb';
-        el.setAttribute('aria-hidden', 'true');
-        const img = document.createElement('img');
-        img.alt = '';
-        img.src = url;
-        el.append(img);
-        const marker = new Marker({ element: el, anchor: 'bottom', offset: [0, -8] })
-          .setLngLat([p.lon, p.lat])
-          .addTo(map);
-        entry = { marker, el, img, drawn: want };
-        thumbMarkers.set(w.id, entry);
-      } else if (action === 'update') {
-        entry.img.src = url;
-        entry.marker.setLngLat([p.lon, p.lat]);
-        entry.drawn = want;
-      }
-      entry.el.classList.toggle('selected', w.id === selectedId);
-    }
-    for (const [id, entry] of thumbMarkers) {
-      if (!shown.has(id)) {
-        entry.marker.remove();
-        thumbMarkers.delete(id);
-      }
-    }
+    const byId = new Map(points.map((p) => [p.id, p]));
+    thumbLayer.render((w) => thumbs.peek(w.id, w.rev), (id) => byId.get(id), selectedId);
   }
 
   /** Opens the stack for a spot holding several photos; false when it holds only one. */
@@ -484,14 +469,14 @@
       );
     });
     m.on('movestart', () => {
-      // Pictures stay anchored while the map moves; only what was wanted and still loading is dropped.
+      thumbLayer.begin();
       markerLoader.stop();
-      chosenThumbs = [];
       stack = null;
       tracker.leave();
       clusterTracker.leave();
     });
     m.on('moveend', () => {
+      thumbLayer.end();
       emitBounds();
       updateCounts();
       updateThumbs();
@@ -572,9 +557,7 @@
       themeWatch.disconnect();
       tracker.leave();
       clusterTracker.leave();
-      markerLoader.stop();
-      for (const { marker } of thumbMarkers.values()) marker.remove();
-      thumbMarkers.clear();
+      retireThumbs();
       thumbs.clear();
       m.remove();
     };

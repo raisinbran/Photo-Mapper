@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { chooseMarkers, markerAction, MarkerLoader, type Wanted } from './thumbMarkers';
+import { chooseMarkers, markerAction, MarkerLoader, ThumbLayer, type Wanted } from './thumbMarkers';
 import { stackedIds } from './geo';
 import type { PreviewResult } from './thumbCache';
 
@@ -164,5 +164,72 @@ describe('markerAction', () => {
     expect(markerAction(d, { ...d })).toBe('keep');
     expect(markerAction(d, { ...d, url: 'u2' })).toBe('update');
     expect(markerAction(d, { ...d, lat: 3 })).toBe('update');
+  });
+});
+
+describe('ThumbLayer', () => {
+  function setup() {
+    const log: string[] = [];
+    const layer = new ThumbLayer<{ id: number; selected: boolean }>({
+      create: (p) => {
+        log.push(`create ${p.id} ${p.url}`);
+        return { id: p.id, selected: false };
+      },
+      update: (e, p) => log.push(`update ${e.id} ${p.url}`),
+      setSelected: (e, on) => {
+        e.selected = on;
+      },
+      remove: (e) => log.push(`remove ${e.id}`),
+    });
+    const pos = () => ({ lon: 1, lat: 2 });
+    const url = (w: Wanted) => `u${w.id}`;
+    return { layer, log, pos, url };
+  }
+  const want = (...ids: number[]): Wanted[] => ids.map((id) => ({ id, rev: null }));
+
+  it('draws loaded pictures only, and removes ones no longer chosen', () => {
+    const { layer, log, pos } = setup();
+    layer.choose(want(1, 2));
+    layer.render((w) => (w.id === 1 ? 'u1' : undefined), pos, null);
+    expect(log).toEqual(['create 1 u1']);
+    layer.choose(want(2));
+    layer.render((w) => `u${w.id}`, pos, null);
+    expect(log).toEqual(['create 1 u1', 'create 2 u2', 'remove 1']);
+  });
+
+  it('removes every drawn picture when the map starts moving and draws none until it stops', () => {
+    const { layer, log, pos, url } = setup();
+    layer.choose(want(1, 2));
+    layer.render(url, pos, null);
+    log.length = 0;
+    layer.begin();
+    expect(log).toEqual(['remove 1', 'remove 2']);
+    expect(layer.wanted).toEqual([]);
+    // A selection change or a late preview during motion cannot bring a set back.
+    expect(layer.choose(want(1, 2))).toBe(false);
+    layer.render(url, pos, 1);
+    expect(log).toEqual(['remove 1', 'remove 2']);
+    layer.end();
+    expect(layer.choose(want(3))).toBe(true);
+    layer.render(url, pos, null);
+    expect(log.slice(2)).toEqual(['create 3 u3']);
+  });
+
+  it('removes everything when data is replaced', () => {
+    const { layer, log, pos, url } = setup();
+    layer.choose(want(1));
+    layer.render(url, pos, null);
+    layer.retire();
+    layer.render(url, pos, null);
+    expect(log).toEqual(['create 1 u1', 'remove 1']);
+  });
+
+  it('updates a reused picture whose preview changed and leaves an unchanged one alone', () => {
+    const { layer, log, pos } = setup();
+    layer.choose(want(1));
+    layer.render(() => 'a', pos, null);
+    layer.render(() => 'a', pos, null);
+    layer.render(() => 'b', pos, null);
+    expect(log).toEqual(['create 1 a', 'update 1 b']);
   });
 });
