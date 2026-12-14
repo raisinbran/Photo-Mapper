@@ -26,7 +26,7 @@
     late = false;
     if (shared > 1 || url) return;
     let stale = false;
-    loadPreview(cache, wanted, r).then((res) => {
+    loadPreview(cache, wanted, r, () => stale).then((res) => {
       if (stale) return;
       if (res.kind === 'ok') url = res.url;
       else if (res.kind === 'missing') failed = true;

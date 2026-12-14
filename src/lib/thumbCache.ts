@@ -8,6 +8,10 @@ export class ThumbCache {
   private pending = new Map<string, Promise<string>>();
   /** Bumped by `clear`; an answer that began before it must not touch the cache. */
   private epoch = 0;
+  /** Changes whenever the cache is cleared, so a caller can tell a cleared cache from a displaced read. */
+  get generation(): number {
+    return this.epoch;
+  }
   private active = 0;
   /** Sweeping over many markers must not queue a decode for each: only the newest one waits. */
   private waiting: { start: () => void; drop: () => void } | null = null;
@@ -108,19 +112,24 @@ const isAbort = (e: unknown) => e instanceof DOMException && e.name === "AbortEr
 
 /**
  * Loads a preview for a card. A read pushed out of the cache's single waiting slot by a newer one
- * was never tried, so it is asked for once more; a second push-out is reported as late, never as
- * a missing file.
+ * was never tried, so it is asked for once more, but only while `stale()` is false and the cache
+ * has not been cleared meanwhile. A second push-out is reported as late, never as a missing file;
+ * a stale card or a cleared cache is reported as late too, and starts nothing.
  */
 export async function loadPreview(
   cache: ThumbCache,
   id: number,
   rev: string | null,
+  stale: () => boolean = () => false,
 ): Promise<PreviewResult> {
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (stale()) return { kind: "late" };
+    const generation = cache.generation;
     try {
       return { kind: "ok", url: await cache.load(id, rev) };
     } catch (e) {
       if (!isAbort(e)) return { kind: "missing" };
+      if (cache.generation !== generation) return { kind: "late" };
     }
   }
   return { kind: "late" };

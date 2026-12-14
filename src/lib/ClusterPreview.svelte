@@ -32,7 +32,7 @@
       for (let i = 0; i < list.length; i++) {
         if (stale) return;
         if (first[i]) continue;
-        const r = await loadPreview(cache, list[i].id, list[i].rev);
+        const r = await loadPreview(cache, list[i].id, list[i].rev, () => stale);
         if (stale) return;
         if (r.kind === 'ok') urls[i] = r.url;
         else if (r.kind === 'missing') urls[i] = false;

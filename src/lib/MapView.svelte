@@ -144,6 +144,10 @@
   }
 
   const clusterTracker = new ClusterHover(loadClusterIds, showCluster, () => (clusterCard = null));
+  const leaveHover = () => {
+    tracker.leave();
+    clusterTracker.leave();
+  };
 
   const POPOVER_HALF = 150;
   const POPOVER_HEIGHT = 240;
@@ -447,12 +451,11 @@
     });
     for (const layer of ['clusters', 'points']) {
       m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
-      m.on('mouseleave', layer, () => {
-        m.getCanvas().style.cursor = '';
-        tracker.leave();
-        clusterTracker.leave();
-      });
+      m.on('mouseleave', layer, () => (m.getCanvas().style.cursor = ''));
     }
+    // Transitions between markers belong to the combined hit test above; only leaving the map
+    // clears both cards.
+    m.getCanvas().addEventListener('mouseleave', leaveHover);
     // One owner for the hover card: the topmost marker under the pointer, whichever layer it is on.
     m.on('mousemove', (e: MapMouseEvent) => {
       if (!loaded) return;

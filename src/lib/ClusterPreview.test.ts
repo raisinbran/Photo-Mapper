@@ -137,3 +137,71 @@ describe('ClusterPreview', () => {
     expect(fetched).toEqual([1]);
   });
 });
+
+describe('ClusterPreview lifecycle', () => {
+  it('a replaced card does not retry its displaced read or disturb the new card', async () => {
+    const gates = new Map<number, () => void>();
+    const fetched: number[] = [];
+    const cache = new ThumbCache((id) => {
+      fetched.push(id);
+      return new Promise<ArrayBuffer>((resolve) => gates.set(id, () => resolve(new ArrayBuffer(2))));
+    });
+    cache.load(100, null).catch(() => {});
+    cache.load(101, null).catch(() => {});
+    const a = render(ClusterPreview, { ...props(cache, 3), items: [{ id: 11, rev: null, label: 'a' }] });
+    await a.settle();
+    a.destroy();
+    mounted = render(ClusterPreview, props(cache, 3));
+    await mounted.settle();
+    gates.get(100)!();
+    gates.get(101)!();
+    const released = new Set<number>();
+    for (let i = 0; i < 12; i++) {
+      await mounted.settle();
+      for (const id of [1, 2, 3]) {
+        if (gates.has(id) && !released.has(id)) {
+          released.add(id);
+          gates.get(id)!();
+        }
+      }
+    }
+    expect(fetched).not.toContain(11);
+    expect(mounted.target.querySelectorAll('img')).toHaveLength(3);
+    expect(mounted.target.textContent).not.toContain('Not loaded');
+  });
+
+  it('starts no read and makes no address after the cache is cleared with the card gone', async () => {
+    const gates = new Map<number, () => void>();
+    const fetched: number[] = [];
+    const cache = new ThumbCache((id) => {
+      fetched.push(id);
+      return new Promise<ArrayBuffer>((resolve) => gates.set(id, () => resolve(new ArrayBuffer(2))));
+    });
+    mounted = render(ClusterPreview, props(cache, 3));
+    await mounted.settle();
+    mounted.destroy();
+    mounted = undefined;
+    cache.clear();
+    gates.get(1)!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetched).toEqual([1]);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('does not retry a read whose cache was cleared while the card is still shown', async () => {
+    const gates = new Map<number, () => void>();
+    const fetched: number[] = [];
+    const cache = new ThumbCache((id) => {
+      fetched.push(id);
+      return new Promise<ArrayBuffer>((resolve) => gates.set(id, () => resolve(new ArrayBuffer(2))));
+    });
+    mounted = render(ClusterPreview, props(cache, 3));
+    await mounted.settle();
+    cache.clear();
+    gates.get(1)!();
+    await mounted.settle();
+    await mounted.settle();
+    expect(fetched.filter((id) => id === 1)).toHaveLength(1);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+});
