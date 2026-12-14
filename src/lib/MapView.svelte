@@ -20,6 +20,7 @@
   import { ThumbCache } from './thumbCache';
   import { HoverTracker, worldShift } from './hover';
   import ClusterPreview from './ClusterPreview.svelte';
+  import { chooseMarkers, loadForMarker, MarkerLoader, type Wanted } from './thumbMarkers';
   import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, pickHover, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
@@ -152,6 +153,9 @@
   const POPOVER_HALF = 150;
   const POPOVER_HEIGHT = 240;
   const countMarkers = new Map<number, Marker>();
+  const thumbMarkers = new Map<number, { marker: Marker; el: HTMLDivElement }>();
+  let chosenThumbs: Wanted[] = [];
+  const markerLoader = new MarkerLoader(thumbs, loadForMarker(thumbs), () => renderThumbs());
 
   const cssVar = (name: string) =>
     getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -304,6 +308,61 @@
     }
   }
 
+  /** Pictures above the single photo dots in view; clusters and crowded dots keep just their dots. */
+  function updateThumbs() {
+    if (!map || !loaded || !map.getSource('items') || !map.isSourceLoaded('items')) return;
+    const byId = new Map(points.map((p) => [p.id, p]));
+    const candidates = [];
+    for (const f of map.queryRenderedFeatures({ layers: ['points'] })) {
+      const p = byId.get(f.properties.id as number);
+      if (!p) continue;
+      const { x, y } = map.project([p.lon, p.lat]);
+      candidates.push({ id: p.id, x, y });
+    }
+    const ids = chooseMarkers(
+      candidates,
+      { x: container.clientWidth / 2, y: container.clientHeight / 2 },
+      selectedId,
+    );
+    chosenThumbs = ids.map((id) => ({ id, rev: byId.get(id)?.rev ?? null }));
+    markerLoader.want(chosenThumbs);
+    renderThumbs();
+  }
+
+  /** Shows a picture for each chosen photo whose preview is already loaded, and removes the rest. */
+  function renderThumbs() {
+    if (!map) return;
+    const shown = new Set<number>();
+    for (const w of chosenThumbs) {
+      const url = thumbs.peek(w.id, w.rev);
+      const p = points.find((x) => x.id === w.id);
+      if (!url || !p) continue;
+      shown.add(w.id);
+      let entry = thumbMarkers.get(w.id);
+      if (!entry) {
+        const el = document.createElement('div');
+        el.className = 'pm-thumb';
+        el.setAttribute('aria-hidden', 'true');
+        const img = document.createElement('img');
+        img.alt = '';
+        img.src = url;
+        el.append(img);
+        const marker = new Marker({ element: el, anchor: 'bottom', offset: [0, -8] })
+          .setLngLat([p.lon, p.lat])
+          .addTo(map);
+        entry = { marker, el };
+        thumbMarkers.set(w.id, entry);
+      }
+      entry.el.classList.toggle('selected', w.id === selectedId);
+    }
+    for (const [id, entry] of thumbMarkers) {
+      if (!shown.has(id)) {
+        entry.marker.remove();
+        thumbMarkers.delete(id);
+      }
+    }
+  }
+
   /** Opens the stack for a spot holding several photos; false when it holds only one. */
   function openStack(lon: number, lat: number): boolean {
     const items = coLocated(points, lon, lat);
@@ -410,8 +469,12 @@
     m.on('moveend', () => {
       emitBounds();
       updateCounts();
+      updateThumbs();
     });
-    m.on('idle', updateCounts);
+    m.on('idle', () => {
+      updateCounts();
+      updateThumbs();
+    });
     m.on('click', 'clusters', async (e: MapLayerMouseEvent) => {
       const f = e.features?.[0];
       if (!f) return;
@@ -484,6 +547,9 @@
       themeWatch.disconnect();
       tracker.leave();
       clusterTracker.leave();
+      markerLoader.stop();
+      for (const { marker } of thumbMarkers.values()) marker.remove();
+      thumbMarkers.clear();
       thumbs.clear();
       m.remove();
     };
@@ -533,6 +599,7 @@
   $effect(() => {
     const id = selectedId ?? -1;
     if (loaded) map?.setFilter('selected', ['==', ['get', 'id'], id]);
+    if (loaded) untrack(updateThumbs);
   });
 
   /** Only located points are here, so an unlocated photo's id leaves the camera where it is. */
@@ -732,6 +799,26 @@
     place-content: center;
     text-align: center;
     color: var(--color-danger);
+  }
+  :global(.pm-thumb) {
+    pointer-events: none;
+    width: 3rem;
+    height: 3rem;
+    padding: 2px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background: var(--color-card);
+  }
+  :global(.pm-thumb.selected) {
+    border-color: var(--color-accent);
+    border-width: 2px;
+  }
+  :global(.pm-thumb img) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: var(--radius-control);
   }
   :global(.pm-cluster-count) {
     pointer-events: none;
