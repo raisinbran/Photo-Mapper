@@ -1,9 +1,10 @@
-//! The only route for map tiles to leave the app. It fetches OpenStreetMap standard tiles for a
-//! validated z/x/y, from one fixed host over HTTPS, with no redirects, a bounded response, a
-//! conservative two requests at once, a pause after the service refuses us, and a disk cache that
-//! honours `Cache-Control` and revalidates stale tiles with `ETag`/`Last-Modified`. Callers pass
-//! numbers only; no URL, path or photo-derived value can reach a request. See
-//! docs/b3-provider-evidence.md.
+//! The only route for map tiles to leave the app. It fetches tiles for a validated z/x/y from one
+//! of a fixed list of keyless services (OpenStreetMap streets, USGS aerial photos, EOX satellite
+//! 2016), each from its own fixed host over HTTPS, with no redirects, a bounded response, a
+//! conservative two requests at once per service, a pause after a service refuses us, and a disk
+//! cache per service that honours `Cache-Control` and revalidates stale tiles with
+//! `ETag`/`Last-Modified`. Callers pass a source name and numbers only; no URL, path or
+//! photo-derived value can reach a request. See docs/b3-provider-evidence.md.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-/// Highest zoom the OSM standard layer serves.
+/// Highest zoom any source serves; each source has its own, no higher.
 pub const MAX_ZOOM: u32 = 19;
 /// Largest tile accepted from the network or from the cache.
 const MAX_TILE_BYTES: u64 = 512 * 1024;
@@ -27,14 +28,110 @@ const CACHE_BUDGET: u64 = 256 * 1024 * 1024;
 /// After a refusal (429, 403, 5xx) or a network failure, no request leaves for this long.
 const COOLDOWN: Duration = Duration::from_secs(5 * 60);
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
-const PRODUCTION_BASE: &str = "https://tile.openstreetmap.org";
+const JPEG: &[u8] = b"\xff\xd8\xff";
+
+/// The online map services the app can show. Each has one fixed host, its own path layout and
+/// zoom limit, and its own cache folder, so tiles from one never answer for another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// OpenStreetMap standard street tiles (PNG).
+    Osm,
+    /// USGS The National Map, Imagery Only: NAIP aerial photos for the US (JPEG or PNG). Public
+    /// domain; no key.
+    UsgsImagery,
+    /// EOX Sentinel-2 cloudless 2016 worldwide satellite mosaic (JPEG), about 10 m per pixel.
+    /// CC BY 4.0; later years are not free for distributed apps, so only 2016 is used.
+    Eox2016,
+}
+
+impl Source {
+    pub const ALL: [Source; 3] = [Source::Osm, Source::UsgsImagery, Source::Eox2016];
+
+    /// The name the window uses; anything else is refused.
+    pub fn parse(name: &str) -> Option<Source> {
+        match name {
+            "osm" => Some(Source::Osm),
+            "usgs" => Some(Source::UsgsImagery),
+            "eox2016" => Some(Source::Eox2016),
+            _ => None,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The cache folder's name under the app's data folder.
+    pub fn dir_name(self) -> &'static str {
+        match self {
+            Source::Osm => "tiles-osm",
+            Source::UsgsImagery => "tiles-usgs-imagery",
+            Source::Eox2016 => "tiles-eox-2016",
+        }
+    }
+
+    fn base(self) -> &'static str {
+        match self {
+            Source::Osm => "https://tile.openstreetmap.org",
+            Source::UsgsImagery => "https://basemap.nationalmap.gov",
+            Source::Eox2016 => "https://tiles.maps.eox.at",
+        }
+    }
+
+    /// Highest zoom requested; the map enlarges the last level beyond it. USGS shows imagery to
+    /// about 1:9,028 (zoom 16); the 2016 mosaic is about 10 m per pixel, so zoom 15 already shows
+    /// all its detail and asks EOX for less.
+    pub fn max_zoom(self) -> u32 {
+        match self {
+            Source::Osm => 19,
+            Source::UsgsImagery => 16,
+            Source::Eox2016 => 15,
+        }
+    }
+
+    /// The request path for a tile; numbers only.
+    fn path(self, key: TileKey) -> String {
+        let TileKey { z, x, y } = key;
+        match self {
+            Source::Osm => format!("/{z}/{x}/{y}.png"),
+            Source::UsgsImagery => {
+                format!("/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}")
+            }
+            Source::Eox2016 => {
+                format!("/wmts/1.0.0/s2cloudless_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg")
+            }
+        }
+    }
+
+    /// Extension of cached tile files: imagery may be JPEG or PNG, so it gets a neutral one.
+    fn ext(self) -> &'static str {
+        match self {
+            Source::Osm => "png",
+            Source::UsgsImagery | Source::Eox2016 => "img",
+        }
+    }
+
+    /// Whether `bytes` (with the response's content type, if any) is an image this source sends.
+    fn accepts(self, kind: Option<&str>, bytes: &[u8]) -> bool {
+        let is = |t: &str| kind.is_none_or(|k| k.eq_ignore_ascii_case(t));
+        match self {
+            Source::Osm => is("image/png") && bytes.starts_with(PNG),
+            Source::UsgsImagery | Source::Eox2016 => {
+                (is("image/png") && bytes.starts_with(PNG))
+                    || (is("image/jpeg") && bytes.starts_with(JPEG))
+            }
+        }
+    }
+}
 
 #[derive(Debug, PartialEq)]
 pub enum TileError {
     /// z, x or y is outside the world grid for that zoom.
     BadCoordinates,
-    /// The server answered something other than a small PNG, or redirected.
+    /// The server answered something other than a small image, or redirected.
     BadResponse(String),
+    /// The service has no tile there (404), such as aerial photos outside their coverage.
+    Missing,
     Network(String),
     Cache(String),
     /// Online maps are off, or were switched off before the request left the app.
@@ -49,6 +146,7 @@ impl std::fmt::Display for TileError {
             TileError::Network(e) => write!(f, "the map service could not be reached: {e}"),
             TileError::Cache(e) => write!(f, "tile cache error: {e}"),
             TileError::NotPermitted => f.write_str("Online maps are off for this library."),
+            TileError::Missing => f.write_str("no map tile here"),
         }
     }
 }
@@ -61,15 +159,17 @@ pub struct TileKey {
 }
 
 impl TileKey {
-    pub fn new(z: u32, x: u32, y: u32) -> Result<Self, TileError> {
-        if z > MAX_ZOOM || x >= 1 << z || y >= 1 << z {
+    /// A tile `source` serves: z up to its zoom limit, x and y inside the world grid.
+    pub fn new(source: Source, z: u32, x: u32, y: u32) -> Result<Self, TileError> {
+        if z > source.max_zoom() || x >= 1 << z || y >= 1 << z {
             return Err(TileError::BadCoordinates);
         }
         Ok(TileKey { z: z as u8, x, y })
     }
 
-    fn path(&self) -> String {
-        format!("{}/{}/{}.png", self.z, self.x, self.y)
+    /// Where the tile lives in its source's cache folder.
+    fn file(&self, ext: &str) -> String {
+        format!("{}/{}/{}.{ext}", self.z, self.x, self.y)
     }
 }
 
@@ -204,6 +304,7 @@ impl Consent {
 
 pub struct TileClient {
     agent: ureq::Agent,
+    source: Source,
     base: String,
     cache: PathBuf,
     gate: Gate,
@@ -264,12 +365,21 @@ fn production_tls() -> TlsConfig {
 }
 
 impl TileClient {
-    /// The production client. `cache` is a folder the app owns; it is created if missing.
-    pub fn new(cache: &Path) -> Result<Self, TileError> {
-        Self::build(PRODUCTION_BASE, cache, true, production_tls(), COOLDOWN)
+    /// The production client for `source`. `cache` is a folder the app owns for that source alone;
+    /// it is created if missing.
+    pub fn new(source: Source, cache: &Path) -> Result<Self, TileError> {
+        Self::build(
+            source,
+            source.base(),
+            cache,
+            true,
+            production_tls(),
+            COOLDOWN,
+        )
     }
 
     fn build(
+        source: Source,
         base: &str,
         cache: &Path,
         https_only: bool,
@@ -292,6 +402,7 @@ impl TileClient {
             .into();
         Ok(TileClient {
             agent,
+            source,
             base: base.to_string(),
             cache: cache.to_path_buf(),
             gate: Gate {
@@ -306,15 +417,15 @@ impl TileClient {
     }
 
     fn file(&self, key: TileKey) -> PathBuf {
-        self.cache.join(key.path())
+        self.cache.join(key.file(self.source.ext()))
     }
 
     fn meta_file(&self, key: TileKey) -> PathBuf {
         self.file(key).with_extension("exp")
     }
 
-    /// The cached tile and what we know about it, whether fresh or stale. An oversize or non-PNG
-    /// file, or one without readable metadata, counts as absent.
+    /// The cached tile and what we know about it, whether fresh or stale. An oversize file, one that
+    /// is not an image this source sends, or one without readable metadata, counts as absent.
     fn cached(&self, key: TileKey) -> Option<(Vec<u8>, Meta)> {
         let file = self.file(key);
         if std::fs::metadata(&file).ok()?.len() > MAX_TILE_BYTES {
@@ -322,7 +433,7 @@ impl TileClient {
         }
         let meta = Meta::decode(&std::fs::read_to_string(self.meta_file(key)).ok()?)?;
         let bytes = std::fs::read(&file).ok()?;
-        bytes.starts_with(PNG).then_some((bytes, meta))
+        self.source.accepts(None, &bytes).then_some((bytes, meta))
     }
 
     fn write_meta(&self, key: TileKey, meta: &Meta) -> Result<(), TileError> {
@@ -376,7 +487,7 @@ impl TileClient {
             Some(Instant::now() + self.cooldown);
     }
 
-    /// PNG bytes for one tile: from the cache while fresh, otherwise from the network (asking the
+    /// Image bytes for one tile: from the cache while fresh, otherwise from the network (asking the
     /// server whether a stale copy is still good).
     ///
     /// `permit` is the person's current consent. It is asked after a slot is free and the pause is
@@ -435,7 +546,7 @@ impl TileClient {
         born: u64,
         permit: &dyn Fn() -> bool,
     ) -> Result<Vec<u8>, TileError> {
-        let url = format!("{}/{}", self.base, key.path());
+        let url = format!("{}{}", self.base, self.source.path(key));
         let mut req = self.agent.get(&url);
         if let Some((_, meta)) = &stale {
             if let Some(etag) = &meta.etag {
@@ -469,6 +580,10 @@ impl TileClient {
             }
             return Ok(bytes);
         }
+        if status == 404 {
+            // A gap in coverage, not a refusal: no pause, and nothing is cached.
+            return Err(TileError::Missing);
+        }
         if status != 200 {
             // Refusals and server trouble stop us asking again for a while; other codes do not.
             if matches!(status, 403 | 429 | 500..=599) {
@@ -477,8 +592,9 @@ impl TileClient {
             return Err(TileError::BadResponse(format!("status {status}")));
         }
         let kind = header("content-type").unwrap_or_default();
-        if !kind.eq_ignore_ascii_case("image/png") {
-            return Err(TileError::BadResponse("not a PNG".into()));
+        let kind = kind.split(';').next().unwrap_or("").trim().to_string();
+        if !self.source.accepts(Some(&kind), PNG) && !self.source.accepts(Some(&kind), JPEG) {
+            return Err(TileError::BadResponse("not an image this map sends".into()));
         }
         let meta = Meta {
             expires: now() + lifetime.unwrap_or(0),
@@ -491,8 +607,8 @@ impl TileClient {
             .limit(MAX_TILE_BYTES)
             .read_to_vec()
             .map_err(|e| TileError::BadResponse(e.to_string()))?;
-        if !bytes.starts_with(PNG) {
-            return Err(TileError::BadResponse("not a PNG".into()));
+        if !self.source.accepts(Some(&kind), &bytes) {
+            return Err(TileError::BadResponse("not an image this map sends".into()));
         }
         if lifetime.is_some() {
             self.store(key, &bytes, &meta, born)?;
@@ -517,12 +633,15 @@ fn is_tile_file(name: &str) -> bool {
     let Some((stem, ext)) = name.rsplit_once('.') else {
         return false;
     };
-    // Tiles `<y>.png`, their `<y>.exp` metadata, and interrupted writes `<y>.<pid>-<n>.tmp`.
-    (matches!(ext, "png" | "exp") && stem.bytes().all(|b| b.is_ascii_digit()) && !stem.is_empty())
+    // Tiles `<y>.png` or `<y>.img`, their `<y>.exp` metadata, and interrupted writes
+    // `<y>.<pid>-<n>.tmp`.
+    (matches!(ext, "png" | "img" | "exp")
+        && stem.bytes().all(|b| b.is_ascii_digit())
+        && !stem.is_empty())
         || (ext == "tmp" && stem.contains('.'))
 }
 
-/// Deletes cached tiles under `root` and nothing else: only `<zoom>/<x>/<y>.png|.exp|.tmp` files
+/// Deletes cached tiles under `root` and nothing else: only `<zoom>/<x>/<y>.png|.img|.exp|.tmp` files
 /// in numerically named folders, then any of those folders left empty. A missing folder is fine.
 pub fn clear_cache(root: &Path) -> Result<Cleared, TileError> {
     let io = |e: std::io::Error| TileError::Cache(e.to_string());
@@ -544,7 +663,7 @@ pub fn clear_cache(root: &Path) -> Result<Cleared, TileError> {
                 let name = f.file_name().to_string_lossy().into_owned();
                 let meta = f.metadata().map_err(io)?;
                 if meta.is_file() && is_tile_file(&name) && std::fs::remove_file(f.path()).is_ok() {
-                    if name.ends_with(".png") {
+                    if name.ends_with(".png") || name.ends_with(".img") {
                         out.files += 1;
                     }
                     out.bytes += meta.len();
@@ -569,7 +688,7 @@ fn prune(root: &Path, budget: u64) {
             let path = entry.path();
             match entry.metadata() {
                 Ok(m) if m.is_dir() => stack.push(path),
-                Ok(m) if path.extension().is_some_and(|e| e == "png") => {
+                Ok(m) if path.extension().is_some_and(|e| e == "png" || e == "img") => {
                     files.push((m.modified().unwrap_or(UNIX_EPOCH), m.len(), path));
                 }
                 _ => {}
@@ -653,6 +772,7 @@ mod tests {
 
     fn client(base: &str, dir: &Scratch) -> TileClient {
         TileClient::build(
+            Source::Osm,
             base,
             &dir.path().join("tiles"),
             false,
@@ -719,7 +839,7 @@ mod tests {
         for x in 0..3u32 {
             let (c, consent) = (c.clone(), consent.clone());
             jobs.push(std::thread::spawn(move || {
-                c.tile_if(TileKey::new(2, x, 0).unwrap(), &|| {
+                c.tile_if(TileKey::new(Source::Osm, 2, x, 0).unwrap(), &|| {
                     consent.load(Ordering::SeqCst)
                 })
             }));
@@ -743,7 +863,7 @@ mod tests {
         assert!(results[0].is_ok() && results[1].is_ok());
         assert_eq!(results[2], Err(TileError::NotPermitted));
         assert_eq!(arrived.load(Ordering::SeqCst), 2);
-        assert!(!c.file(TileKey::new(2, 2, 0).unwrap()).exists());
+        assert!(!c.file(TileKey::new(Source::Osm, 2, 2, 0).unwrap()).exists());
     }
 
     /// Consent withdrawn after the slot is won, in the last instant before the send, is honoured:
@@ -758,7 +878,7 @@ mod tests {
         // Yes at entry, in the wait loop, with the slot in hand; no at the send itself.
         let permit = || calls.fetch_add(1, Ordering::SeqCst) < 3;
         assert_eq!(
-            c.tile_if(TileKey::new(1, 0, 0).unwrap(), &permit),
+            c.tile_if(TileKey::new(Source::Osm, 1, 0, 0).unwrap(), &permit),
             Err(TileError::NotPermitted)
         );
         assert_eq!(calls.load(Ordering::SeqCst), 4);
@@ -778,7 +898,9 @@ mod tests {
             let (c, consent) = (c.clone(), consent.clone());
             jobs.push(std::thread::spawn(move || {
                 let epoch = consent.begin().unwrap();
-                c.tile_if(TileKey::new(2, x, 0).unwrap(), &|| consent.allows(epoch))
+                c.tile_if(TileKey::new(Source::Osm, 2, x, 0).unwrap(), &|| {
+                    consent.allows(epoch)
+                })
             }));
             if x < 2 {
                 wait_until("slot taken", || {
@@ -799,7 +921,8 @@ mod tests {
         // A request that begins after the new opt-in goes out normally.
         let epoch = consent.begin().unwrap();
         assert!(c
-            .tile_if(TileKey::new(2, 2, 0).unwrap(), &|| consent.allows(epoch))
+            .tile_if(TileKey::new(Source::Osm, 2, 2, 0).unwrap(), &|| consent
+                .allows(epoch))
             .is_ok());
     }
 
@@ -818,7 +941,9 @@ mod tests {
             let (c, consent) = (c.clone(), consent.clone());
             std::thread::spawn(move || {
                 go_rx.recv().unwrap(); // not scheduled until released
-                c.tile_if(TileKey::new(1, 0, 0).unwrap(), &|| consent.allows(epoch))
+                c.tile_if(TileKey::new(Source::Osm, 1, 0, 0).unwrap(), &|| {
+                    consent.allows(epoch)
+                })
             })
         };
         consent.set(false, || Ok::<(), ()>(())).unwrap();
@@ -848,7 +973,7 @@ mod tests {
                 consent.allows(epoch)
             };
             assert_eq!(
-                c.tile_if(TileKey::new(1, 0, 0).unwrap(), &permit),
+                c.tile_if(TileKey::new(Source::Osm, 1, 0, 0).unwrap(), &permit),
                 Err(TileError::NotPermitted),
                 "cycle before check {cycle_before_call}"
             );
@@ -883,7 +1008,7 @@ mod tests {
             serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
         let c = client(&base, &dir);
         assert_eq!(
-            c.tile_if(TileKey::new(1, 0, 0).unwrap(), &|| false),
+            c.tile_if(TileKey::new(Source::Osm, 1, 0, 0).unwrap(), &|| false),
             Err(TileError::NotPermitted)
         );
         assert_eq!(hits.load(Ordering::SeqCst), 0);
@@ -897,7 +1022,7 @@ mod tests {
             serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
         let c = client(&base, &dir);
         let on = AtomicBool::new(false);
-        let key = TileKey::new(1, 0, 0).unwrap();
+        let key = TileKey::new(Source::Osm, 1, 0, 0).unwrap();
         assert!(c.tile_if(key, &|| on.load(Ordering::SeqCst)).is_err());
         on.store(true, Ordering::SeqCst);
         assert!(c.tile_if(key, &|| on.load(Ordering::SeqCst)).is_ok());
@@ -938,7 +1063,7 @@ mod tests {
         for x in 0..3u32 {
             let c = c.clone();
             jobs.push(std::thread::spawn(move || {
-                c.tile_if(TileKey::new(2, x, 0).unwrap(), &|| true)
+                c.tile_if(TileKey::new(Source::Osm, 2, x, 0).unwrap(), &|| true)
             }));
             if x < 2 {
                 wait_until("slot taken", || {
@@ -964,7 +1089,7 @@ mod tests {
         let dir = Scratch::new("tiles-clear-race");
         let (base, arrived, release) = serve_held();
         let c = Arc::new(client(&base, &dir));
-        let key = TileKey::new(2, 1, 1).unwrap();
+        let key = TileKey::new(Source::Osm, 2, 1, 1).unwrap();
         let worker = {
             let c = c.clone();
             std::thread::spawn(move || c.tile_if(key, &|| true))
@@ -987,12 +1112,24 @@ mod tests {
 
     #[test]
     fn coordinates_are_validated_against_the_world_grid() {
-        assert!(TileKey::new(0, 0, 0).is_ok());
-        assert!(TileKey::new(19, (1 << 19) - 1, 0).is_ok());
-        assert_eq!(TileKey::new(20, 0, 0), Err(TileError::BadCoordinates));
-        assert_eq!(TileKey::new(0, 1, 0), Err(TileError::BadCoordinates));
-        assert_eq!(TileKey::new(3, 0, 8), Err(TileError::BadCoordinates));
-        assert_eq!(TileKey::new(u32::MAX, 0, 0), Err(TileError::BadCoordinates));
+        assert!(TileKey::new(Source::Osm, 0, 0, 0).is_ok());
+        assert!(TileKey::new(Source::Osm, 19, (1 << 19) - 1, 0).is_ok());
+        assert_eq!(
+            TileKey::new(Source::Osm, 20, 0, 0),
+            Err(TileError::BadCoordinates)
+        );
+        assert_eq!(
+            TileKey::new(Source::Osm, 0, 1, 0),
+            Err(TileError::BadCoordinates)
+        );
+        assert_eq!(
+            TileKey::new(Source::Osm, 3, 0, 8),
+            Err(TileError::BadCoordinates)
+        );
+        assert_eq!(
+            TileKey::new(Source::Osm, u32::MAX, 0, 0),
+            Err(TileError::BadCoordinates)
+        );
     }
 
     #[test]
@@ -1020,7 +1157,7 @@ mod tests {
             )
         });
         let c = client(&base, &dir);
-        let key = TileKey::new(4, 5, 6).unwrap();
+        let key = TileKey::new(Source::Osm, 4, 5, 6).unwrap();
         assert_eq!(c.tile(key).unwrap(), body);
         assert_eq!(c.tile(key).unwrap(), body);
         assert_eq!(hits.load(Ordering::SeqCst), 1);
@@ -1037,7 +1174,7 @@ mod tests {
         let (base, hits, _) =
             serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
         let c = client(&base, &dir);
-        let key = TileKey::new(1, 0, 1).unwrap();
+        let key = TileKey::new(Source::Osm, 1, 0, 1).unwrap();
         c.tile(key).unwrap();
         std::fs::write(c.meta_file(key), "1\n\n\n").unwrap();
         c.tile(key).unwrap();
@@ -1057,21 +1194,125 @@ mod tests {
         });
         let c = client(&base, &dir);
         for (x, y) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-            let key = TileKey::new(1, x, y).unwrap();
-            assert!(
-                matches!(c.tile(key), Err(TileError::BadResponse(_))),
-                "{x},{y}"
-            );
+            let key = TileKey::new(Source::Osm, 1, x, y).unwrap();
+            let got = c.tile(key);
+            if (x, y) == (0, 1) {
+                assert_eq!(got, Err(TileError::Missing));
+            } else {
+                assert!(matches!(got, Err(TileError::BadResponse(_))), "{x},{y}");
+            }
             assert!(!c.file(key).exists());
         }
-        let key = TileKey::new(2, 0, 0).unwrap();
+        let key = TileKey::new(Source::Osm, 2, 0, 0).unwrap();
         assert!(matches!(c.tile(key), Err(TileError::BadResponse(_))));
+    }
+
+    fn source_client(source: Source, base: &str, dir: &Scratch) -> TileClient {
+        TileClient::build(
+            source,
+            base,
+            &dir.path().join(source.dir_name()),
+            false,
+            production_tls(),
+            Duration::from_secs(60),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn sources_have_fixed_names_hosts_paths_and_zoom_limits() {
+        assert_eq!(Source::parse("osm"), Some(Source::Osm));
+        assert_eq!(Source::parse("usgs"), Some(Source::UsgsImagery));
+        assert_eq!(Source::parse("eox2016"), Some(Source::Eox2016));
+        for bad in [
+            "",
+            "OSM",
+            "eox",
+            "eox2018",
+            "https://tile.openstreetmap.org",
+            "usgs/1",
+        ] {
+            assert_eq!(Source::parse(bad), None, "{bad}");
+        }
+        for (i, s) in Source::ALL.into_iter().enumerate() {
+            assert_eq!(s.index(), i);
+            assert!(s.base().starts_with("https://") && !s.base().ends_with('/'));
+            assert!(s.max_zoom() <= MAX_ZOOM);
+        }
+        let key = TileKey::new(Source::UsgsImagery, 16, 11000, 25000).unwrap();
+        assert_eq!(
+            Source::UsgsImagery.path(key),
+            "/arcgis/rest/services/USGSImageryOnly/MapServer/tile/16/25000/11000"
+        );
+        let key = TileKey::new(Source::Eox2016, 3, 1, 2).unwrap();
+        assert_eq!(
+            Source::Eox2016.path(key),
+            "/wmts/1.0.0/s2cloudless_3857/default/GoogleMapsCompatible/3/2/1.jpg"
+        );
+        assert_eq!(Source::Osm.path(key), "/3/1/2.png");
+        assert!(TileKey::new(Source::UsgsImagery, 16, 0, 0).is_ok());
+        assert_eq!(
+            TileKey::new(Source::UsgsImagery, 17, 0, 0),
+            Err(TileError::BadCoordinates)
+        );
+        assert!(TileKey::new(Source::Eox2016, 15, 0, 0).is_ok());
+        assert_eq!(
+            TileKey::new(Source::Eox2016, 16, 0, 0),
+            Err(TileError::BadCoordinates)
+        );
+        let dirs: std::collections::HashSet<_> = Source::ALL.iter().map(|s| s.dir_name()).collect();
+        assert_eq!(dirs.len(), 3);
+    }
+
+    #[test]
+    fn imagery_takes_jpeg_or_png_and_streets_take_png_only() {
+        let dir = Scratch::new("tiles-imagery");
+        let jpeg = [JPEG, &[0u8; 16][..]].concat();
+        let j = jpeg.clone();
+        let (base, hits, _) = serve(move |path, _| match path {
+            "/arcgis/rest/services/USGSImageryOnly/MapServer/tile/2/1/0" => {
+                response("200 OK", "Content-Type: image/jpeg\r\n", &j)
+            }
+            "/arcgis/rest/services/USGSImageryOnly/MapServer/tile/2/1/1" => {
+                response("200 OK", "Content-Type: image/png\r\n", &png(4))
+            }
+            "/arcgis/rest/services/USGSImageryOnly/MapServer/tile/2/2/2" => {
+                // Says JPEG, holds a PNG.
+                response("200 OK", "Content-Type: image/jpeg\r\n", &png(4))
+            }
+            "/2/0/1.png" => response("200 OK", "Content-Type: image/jpeg\r\n", &j),
+            _ => response("404 Not Found", "", b"no"),
+        });
+        let usgs = source_client(Source::UsgsImagery, &base, &dir);
+        let key = TileKey::new(Source::UsgsImagery, 2, 0, 1).unwrap();
+        assert_eq!(usgs.tile(key).unwrap(), jpeg);
+        // Served again from its own cache folder, as a neutral `.img` file.
+        assert_eq!(usgs.tile(key).unwrap(), jpeg);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert!(dir.path().join("tiles-usgs-imagery/2/0/1.img").exists());
+        let key = TileKey::new(Source::UsgsImagery, 2, 1, 1).unwrap();
+        assert!(usgs.tile(key).unwrap().starts_with(PNG));
+        let key = TileKey::new(Source::UsgsImagery, 2, 2, 2).unwrap();
+        assert!(matches!(usgs.tile(key), Err(TileError::BadResponse(_))));
+        assert!(!usgs.file(key).exists());
+
+        let osm = source_client(Source::Osm, &base, &dir);
+        let key = TileKey::new(Source::Osm, 2, 0, 1).unwrap();
+        assert!(matches!(osm.tile(key), Err(TileError::BadResponse(_))));
+
+        // A tile outside the aerial photos' coverage is missing, not a refusal: no pause follows.
+        let key = TileKey::new(Source::UsgsImagery, 2, 3, 3).unwrap();
+        assert_eq!(usgs.tile(key), Err(TileError::Missing));
+        assert!(!usgs.paused());
+        let cleared = clear_cache(&dir.path().join("tiles-usgs-imagery")).unwrap();
+        assert_eq!(cleared.files, 2);
     }
 
     #[test]
     fn production_refuses_plain_http() {
         let dir = Scratch::new("tiles-https");
         let c = TileClient::build(
+            Source::Osm,
             "http://127.0.0.1:9",
             &dir.path().join("t"),
             true,
@@ -1080,7 +1321,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            c.tile(TileKey::new(0, 0, 0).unwrap()),
+            c.tile(TileKey::new(Source::Osm, 0, 0, 0).unwrap()),
             Err(TileError::Network(_))
         ));
     }
@@ -1104,7 +1345,7 @@ mod tests {
             }
         });
         let c = client(&base, &dir);
-        let key = TileKey::new(2, 1, 1).unwrap();
+        let key = TileKey::new(Source::Osm, 2, 1, 1).unwrap();
         assert_eq!(c.tile(key).unwrap(), body);
         // max-age=0 made it stale at once; the second call must ask, and get a 304.
         assert_eq!(c.tile(key).unwrap(), body);
@@ -1125,7 +1366,7 @@ mod tests {
             )
         });
         let c = client(&base, &dir);
-        let key = TileKey::new(1, 0, 0).unwrap();
+        let key = TileKey::new(Source::Osm, 1, 0, 0).unwrap();
         c.tile(key).unwrap();
         c.tile(key).unwrap();
         assert_eq!(hits.load(Ordering::SeqCst), 2);
@@ -1156,16 +1397,16 @@ mod tests {
             }
         });
         let c = client(&base, &dir);
-        let cached = TileKey::new(3, 0, 0).unwrap();
+        let cached = TileKey::new(Source::Osm, 3, 0, 0).unwrap();
         c.tile(cached).unwrap();
         let before = hits.load(Ordering::SeqCst);
         assert!(matches!(
-            c.tile(TileKey::new(3, 1, 1).unwrap()),
+            c.tile(TileKey::new(Source::Osm, 3, 1, 1).unwrap()),
             Err(TileError::BadResponse(_))
         ));
         // Paused: this one never reaches the server.
         assert!(matches!(
-            c.tile(TileKey::new(3, 2, 2).unwrap()),
+            c.tile(TileKey::new(Source::Osm, 3, 2, 2).unwrap()),
             Err(TileError::Network(_))
         ));
         assert_eq!(hits.load(Ordering::SeqCst), before + 1);
@@ -1199,7 +1440,7 @@ mod tests {
         let b = body.clone();
         let (base, _, _) = serve(move |_, _| response("200 OK", "Content-Type: image/png\r\n", &b));
         let c = Arc::new(client(&base, &dir));
-        let key = TileKey::new(5, 3, 3).unwrap();
+        let key = TileKey::new(Source::Osm, 5, 3, 3).unwrap();
         let threads: Vec<_> = (0..2)
             .map(|_| {
                 let c = c.clone();
@@ -1257,6 +1498,7 @@ mod tests {
             .root_certs(roots)
             .build();
         let c = TileClient::build(
+            Source::Osm,
             &format!("https://localhost:{port}"),
             &dir.path().join("t"),
             true,
@@ -1265,7 +1507,7 @@ mod tests {
         )
         .unwrap();
         assert!(c
-            .tile(TileKey::new(0, 0, 0).unwrap())
+            .tile(TileKey::new(Source::Osm, 0, 0, 0).unwrap())
             .unwrap()
             .starts_with(PNG));
         // The production configuration carries its own provider; ureq would panic without one.
@@ -1332,11 +1574,16 @@ mod live {
     use super::*;
     /// Manual check of real TLS to the production host: `cargo test live -- --ignored`.
     #[test]
-    #[ignore = "contacts tile.openstreetmap.org"]
-    fn production_host_serves_a_valid_tile_over_tls() {
+    #[ignore = "contacts tile.openstreetmap.org, basemap.nationalmap.gov and tiles.maps.eox.at"]
+    fn production_hosts_serve_valid_tiles_over_tls() {
         let dir = crate::test_support::Scratch::new("tiles-live");
-        let c = TileClient::new(&dir.path().join("t")).unwrap();
-        let bytes = c.tile(TileKey::new(0, 0, 0).unwrap()).unwrap();
-        assert!(bytes.starts_with(PNG));
+        // Zoom 10 around the San Francisco Bay, where all three sources have imagery.
+        for source in Source::ALL {
+            let c = TileClient::new(source, &dir.path().join(source.dir_name())).unwrap();
+            let bytes = c
+                .tile(TileKey::new(source, 10, 163, 395).unwrap())
+                .unwrap_or_else(|e| panic!("{source:?}: {e}"));
+            assert!(source.accepts(None, &bytes), "{source:?}");
+        }
     }
 }

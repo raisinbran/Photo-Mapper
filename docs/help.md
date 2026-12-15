@@ -1,6 +1,6 @@
 # Photo Mapper help
 
-Photo Mapper is an internal, local-first photo map. It reads locations and other details stored inside your photos, keeps a catalog on your computer, and leaves the original files where they are. It does not upload your photos. Online street maps are optional and off by default.
+Photo Mapper is an internal, local-first photo map. It reads locations and other details stored inside your photos, keeps a catalog on your computer, and leaves the original files where they are. It does not upload your photos. Online maps (aerial photos, satellite and street) are optional and off by default.
 
 For exact limits and outstanding checks, see [Release notes and limits](release-notes-and-limits.md).
 
@@ -103,13 +103,19 @@ The current native relinking workflow is unverified on macOS and Windows. See [R
 
 Large or complex drawings can be incomplete or refused on the map even if import succeeds. Read the separate [DXF limits](release-notes-and-limits.md#cad-overlay-limits). Reduce unneeded layers in a separate DXF and import it again if necessary. Real project drawings and survey accuracy are unverified; always compare against known independent locations.
 
-## Opt in to online street maps
+## Opt in to online maps
 
-In **Settings > Online map**, tick **Show the OpenStreetMap street map under my photos**. The setting is off by default and stored per library. The only online basemap implemented is OpenStreetMap's public street tiles; they are best effort, not a guaranteed service. When enabled, the map requests tiles for the area you view. The service can see your network address and the viewed map area, which can reveal the general area of your photos even though the app does not send photo files or photo details. For confidential work, leave the option off unless use of the service is permitted.
+In **Settings > Online map**, tick **Show an online map under my photos**. The setting is off by default and stored per library. Then pick the map in the top-right corner of the map:
 
-Turn the setting off to return to the local background and stop new tile requests. Previously cached tiles remain on disk but are not shown while disabled. Use **Clear cached map tiles** to remove the local tile cache. Turning the setting off stops new requests, but it cannot recall data already sent. A request the app had already admitted before you turned it off may still open its connection and finish afterwards; there is no way to cancel it at the network level. Restoring a backup always turns online maps off, whatever the backup held, so turn it on again in Settings if you want it. If the provider is unavailable, photos remain visible on the local map. The OpenStreetMap credit links to its copyright information in the browser when you choose it.
+- **Aerial photos (US)**, the default: USGS aerial photos, about 1 m per pixel in the lower 48 states. Outside their coverage the map shows nothing at close zoom.
+- **Satellite (world, 2016)**: EOX's worldwide 2016 satellite map, about 10 m per pixel. Good for context; too soft to see site detail. Zoomed in further, the map enlarges it.
+- **Street map**: OpenStreetMap's street tiles.
 
-There is no offline tile download, satellite or terrain basemap in this beta, and the street map is never printed. See [provider evidence](b3-provider-evidence.md) for the source and service constraints.
+None needs an account or key. They are public services, best effort and not guaranteed. When enabled, the map requests tiles for the area you view from the chosen service. The service can see your network address and the viewed map area, which can reveal the general area of your photos even though the app does not send photo files or photo details. For confidential work, leave the option off unless use of the service is permitted. The choice of map is remembered on this computer.
+
+Turn the setting off to return to the local background and stop new tile requests. Previously cached tiles remain on disk but are not shown while disabled. Use **Clear cached map tiles** to remove the local tile cache for all three maps. Turning the setting off stops new requests, but it cannot recall data already sent. A request the app had already admitted before you turned it off may still open its connection and finish afterwards; there is no way to cancel it at the network level. Restoring a backup always turns online maps off, whatever the backup held, so turn it on again in Settings if you want it. If the service is unavailable, photos remain visible on the local map. Each map shows its credit in the bottom-right corner; the OpenStreetMap credit links to its copyright information in the browser when you choose it.
+
+There is no offline tile download or terrain basemap, and online maps are never printed. See [provider evidence](b3-provider-evidence.md) for the source and service constraints.
 
 ## Print the map view to PDF
 
