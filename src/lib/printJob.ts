@@ -73,7 +73,7 @@ export function printArea(camera: CameraState | null): Bounds | string {
 export function printNotes(online: boolean): string[] {
   return [
     online
-      ? 'The online street map is not printed. The page shows the photos and drawings on white.'
+      ? 'The online map is not printed. The page shows the photos and drawings on white.'
       : 'The page shows the photos and drawings on white, with no background map.',
     'Each photo is its own dot. Groups that the map shows as a number are printed as their dots.',
     'Drawings are printed in orange, with light orange fills, whatever their opacity on the map.',

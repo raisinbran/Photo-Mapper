@@ -88,7 +88,7 @@ describe('printArea', () => {
 describe('printNotes', () => {
   it('says before the page is made what it leaves out and how it differs from the map', () => {
     const on = printNotes(true).join(' ');
-    expect(on).toMatch(/online street map is not printed/);
+    expect(on).toMatch(/online map is not printed/);
     expect(on).toMatch(/Each photo is its own dot/);
     expect(on).toMatch(/whatever their opacity/);
     expect(on).toMatch(/half-inch margins/);
