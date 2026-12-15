@@ -1,4 +1,4 @@
-import type { ExportReport } from './api';
+import type { ExportReport, InterruptedExport } from './api';
 
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -57,4 +57,34 @@ export function tempLeftNotice(r: ExportReport): { text: string; names: string[]
       `${names.length === 1 ? 'It can hold' : 'They can hold'} the same private data as your photos, so delete ${names.length === 1 ? 'it' : 'them'} yourself.`,
     names,
   };
+}
+
+/**
+ * An export the app was stopped in the middle of, found at the next start. A copy gets its own name
+ * only once it is whole, but nothing records which copies those were, and a file of that name may be
+ * a different photo. A matching temporary name does not prove the export made a file, so the app
+ * lists those files and never deletes them.
+ */
+export function interruptedNotice(x: InterruptedExport): { text: string; names: string[] } {
+  const where = x.folder ? `, to ${x.folder},` : '';
+  const parts = [
+    `The last export${where} did not finish because the app stopped while it ran.`,
+    'Each copy it finished was checked before it got its name, but the app cannot tell which copies those were. ' +
+      'To finish, export again, review the name conflicts it shows, and check the skipped and failed photos in the result: ' +
+      'skipping protects a file already in the folder, which may be a different photo with the same name.',
+  ];
+  const names = x.possibleLeftovers;
+  if (names.length) {
+    const one = names.length === 1;
+    parts.push(
+      `${plural(names.length, 'file')} in that folder ${one ? 'is named' : 'are named'} like the unfinished copies that export would leave. ` +
+        `The app has not touched ${one ? 'it' : 'them'}: a name does not prove this app made a file. ` +
+        'Exports, backups, print and restore all use names like this. ' +
+        `An unfinished copy can hold the same private data as your photos, so once you have checked that ${one ? 'it is' : 'they are'} not needed and no export, backup, print or restore is running, delete ${one ? 'it' : 'them'} yourself.`,
+    );
+  }
+  if (x.checked === 'partly') parts.push('Some files in the folder could not be checked, so this list may be incomplete.');
+  if (x.checked === 'folderUnavailable') parts.push('The folder could not be opened to check for unfinished copies.');
+  if (x.checked === 'markerUnreadable') parts.push('The app could not read which folder it was, so it could not check for unfinished copies.');
+  return { text: parts.join(' '), names };
 }
