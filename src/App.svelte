@@ -22,10 +22,12 @@
   import GroupsScreen from './lib/GroupsScreen.svelte';
   import { SORTS, isSortKey, sortPoints, type SortKey } from './lib/sort';
   import OrganizeBar from './lib/OrganizeBar.svelte';
+  import type { PictureTimingOutcome } from './lib/pictureBench';
   import RemovePhotos from './lib/RemovePhotos.svelte';
   import { runRemoval } from './lib/removeJob';
   import { listLoads } from './lib/listLoads';
   import RemoveNote from './lib/RemoveNote.svelte';
+  import InterruptedExportNote from './lib/InterruptedExportNote.svelte';
   import { runFilterBench } from './lib/filterBench';
   import { createFlagger } from './lib/flags';
   import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
@@ -86,6 +88,7 @@
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
   let bench = $state<BenchResult | null>(null);
   let benchRunning = $state(false);
+  let pictureTiming = $state<PictureTimingOutcome | null>(null);
   let counts = $state<CatalogCounts | null>(null);
   let importing = $state(false);
   let cancelling = $state(false);
@@ -525,6 +528,27 @@
   }
 
   /**
+   * Times the map pictures around the map's current view. Comes back to Settings afterwards only
+   * if the map is still showing and the person did not stop the test by using the map.
+   */
+  async function timePictures() {
+    if (benchRunning || !mapView) return;
+    benchRunning = true;
+    let outcome: PictureTimingOutcome | null = null;
+    try {
+      screen = 'map';
+      await tick();
+      outcome = await mapView.timePictures();
+    } catch (e) {
+      outcome = { ok: false, reason: `The test failed: ${e}`, byPerson: false };
+    } finally {
+      pictureTiming = outcome;
+      benchRunning = false;
+      if (screen === 'map' && !(outcome && !outcome.ok && outcome.byPerson)) screen = 'settings';
+    }
+  }
+
+  /**
    * Times the filter path in bench runs: a date bound that hides every photo, then clearing it,
    * repeated. Each sample starts from a confirmed settled map, offline, and counts only if the map
    * settles again and the photo counts come out right. The first number (filter to updated list and
@@ -758,6 +782,7 @@
             />
           {/if}
           <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} />
+          <InterruptedExportNote found={info?.interruptedExport ?? null} />
         </header>
         {#if visible.length > 0}
           <PointList
@@ -843,6 +868,8 @@
         {bench}
         {benchRunning}
         onrunbench={() => runBench('settings')}
+        {pictureTiming}
+        ontimepictures={timePictures}
       />
     {/if}
   </main>
