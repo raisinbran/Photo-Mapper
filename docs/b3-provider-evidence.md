@@ -43,9 +43,18 @@ No eligible higher-resolution worldwide option has been identified under the no-
 - NASA GIBS: keyless, NASA mission data CC0, but mostly hundreds of metres per pixel. Not added.
 - Esri `server.arcgisonline.com` World_Imagery without a key: no clear current terms for apps. Not used. Esri's current imagery needs an account and key, which the owner ruled out.
 
+## Google embed, Esri and MapTiler (2026-12-15, owner decisions)
+
+The owner decided (2026-12-15) that use is personal and non-commercial, that Esri may be offered as an optional source with the owner's own free key, and that Google Maps should be an embed working as the map window. The security policy gets one `frame-src` entry, `https://www.google.com/maps`, for that.
+
+- **Google embed.** Google's Geo Guidelines: "If you simply need to embed a Google map on your website, you don't need our permission"; "You may annotate our maps with additional information – like points, lines, or labels"; maps "must not significantly alter how Google Maps … would look online"; "Don't remove, obscure, or crop out the attribution". The app uses the keyless embed page, which needs no key or billing account (the documented Maps Embed API is free but needs a billing account, so it is not used). The Google Maps Platform terms (3.2.3) bar export outside the Services and use with or near non-Google maps, so Google imagery is never printed and never mixed with another map's tiles. Google Earth's terms say it "may not be embedded online or in apps", so it is not offered.
+- **Esri World Imagery (own key).** Esri's Location Platform agreement: "“Customer” means you"; 3.1(d)(6)(A) allows caching as the HTTP headers allow; (B) allows static output such as PDF "in an unalterable final form"; (d)(1) bars redistributing to third parties. Esri's licensing help asks for a token "for all ArcGIS location service requests". "Pay-as-you-go is turned off by default for new accounts"; enabling it needs a payment method, which the owner must never add. Credit: "Powered by Esri" plus "Esri, Vantor, Earthstar Geographics, and the GIS User Community".
+- **MapTiler satellite (own key).** MapTiler's terms: 1.2, the Free plan is "limited to non-commercial use"; 5.7 allows a temporary single-user cache; 5.3 and 6.2 give print and export rights only on paid plans. The Free plan needs the MapTiler logo linking to maptiler.com and "© MapTiler © OpenStreetMap contributors".
+- **Checked and not used:** Bing Maps (its pages now point to Azure Maps, which needs a subscription), Apple MapKit JS (needs a paid developer account), Esri's Map Viewer embed (needs an ArcGIS account) and Google Earth (terms bar embedding). OpenStreetMap is already served as tiles. So only Google needs the frame exception.
+
 ## Not eligible
 
-Google Map Tiles, Azure Maps and MapTiler stay excluded by the zero-cost gate (dev-plan/03).
+Google Map Tiles and Azure Maps stay excluded: both need a billing account or subscription.
 
 ## Consequence for the boundary
 

@@ -1210,6 +1210,12 @@ fn open_osm_copyright() -> CmdResult<()> {
     link::open_osm_copyright()
 }
 
+/// Opens MapTiler's home page, which its credit links to. Takes no input: the address is fixed.
+#[tauri::command]
+fn open_maptiler() -> CmdResult<()> {
+    link::open_maptiler()
+}
+
 /// Re-checks that each original still exists with its recorded size.
 #[tauri::command]
 async fn check_files(app: tauri::AppHandle) -> CmdResult<catalog::CatalogCounts> {
@@ -1386,6 +1392,7 @@ pub fn run() {
             set_map_key,
             remove_map_key,
             maptiler_logo,
+            open_maptiler,
             backup_library,
             restore_state,
             stage_restore,

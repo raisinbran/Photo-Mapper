@@ -4,7 +4,11 @@ import {
   DEFAULT_BASEMAP,
   basemapChoices,
   basemapInfo,
+  googleEmbedUrl,
+  KEY_REFUSED,
+  NO_KEYS,
   parseTileUrl,
+  readKeys,
   permits,
   readBasemap,
   readScope,
@@ -38,8 +42,8 @@ describe('parseTileUrl', () => {
       expect(parseTileUrl(bad)).toBeNull();
     }
   });
-  it('round-trips every source through its tile address', () => {
-    for (const b of BASEMAPS) {
+  it('round-trips every tile source through its tile address', () => {
+    for (const b of BASEMAPS.filter((m) => !m.embed)) {
       const url = tileUrl(b.id).replace('{z}', '3').replace('{x}', '1').replace('{y}', '2');
       expect(parseTileUrl(url)).toEqual({ source: b.id, z: 3, x: 1, y: 2 });
     }
@@ -53,6 +57,8 @@ describe('basemap choice', () => {
     expect(readBasemap('satellite')).toBe('usgs');
     expect(readBasemap('eox2016')).toBe('eox2016');
     expect(readBasemap('osm')).toBe('osm');
+    expect(readBasemap('google')).toBe('google');
+    expect(readBasemap('esri')).toBe('esri');
   });
   it('gives each source the credit its terms ask for', () => {
     expect(basemapInfo('usgs').credit).toMatch(/USGS The National Map/);
@@ -60,12 +66,18 @@ describe('basemap choice', () => {
       'EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017), CC BY 4.0',
     );
     expect(basemapInfo('osm').credit).toMatch(/OpenStreetMap contributors/);
+    expect(basemapInfo('esri').credit).toMatch(/^Powered by Esri \| Esri, Vantor, Earthstar Geographics/);
+    expect(basemapInfo('maptiler').credit).toBe('© MapTiler © OpenStreetMap contributors');
   });
   it('matches the native zoom limits', () => {
     expect(BASEMAPS.map((b) => [b.id, b.maxzoom])).toEqual([
       ['usgs', 16],
       ['eox2016', 14],
+      ['google', 19],
+      ['esri', 19],
+      ['maptiler', 19],
       ['osm', 19],
+      ['google-map', 19],
     ]);
   });
 });
@@ -94,8 +106,17 @@ describe('consent scope', () => {
 describe('tile trouble', () => {
   const missing = 'no map tile here';
 
-  it('only the aerial photos have gaps', () => {
-    expect(BASEMAPS.filter((b) => b.gaps).map((b) => b.id)).toEqual(['usgs']);
+  it('only the aerial photos and MapTiler have gaps', () => {
+    expect(BASEMAPS.filter((b) => b.gaps).map((b) => b.id)).toEqual(['usgs', 'maptiler']);
+  });
+  it('names the service for a gap in MapTiler and for a turned-down key', () => {
+    expect(tileTrouble('maptiler', missing)).toEqual({ kind: 'missing', note: 'MapTiler sent no imagery for part of this view.' });
+    const esri = tileTrouble('esri', `Error: the map service sent an unusable tile: ${KEY_REFUSED}`);
+    expect(esri?.kind).toBe('key');
+    if (esri?.kind === 'key') expect(esri.note).toMatch(/^Esri turned down your key/);
+    expect(tileTrouble('maptiler', KEY_REFUSED)?.kind).toBe('key');
+    expect(tileTrouble('esri', missing)).toEqual({ kind: 'unavailable' });
+    expect(tileTrouble('osm', KEY_REFUSED)).toEqual({ kind: 'unavailable' });
   });
   it('says what happened for a missing aerial tile, without claiming the view is outside coverage', () => {
     const t = tileTrouble('usgs', `Error: ${missing}`);
@@ -122,10 +143,10 @@ describe('own imagery source', () => {
   });
   const own = { host: 'tiles.example.com', credit: 'Example Imagery Co.', id: 'a'.repeat(32) };
   it('is offered only while one is saved, labelled by host, with the credit the person entered', () => {
-    expect(basemapChoices(null).map((b) => b.id)).toEqual(['usgs', 'eox2016', 'osm']);
+    expect(basemapChoices(null).map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map']);
     const choices = basemapChoices(own);
-    expect(choices.map((b) => b.id)).toEqual(['usgs', 'eox2016', 'osm', 'custom']);
-    expect(choices[3]).toMatchObject({ label: 'Own source (tiles.example.com)', maxzoom: 19, credit: own.credit });
+    expect(choices.map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'custom']);
+    expect(choices[5]).toMatchObject({ label: 'Own source (tiles.example.com)', maxzoom: 19, credit: own.credit });
     expect(basemapInfo('custom', null).id).toBe('usgs');
   });
   it('addresses tiles by name only, never by a template or host', () => {
@@ -142,5 +163,57 @@ describe('own imagery source', () => {
     expect(usableBasemap('custom', own)).toBe('custom');
     expect(usableBasemap('custom', null)).toBe('usgs');
     expect(usableBasemap('osm', null)).toBe('osm');
+  });
+});
+
+describe('services with your own key', () => {
+  it('reads only true flags from native code', () => {
+    expect(readKeys({ esri: true, maptiler: 'yes' })).toEqual({ esri: true, maptiler: false });
+    expect(readKeys(null)).toEqual(NO_KEYS);
+  });
+  it('are offered only once their key is saved, and a stored pick falls back without one', () => {
+    const both = { esri: true, maptiler: true };
+    expect(basemapChoices(null, both).map((b) => b.id)).toEqual([
+      'usgs',
+      'eox2016',
+      'google',
+      'esri',
+      'maptiler',
+      'osm',
+      'google-map',
+    ]);
+    expect(basemapChoices(null, { esri: false, maptiler: true }).map((b) => b.id)).not.toContain('esri');
+    expect(usableBasemap('esri', null, both)).toBe('esri');
+    expect(usableBasemap('esri', null, NO_KEYS)).toBe('usgs');
+    expect(usableBasemap('maptiler', null, { esri: true, maptiler: false })).toBe('usgs');
+    expect(BASEMAPS.filter((b) => b.needsKey).map((b) => b.id)).toEqual(['esri', 'maptiler']);
+  });
+  it('round-trip through tile addresses by name only', () => {
+    expect(parseTileUrl('pmtile://esri/19/1/2')).toEqual({ source: 'esri', z: 19, x: 1, y: 2 });
+    expect(parseTileUrl('pmtile://maptiler/3/1/2')).toEqual({ source: 'maptiler', z: 3, x: 1, y: 2 });
+    expect(parseTileUrl('pmtile://google/3/1/2')).toBeNull();
+  });
+});
+
+describe('Google embed', () => {
+  it('is the only map the window loads itself, and only with consent to every service', () => {
+    expect(BASEMAPS.filter((b) => b.embed).map((b) => b.id)).toEqual(['google', 'google-map']);
+    expect(permits('street', 'google')).toBe(false);
+    expect(permits('off', 'google')).toBe(false);
+    expect(permits('all', 'google')).toBe(true);
+  });
+  it('builds the plain embed page address, one Google step above the app zoom', () => {
+    expect(googleEmbedUrl('google', 37.5, -122.25, 15)).toBe(
+      'https://www.google.com/maps?ll=37.500000,-122.250000&z=16&t=k&output=embed',
+    );
+    expect(googleEmbedUrl('google-map', 0, 0, 3)).toBe('https://www.google.com/maps?ll=0.000000,0.000000&z=4&t=m&output=embed');
+  });
+  it('keeps the address inside the page the security policy allows, with numbers only', () => {
+    const url = googleEmbedUrl('google', 89, 540, 30);
+    expect(url).toBe('https://www.google.com/maps?ll=85.000000,-180.000000&z=20&t=k&output=embed');
+    expect(new URL(url).origin + new URL(url).pathname).toBe('https://www.google.com/maps');
+    expect(googleEmbedUrl('google', Number.NaN, Infinity, -3)).toBe(
+      'https://www.google.com/maps?ll=0.000000,0.000000&z=1&t=k&output=embed',
+    );
   });
 });

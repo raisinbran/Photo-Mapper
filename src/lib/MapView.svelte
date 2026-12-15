@@ -28,8 +28,8 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, parseTileUrl, permits, shownBasemap as shownFor, tileTrouble, TILE_SCHEME, tileUrl,
-    type Basemap, type CustomImagery, type OnlineScope } from './online';
+  import { basemapChoices, basemapInfo, googleEmbedUrl, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
+    tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
@@ -64,12 +64,14 @@
     onbasemap: (b: Basemap) => void;
     /** The person's own imagery source, if they added one. */
     custom: CustomImagery | null;
+    /** Which map services with the person's own key have one saved; the others are not offered. */
+    keys: MapKeys;
     /** Registered CAD drawings, drawn as lines under the photos. */
     drawings: MapDrawing[];
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, frame, selectedId, onselect, onbounds, onready, scope, basemap, onbasemap, custom, drawings, label }: Props =
+  let { points, frame, selectedId, onselect, onbounds, onready, scope, basemap, onbasemap, custom, keys, drawings, label }: Props =
     $props();
   const online = $derived(scope !== 'off');
   /** The map on screen: the pick, or the street map while only that is agreed to. */
@@ -88,6 +90,105 @@
   let onlineProblem = $state<string | null>(null);
   /** A partial-coverage map sent no imagery for some tile of the current view. */
   let noImagery = $state<string | null>(null);
+
+  /**
+   * Google's embedded map page, shown under the app's transparent map while a Google map is
+   * picked. Each page is built for one centre and whole zoom step; while the map moves, the shown
+   * page is shifted and scaled to follow, and after the move a new page is loaded for the new view
+   * and swapped in once it has loaded. Google's own credit, inside the page, is never covered or
+   * cropped at rest: the page fills the map exactly and the app's credit moves to the top.
+   */
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; ready: boolean };
+  let embedPages = $state<EmbedPage[]>([]);
+  let embedKey = 0;
+  /** Bumped on every camera change, so each page's position is worked out again. */
+  let cameraTick = $state(0);
+  let embedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The deepest zoom MapLibre allows by default; restored when Google is no longer shown. */
+  const DEFAULT_MAX_ZOOM = 22;
+
+  /** The shift and scale that keep a page's centre under the same place on the moving map. */
+  function pageStyle(page: EmbedPage, _tick: number): string {
+    if (!map) return '';
+    const p = map.project([page.lng, page.lat]);
+    const dx = p.x - container.clientWidth / 2;
+    const dy = p.y - container.clientHeight / 2;
+    const scale = 2 ** (map.getZoom() - page.zoom);
+    return `transform: translate(${dx}px, ${dy}px) scale(${scale});`;
+  }
+
+  /** After a move while Google is shown: settle on a whole zoom step, then load the page for this view. */
+  function embedAfterMove() {
+    if (!map || !embedShown) return;
+    const z = map.getZoom();
+    if (Math.abs(z - Math.round(z)) > 1e-6) {
+      map.easeTo({ zoom: Math.round(z), duration: 150 });
+      return;
+    }
+    clearTimeout(embedTimer);
+    embedTimer = setTimeout(loadEmbedPage, 250);
+  }
+
+  function loadEmbedPage() {
+    if (!map || !embedShown) return;
+    const c = map.getCenter().wrap();
+    const zoom = Math.round(map.getZoom());
+    const src = googleEmbedUrl(embedShown, c.lat, c.lng, zoom);
+    const current = embedPages.find((p) => p.ready);
+    if (current?.src === src) {
+      embedPages = [current];
+      return;
+    }
+    if (embedPages.some((p) => !p.ready && p.src === src)) return;
+    // Keep the page on screen and at most one loading; a newer view replaces a page still loading.
+    embedPages = [...(current ? [current] : []), { key: ++embedKey, src, lng: c.lng, lat: c.lat, zoom, ready: false }];
+  }
+
+  /** A loaded page waits a moment for its imagery to draw, then replaces the one on screen. */
+  function embedLoaded(key: number) {
+    setTimeout(() => {
+      const page = embedPages.find((p) => p.key === key);
+      if (page) embedPages = [{ ...page, ready: true }];
+    }, 400);
+  }
+
+  /** Which Google map is shown under the app's map, or null. */
+  let embedShown: 'google' | 'google-map' | null = null;
+
+  function applyEmbed(which: 'google' | 'google-map' | null) {
+    if (!map || which === embedShown) return;
+    embedShown = which;
+    clearTimeout(embedTimer);
+    embedPages = [];
+    // The app's own background would hide the page underneath; the map's camera keeps whole
+    // zoom steps so the page lines up with the photos and drawings drawn over it.
+    map.setPaintProperty('background', 'background-opacity', which ? 0 : 1);
+    map.setMaxZoom(which ? GOOGLE_MAXZOOM : DEFAULT_MAX_ZOOM);
+    if (which) embedAfterMove();
+  }
+
+  /** MapTiler's logo, which its Free plan asks to show on the map, as an image address. */
+  let maptilerLogo = $state<string | null>(null);
+  let maptilerLogoAsked = false;
+  async function showMaptilerLogo() {
+    if (maptilerLogoAsked) return;
+    maptilerLogoAsked = true;
+    try {
+      const bytes = await api.maptilerLogo();
+      maptilerLogo = URL.createObjectURL(new Blob([bytes], { type: 'image/svg+xml' }));
+    } catch {
+      // Shown as text instead; asked again the next time MapTiler is picked.
+      maptilerLogoAsked = false;
+    }
+  }
+  async function openMaptiler() {
+    linkProblem = null;
+    try {
+      await api.openMaptiler();
+    } catch {
+      linkProblem = 'Could not open the web browser.';
+    }
+  }
   let linkProblem = $state<string | null>(null);
 
   $effect(() => {
@@ -337,7 +438,10 @@
 
   function applyOnline(on: boolean, which: Basemap, own: CustomImagery | null) {
     if (!map) return;
-    const want = on ? which : null;
+    const embed = on && basemapInfo(which, own).embed ? (which as 'google' | 'google-map') : null;
+    applyEmbed(embed);
+    if (on && which === 'maptiler') void showMaptilerLogo();
+    const want = on && !embed ? which : null;
     if (want === shownBasemap && (want !== 'custom' || own === shownOwn)) return;
     if (shownBasemap !== null) {
       map.removeLayer('online');
@@ -520,12 +624,16 @@
         // Only for the map on screen now: switching maps removes the old layer and its notes.
         const trouble = shownBasemap && tileTrouble(shownBasemap, e.error?.message ?? 'Online map tiles are unavailable.');
         if (trouble?.kind === 'missing') noImagery = trouble.note;
-        else if (trouble) onlineProblem = 'unavailable';
+        else if (trouble?.kind === 'key') onlineProblem = trouble.note;
+        else if (trouble) onlineProblem = 'Online map tiles unavailable right now. Photos still show.';
       }
       else if (!loaded) startGuard.error(e.error?.message ?? 'The map failed to load.');
     });
     m.on('sourcedata', (e: { sourceId?: string; isSourceLoaded?: boolean; tile?: unknown }) => {
       if (e.sourceId === 'online' && e.tile) onlineProblem = null;
+    });
+    m.on('move', () => {
+      if (embedShown) cameraTick++;
     });
     // A note about missing tiles describes the view it came from; a new view starts without one.
     m.on('movestart', () => (noImagery = null));
@@ -550,6 +658,7 @@
     m.on('moveend', () => {
       // First, before any picture is put back: the picture timing test measures from here.
       lastStopAt = performance.now();
+      embedAfterMove();
       thumbLayer.end();
       emitBounds();
       updateCounts();
@@ -655,6 +764,8 @@
       pictureRun?.stop('The map was closed while the test was running.');
       retireThumbs();
       thumbs.clear();
+      clearTimeout(embedTimer);
+      if (maptilerLogo) URL.revokeObjectURL(maptilerLogo);
       m.remove();
       map = undefined;
     };
@@ -896,6 +1007,22 @@
     tracker.dismiss();
     clusterTracker.dismiss();
   }} />
+{#if embedPages.length > 0}
+  <div class="embed" aria-hidden="true">
+    {#each embedPages as page (page.key)}
+      <iframe
+        title="Google map under the photos"
+        src={page.src}
+        class:loading={!page.ready}
+        style={pageStyle(page, cameraTick)}
+        sandbox="allow-scripts allow-same-origin"
+        referrerpolicy="no-referrer"
+        tabindex="-1"
+        onload={() => embedLoaded(page.key)}
+      ></iframe>
+    {/each}
+  </div>
+{/if}
 <div class="map" bind:this={container} role="region" aria-label={label}></div>
 {#if online}
   <select
@@ -904,14 +1031,14 @@
     value={shown}
     onchange={(e) => onbasemap(e.currentTarget.value as Basemap)}
   >
-    {#each basemapChoices(custom) as b (b.id)}
+    {#each basemapChoices(custom, keys) as b (b.id)}
       {@const allowed = permits(scope, b.id)}
       <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
     {/each}
   </select>
-  <div class="credit">
+  <div class="credit" class:top={credit.embed}>
     {#if onlineProblem}
-      <p role="status">Online map tiles unavailable right now. Photos still show.</p>
+      <p role="status">{onlineProblem}</p>
     {:else if noImagery}
       <p role="status">{noImagery}</p>
     {/if}
@@ -924,6 +1051,16 @@
         <button type="button" class="credit-link" onclick={openCredit}
           >OpenStreetMap contributors</button
         >
+      </p>
+    {:else if shown === 'maptiler'}
+      <p class="maptiler">
+        <button type="button" class="credit-link" onclick={openMaptiler} aria-label="MapTiler (opens maptiler.com)">
+          {#if maptilerLogo}<img src={maptilerLogo} alt="MapTiler" height="18" />{:else}MapTiler{/if}
+        </button>
+        ©
+        <button type="button" class="credit-link" onclick={openMaptiler}>MapTiler</button>
+        ©
+        <button type="button" class="credit-link" onclick={openCredit}>OpenStreetMap contributors</button>
       </p>
     {:else}
       <p>{credit.credit}</p>
@@ -992,6 +1129,32 @@
   }
   .credit p {
     margin: 0;
+  }
+  /* Over the Google page, the app's credit stays clear of Google's own credit along the bottom. */
+  .credit.top {
+    top: calc(var(--space-2) * 2 + 1.75rem);
+    bottom: auto;
+  }
+  .maptiler img {
+    vertical-align: middle;
+  }
+  .embed {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
+  .embed iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    transform-origin: center;
+    /* The app's map on top takes every click and gesture; Google's page only shows the imagery. */
+    pointer-events: none;
+  }
+  .embed iframe.loading {
+    visibility: hidden;
   }
   .basemap {
     position: absolute;

@@ -330,6 +330,18 @@ export const api = {
     invoke<ArrayBuffer>('online_tile', { source, z, x, y }),
   /** Host and credit of the person's own imagery source, or null. The address is never returned. */
   customImagery: () => invoke<{ host: string; credit: string; id: string } | null>('custom_imagery'),
+  /** Which keyed map services (Esri, MapTiler) have the person's key saved; never the keys. */
+  mapKeys: () => invoke<{ esri: boolean; maptiler: boolean }>('map_keys'),
+  /** Saves the person's own key for a keyed map service; rejects with the reason. */
+  setMapKey: (service: 'esri' | 'maptiler', key: string) =>
+    invoke<{ esri: boolean; maptiler: boolean }>('set_map_key', { service, key }),
+  /** Removes the saved key, and that service's cached tiles. */
+  removeMapKey: (service: 'esri' | 'maptiler') =>
+    invoke<{ esri: boolean; maptiler: boolean }>('remove_map_key', { service }),
+  /** MapTiler's logo (SVG bytes) for its credit; same consent rules as its tiles. */
+  maptilerLogo: () => invoke<ArrayBuffer>('maptiler_logo'),
+  /** Opens MapTiler's home page in the browser; the address is fixed natively. */
+  openMaptiler: () => invoke<void>('open_maptiler'),
   /** Saves the person's own imagery source after native checks; rejects with the reason. */
   setCustomImagery: (template: string, credit: string) =>
     invoke<{ host: string; credit: string; id: string } | null>('set_custom_imagery', { template, credit }),
