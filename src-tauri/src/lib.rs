@@ -548,8 +548,9 @@ fn set_online_maps(state: tauri::State<'_, AppState>, scope: String) -> CmdResul
     Ok(())
 }
 
-/// Image bytes of one tile from the named online map source (`osm`, `usgs`, `eox2016` or `custom`; anything
-/// else is refused). The request is bound to the current consent epoch on entry,
+/// Image bytes of one tile from the named online map source (`osm`, `usgs`, `eox2016`, the keyed
+/// `esri` and `maptiler`, or `custom-<id>`; anything else is refused). A keyed service with no key
+/// saved is refused. The request is bound to the current consent epoch on entry,
 /// before it can wait anywhere, and checked against it after any wait for a slot, after the
 /// cooldown, and once more immediately before it is handed to the HTTP library. That last check is
 /// the logical admission point. Revocation that lands after it cannot recall the request: the
@@ -637,6 +638,67 @@ fn remove_custom_imagery(
     state: tauri::State<'_, AppState>,
 ) -> CmdResult<Option<tiles::CustomInfo>> {
     state.tiles.set_custom(None)
+}
+
+/// A keyed map service named by the window (`esri` or `maptiler`); anything else is refused.
+fn keyed_service(service: &str) -> CmdResult<tiles::Source> {
+    tiles::Source::parse(service)
+        .filter(|s| s.needs_key())
+        .ok_or_else(|| "Unknown map service.".to_string())
+}
+
+/// Which keyed map services have a key saved. The keys themselves never go to the window.
+#[tauri::command]
+fn map_keys(state: tauri::State<'_, AppState>) -> CmdResult<tiles::KeysInfo> {
+    Ok(state.tiles.keys_info())
+}
+
+/// Saves the person's own key for a keyed map service (see `tiles::MapKeys::check`). Saving is a
+/// deliberate act naming the service; requests to it still need the library's online-maps consent
+/// for every service.
+#[tauri::command]
+fn set_map_key(
+    state: tauri::State<'_, AppState>,
+    service: String,
+    key: String,
+) -> CmdResult<tiles::KeysInfo> {
+    let source = keyed_service(&service)?;
+    state.tiles.set_key(source, Some(key))
+}
+
+/// Removes the saved key for a keyed map service, and that service's cached tiles.
+#[tauri::command]
+fn remove_map_key(
+    state: tauri::State<'_, AppState>,
+    service: String,
+) -> CmdResult<tiles::KeysInfo> {
+    let source = keyed_service(&service)?;
+    state.tiles.set_key(source, None)
+}
+
+/// MapTiler's logo (SVG bytes), which its Free plan asks to show on the map. Same consent rules
+/// as a MapTiler tile, and refused when no MapTiler key is saved.
+#[tauri::command]
+async fn maptiler_logo(app: tauri::AppHandle) -> CmdResult<tauri::ipc::Response> {
+    let source = tiles::Source::MapTiler;
+    let epoch = {
+        let state = app.state::<AppState>();
+        state
+            .consent
+            .begin(source)
+            .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let allowed = || state.consent.allows(source, epoch);
+        let client = state.tiles.get(source).map_err(|e| e.to_string())?;
+        client
+            .logo_if(&allowed)
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Opens the native folder picker, then writes a verified backup of the library catalog there.
@@ -1320,6 +1382,10 @@ pub fn run() {
             custom_imagery,
             set_custom_imagery,
             remove_custom_imagery,
+            map_keys,
+            set_map_key,
+            remove_map_key,
+            maptiler_logo,
             backup_library,
             restore_state,
             stage_restore,
