@@ -110,7 +110,10 @@
   /** The shift and scale that keep a page's centre under the same place on the moving map. */
   function pageStyle(page: EmbedPage, _tick: number): string {
     if (!map) return '';
-    const p = map.project([page.lng, page.lat]);
+    // The copy of the page's centre nearest the camera, so panning across the 180° meridian
+    // does not throw the page a whole world away.
+    const lng = page.lng + 360 * Math.round((map.getCenter().lng - page.lng) / 360);
+    const p = map.project([lng, page.lat]);
     const dx = p.x - container.clientWidth / 2;
     const dy = p.y - container.clientHeight / 2;
     const scale = 2 ** (map.getZoom() - page.zoom);
@@ -175,6 +178,7 @@
     maptilerLogoAsked = true;
     try {
       const bytes = await api.maptilerLogo();
+      if (!map) return; // The map closed while the logo was on its way.
       maptilerLogo = URL.createObjectURL(new Blob([bytes], { type: 'image/svg+xml' }));
     } catch {
       // Shown as text instead; asked again the next time MapTiler is picked.
