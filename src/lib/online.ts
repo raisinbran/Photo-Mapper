@@ -87,60 +87,22 @@ export function parseTileUrl(url: string): { source: Basemap; z: number; x: numb
 }
 
 /**
- * Which tiles of a partial-coverage service came back with imagery and which were missing, so the
- * map can say "no imagery here" once for a whole view instead of warning per tile. A view counts
- * as empty only when every tile in it that has an answer was missing; tiles not yet answered do
- * not count, so a view that is still loading, or that mixes covered and uncovered ground, is never
- * called empty.
+ * What the map says about a failed online tile, for the map now shown. A missing tile from a
+ * partial-coverage service (USGS answering 404) gets a neutral note: the service sent nothing for
+ * part of the view. That is all it proves: a 404 may be a coverage gap or a fault, so the note
+ * states what happened plus the service's known coverage, and never claims the whole view is
+ * outside it. Anything else is "unavailable". Null for a tile the map no longer wants.
  */
-export class Coverage {
-  private answers = new Map<string, boolean>();
-  private lastZoom = new Map<Basemap, number>();
-
-  constructor(private readonly limit = 4096) {}
-
-  record(source: Basemap, z: number, x: number, y: number, hasImagery: boolean): void {
-    if (this.answers.size >= this.limit) this.answers.clear();
-    this.answers.set(`${source}/${z}/${x}/${y}`, hasImagery);
-    this.lastZoom.set(source, z);
+export function tileTrouble(
+  shown: Basemap,
+  message: string,
+): { kind: 'missing'; note: string } | { kind: 'unavailable' } | null {
+  if (message.includes('AbortError') || message.includes('no longer wanted')) return null;
+  if (message.includes(MISSING_TILE) && basemapInfo(shown).gaps) {
+    return {
+      kind: 'missing',
+      note: 'The aerial photo service sent no imagery for part of this view. It covers the US only; Satellite (world, 2016) covers everywhere.',
+    };
   }
-
-  /** True when `source` answered for this view and every answer was "missing". */
-  empty(source: Basemap, view: { west: number; south: number; east: number; north: number }): boolean {
-    const z = this.lastZoom.get(source);
-    if (z === undefined) return false;
-    const [x0, y0] = tileOf(z, view.west, view.north);
-    const [x1, y1] = tileOf(z, view.east, view.south);
-    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 256) return false;
-    let missing = 0;
-    for (let x = x0; x <= x1; x++) {
-      for (let y = y0; y <= y1; y++) {
-        const answer = this.answers.get(`${source}/${z}/${x}/${y}`);
-        if (answer === true) return false;
-        if (answer === false) missing++;
-      }
-    }
-    return missing > 0;
-  }
-}
-
-/** The Web Mercator tile holding a point at zoom `z`, clamped to the grid. */
-function tileOf(z: number, lon: number, lat: number): [number, number] {
-  const n = 2 ** z;
-  const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
-  const r = (clampedLat * Math.PI) / 180;
-  const x = Math.floor(((lon + 180) / 360) * n);
-  const y = Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n);
-  const clamp = (v: number) => Math.max(0, Math.min(n - 1, v));
-  return [clamp(x), clamp(y)];
-}
-
-/** One record for the whole window: the tile protocol is registered once for every map. */
-export const coverage = new Coverage();
-
-/** Shown once for a view of a partial-coverage map that has no imagery. */
-export function noImageryNote(id: Basemap): string {
-  return id === 'usgs'
-    ? 'No aerial photos here: the USGS service covers the US only. Satellite (world, 2016) covers everywhere.'
-    : `${basemapInfo(id).label} has no imagery here.`;
+  return { kind: 'unavailable' };
 }
