@@ -60,6 +60,7 @@
   import Settings from './lib/Settings.svelte';
   import { applyTheme, loadThemeSetting } from './lib/theme';
   import { tooltip } from './lib/tooltip';
+  import { readBasemap, type Basemap } from './lib/online';
 
   type Scope = 'all' | 'view';
 
@@ -82,6 +83,7 @@
   let online = $state(false);
   let onlineError = $state<string | null>(null);
   let showMissing = $state(localStorage.getItem('pm.showMissing') !== 'false');
+  let basemap = $state<Basemap>(readBasemap(localStorage.getItem('pm.basemap')));
   let readyMs = $state<number | null>(null);
   let error = $state<string | null>(null);
   let mapView = $state<MapView>();
@@ -168,6 +170,7 @@
   $effect(() => localStorage.setItem('pm.scope', scope));
   $effect(() => localStorage.setItem('pm.sort', sort));
   $effect(() => localStorage.setItem('pm.showMissing', String(showMissing)));
+  $effect(() => localStorage.setItem('pm.basemap', basemap));
   // A photo hidden by the toggle or a filter can't stay selected: its header and preview would linger.
   $effect(() => {
     if (selectedId !== null && !shown.some((p) => p.id === selectedId)) selectedId = null;
@@ -637,6 +640,8 @@
               points={plottable}
               frame={framed}
               {online}
+              {basemap}
+              onbasemap={(b) => (basemap = b)}
               drawings={mapLayers}
               label={`Map of ${listName.toLowerCase()}`}
             {selectedId}

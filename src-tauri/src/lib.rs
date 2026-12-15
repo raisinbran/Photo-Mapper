@@ -58,11 +58,13 @@ struct AppState {
     /// Held for a whole import or file check, so a check's earlier view of the files can never
     /// overwrite the state a concurrent import just wrote, or the reverse.
     file_ops: Mutex<()>,
-    /// Built on the first online tile request, never before.
-    tiles: Mutex<Option<Arc<tiles::TileClient>>>,
+    /// One client per online map source, each built on that source's first tile request, never
+    /// before. Indexed by `tiles::Source::index`.
+    tiles: Mutex<[Option<Arc<tiles::TileClient>>; 3]>,
     /// Whether online maps may be used, in sync with the library setting (see `tiles::Consent`).
     consent: tiles::Consent,
-    tiles_dir: std::path::PathBuf,
+    /// The app data folder; each source caches tiles in its own folder inside it.
+    tiles_root: std::path::PathBuf,
     /// The page last composed for printing and its number. Saving writes exactly these bytes,
     /// and only while they are still the page the window last previewed.
     print_page: Mutex<PrintSlot>,
@@ -533,8 +535,8 @@ fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResul
     })?;
     if !enabled {
         // Requests that began before this are refused from here on; waiting ones give up now.
-        if let Ok(slot) = state.tiles.lock() {
-            if let Some(client) = slot.as_ref() {
+        if let Ok(slots) = state.tiles.lock() {
+            for client in slots.iter().flatten() {
                 client.wake();
             }
         }
@@ -542,7 +544,8 @@ fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResul
     Ok(())
 }
 
-/// PNG bytes of one OpenStreetMap tile. The request is bound to the current consent epoch on entry,
+/// Image bytes of one tile from the named online map source (`osm`, `usgs` or `eox2016`; anything
+/// else is refused). The request is bound to the current consent epoch on entry,
 /// before it can wait anywhere, and checked against it after any wait for a slot, after the
 /// cooldown, and once more immediately before it is handed to the HTTP library. That last check is
 /// the logical admission point. Revocation that lands after it cannot recall the request: the
@@ -551,10 +554,12 @@ fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResul
 #[tauri::command]
 async fn online_tile(
     app: tauri::AppHandle,
+    source: String,
     z: u32,
     x: u32,
     y: u32,
 ) -> CmdResult<tauri::ipc::Response> {
+    let source = tiles::Source::parse(&source).ok_or("Unknown map source.")?;
     // Bound here, before the work is handed to the blocking pool, so time spent waiting for a
     // pool thread cannot move the request into a later epoch.
     let epoch = {
@@ -566,16 +571,17 @@ async fn online_tile(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let key = tiles::TileKey::new(z, x, y).map_err(|e| e.to_string())?;
+        let key = tiles::TileKey::new(source, z, x, y).map_err(|e| e.to_string())?;
         let allowed = || state.consent.allows(epoch);
         let client = {
-            let mut slot = state.tiles.lock().map_err(|_| "tile lock poisoned")?;
-            match &*slot {
+            let mut slots = state.tiles.lock().map_err(|_| "tile lock poisoned")?;
+            let slot = &mut slots[source.index()];
+            match slot {
                 Some(c) => c.clone(),
                 None => {
-                    let c = Arc::new(
-                        tiles::TileClient::new(&state.tiles_dir).map_err(|e| e.to_string())?,
-                    );
+                    let dir = state.tiles_root.join(source.dir_name());
+                    let c =
+                        Arc::new(tiles::TileClient::new(source, &dir).map_err(|e| e.to_string())?);
                     *slot = Some(c.clone());
                     c
                 }
@@ -595,17 +601,23 @@ async fn online_tile(
 async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        // Through the client when one exists, so tiles still downloading are not saved afterwards.
-        let client = state
+        // Through each client that exists, so tiles still downloading are not saved afterwards.
+        let clients = state
             .tiles
             .lock()
             .map_err(|_| "tile lock poisoned")?
             .clone();
-        match client {
-            Some(c) => c.clear(),
-            None => tiles::clear_cache(&state.tiles_dir),
+        let mut total = tiles::Cleared::default();
+        for source in tiles::Source::ALL {
+            let cleared = match &clients[source.index()] {
+                Some(c) => c.clear(),
+                None => tiles::clear_cache(&state.tiles_root.join(source.dir_name())),
+            }
+            .map_err(|e| e.to_string())?;
+            total.files += cleared.files;
+            total.bytes += cleared.bytes;
         }
-        .map_err(|e| e.to_string())
+        Ok(total)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1248,9 +1260,9 @@ pub fn run() {
                 backup: AtomicBool::new(false),
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
-                tiles: Mutex::new(None),
+                tiles: Mutex::new([None, None, None]),
                 consent,
-                tiles_dir: dir.join("tiles-osm"),
+                tiles_root: dir.clone(),
             });
             // The window is built here rather than from config so that an isolated profile also
             // holds the WebView's own data (WebView2 and WebKitGTK caches, storage).
