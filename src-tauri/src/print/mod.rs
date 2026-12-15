@@ -1,5 +1,5 @@
-//! Print composer (#103, step 1). Turns a frozen scene (an extent, page settings, photo positions
-//! and drawing paths, all already chosen) into a one-page vector PDF. It reads no files, opens no
+//! Print composer (#103). Turns frozen scenes (an extent, page settings, photo positions and
+//! drawing paths, all already chosen) into a vector PDF of one page per scene. It reads no files, opens no
 //! network connection and draws no basemap; choosing the scene, the save dialog and the preview
 //! come in later steps.
 //!
@@ -7,9 +7,11 @@
 //! cropped. Geometry is clipped to the map frame before it is written, so the file holds nothing
 //! outside the printed area.
 
+pub mod areas;
 pub mod job;
 mod pdf;
 pub mod preview;
+pub mod publish;
 
 use crate::cad::Fill;
 use pdf::{encodable, fit_text, text_width, wrap, Canvas};
@@ -28,9 +30,9 @@ pub const MAX_TEXT_CHARS: usize = 300;
 pub const MAX_ATTRIBUTION_LINES: usize = 3;
 /// Smallest width and height of the area once projected (radians of the unit-sphere Mercator,
 /// about 0.6 m at the equator); anything smaller cannot be scaled onto a page.
-const MIN_PROJECTED_SPAN: f64 = 1e-7;
+pub(crate) const MIN_PROJECTED_SPAN: f64 = 1e-7;
 /// Web Mercator's latitude limit; extents and points beyond it are drawn at the limit.
-const MAX_LAT: f64 = 85.051_128_78;
+pub(crate) const MAX_LAT: f64 = 85.051_128_78;
 /// Height kept above the map for the title and below it for the scale bar and attribution: one
 /// inch in total, as in the #103 layout reference.
 const TITLE_PT: f64 = 40.0;
@@ -42,7 +44,7 @@ const MARKER_COLOUR: [u8; 3] = [200, 48, 48];
 const FRAME_GREY: [u8; 3] = [140, 140, 140];
 const TEXT_BLACK: [u8; 3] = [0, 0, 0];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Paper {
     Letter,
@@ -53,6 +55,29 @@ pub enum Paper {
 }
 
 impl Paper {
+    /// The name stored in the library, the same as the serialised one.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Paper::Letter => "letter",
+            Paper::Legal => "legal",
+            Paper::Tabloid => "tabloid",
+            Paper::A4 => "a4",
+            Paper::A3 => "a3",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Paper> {
+        [
+            Paper::Letter,
+            Paper::Legal,
+            Paper::Tabloid,
+            Paper::A4,
+            Paper::A3,
+        ]
+        .into_iter()
+        .find(|p| p.as_str() == s)
+    }
+
     /// Portrait width and height in points.
     fn size(self) -> (f64, f64) {
         match self {
@@ -86,7 +111,7 @@ impl Page {
 
 /// The area to print, in degrees. `east` may pass 180 when the area crosses the antimeridian
 /// (170 to 190 is the 20 degrees either side of it).
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Extent {
     pub west: f64,
@@ -117,6 +142,14 @@ pub struct Path {
     pub colour: [u8; 3],
 }
 
+/// An outlined, numbered area drawn over the map, as on a key page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outline {
+    pub number: usize,
+    pub name: String,
+    pub extent: Extent,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
     pub title: String,
@@ -126,7 +159,20 @@ pub struct Scene {
     pub extent: Extent,
     pub photos: Vec<Marker>,
     pub drawings: Vec<Path>,
+    pub outlines: Vec<Outline>,
 }
+
+/// Most pages one file takes.
+pub const MAX_PAGES: usize = 51;
+/// Largest file the composer writes, over all its pages.
+pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024 * 1024;
+/// The fixed scales an area can use, as denominators: 1" = 20', 40', 50' and 100' (1:240, 1:480,
+/// 1:600, 1:1,200), then 1:500 and 1:1,000. The library table checks the same list.
+pub const FIXED_SCALES: [u32; 6] = [240, 480, 600, 1200, 500, 1000];
+const OUTLINE_BLUE: [u8; 3] = [30, 80, 170];
+const OUTLINE_SIZE: f64 = 9.0;
+/// Subtitle text size, in points.
+pub(crate) const SUBTITLE_PT: f64 = 10.0;
 
 /// What was drawn, so a caller can compare it with the preview.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -236,11 +282,31 @@ fn validate(s: &Scene) -> Result<(), PrintError> {
             "a drawing point has a missing or impossible position",
         ));
     }
+    validate_outlines(&s.outlines)?;
     validate_paths(&s.drawings)
 }
 
 /// Checks each path's shape and the fill groups, so incomplete geometry is refused rather than
 /// drawn as something else.
+fn validate_outlines(outlines: &[Outline]) -> Result<(), PrintError> {
+    for o in outlines {
+        let e = o.extent;
+        if !finite(&[e.west, e.south, e.east, e.north])
+            || e.east <= e.west
+            || e.east - e.west > 360.0
+            || e.north <= e.south
+        {
+            return Err(invalid(
+                "an outlined area is not a west-to-east, south-to-north box",
+            ));
+        }
+        if o.name.chars().count() > MAX_TEXT_CHARS {
+            return Err(invalid(format!("text over {MAX_TEXT_CHARS} characters")));
+        }
+    }
+    Ok(())
+}
+
 fn validate_paths(drawings: &[Path]) -> Result<(), PrintError> {
     let mut in_area = false;
     for d in drawings {
@@ -295,6 +361,76 @@ fn mercator(lon: f64, lat: f64) -> [f64; 2] {
     ]
 }
 
+fn unmercator(y: f64) -> f64 {
+    (2.0 * y.exp().atan() - std::f64::consts::FRAC_PI_2).to_degrees()
+}
+
+/// The middle of an extent as the map sees it: halfway in longitude, and halfway up the
+/// projected map rather than halfway in latitude.
+pub fn centre(e: Extent) -> (f64, f64) {
+    let (lo, hi) = (mercator(e.west, e.south), mercator(e.east, e.north));
+    ((e.west + e.east) / 2.0, unmercator((lo[1] + hi[1]) / 2.0))
+}
+
+/// Whether the extent is wide and tall enough, once projected, to scale onto a page.
+pub(crate) fn projects_large_enough(e: Extent) -> bool {
+    let (lo, hi) = (mercator(e.west, e.south), mercator(e.east, e.north));
+    hi[0] - lo[0] >= MIN_PROJECTED_SPAN && hi[1] - lo[1] >= MIN_PROJECTED_SPAN
+}
+
+/// Width the title and subtitle may use on a page, beside the north arrow.
+pub(crate) fn subtitle_room(page: Page) -> f64 {
+    page.size().0 - 2.0 * page.margin_pt - 20.0
+}
+
+/// The box the map may use on a page: inside the margins, below the title and above the footer.
+fn map_frame(page: Page) -> [f64; 4] {
+    let (w, h) = page.size();
+    let m = page.margin_pt;
+    [
+        m,
+        m + FOOTER_PT,
+        w - 2.0 * m,
+        h - 2.0 * m - TITLE_PT - FOOTER_PT,
+    ]
+}
+
+/// The area that fills the page's map box exactly at scale 1:`scale` around a centre, with the
+/// scale true at the centre's latitude (the same ground distance the scale bar uses). The map is
+/// Web Mercator, so ground scale drifts away from that latitude; the page says where it holds.
+pub fn fixed_extent(lon: f64, lat: f64, page: Page, scale: u32) -> Result<Extent, PrintError> {
+    if !FIXED_SCALES.contains(&scale) {
+        return Err(invalid("that scale is not one the app offers"));
+    }
+    if !finite(&[lon, lat]) || !(-MAX_LAT..=MAX_LAT).contains(&lat) {
+        return Err(invalid(
+            "the area's centre is beyond the map's latitude limit",
+        ));
+    }
+    let [_, _, fw, fh] = map_frame(page);
+    if fw <= 0.0 || fh <= 0.0 {
+        return Err(invalid("the page has no room for the map"));
+    }
+    let ground_per_pt = f64::from(scale) * 0.0254 / 72.0;
+    let phi = lat.to_radians();
+    let n = WGS84_A / (1.0 - WGS84_E2 * phi.sin().powi(2)).sqrt();
+    // Projected units (radians on the unit-sphere Mercator) per page point at this latitude.
+    let per_pt = ground_per_pt / (n * phi.cos());
+    let (half_x, half_y) = (fw * per_pt / 2.0, fh * per_pt / 2.0);
+    let y0 = mercator(lon, lat)[1];
+    let (south, north) = (unmercator(y0 - half_y), unmercator(y0 + half_y));
+    if south < -MAX_LAT || north > MAX_LAT {
+        return Err(invalid("the area reaches beyond the map's latitude limit"));
+    }
+    let half_lon = half_x.to_degrees();
+    Ok(Extent {
+        west: lon - half_lon,
+        south,
+        east: lon + half_lon,
+        north,
+    })
+}
+
 /// The largest box with the extent's shape that fits the frame, centred in it (letterboxing).
 /// Returns the box and the scale in points per projected unit.
 fn fit(frame: [f64; 4], extent_w: f64, extent_h: f64) -> ([f64; 4], f64) {
@@ -324,8 +460,7 @@ impl View {
             k,
             map_box,
             centre_lon: (e.west + e.east) / 2.0,
-            mid_lat: (2.0 * ((lo[1] + hi[1]) / 2.0).exp().atan() - std::f64::consts::FRAC_PI_2)
-                .to_degrees(),
+            mid_lat: unmercator((lo[1] + hi[1]) / 2.0),
         }
     }
     fn page(&self, lon: f64, lat: f64) -> [f64; 2] {
@@ -709,18 +844,51 @@ fn draw_north_arrow(c: &mut Canvas, page_w: f64, top: f64, m: f64) {
     c.text(cx - text_width("N", 8.0) / 2.0, top - 26.0, 8.0, "N");
 }
 
-/// Composes the page. The PDF and the summary depend only on the scene.
+/// Composes a one-page file. The PDF and the summary depend only on the scene.
 pub fn render(scene: &Scene) -> Result<(Vec<u8>, Summary), PrintError> {
+    let (pdf, mut summaries) = render_pages([scene])?;
+    Ok((pdf, summaries.remove(0)))
+}
+
+/// Composes one file with a page per scene, in order, and a summary for each page. Scenes are
+/// taken one at a time, so a caller can build each page's scene only when it is drawn.
+pub fn render_pages<I>(scenes: I) -> Result<(Vec<u8>, Vec<Summary>), PrintError>
+where
+    I: IntoIterator,
+    I::Item: std::borrow::Borrow<Scene>,
+{
+    let mut pages = Vec::new();
+    let mut summaries = Vec::new();
+    let mut bytes = 0usize;
+    for scene in scenes {
+        if pages.len() == MAX_PAGES {
+            return Err(invalid(format!(
+                "a file can hold at most {MAX_PAGES} pages"
+            )));
+        }
+        let (size, canvas, summary) = compose(std::borrow::Borrow::borrow(&scene))?;
+        bytes = bytes.saturating_add(canvas.byte_len());
+        if bytes > MAX_DOCUMENT_BYTES {
+            return Err(invalid(
+                "the pages hold too much drawing detail to save in one file; print fewer areas \
+                 or hide some drawings or layers",
+            ));
+        }
+        pages.push((size, canvas));
+        summaries.push(summary);
+    }
+    if pages.is_empty() {
+        return Err(invalid("there is no page to print"));
+    }
+    Ok((pdf::document_pages(&pages), summaries))
+}
+
+/// One page's size, drawing and summary.
+fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
     validate(scene)?;
     let (w, h) = scene.page.size();
     let m = scene.page.margin_pt;
-    let frame = [
-        m,
-        m + FOOTER_PT,
-        w - 2.0 * m,
-        h - 2.0 * m - TITLE_PT - FOOTER_PT,
-    ];
-    let v = View::new(frame, scene.extent);
+    let v = View::new(map_frame(scene.page), scene.extent);
     if !finite(&v.map_box) || !v.k.is_finite() || v.k <= 0.0 {
         return Err(invalid("the area cannot be scaled onto this page"));
     }
@@ -737,6 +905,7 @@ pub fn render(scene: &Scene) -> Result<(Vec<u8>, Summary), PrintError> {
     c.clip();
     let paths = draw_drawings(&mut c, &v, &scene.drawings);
     let photos = draw_markers(&mut c, &v, &scene.photos);
+    draw_outlines(&mut c, &v, &scene.outlines);
     c.restore();
     c.stroke_rgb(FRAME_GREY);
     c.line_width(0.5);
@@ -746,7 +915,7 @@ pub fn render(scene: &Scene) -> Result<(Vec<u8>, Summary), PrintError> {
     let top = h - m;
     draw_north_arrow(&mut c, w, top, m);
     c.fill_rgb(TEXT_BLACK);
-    let title_w = w - 2.0 * m - 20.0;
+    let title_w = subtitle_room(scene.page);
     if !scene.title.is_empty() {
         c.text(m, top - 16.0, 16.0, &fit_text(&scene.title, 16.0, title_w));
     }
@@ -754,8 +923,8 @@ pub fn render(scene: &Scene) -> Result<(Vec<u8>, Summary), PrintError> {
         c.text(
             m,
             top - 31.0,
-            10.0,
-            &fit_text(&scene.subtitle, 10.0, title_w),
+            SUBTITLE_PT,
+            &fit_text(&scene.subtitle, SUBTITLE_PT, title_w),
         );
     }
     draw_footer(&mut c, &footer, photos, m, w);
@@ -766,7 +935,56 @@ pub fn render(scene: &Scene) -> Result<(Vec<u8>, Summary), PrintError> {
         map_box: v.map_box,
         scale_bar_m: metres(footer.bar),
     };
-    Ok((pdf::document(w, h, &c), summary))
+    Ok(((w, h), c, summary))
+}
+
+/// Each outline as a blue rectangle with its number, and its name where the name fits, inside
+/// its top-left corner. An outline is drawn on the copy of the world nearest the middle of the
+/// map and on the copies either side, so one that crosses the map's edge on a whole-world key
+/// shows in both parts. The label goes on the widest visible part and is kept inside the map.
+fn draw_outlines(c: &mut Canvas, v: &View, outlines: &[Outline]) {
+    if outlines.is_empty() {
+        return;
+    }
+    let [bx, by, bw, bh] = v.map_box;
+    c.stroke_rgb(OUTLINE_BLUE);
+    c.line_width(1.25);
+    let mut labels = Vec::with_capacity(outlines.len());
+    for o in outlines {
+        let e = o.extent;
+        let nearest = v.wrap((e.west + e.east) / 2.0);
+        // Visible left, right and top of the widest part drawn.
+        let mut widest: Option<(f64, f64, f64)> = None;
+        for turn in [-360.0, 0.0, 360.0] {
+            let lo = v.page(e.west + nearest + turn, e.south);
+            let hi = v.page(e.east + nearest + turn, e.north);
+            let (left, right) = (lo[0].max(bx), hi[0].min(bx + bw));
+            if right <= left {
+                continue;
+            }
+            c.rect(lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]);
+            c.stroke();
+            if widest.is_none_or(|(l, r, _)| right - left > r - l) {
+                widest = Some((left, right, hi[1].min(by + bh)));
+            }
+        }
+        if let Some(part) = widest {
+            labels.push((o, part));
+        }
+    }
+    c.fill_rgb(OUTLINE_BLUE);
+    for (o, (left, right, top)) in labels {
+        let full = format!("{} {}", o.number, o.name);
+        let label = if text_width(&full, OUTLINE_SIZE) <= right - left - 6.0 {
+            full
+        } else {
+            o.number.to_string()
+        };
+        let width = text_width(&label, OUTLINE_SIZE);
+        let x = (left + 3.0).min(bx + bw - width - 2.0).max(bx + 2.0);
+        let y = (top - 11.0).max(by + 2.0);
+        c.text(x, y, OUTLINE_SIZE, &label);
+    }
 }
 
 #[cfg(test)]
@@ -793,6 +1011,7 @@ mod tests {
             },
             photos: vec![],
             drawings: vec![],
+            outlines: vec![],
         }
     }
 
@@ -1323,5 +1542,93 @@ mod tests {
             let err = render(&s).unwrap_err().to_string();
             assert!(err.contains(want), "{want}: {err}");
         }
+    }
+
+    #[test]
+    fn a_fixed_scale_extent_fills_the_map_box_at_that_scale() {
+        for (scale, lat, paper, landscape) in [
+            (240, 40.7, Paper::Letter, true),
+            (1200, -33.9, Paper::Tabloid, false),
+            (500, 60.2, Paper::A3, true),
+            (1000, 0.0, Paper::A4, false),
+        ] {
+            let page = Page {
+                paper,
+                landscape,
+                margin_pt: 36.0,
+            };
+            let e = fixed_extent(-73.9, lat, page, scale).unwrap();
+            let (lon, mid) = centre(e);
+            assert!((lon - -73.9).abs() < 1e-9 && (mid - lat).abs() < 1e-9);
+            let frame = map_frame(page);
+            let v = View::new(frame, e);
+            for (got, want) in v.map_box.iter().zip(frame) {
+                assert!((got - want).abs() < 1e-6, "{scale} {:?}", v.map_box);
+            }
+            // One page point is `scale` points on the ground at the centre's latitude.
+            let want = f64::from(scale) * 0.0254 / 72.0;
+            let got = metres_per_point(&v, v.mid_lat);
+            assert!((got / want - 1.0).abs() < 1e-9, "{scale}: {got} vs {want}");
+        }
+        let page = Page {
+            paper: Paper::Letter,
+            landscape: true,
+            margin_pt: 36.0,
+        };
+        assert!(fixed_extent(0.0, 0.0, page, 250).is_err());
+        assert!(fixed_extent(0.0, 86.0, page, 240).is_err());
+        assert!(fixed_extent(f64::NAN, 0.0, page, 240).is_err());
+    }
+
+    #[test]
+    fn scenes_become_one_file_with_a_page_each_in_order() {
+        let mut letter = scene();
+        letter.page.paper = Paper::Letter;
+        letter.title = "First".into();
+        let mut key = scene();
+        key.title = "Second".into();
+        key.outlines = vec![Outline {
+            number: 1,
+            name: "North".into(),
+            extent: Extent {
+                west: -0.5,
+                south: -0.5,
+                east: 0.5,
+                north: 0.5,
+            },
+        }];
+        let (pdf, summaries) = render_pages([&letter, &key]).unwrap();
+        assert_eq!(summaries.len(), 2);
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Count 2"));
+        assert!(text.find("(First)").unwrap() < text.find("(Second)").unwrap());
+        let first = preview::preview_page(&pdf, 0).unwrap();
+        let second = preview::preview_page(&pdf, 1).unwrap();
+        assert_eq!((first.width_pt, first.height_pt), (792.0, 612.0));
+        assert_eq!((second.width_pt, second.height_pt), (1224.0, 792.0));
+        assert!(second.svg.contains(">1 North<"), "{}", second.svg);
+        assert!(!first.svg.contains("North"));
+        assert!(preview::preview_page(&pdf, 2).is_err());
+        // The one-page file is the same as a one-scene list.
+        assert_eq!(
+            render(&letter).unwrap().0,
+            render_pages([&letter]).unwrap().0
+        );
+    }
+
+    #[test]
+    fn a_file_holds_a_limited_number_of_pages_and_at_least_one() {
+        let s = scene();
+        assert!(render_pages(std::iter::repeat_n(&s, MAX_PAGES)).is_ok());
+        let err = render_pages(std::iter::repeat_n(&s, MAX_PAGES + 1)).unwrap_err();
+        assert!(err.to_string().contains("at most"));
+        assert!(render_pages(Vec::<Scene>::new()).is_err());
+        let mut bad = scene();
+        bad.outlines = vec![Outline {
+            number: 1,
+            name: "x".repeat(MAX_TEXT_CHARS + 1),
+            extent: s.extent,
+        }];
+        assert!(render(&bad).is_err());
     }
 }

@@ -93,18 +93,83 @@ impl PrintSlot {
         self.last
     }
 
-    /// A copy of the bytes and suggested name of the page named by `token`, if it is still the
-    /// newest one kept. An older preview, or none, is refused, so a save never writes a page
-    /// that was not the one on screen.
-    fn copy(&self, token: u64) -> CmdResult<(Vec<u8>, String)> {
+    /// Draws page `index` (from 0) of the file named by `token`, if it is still the newest one
+    /// kept, with that page's summary.
+    fn page(
+        &self,
+        token: u64,
+        index: usize,
+    ) -> CmdResult<(print::preview::Preview, print::Summary)> {
         match &self.page {
             Some(p) if p.token == token => {
-                Ok((p.prepared.pdf.clone(), p.prepared.suggested_name.clone()))
+                let summary = p
+                    .prepared
+                    .summaries
+                    .get(index)
+                    .cloned()
+                    .ok_or_else(|| "That page is not in this file.".to_string())?;
+                Ok((
+                    print::preview::preview_page(&p.prepared.pdf, index)?,
+                    summary,
+                ))
             }
             _ => {
                 Err("This page is no longer the one being previewed. Prepare it again.".to_string())
             }
         }
+    }
+
+    /// A copy of what saving needs for the page named by `token`, if it is still the newest one
+    /// kept. An older preview, or none, is refused, so a save never writes a page that was not
+    /// the one on screen.
+    fn copy(&self, token: u64) -> CmdResult<ToSave> {
+        match &self.page {
+            Some(p) if p.token == token => Ok(ToSave {
+                pdf: p.prepared.pdf.clone(),
+                suggested_name: p.prepared.suggested_name.clone(),
+                binding: p.prepared.binding.clone(),
+            }),
+            _ => {
+                Err("This page is no longer the one being previewed. Prepare it again.".to_string())
+            }
+        }
+    }
+}
+
+/// What saving a previewed file needs, copied out of the slot so no lock is held while the
+/// save dialog is open.
+struct ToSave {
+    pdf: Vec<u8>,
+    suggested_name: String,
+    binding: Option<print::publish::Binding>,
+}
+
+impl ToSave {
+    /// Refuses a published set whose areas changed after the preview. A single page has nothing
+    /// to check.
+    fn still_current(&self, store: &Store) -> CmdResult<()> {
+        match &self.binding {
+            Some(b) => print::publish::still_current(store, b),
+            None => Ok(()),
+        }
+    }
+
+    /// For a published set: takes the library lock, checks the set is unchanged and returns the
+    /// lock, which the caller keeps until the file is written so the set cannot change between
+    /// the check and the write. A single page has nothing to check and never touches the lock,
+    /// so a slow destination cannot hold up the rest of the app.
+    fn hold_if_bound<'a>(
+        &self,
+        store: &'a Mutex<Store>,
+    ) -> CmdResult<Option<std::sync::MutexGuard<'a, Store>>> {
+        if self.binding.is_none() {
+            return Ok(None);
+        }
+        let guard = store
+            .lock()
+            .map_err(|_| "library lock poisoned".to_string())?;
+        self.still_current(&guard)?;
+        Ok(Some(guard))
     }
 }
 
@@ -683,6 +748,36 @@ struct PrintPreview {
     summary: print::Summary,
     suggested_name: String,
     bytes: usize,
+    /// Pages in the file; the preview shows the first.
+    pages: usize,
+}
+
+/// Keeps a composed file for saving and returns the preview of its first page.
+fn keep_print(state: &AppState, prepared: print::job::Prepared) -> CmdResult<PrintPreview> {
+    let view = print::preview::preview(&prepared.pdf)?;
+    let summary = prepared
+        .summaries
+        .first()
+        .cloned()
+        .ok_or_else(|| "The file has no pages.".to_string())?;
+    let suggested_name = prepared.suggested_name.clone();
+    let bytes = prepared.pdf.len();
+    let pages = prepared.summaries.len();
+    let token = state
+        .print_page
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .keep(prepared);
+    Ok(PrintPreview {
+        token,
+        svg: view.svg,
+        width_pt: view.width_pt,
+        height_pt: view.height_pt,
+        summary,
+        suggested_name,
+        bytes,
+        pages,
+    })
 }
 
 /// Composes the page from the library as it is now (refusing it if anything differs from what
@@ -698,35 +793,71 @@ async fn prepare_print(
         let _admitted = print_admit(&state.print_busy)?;
         // The library lock covers reading and composing only.
         let prepared = print::job::prepare(&*lock(&state)?, &request)?;
-        let view = print::preview::preview(&prepared.pdf)?;
-        let summary = prepared.summary.clone();
-        let suggested_name = prepared.suggested_name.clone();
-        let bytes = prepared.pdf.len();
-        let token = state
+        keep_print(&state, prepared)
+    })
+    .await
+    .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
+}
+
+/// Composes every included area of a print set into one file, as `prepare_print` does for one
+/// page, and keeps it for saving. Saving uses `save_print`.
+#[tauri::command]
+async fn prepare_publish(
+    app: tauri::AppHandle,
+    request: print::publish::PublishRequest,
+) -> CmdResult<PrintPreview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _admitted = print_admit(&state.print_busy)?;
+        let prepared = print::publish::prepare_publish(&*lock(&state)?, &request)?;
+        keep_print(&state, prepared)
+    })
+    .await
+    .map_err(|e| format!("Preparing the pages stopped unexpectedly: {e}"))?
+}
+
+/// One page of the file being previewed, drawn from the bytes that saving writes.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrintPagePreview {
+    svg: String,
+    width_pt: f64,
+    height_pt: f64,
+    summary: print::Summary,
+}
+
+#[tauri::command]
+async fn print_page_preview(
+    app: tauri::AppHandle,
+    token: u64,
+    page: usize,
+) -> CmdResult<PrintPagePreview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _admitted = print_admit(&state.print_busy)?;
+        let (view, summary) = state
             .print_page
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .keep(prepared);
-        Ok(PrintPreview {
-            token,
+            .page(token, page)?;
+        Ok(PrintPagePreview {
             svg: view.svg,
             width_pt: view.width_pt,
             height_pt: view.height_pt,
             summary,
-            suggested_name,
-            bytes,
         })
     })
     .await
-    .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
+    .map_err(|e| format!("Drawing the page stopped unexpectedly: {e}"))?
 }
 
 /// Saves the previewed page named by `token`. Opens the native save dialog; if a file is at the
 /// chosen name, asks in a dialog of the app's own whether to replace that file, and replaces it
 /// only if it is still the file that was found. The window never sends a path. Returns `None`
 /// when the person closes the save dialog or chooses not to replace. While it runs, no page can
-/// be made or saved, so the bytes copied at the start are the ones written; the library lock is
-/// not held at any point, including while a dialog is open.
+/// be made or saved, so the bytes copied at the start are the ones written. A single page never
+/// takes the library lock. A published set takes it briefly to check the set before the dialog,
+/// and again for the last check and the write; it is never held while a dialog is open.
 #[tauri::command]
 async fn save_print(
     app: tauri::AppHandle,
@@ -736,17 +867,20 @@ async fn save_print(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
-        let (pdf, suggested) = state
+        let saving = state
             .print_page
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .copy(token)?;
+        // Checked now so a stale set is refused before the person picks a file; the lock is
+        // dropped at the end of this statement.
+        drop(saving.hold_if_bound(&state.store)?);
         let Some(picked) = app
             .dialog()
             .file()
             .set_parent(&window)
             .set_title("Save the map as PDF")
-            .set_file_name(&suggested)
+            .set_file_name(&saving.suggested_name)
             .add_filter("PDF", &["pdf"])
             .blocking_save_file()
         else {
@@ -779,7 +913,9 @@ async fn save_print(
                 existing.confirmed()
             }
         };
-        print::job::publish(&pdf, &dest).map(Some)
+        // For a published set, held through the write; for a single page, no lock at all.
+        let _held = saving.hold_if_bound(&state.store)?;
+        print::job::publish(&saving.pdf, &dest).map(Some)
     })
     .await
     .map_err(|e| format!("Saving the page stopped unexpectedly: {e}"))?
@@ -1087,6 +1223,89 @@ fn delete_group(
         .map_err(|e| e.to_string())
 }
 
+/// Every print set with its areas in sheet order.
+#[tauri::command]
+fn list_print_sets(state: tauri::State<'_, AppState>) -> CmdResult<Vec<print::areas::PrintSet>> {
+    lock(&state)?.print_sets().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_print_set(
+    state: tauri::State<'_, AppState>,
+    name: String,
+) -> CmdResult<print::areas::PrintSet> {
+    lock(&state)?
+        .create_print_set(&name)
+        .map_err(|e| e.to_string())
+}
+
+/// Returns the name as stored.
+#[tauri::command]
+fn rename_print_set(state: tauri::State<'_, AppState>, id: i64, name: String) -> CmdResult<String> {
+    lock(&state)?
+        .rename_print_set(id, &name)
+        .map_err(|e| e.to_string())
+}
+
+/// Removes the set and its areas; nothing else changes.
+#[tauri::command]
+fn delete_print_set(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
+    lock(&state)?
+        .delete_print_set(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_print_area(
+    state: tauri::State<'_, AppState>,
+    set_id: i64,
+    area: print::areas::AreaInput,
+) -> CmdResult<print::areas::PrintArea> {
+    lock(&state)?
+        .add_print_area(set_id, &area)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_print_area(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    area: print::areas::AreaInput,
+) -> CmdResult<print::areas::PrintArea> {
+    lock(&state)?
+        .update_print_area(id, &area)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_print_area(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
+    lock(&state)?
+        .delete_print_area(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn duplicate_print_area(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+) -> CmdResult<print::areas::PrintArea> {
+    lock(&state)?
+        .duplicate_print_area(id)
+        .map_err(|e| e.to_string())
+}
+
+/// Puts a set's areas in the given order, which must list each of them once.
+#[tauri::command]
+fn reorder_print_areas(
+    state: tauri::State<'_, AppState>,
+    set_id: i64,
+    ids: Vec<i64>,
+) -> CmdResult<()> {
+    lock(&state)?
+        .reorder_print_areas(set_id, &ids)
+        .map_err(|e| e.to_string())
+}
+
 /// Adds or removes the listed photos, all or nothing. Returns how many links changed.
 #[tauri::command]
 fn set_group_members(
@@ -1307,7 +1526,18 @@ pub fn run() {
             clear_drawing_registration,
             drawing_map_geometry,
             prepare_print,
-            save_print
+            save_print,
+            list_print_sets,
+            create_print_set,
+            rename_print_set,
+            delete_print_set,
+            add_print_area,
+            update_print_area,
+            delete_print_area,
+            duplicate_print_area,
+            reorder_print_areas,
+            prepare_publish,
+            print_page_preview,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");
@@ -1338,14 +1568,49 @@ mod tests {
     fn prepared(text: &str) -> print::job::Prepared {
         print::job::Prepared {
             pdf: text.as_bytes().to_vec(),
-            summary: print::Summary {
+            summaries: vec![print::Summary {
                 photos: 0,
                 paths: 0,
                 map_box: [0.0; 4],
                 scale_bar_m: 1.0,
-            },
+            }],
             suggested_name: "map.pdf".into(),
+            binding: None,
         }
+    }
+
+    #[test]
+    fn each_page_of_the_newest_file_can_be_previewed() {
+        let page = print::Scene {
+            title: "T".into(),
+            subtitle: String::new(),
+            attribution: vec![],
+            page: print::Page {
+                paper: print::Paper::Letter,
+                landscape: false,
+                margin_pt: 36.0,
+            },
+            extent: print::Extent {
+                west: 0.0,
+                south: 0.0,
+                east: 1.0,
+                north: 1.0,
+            },
+            photos: vec![],
+            drawings: vec![],
+            outlines: vec![],
+        };
+        let (pdf, summaries) = print::render_pages([&page, &page]).unwrap();
+        let mut slot = PrintSlot::default();
+        let token = slot.keep(print::job::Prepared {
+            pdf,
+            summaries,
+            suggested_name: "map.pdf".into(),
+            binding: None,
+        });
+        assert_eq!(slot.page(token, 1).unwrap().0.width_pt, 612.0);
+        assert!(slot.page(token, 2).is_err());
+        assert!(slot.page(token + 1, 0).is_err());
     }
 
     #[test]
@@ -1355,11 +1620,118 @@ mod tests {
         let first = slot.keep(prepared("page 1"));
         let second = slot.keep(prepared("page 2"));
         assert!(second > first);
+        let kept = slot.copy(second).unwrap();
         assert_eq!(
-            slot.copy(second).unwrap(),
+            (kept.pdf, kept.suggested_name),
             (b"page 2".to_vec(), "map.pdf".to_string())
         );
         assert!(slot.copy(first).is_err());
+    }
+
+    #[test]
+    fn saving_a_single_page_never_takes_the_library_lock() {
+        let dir = Scratch::new("lib-save-lock");
+        let (s, r) = print::publish::tests::set_up(&dir);
+        let bound = print::publish::prepare_publish(&s, &r).unwrap();
+        let store = Mutex::new(s);
+        // A poisoned lock fails whoever takes it, so it shows whether a save tried to.
+        let _ = std::thread::scope(|t| {
+            t.spawn(|| {
+                let _g = store.lock().unwrap();
+                panic!("poison the library lock");
+            })
+            .join()
+        });
+        assert!(store.is_poisoned());
+        let mut slot = PrintSlot::default();
+        let token = slot.keep(prepared("one page"));
+        assert!(slot
+            .copy(token)
+            .unwrap()
+            .hold_if_bound(&store)
+            .unwrap()
+            .is_none());
+        let token = slot.keep(bound);
+        assert!(slot.copy(token).unwrap().hold_if_bound(&store).is_err());
+    }
+
+    #[test]
+    fn a_published_set_that_changed_after_its_preview_cannot_be_saved() {
+        use print::areas::AreaInput;
+        let dir = Scratch::new("lib-publish-stale");
+        let (mut s, r) = print::publish::tests::set_up(&dir);
+        let other = s.create_print_set("Other job").unwrap().id;
+        let mut slot = PrintSlot::default();
+        let token = slot.keep(print::publish::prepare_publish(&s, &r).unwrap());
+        assert!(slot.copy(token).unwrap().still_current(&s).is_ok());
+
+        // Another set, or a left-out area that stays left out, changes nothing.
+        let input = |name: &str, included: bool| AreaInput {
+            name: name.into(),
+            extent: print::Extent {
+                west: 10.0,
+                south: 10.0,
+                east: 10.1,
+                north: 10.1,
+            },
+            paper: print::Paper::A4,
+            landscape: false,
+            scale: None,
+            included,
+        };
+        s.add_print_area(other, &input("Elsewhere", true)).unwrap();
+        let areas = s.print_set(r.set_id).unwrap().areas;
+        let skipped = areas.iter().find(|a| !a.included).unwrap().id;
+        s.update_print_area(skipped, &input("Still skipped", false))
+            .unwrap();
+        assert!(slot.copy(token).unwrap().still_current(&s).is_ok());
+
+        // An included area edited after the preview: refused, and again on retry.
+        s.update_print_area(areas[0].id, &input("North", true))
+            .unwrap();
+        for _ in 0..2 {
+            let err = slot.copy(token).unwrap().still_current(&s).unwrap_err();
+            assert!(err.contains("Prepare the pages again"), "{err}");
+        }
+        // Prepared again: the new preview saves, the old one is gone.
+        let mut fresh = r.clone();
+        fresh.areas[0].revision += 1;
+        let again = slot.keep(print::publish::prepare_publish(&s, &fresh).unwrap());
+        assert!(slot.copy(again).unwrap().still_current(&s).is_ok());
+        assert!(slot.copy(token).is_err());
+
+        // A left-out area put back in, a new order or the set deleted: refused.
+        let mut put_back = input("Still skipped", true);
+        put_back.name = "Back in".into();
+        s.update_print_area(skipped, &put_back).unwrap();
+        assert!(slot.copy(again).unwrap().still_current(&s).is_err());
+        s.update_print_area(skipped, &input("Out again", false))
+            .unwrap();
+        assert!(slot.copy(again).unwrap().still_current(&s).is_ok());
+        let ids: Vec<i64> = s
+            .print_set(r.set_id)
+            .unwrap()
+            .areas
+            .iter()
+            .rev()
+            .map(|a| a.id)
+            .collect();
+        s.reorder_print_areas(r.set_id, &ids).unwrap();
+        assert!(slot.copy(again).unwrap().still_current(&s).is_err());
+
+        // A single page saves the bytes it previewed, whatever the sets do.
+        let page = print::job::tests::request(&s, &[], r.drawings[0].id);
+        let single = slot.keep(print::job::prepare(&s, &page).unwrap());
+        s.delete_print_set(r.set_id).unwrap();
+        assert!(slot.copy(single).unwrap().still_current(&s).is_ok());
+        assert!(print::publish::still_current(
+            &s,
+            &print::publish::Binding {
+                set_id: r.set_id,
+                areas: fresh.areas.clone(),
+            }
+        )
+        .is_err());
     }
 
     #[test]
