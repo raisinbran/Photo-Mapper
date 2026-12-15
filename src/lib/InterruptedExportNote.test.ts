@@ -14,7 +14,7 @@ it('shows nothing after an export that ended normally', () => {
 });
 
 it('says the last export did not finish until dismissed', () => {
-  const m = render(InterruptedExportNote, { found: { folder: '/out', removed: 1, left: [] } });
+  const m = render(InterruptedExportNote, { found: { folder: '/out', checked: 'done', possibleLeftovers: [] } });
   try {
     const status = m.target.querySelector('[role="status"]');
     expect(status?.textContent).toContain('The last export, to /out, did not finish');
@@ -26,9 +26,9 @@ it('says the last export did not finish until dismissed', () => {
   }
 });
 
-it('lists copies it could not remove as an alert', () => {
+it('lists look-alike files by name as an alert', () => {
   const m = render(InterruptedExportNote, {
-    found: { folder: '/out', removed: 0, left: ['.pm-export-9-1-0.part'] },
+    found: { folder: '/out', checked: 'done', possibleLeftovers: ['.pm-export-9-1-0.part'] },
   });
   try {
     const alert = m.target.querySelector('[role="alert"]');

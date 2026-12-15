@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ExportReport } from './api';
+import type { ExportReport, InterruptedExport } from './api';
 import { exportLines, interruptedNotice, leftoverNotice, tempLeftNotice } from './exportText';
 
 const r = (over: Partial<ExportReport>, outcomes: ExportReport['results'][number]['outcome'][]): ExportReport => ({
@@ -96,33 +96,37 @@ describe('temporary files this export could not remove', () => {
 });
 
 describe('an export the app was stopped in the middle of', () => {
-  it('names the folder and says finished copies are complete', () => {
-    const n = interruptedNotice({ folder: '/Volumes/Card/Out', removed: 0, left: [] });
+  const x = (over: Partial<InterruptedExport>): InterruptedExport => ({
+    folder: '/out',
+    checked: 'done',
+    possibleLeftovers: [],
+    ...over,
+  });
+
+  it('names the folder and points to the normal skip choice', () => {
+    const n = interruptedNotice(x({ folder: '/Volumes/Card/Out' }));
     expect(n.text).toBe(
       'The last export, to /Volumes/Card/Out, did not finish because the app stopped while it ran. ' +
-        'Copies it had finished are complete; run the export again to copy the rest.',
+        'Photos already in the folder under their own names were copied whole. ' +
+        'To copy the rest, export again and keep the default choice, Keep what is in the folder and skip those photos.',
     );
     expect(n.names).toEqual([]);
   });
 
-  it('says how many unfinished copies were removed', () => {
-    expect(interruptedNotice({ folder: '/out', removed: 1, left: [] }).text).toContain(
-      '1 unfinished temporary file from that export was removed.',
-    );
-    expect(interruptedNotice({ folder: '/out', removed: 3, left: [] }).text).toContain(
-      '3 unfinished temporary files from that export were removed.',
-    );
+  it('lists look-alike files without claiming the app made them or deleting them', () => {
+    const one = interruptedNotice(x({ possibleLeftovers: ['.pm-export-9-1-0.part'] }));
+    expect(one.names).toEqual(['.pm-export-9-1-0.part']);
+    expect(one.text).toContain('1 file in that folder is named like the unfinished copies');
+    expect(one.text).toContain('The app has not touched it: a name does not prove this app made a file.');
+    expect(one.text).toContain('delete it yourself');
+    expect(interruptedNotice(x({ possibleLeftovers: ['a', 'b'] })).text).toContain('2 files in that folder are named');
   });
 
-  it('asks the person to delete copies it could not remove, by name', () => {
-    const n = interruptedNotice({ folder: '/out', removed: 0, left: ['.pm-export-9-1-0.part'] });
-    expect(n.names).toEqual(['.pm-export-9-1-0.part']);
-    expect(n.text).toContain('1 unfinished temporary file could not be removed. It can hold');
-    expect(n.text).toContain('delete it yourself');
-  });
-
-  it('still reports the stop when the folder could not be read back', () => {
-    const n = interruptedNotice({ folder: null, removed: 0, left: [] });
-    expect(n.text.startsWith('The last export did not finish')).toBe(true);
+  it('never implies a folder it could not check is clean', () => {
+    expect(interruptedNotice(x({ checked: 'partly' })).text).toContain('this list may be incomplete');
+    expect(interruptedNotice(x({ checked: 'folderUnavailable' })).text).toContain('could not be opened');
+    const unread = interruptedNotice(x({ folder: null, checked: 'markerUnreadable' }));
+    expect(unread.text.startsWith('The last export did not finish')).toBe(true);
+    expect(unread.text).toContain('could not read which folder');
   });
 });

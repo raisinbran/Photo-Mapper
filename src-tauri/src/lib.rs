@@ -1206,11 +1206,12 @@ pub fn run() {
                     .map_err(|e| format!("Could not create the library folder: {e}"))?;
                 // First, before anything restores, moves or opens the library.
                 let library_lock = lock::acquire(&dir)?;
-                // The lock proves that the app that ran an unfinished export has stopped.
-                let interrupted = export::recover_interrupted(&dir, started_at);
                 // Before the library opens: a staged restore replaces it, keeping the old one aside.
                 let restored = restore::apply_pending(&dir, &restore::now_stamp())?;
                 let store = open_library(&dir, isolated).map_err(|e| e.to_string())?;
+                // Only once the library has opened, so a start that fails keeps the marker. The
+                // lock proves that the app that left it has stopped.
+                let interrupted = export::recover_interrupted(&dir, started_at);
                 Ok::<_, String>((dir, isolated, library_lock, restored, interrupted, store))
             })();
             let (dir, isolated, library_lock, restored, interrupted_export, store) =

@@ -60,22 +60,28 @@ export function tempLeftNotice(r: ExportReport): { text: string; names: string[]
 }
 
 /**
- * An export the app was stopped in the middle of, found at the next start. Copies it finished were
- * placed whole, so only the unfinished ones are in question.
+ * An export the app was stopped in the middle of, found at the next start. A copy appears under its
+ * own name only once it is whole, so only unfinished copies are in question. A matching name does
+ * not prove the export made a file, so the app lists those files and never deletes them.
  */
 export function interruptedNotice(x: InterruptedExport): { text: string; names: string[] } {
   const where = x.folder ? `, to ${x.folder},` : '';
-  let text =
-    `The last export${where} did not finish because the app stopped while it ran. ` +
-    'Copies it had finished are complete; run the export again to copy the rest.';
-  if (x.removed) {
-    text += ` ${plural(x.removed, 'unfinished temporary file')} from that export ${x.removed === 1 ? 'was' : 'were'} removed.`;
+  const parts = [
+    `The last export${where} did not finish because the app stopped while it ran.`,
+    'Photos already in the folder under their own names were copied whole. ' +
+      'To copy the rest, export again and keep the default choice, Keep what is in the folder and skip those photos.',
+  ];
+  const names = x.possibleLeftovers;
+  if (names.length) {
+    const one = names.length === 1;
+    parts.push(
+      `${plural(names.length, 'file')} in that folder ${one ? 'is named' : 'are named'} like the unfinished copies that export would leave. ` +
+        `The app has not touched ${one ? 'it' : 'them'}: a name does not prove this app made a file. ` +
+        `An unfinished copy can hold the same private data as your photos, so once no export is running, delete ${one ? 'it' : 'them'} yourself if you do not need ${one ? 'it' : 'them'}.`,
+    );
   }
-  if (x.left.length) {
-    const one = x.left.length === 1;
-    text +=
-      ` ${plural(x.left.length, 'unfinished temporary file')} could not be removed. ` +
-      `${one ? 'It can hold' : 'They can hold'} the same private data as your photos, so delete ${one ? 'it' : 'them'} yourself.`;
-  }
-  return { text, names: x.left };
+  if (x.checked === 'partly') parts.push('Some files in the folder could not be checked, so this list may be incomplete.');
+  if (x.checked === 'folderUnavailable') parts.push('The folder could not be opened to check for unfinished copies.');
+  if (x.checked === 'markerUnreadable') parts.push('The app could not read which folder it was, so it could not check for unfinished copies.');
+  return { text: parts.join(' '), names };
 }

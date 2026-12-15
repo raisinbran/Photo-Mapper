@@ -45,12 +45,12 @@ export type AppInfo = {
 };
 
 export type InterruptedExport = {
-  /** The folder it was copying into, or null when that could not be read back. */
+  /** The folder it was copying into, or null when the app's note of it could not be read. */
   folder: string | null;
-  /** Its unfinished temporary copies that were removed. */
-  removed: number;
-  /** Its unfinished temporary copies that could not be removed, by file name. */
-  left: string[];
+  /** How far that folder could be looked at. */
+  checked: 'done' | 'partly' | 'folderUnavailable' | 'markerUnreadable';
+  /** Files there named like that export's unfinished copies. Never deleted by the app. */
+  possibleLeftovers: string[];
 };
 
 export type Metrics = {
