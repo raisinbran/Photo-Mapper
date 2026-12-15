@@ -60,16 +60,18 @@ export function tempLeftNotice(r: ExportReport): { text: string; names: string[]
 }
 
 /**
- * An export the app was stopped in the middle of, found at the next start. A copy appears under its
- * own name only once it is whole, so only unfinished copies are in question. A matching name does
- * not prove the export made a file, so the app lists those files and never deletes them.
+ * An export the app was stopped in the middle of, found at the next start. A copy gets its own name
+ * only once it is whole, but nothing records which copies those were, and a file of that name may be
+ * a different photo. A matching temporary name does not prove the export made a file, so the app
+ * lists those files and never deletes them.
  */
 export function interruptedNotice(x: InterruptedExport): { text: string; names: string[] } {
   const where = x.folder ? `, to ${x.folder},` : '';
   const parts = [
     `The last export${where} did not finish because the app stopped while it ran.`,
-    'Photos already in the folder under their own names were copied whole. ' +
-      'To copy the rest, export again and keep the default choice, Keep what is in the folder and skip those photos.',
+    'Each copy it finished was checked before it got its name, but the app cannot tell which copies those were. ' +
+      'To finish, export again, review the name conflicts it shows, and check the skipped and failed photos in the result: ' +
+      'skipping protects a file already in the folder, which may be a different photo with the same name.',
   ];
   const names = x.possibleLeftovers;
   if (names.length) {
@@ -77,7 +79,8 @@ export function interruptedNotice(x: InterruptedExport): { text: string; names: 
     parts.push(
       `${plural(names.length, 'file')} in that folder ${one ? 'is named' : 'are named'} like the unfinished copies that export would leave. ` +
         `The app has not touched ${one ? 'it' : 'them'}: a name does not prove this app made a file. ` +
-        `An unfinished copy can hold the same private data as your photos, so once no export is running, delete ${one ? 'it' : 'them'} yourself if you do not need ${one ? 'it' : 'them'}.`,
+        'Exports, backups, print and restore all use names like this. ' +
+        `An unfinished copy can hold the same private data as your photos, so once you have checked that ${one ? 'it is' : 'they are'} not needed and no export, backup, print or restore is running, delete ${one ? 'it' : 'them'} yourself.`,
     );
   }
   if (x.checked === 'partly') parts.push('Some files in the folder could not be checked, so this list may be incomplete.');

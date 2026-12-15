@@ -577,10 +577,20 @@ pub fn recover_interrupted(
         .ok()
         .filter(|m| m.is_file() && m.len() <= RUNNING_MAX)
         .and_then(|_| std::fs::read(&path).ok())
-        .and_then(|body| serde_json::from_slice::<RunningMark>(&body).ok());
+        .and_then(|body| serde_json::from_slice::<RunningMark>(&body).ok())
+        .and_then(|mark| {
+            // Two seconds of slack for file systems that store coarse modification times. A start
+            // time that cannot be represented, or is later than this start, is not a real record.
+            let since = std::time::UNIX_EPOCH
+                .checked_add(std::time::Duration::from_secs(
+                    mark.started.saturating_sub(2),
+                ))
+                .filter(|since| *since <= app_started)?;
+            Some((mark, since))
+        });
     let found = match mark {
-        Some(mark) => {
-            let (checked, possible_leftovers) = look_for_leftovers(&mark, app_started);
+        Some((mark, since)) => {
+            let (checked, possible_leftovers) = look_for_leftovers(&mark, since, app_started);
             Interrupted {
                 folder: Some(mark.dest.display().to_string()),
                 checked,
@@ -603,15 +613,13 @@ pub fn recover_interrupted(
 /// that export started and before this start. Only names are collected; nothing is opened.
 fn look_for_leftovers(
     mark: &RunningMark,
+    since: std::time::SystemTime,
     app_started: std::time::SystemTime,
 ) -> (Checked, Vec<String>) {
     let Ok(entries) = std::fs::read_dir(&mark.dest) else {
         return (Checked::FolderUnavailable, Vec::new());
     };
     let prefix = format!(".pm-export-{}-", mark.pid);
-    // Two seconds of slack for file systems that store coarse modification times.
-    let since =
-        std::time::UNIX_EPOCH + std::time::Duration::from_secs(mark.started.saturating_sub(2));
     let mut checked = Checked::Done;
     let mut names = Vec::new();
     for entry in entries {
@@ -1900,6 +1908,33 @@ mod tests {
         );
         assert!(lib.path().join(RUNNING).is_dir());
         assert!(Running::begin(lib.path(), lib.path()).is_none());
+    }
+
+    #[test]
+    fn a_start_time_out_of_range_or_after_this_start_is_an_unreadable_marker() {
+        let dst = Scratch::new("exp-dst");
+        std::fs::write(dst.path().join(".pm-export-7-1-0.part"), b"x").unwrap();
+        let before = files_in(dst.path());
+        let now = std::time::SystemTime::now();
+        let later = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 3600;
+        for started in [u64::MAX, later] {
+            let lib = Scratch::new("exp-lib");
+            let mark = RunningMark {
+                dest: dst.path().to_path_buf(),
+                pid: 7,
+                started,
+            };
+            std::fs::write(lib.path().join(RUNNING), serde_json::to_vec(&mark).unwrap()).unwrap();
+            let found = recover_interrupted(lib.path(), now).expect("still reported");
+            assert_eq!(
+                found.checked,
+                Checked::MarkerUnreadable,
+                "started {started}"
+            );
+            assert_eq!(found.folder, None);
+            assert!(files_in(lib.path()).is_empty());
+        }
+        assert_eq!(files_in(dst.path()), before);
     }
 
     #[test]

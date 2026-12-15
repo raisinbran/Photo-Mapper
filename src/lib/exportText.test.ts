@@ -103,13 +103,15 @@ describe('an export the app was stopped in the middle of', () => {
     ...over,
   });
 
-  it('names the folder and points to the normal skip choice', () => {
+  it('names the folder and never claims which photos were copied', () => {
     const n = interruptedNotice(x({ folder: '/Volumes/Card/Out' }));
     expect(n.text).toBe(
       'The last export, to /Volumes/Card/Out, did not finish because the app stopped while it ran. ' +
-        'Photos already in the folder under their own names were copied whole. ' +
-        'To copy the rest, export again and keep the default choice, Keep what is in the folder and skip those photos.',
+        'Each copy it finished was checked before it got its name, but the app cannot tell which copies those were. ' +
+        'To finish, export again, review the name conflicts it shows, and check the skipped and failed photos in the result: ' +
+        'skipping protects a file already in the folder, which may be a different photo with the same name.',
     );
+    expect(n.text).not.toContain('copied whole');
     expect(n.names).toEqual([]);
   });
 
@@ -118,7 +120,8 @@ describe('an export the app was stopped in the middle of', () => {
     expect(one.names).toEqual(['.pm-export-9-1-0.part']);
     expect(one.text).toContain('1 file in that folder is named like the unfinished copies');
     expect(one.text).toContain('The app has not touched it: a name does not prove this app made a file.');
-    expect(one.text).toContain('delete it yourself');
+    expect(one.text).toContain('Exports, backups, print and restore all use names like this.');
+    expect(one.text).toContain('no export, backup, print or restore is running, delete it yourself');
     expect(interruptedNotice(x({ possibleLeftovers: ['a', 'b'] })).text).toContain('2 files in that folder are named');
   });
 
