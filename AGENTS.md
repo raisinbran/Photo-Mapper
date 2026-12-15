@@ -61,6 +61,20 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
 - Differences from the Scribe repo's agent docs are listed, with reasons, in
   `agents/scribe-alignment.md`.
 
+## Status reporting rules
+
+These apply to every session that reports PR status to the owner, planners included.
+
+1. Call a PR "ready", or list it as a merge for the owner, only after checking GitHub live in
+   that session for all of: an `APPROVED` review at the PR's current head SHA, passing CI at that
+   head, a branch that is up to date, and not a draft. "Conditionally approved", an approval at an
+   older head, or pending CI is not ready.
+2. Every status list shows each PR's live state taken from GitHub in that session: open or merged,
+   the latest review verdict with its head SHA, and CI. Never take it from memory, earlier chat,
+   a handoff or another agent's summary.
+3. Anything not checked live is labelled "unverified" and is never listed as ready.
+4. A PR waiting on review goes only under "Waiting on review", not under ready.
+
 ## Commands
 
 ```sh
