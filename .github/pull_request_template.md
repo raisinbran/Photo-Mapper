@@ -1,3 +1,6 @@
+<!-- Reviews of this PR begin with exactly one of: APPROVED, CONDITIONALLY APPROVED — CI PENDING,
+REJECTED. The conditional status is never merge-ready. See AGENTS.md. -->
+
 ## Overview
 
 ## Changes

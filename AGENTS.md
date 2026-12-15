@@ -34,6 +34,7 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   Allowed values: `manual` or `auto`. Only the owner changes this line.
   Independent review is required in both modes: a review comment starting `APPROVED`, stated for
   the PR's current head, plus passing CI, not a draft, and passing privacy checks.
+  `CONDITIONALLY APPROVED — CI PENDING` is never enough to merge.
   - `manual` (default): the owner performs every merge; agents and threads never merge. For each PR
     the agent tells the owner the merge type (merge commit, squash or rebase) and whether to delete
     the branch.
@@ -46,8 +47,10 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   plan reviews, research, eligibility checks, specs and docs drafts, but cannot publish (issue #112)
   and its code needs extra QA; hand it only tasks judged safe for it. Codex is a fallback only, when
   the owner asks or Claude is unavailable. Do not overlap native or backend edits between agents.
-- Reviews state `APPROVED`, `REJECTED` or `CONDITIONALLY APPROVED — CI PENDING` at the exact head
-  reviewed. A conditional review is never merge-ready. Follow
+- Reviewer statuses. Every review begins with exactly one of three statuses, as its first words:
+  `APPROVED`, `CONDITIONALLY APPROVED — CI PENDING` or `REJECTED`, followed by the exact head
+  reviewed. No other wording is a status. `CONDITIONALLY APPROVED — CI PENDING` is never
+  merge-ready. Follow
   [the PR review standard](agents/pr-review-standard.md) for complete coverage,
   evidence, consolidated findings and verification of corrections. Authors fill in the pre-review
   record and read `agents/review-lessons.md` first.

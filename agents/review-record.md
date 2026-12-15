@@ -6,6 +6,9 @@ computed from these lines and the linked PR comments. A defect found after
 approval adds an escape line linking back to the original review. The record
 starts with adoption of the standard; do not backfill from memory.
 
-Format: `PR | substantive rounds | verdicts with heads | late-finding classes | escapes`
+Format: `PR | substantive rounds | statuses with heads | late-finding classes | escapes`
+
+Each status is one of `APPROVED`, `CONDITIONALLY APPROVED — CI PENDING` or
+`REJECTED`. A conditional status is recorded, but never counts as approval.
 
 <!-- No entries yet. -->

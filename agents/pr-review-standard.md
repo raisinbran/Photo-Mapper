@@ -13,8 +13,9 @@ that past reviews met it or that future reviews cannot miss a defect.
   ([For authors](#for-authors)).
 - A third round needs a recorded cause analysis and a fresh independent
   session. If none exists, the owner decides (section 6).
-- A verdict is not merge readiness. `CONDITIONALLY APPROVED` never counts as
-  ready (section 4).
+- Every review starts with exactly one of three statuses: `APPROVED`,
+  `CONDITIONALLY APPROVED — CI PENDING` or `REJECTED`. The conditional status
+  is never merge-ready, and a verdict is not merge readiness (section 4).
 
 ## For authors
 
@@ -147,7 +148,8 @@ a completed review.
 Continue through all applicable areas after finding a blocker. Do not send
 the author a completed rejection after inspecting only the first broken
 path. An urgent data-loss or privacy risk can be reported immediately as an
-advisory, with the remaining coverage explicitly listed. Finish the review
+advisory, with the remaining coverage explicitly listed. An advisory is not a
+review, carries no status and cannot be cited as one. Finish the review
 and consolidate its findings before asking for the ordinary correction cycle.
 
 ## 3. Challenge the evidence before publishing
@@ -206,8 +208,11 @@ issuing a verdict. Keep a finding on an older head explicitly historical.
 If the target changed, assess the new integration and refresh evidence that
 depends on it. Required up-to-date checks still apply.
 
-Use `APPROVED`, `REJECTED` or `CONDITIONALLY APPROVED — CI PENDING` as the
-first words of a formal review comment, followed by the full reviewed head SHA.
+Every review has exactly one of three statuses, written in capitals as the
+first words of the review comment: `APPROVED`, `CONDITIONALLY APPROVED — CI
+PENDING` or `REJECTED`, followed by the full reviewed head SHA. No other
+wording is a status, and anything else, such as "looks good" or "approved with
+notes", authorizes nothing. Non-blocking notes go after the status.
 The conditional status is only for a completed source review with no
 outstanding blocker other than named checks that are still pending, as in the
 early-review exception in section 1. It is not permission to merge, and it
@@ -394,7 +399,7 @@ decision and any ambiguity. These are procedure checks, not application tests.
 
 | Case | Required outcome |
 | --- | --- |
-| First blocker appears early in a large diff | Continue the inventory and applicable coverage; one complete finding set, with an immediate advisory only if needed. |
+| First blocker appears early in a large diff | Continue the inventory and applicable coverage; one complete finding set, with an immediate advisory only if needed. An advisory is not a review and carries no status. |
 | A mocked preview passes but a shared queue cancels it | Inspect the real queue and other consumers before approving; mock success does not establish the interaction. |
 | A retry fix continues after close or cache clear | Check ownership, cancellation and cleanup together; classify a newly introduced failure as a regression. |
 | A placement calculation works near the initial view | Check relevant world wrapping, pan/zoom and clipping boundaries with suitable evidence. |
@@ -413,6 +418,7 @@ decision and any ambiguity. These are procedure checks, not application tests.
 | Checks later pass on unchanged evidence | Post a new `APPROVED` for that head and verify readiness live. It is not a new round (section 4). |
 | Checks later fail | The conditional verdict is historical. Post `REJECTED` or withhold the verdict, with the failure named (section 4). |
 | The target changes while the head is unchanged | The earlier verdict is superseded. Reassess integration and post a current verdict before readiness (section 4). |
+| A review comment lacks one of the three statuses as its first words, or uses another wording | It is not a review status and authorizes nothing; the reviewer posts a corrected review with a status and the full head SHA (section 4). |
 | The author omits the pre-review record, or marks an applicable item N/A without a reason | The reviewer does not complete an approval; the missing item is a finding (For authors). |
 | The PR touches a feature with an applicable lessons row that the record does not mention | The reviewer treats the lesson as unchecked and verifies that mechanism directly (For authors, section 2). |
 | The template section is present but its items are empty or unsupported | Filled boxes are not proof; the reviewer verifies each item independently (For authors). |
