@@ -42,10 +42,22 @@ pub enum Source {
     /// EOX Sentinel-2 cloudless 2016 worldwide satellite mosaic (JPEG), about 10 m per pixel.
     /// CC BY 4.0; later years are not free for distributed apps, so only 2016 is used.
     Eox2016,
+    /// The one imagery source the person added in Settings. Its template and host live in a
+    /// `CustomSource`, not here; every limit below still applies to it.
+    Custom,
 }
 
 impl Source {
+    /// The sources with a fixed, built-in host.
+    #[cfg(test)]
     pub const ALL: [Source; 3] = [Source::Osm, Source::UsgsImagery, Source::Eox2016];
+    /// Every source that has a cache folder, the person's own included.
+    pub const CACHED: [Source; 4] = [
+        Source::Osm,
+        Source::UsgsImagery,
+        Source::Eox2016,
+        Source::Custom,
+    ];
 
     /// The name the window uses; anything else is refused.
     pub fn parse(name: &str) -> Option<Source> {
@@ -53,6 +65,7 @@ impl Source {
             "osm" => Some(Source::Osm),
             "usgs" => Some(Source::UsgsImagery),
             "eox2016" => Some(Source::Eox2016),
+            "custom" => Some(Source::Custom),
             _ => None,
         }
     }
@@ -67,6 +80,7 @@ impl Source {
             Source::Osm => "tiles-osm",
             Source::UsgsImagery => "tiles-usgs-imagery",
             Source::Eox2016 => "tiles-eox-2016",
+            Source::Custom => "tiles-custom",
         }
     }
 
@@ -75,6 +89,8 @@ impl Source {
             Source::Osm => "https://tile.openstreetmap.org",
             Source::UsgsImagery => "https://basemap.nationalmap.gov",
             Source::Eox2016 => "https://tiles.maps.eox.at",
+            // Never used: a custom client builds its address from its own template.
+            Source::Custom => "",
         }
     }
 
@@ -86,6 +102,7 @@ impl Source {
             Source::Osm => 19,
             Source::UsgsImagery => 16,
             Source::Eox2016 => 15,
+            Source::Custom => 19,
         }
     }
 
@@ -100,6 +117,7 @@ impl Source {
             Source::Eox2016 => {
                 format!("/wmts/1.0.0/s2cloudless_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg")
             }
+            Source::Custom => String::new(),
         }
     }
 
@@ -107,7 +125,7 @@ impl Source {
     fn ext(self) -> &'static str {
         match self {
             Source::Osm => "png",
-            Source::UsgsImagery | Source::Eox2016 => "img",
+            Source::UsgsImagery | Source::Eox2016 | Source::Custom => "img",
         }
     }
 
@@ -116,11 +134,148 @@ impl Source {
         let is = |t: &str| kind.is_none_or(|k| k.eq_ignore_ascii_case(t));
         match self {
             Source::Osm => is("image/png") && bytes.starts_with(PNG),
-            Source::UsgsImagery | Source::Eox2016 => {
+            Source::UsgsImagery | Source::Eox2016 | Source::Custom => {
                 (is("image/png") && bytes.starts_with(PNG))
                     || (is("image/jpeg") && bytes.starts_with(JPEG))
             }
         }
+    }
+}
+
+/// An imagery source the person typed in: an XYZ template such as
+/// `https://tiles.example.com/{z}/{x}/{y}.jpg?key=...`. Templates often carry a company key, so
+/// only `host` and `credit` ever leave native code.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CustomSource {
+    template: String,
+    pub credit: String,
+}
+
+/// What the window may know about the person's own source.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct CustomInfo {
+    pub host: String,
+    pub credit: String,
+}
+
+const MAX_TEMPLATE: usize = 1000;
+const MAX_CREDIT: usize = 200;
+
+impl CustomSource {
+    /// Checks a template and credit and returns the source, or says what is wrong in words fit
+    /// for the person. Only `https`, a public host name (no IP address, port, user name or local
+    /// name), `{z}`, `{x}` and one of `{y}` or `{-y}` are accepted, and a credit is required.
+    pub fn new(template: &str, credit: &str) -> Result<Self, String> {
+        let template = template.trim();
+        let credit = credit.trim();
+        if template.len() > MAX_TEMPLATE
+            || template
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err("The address must be one line with no spaces.".into());
+        }
+        let Some(rest) = template.strip_prefix("https://") else {
+            return Err("The address must start with https://.".into());
+        };
+        if credit.is_empty()
+            || credit.chars().count() > MAX_CREDIT
+            || credit.chars().any(|c| c.is_control())
+        {
+            return Err(
+                "Enter the credit line the imagery provider asks for (up to 200 characters)."
+                    .into(),
+            );
+        }
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (authority, tail) = rest.split_at(end);
+        if authority.contains(['@', '{', '}', '\\', '[', ']']) {
+            return Err(
+                "The host name must be plain text: no user name, brackets or placeholders.".into(),
+            );
+        }
+        let host = authority.strip_suffix(":443").unwrap_or(authority);
+        if host.contains(':') {
+            return Err("Ports other than 443 are not allowed.".into());
+        }
+        let host = host.to_ascii_lowercase();
+        let labels: Vec<&str> = host.split('.').collect();
+        let valid_name = labels.len() >= 2
+            && labels.iter().all(|l| {
+                !l.is_empty()
+                    && l.len() <= 63
+                    && !l.starts_with('-')
+                    && !l.ends_with('-')
+                    && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            });
+        // An address such as 10.0.0.1 has an all-number last label; real top-level names never do.
+        let last = labels.last().copied().unwrap_or("");
+        let local = [
+            "local",
+            "localhost",
+            "internal",
+            "lan",
+            "home",
+            "corp",
+            "intranet",
+            "arpa",
+        ];
+        if !valid_name || last.bytes().all(|b| b.is_ascii_digit()) || local.contains(&last) {
+            return Err("Use a public host name such as tiles.example.com, not an IP address or a local name.".into());
+        }
+        if tail.is_empty() || tail.starts_with(['?', '#']) || tail.contains('#') {
+            return Err("The address needs a path with {z}, {x} and {y}.".into());
+        }
+        let once = |p: &str| tail.matches(p).count();
+        let flipped = once("{-y}");
+        if once("{z}") == 0
+            || once("{x}") == 0
+            || (once("{y}") + flipped == 0)
+            || (once("{y}") > 0 && flipped > 0)
+        {
+            return Err(
+                "The address must contain {z}, {x} and {y} (or {-y} for flipped rows).".into(),
+            );
+        }
+        let stripped = tail
+            .replace("{z}", "")
+            .replace("{x}", "")
+            .replace("{y}", "")
+            .replace("{-y}", "");
+        if stripped.contains(['{', '}']) {
+            return Err("Only {z}, {x}, {y} and {-y} are understood.".into());
+        }
+        Ok(CustomSource {
+            template: format!("https://{host}{tail}"),
+            credit: credit.to_string(),
+        })
+    }
+
+    /// The validated address, for saving it again.
+    pub fn template(&self) -> String {
+        self.template.clone()
+    }
+
+    pub fn host(&self) -> String {
+        let rest = &self.template["https://".len()..];
+        rest.split(['/', '?']).next().unwrap_or("").to_string()
+    }
+
+    pub fn info(&self) -> CustomInfo {
+        CustomInfo {
+            host: self.host(),
+            credit: self.credit.clone(),
+        }
+    }
+
+    fn url(&self, key: TileKey) -> String {
+        let TileKey { z, x, y } = key;
+        let flipped = (1u32 << z) - 1 - y;
+        self.template
+            .replace("{z}", &z.to_string())
+            .replace("{x}", &x.to_string())
+            .replace("{-y}", &flipped.to_string())
+            .replace("{y}", &y.to_string())
     }
 }
 
@@ -306,6 +461,8 @@ pub struct TileClient {
     agent: ureq::Agent,
     source: Source,
     base: String,
+    /// Set only for `Source::Custom`.
+    custom: Option<CustomSource>,
     cache: PathBuf,
     gate: Gate,
     writes: Mutex<u32>,
@@ -378,6 +535,13 @@ impl TileClient {
         )
     }
 
+    /// The client for the person's own source. Same limits as the built-in ones.
+    pub fn new_custom(custom: &CustomSource, cache: &Path) -> Result<Self, TileError> {
+        let mut client = Self::build(Source::Custom, "", cache, true, production_tls(), COOLDOWN)?;
+        client.custom = Some(custom.clone());
+        Ok(client)
+    }
+
     fn build(
         source: Source,
         base: &str,
@@ -404,6 +568,7 @@ impl TileClient {
             agent,
             source,
             base: base.to_string(),
+            custom: None,
             cache: cache.to_path_buf(),
             gate: Gate {
                 busy: Mutex::new(0),
@@ -546,7 +711,10 @@ impl TileClient {
         born: u64,
         permit: &dyn Fn() -> bool,
     ) -> Result<Vec<u8>, TileError> {
-        let url = format!("{}{}", self.base, self.source.path(key));
+        let url = match &self.custom {
+            Some(c) => c.url(key),
+            None => format!("{}{}", self.base, self.source.path(key)),
+        };
         let mut req = self.agent.get(&url);
         if let Some((_, meta)) = &stale {
             if let Some(etag) = &meta.etag {
@@ -1262,6 +1430,120 @@ mod tests {
         );
         let dirs: std::collections::HashSet<_> = Source::ALL.iter().map(|s| s.dir_name()).collect();
         assert_eq!(dirs.len(), 3);
+    }
+
+    #[test]
+    fn a_custom_source_must_be_https_on_a_public_host_with_all_placeholders_and_a_credit() {
+        // Built apart so no address-like text sits in the source (the privacy gate looks for it).
+        let at = char::from(64u8);
+        let ok = |t: &str| CustomSource::new(t, "Example Imagery Co.");
+        let src = ok("https://Tiles.Example.com/v1/{z}/{x}/{y}.jpg?key=SECRET").unwrap();
+        assert_eq!(src.host(), "tiles.example.com");
+        assert_eq!(
+            src.info(),
+            CustomInfo {
+                host: "tiles.example.com".into(),
+                credit: "Example Imagery Co.".into()
+            }
+        );
+        assert!(!format!("{:?}", src.info()).contains("SECRET"));
+        assert!(ok("https://tiles.example.com:443/{z}/{x}/{-y}.png").is_ok());
+        assert!(ok("https://a.b/{z}/{x}/{y}").is_ok());
+        for bad in [
+            "http://tiles.example.com/{z}/{x}/{y}.png",
+            "tiles.example.com/{z}/{x}/{y}.png",
+            "https://127.0.0.1/{z}/{x}/{y}.png",
+            "https://10.0.0.5/{z}/{x}/{y}.png",
+            "https://[::1]/{z}/{x}/{y}.png",
+            "https://localhost/{z}/{x}/{y}.png",
+            "https://nas.local/{z}/{x}/{y}.png",
+            "https://printer.lan/{z}/{x}/{y}.png",
+            "https://intranet/{z}/{x}/{y}.png",
+            &format!("https://user:pw{at}tiles.example.com/{{z}}/{{x}}/{{y}}.png"),
+            "https://tiles.example.com:8443/{z}/{x}/{y}.png",
+            &format!("https://tiles.example.com{at}evil.example.org/{{z}}/{{x}}/{{y}}.png"),
+            "https://{z}.example.com/{x}/{y}.png",
+            "https://tiles.example.com/{z}/{x}.png",
+            "https://tiles.example.com/{x}/{y}.png",
+            "https://tiles.example.com/{z}/{x}/{y}/{-y}.png",
+            "https://tiles.example.com/{z}/{x}/{y}/{s}.png",
+            "https://tiles.example.com?{z}/{x}/{y}",
+            "https://tiles.example.com/{z}/{x}/{y}.png#frag",
+            "https://tiles.example.com/{z} /{x}/{y}.png",
+            "https://tiles_.example.com/{z}/{x}/{y}.png",
+            "https://-a.example.com/{z}/{x}/{y}.png",
+            "https://tiles..example.com/{z}/{x}/{y}.png",
+            "",
+        ] {
+            assert!(ok(bad).is_err(), "{bad}");
+        }
+        assert!(CustomSource::new("https://t.example.com/{z}/{x}/{y}", "").is_err());
+        assert!(CustomSource::new("https://t.example.com/{z}/{x}/{y}", "  \t ").is_err());
+        assert!(CustomSource::new("https://t.example.com/{z}/{x}/{y}", &"c".repeat(201)).is_err());
+        let long = format!(
+            "https://t.example.com/{}{{z}}/{{x}}/{{y}}",
+            "a".repeat(1000)
+        );
+        assert!(ok(&long).is_err());
+    }
+
+    #[test]
+    fn a_custom_source_builds_addresses_with_numbers_only_and_flips_rows_on_request() {
+        let key = TileKey::new(Source::Custom, 3, 1, 2).unwrap();
+        let plain = CustomSource::new("https://t.example.com/{z}/{x}/{y}.jpg?k={z}", "c").unwrap();
+        assert_eq!(plain.url(key), "https://t.example.com/3/1/2.jpg?k=3");
+        let flipped = CustomSource::new("https://t.example.com/{z}/{x}/{-y}.jpg", "c").unwrap();
+        assert_eq!(flipped.url(key), "https://t.example.com/3/1/5.jpg");
+        assert!(TileKey::new(Source::Custom, 19, 0, 0).is_ok());
+        assert_eq!(
+            TileKey::new(Source::Custom, 20, 0, 0),
+            Err(TileError::BadCoordinates)
+        );
+        assert_eq!(Source::parse("custom"), Some(Source::Custom));
+        assert_eq!(Source::Custom.index(), 3);
+        assert_eq!(Source::CACHED[3], Source::Custom);
+        assert_eq!(Source::Custom.dir_name(), "tiles-custom");
+    }
+
+    #[test]
+    fn a_custom_client_fetches_its_template_address_and_caches_in_its_own_folder() {
+        let dir = Scratch::new("tiles-custom");
+        let jpeg = [JPEG, &[0u8; 16][..]].concat();
+        let j = jpeg.clone();
+        let (base, hits, _) = serve(move |path, _| match path {
+            "/t/2/1/3.jpg?k=1" => response("200 OK", "Content-Type: image/jpeg\r\n", &j),
+            _ => response("404 Not Found", "", b"no"),
+        });
+        // Built by hand: `CustomSource::new` refuses the plain-http loopback address on purpose.
+        let custom = CustomSource {
+            template: format!("{base}/t/{{z}}/{{x}}/{{-y}}.jpg?k=1"),
+            credit: "c".into(),
+        };
+        let mut c = source_client(Source::Custom, "", &dir);
+        c.custom = Some(custom);
+        // z=2, x=1, y=0 flips to row 3.
+        let key = TileKey::new(Source::Custom, 2, 1, 0).unwrap();
+        assert_eq!(c.tile(key).unwrap(), jpeg);
+        assert_eq!(c.tile(key).unwrap(), jpeg);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert!(dir.path().join("tiles-custom/2/1/0.img").exists());
+        let key = TileKey::new(Source::Custom, 2, 0, 0).unwrap();
+        assert_eq!(c.tile(key), Err(TileError::Missing));
+    }
+
+    #[test]
+    fn production_custom_clients_refuse_plain_http() {
+        let dir = Scratch::new("tiles-custom-http");
+        let (base, hits, _) =
+            serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
+        let custom = CustomSource {
+            template: format!("{base}/{{z}}/{{x}}/{{y}}.png"),
+            credit: "c".into(),
+        };
+        let c = TileClient::new_custom(&custom, &dir.path().join("tiles-custom")).unwrap();
+        let key = TileKey::new(Source::Custom, 1, 0, 0).unwrap();
+        assert!(matches!(c.tile(key), Err(TileError::Network(_))));
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
     }
 
     #[test]

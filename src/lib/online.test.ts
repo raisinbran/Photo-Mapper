@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { BASEMAPS, DEFAULT_BASEMAP, basemapInfo, parseTileUrl, readBasemap, tileUrl } from './online';
+import {
+  BASEMAPS,
+  DEFAULT_BASEMAP,
+  basemapChoices,
+  basemapInfo,
+  parseTileUrl,
+  readBasemap,
+  tileUrl,
+  usableBasemap,
+} from './online';
 
 describe('parseTileUrl', () => {
   it('reads the source, z, x and y', () => {
@@ -52,5 +61,26 @@ describe('basemap choice', () => {
       ['eox2016', 15],
       ['osm', 19],
     ]);
+  });
+});
+
+describe('own imagery source', () => {
+  const own = { host: 'tiles.example.com', credit: 'Example Imagery Co.' };
+  it('is offered only while one is saved, labelled by host, with the credit the person entered', () => {
+    expect(basemapChoices(null).map((b) => b.id)).toEqual(['usgs', 'eox2016', 'osm']);
+    const choices = basemapChoices(own);
+    expect(choices.map((b) => b.id)).toEqual(['usgs', 'eox2016', 'osm', 'custom']);
+    expect(choices[3]).toMatchObject({ label: 'Own source (tiles.example.com)', maxzoom: 19, credit: own.credit });
+    expect(basemapInfo('custom', null).id).toBe('usgs');
+  });
+  it('addresses tiles by name only, never by a template or host', () => {
+    expect(tileUrl('custom')).toBe('pmtile://custom/{z}/{x}/{y}');
+    expect(parseTileUrl('pmtile://custom/3/1/2')).toEqual({ source: 'custom', z: 3, x: 1, y: 2 });
+  });
+  it('keeps the stored choice but only shows it while the source exists', () => {
+    expect(readBasemap('custom')).toBe('custom');
+    expect(usableBasemap('custom', own)).toBe('custom');
+    expect(usableBasemap('custom', null)).toBe('usgs');
+    expect(usableBasemap('osm', null)).toBe('osm');
   });
 });

@@ -58,7 +58,10 @@ struct AppState {
     file_ops: Mutex<()>,
     /// One client per online map source, each built on that source's first tile request, never
     /// before. Indexed by `tiles::Source::index`.
-    tiles: Mutex<[Option<Arc<tiles::TileClient>>; 3]>,
+    tiles: Mutex<[Option<Arc<tiles::TileClient>>; 4]>,
+    /// The imagery source the person added, kept in `custom-imagery.json` in the app data folder
+    /// (never in the library, so backups and exports cannot carry it). Locked after `tiles`.
+    custom: Mutex<Option<tiles::CustomSource>>,
     /// Whether online maps may be used, in sync with the library setting (see `tiles::Consent`).
     consent: tiles::Consent,
     /// The app data folder; each source caches tiles in its own folder inside it.
@@ -537,7 +540,7 @@ fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResul
     Ok(())
 }
 
-/// Image bytes of one tile from the named online map source (`osm`, `usgs` or `eox2016`; anything
+/// Image bytes of one tile from the named online map source (`osm`, `usgs`, `eox2016` or `custom`; anything
 /// else is refused). The request is bound to the current consent epoch on entry,
 /// before it can wait anywhere, and checked against it after any wait for a slot, after the
 /// cooldown, and once more immediately before it is handed to the HTTP library. That last check is
@@ -573,8 +576,16 @@ async fn online_tile(
                 Some(c) => c.clone(),
                 None => {
                     let dir = state.tiles_root.join(source.dir_name());
-                    let c =
-                        Arc::new(tiles::TileClient::new(source, &dir).map_err(|e| e.to_string())?);
+                    let client = if source == tiles::Source::Custom {
+                        let custom = state.custom.lock().map_err(|_| "custom lock poisoned")?;
+                        let custom = custom
+                            .as_ref()
+                            .ok_or("Add your own imagery source in Settings first.")?;
+                        tiles::TileClient::new_custom(custom, &dir)
+                    } else {
+                        tiles::TileClient::new(source, &dir)
+                    };
+                    let c = Arc::new(client.map_err(|e| e.to_string())?);
                     *slot = Some(c.clone());
                     c
                 }
@@ -601,7 +612,7 @@ async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
             .map_err(|_| "tile lock poisoned")?
             .clone();
         let mut total = tiles::Cleared::default();
-        for source in tiles::Source::ALL {
+        for source in tiles::Source::CACHED {
             let cleared = match &clients[source.index()] {
                 Some(c) => c.clear(),
                 None => tiles::clear_cache(&state.tiles_root.join(source.dir_name())),
@@ -614,6 +625,72 @@ async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+const CUSTOM_FILE: &str = "custom-imagery.json";
+
+/// The saved own imagery source, if the file is there and still passes every check. An unreadable
+/// or invalid file counts as no source.
+fn load_custom(dir: &std::path::Path) -> Option<tiles::CustomSource> {
+    let text = std::fs::read_to_string(dir.join(CUSTOM_FILE)).ok()?;
+    let saved: tiles::CustomSource = serde_json::from_str(&text).ok()?;
+    tiles::CustomSource::new(&saved.template(), &saved.credit).ok()
+}
+
+/// The host and credit of the person's own imagery source, or `None`. The address itself, which
+/// may hold a key, is never sent to the window.
+#[tauri::command]
+fn custom_imagery(state: tauri::State<'_, AppState>) -> CmdResult<Option<tiles::CustomInfo>> {
+    let custom = state.custom.lock().map_err(|_| "custom lock poisoned")?;
+    Ok(custom.as_ref().map(|c| c.info()))
+}
+
+/// Saves (or, with `None`, removes) the person's own imagery source. Its cached tiles are cleared,
+/// because tiles from the old address must never answer for the new one.
+fn replace_custom(
+    state: &AppState,
+    next: Option<tiles::CustomSource>,
+) -> Result<Option<tiles::CustomInfo>, String> {
+    let mut slots = state.tiles.lock().map_err(|_| "tile lock poisoned")?;
+    let mut custom = state.custom.lock().map_err(|_| "custom lock poisoned")?;
+    let file = state.tiles_root.join(CUSTOM_FILE);
+    match &next {
+        Some(c) => {
+            let json = serde_json::to_vec(c).map_err(|e| e.to_string())?;
+            thumbs::write_atomic(&file, &json)
+                .map_err(|e| format!("The source could not be saved: {e}"))?;
+        }
+        None => match std::fs::remove_file(&file) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("The source could not be removed: {e}")),
+        },
+    }
+    let index = tiles::Source::Custom.index();
+    match slots[index].take() {
+        Some(client) => client.clear(),
+        None => tiles::clear_cache(&state.tiles_root.join(tiles::Source::Custom.dir_name())),
+    }
+    .map_err(|e| e.to_string())?;
+    *custom = next;
+    Ok(custom.as_ref().map(|c| c.info()))
+}
+
+#[tauri::command]
+fn set_custom_imagery(
+    state: tauri::State<'_, AppState>,
+    template: String,
+    credit: String,
+) -> CmdResult<Option<tiles::CustomInfo>> {
+    let source = tiles::CustomSource::new(&template, &credit)?;
+    replace_custom(&state, Some(source))
+}
+
+#[tauri::command]
+fn remove_custom_imagery(
+    state: tauri::State<'_, AppState>,
+) -> CmdResult<Option<tiles::CustomInfo>> {
+    replace_custom(&state, None)
 }
 
 /// Opens the native folder picker, then writes a verified backup of the library catalog there.
@@ -1247,7 +1324,8 @@ pub fn run() {
                 backup: AtomicBool::new(false),
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
-                tiles: Mutex::new([None, None, None]),
+                tiles: Mutex::new([None, None, None, None]),
+                custom: Mutex::new(load_custom(&dir)),
                 consent,
                 tiles_root: dir.clone(),
             });
@@ -1289,6 +1367,9 @@ pub fn run() {
             set_online_maps,
             online_tile,
             clear_tile_cache,
+            custom_imagery,
+            set_custom_imagery,
+            remove_custom_imagery,
             backup_library,
             restore_state,
             stage_restore,
@@ -1330,6 +1411,25 @@ mod tests {
     use super::*;
     use crate::catalog::{Gps, NewPhoto};
     use crate::test_support::Scratch;
+
+    #[test]
+    fn the_saved_own_source_is_read_back_only_while_it_still_passes_every_check() {
+        let dir = Scratch::new("custom-source");
+        assert!(load_custom(dir.path()).is_none());
+        let src = tiles::CustomSource::new("https://t.example.com/{z}/{x}/{y}.jpg?k=1", "Credit")
+            .unwrap();
+        let json = serde_json::to_vec(&src).unwrap();
+        std::fs::write(dir.path().join(CUSTOM_FILE), &json).unwrap();
+        assert_eq!(load_custom(dir.path()), Some(src));
+        // A file edited by hand to something the checks refuse is ignored, as is a damaged one.
+        let bad = String::from_utf8(json)
+            .unwrap()
+            .replace("https://t.example.com", "http://127.0.0.1");
+        std::fs::write(dir.path().join(CUSTOM_FILE), bad).unwrap();
+        assert!(load_custom(dir.path()).is_none());
+        std::fs::write(dir.path().join(CUSTOM_FILE), b"{").unwrap();
+        assert!(load_custom(dir.path()).is_none());
+    }
 
     fn photo(rel: &str, hash: &str, gps: Gps) -> NewPhoto {
         NewPhoto {

@@ -59,7 +59,7 @@
   import Settings from './lib/Settings.svelte';
   import { applyTheme, loadThemeSetting } from './lib/theme';
   import { tooltip } from './lib/tooltip';
-  import { readBasemap, type Basemap } from './lib/online';
+  import { readBasemap, usableBasemap, type Basemap, type CustomImagery } from './lib/online';
 
   type Scope = 'all' | 'view';
 
@@ -81,6 +81,10 @@
   let groupNote = $state<string | null>(null);
   let online = $state(false);
   let onlineError = $state<string | null>(null);
+  /** The person's own imagery source (host and credit only), once known. */
+  let custom = $state<CustomImagery | null>(null);
+  let customLoaded = $state(false);
+  let customError = $state<string | null>(null);
   let showMissing = $state(localStorage.getItem('pm.showMissing') !== 'false');
   let basemap = $state<Basemap>(readBasemap(localStorage.getItem('pm.basemap')));
   let readyMs = $state<number | null>(null);
@@ -181,6 +185,11 @@
       .onlineMaps()
       .then((on) => (online = on))
       .catch(() => (online = false));
+    api
+      .customImagery()
+      .then((c) => (custom = c))
+      .catch(() => (custom = null))
+      .finally(() => (customLoaded = true));
     void refreshRestore(restore, restoreCalls);
     void refreshRoots(relink, relinkCalls);
     void refreshDrawings();
@@ -506,6 +515,28 @@
     }
   }
 
+  async function saveCustom(template: string, credit: string): Promise<boolean> {
+    customError = null;
+    try {
+      custom = await api.setCustomImagery(template, credit);
+      basemap = 'custom';
+      return true;
+    } catch (e) {
+      customError = String(e);
+      return false;
+    }
+  }
+
+  async function removeCustom() {
+    customError = null;
+    try {
+      custom = await api.removeCustomImagery();
+      if (basemap === 'custom') basemap = readBasemap(null);
+    } catch (e) {
+      customError = String(e);
+    }
+  }
+
   async function toggleFlag(id: number) {
     try {
       await flagger.toggle(id);
@@ -638,9 +669,10 @@
               bind:this={mapView}
               points={plottable}
               frame={framed}
-              {online}
-              {basemap}
+              online={online && (basemap !== 'custom' || customLoaded)}
+              basemap={usableBasemap(basemap, custom)}
               onbasemap={(b) => (basemap = b)}
+              {custom}
               drawings={mapLayers}
               label={`Map of ${listName.toLowerCase()}`}
             {selectedId}
@@ -853,6 +885,10 @@
         {online}
         onsetonline={setOnline}
         {onlineError}
+        {custom}
+        {customError}
+        onsavecustom={saveCustom}
+        onremovecustom={removeCustom}
         onclearcache={() => api.clearTileCache()}
         {backup}
         {restore}
