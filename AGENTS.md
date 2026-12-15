@@ -46,7 +46,8 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   plan reviews, research, eligibility checks, specs and docs drafts, but cannot publish (issue #112)
   and its code needs extra QA; hand it only tasks judged safe for it. Codex is a fallback only, when
   the owner asks or Claude is unavailable. Do not overlap native or backend edits between agents.
-- Reviews state `APPROVED` or `REJECTED` at the exact head reviewed. Follow
+- Reviews state `APPROVED`, `REJECTED` or `CONDITIONALLY APPROVED — CI PENDING` at the exact head
+  reviewed. A conditional review is never merge-ready. Follow
   [the PR review standard](agents/pr-review-standard.md) for complete coverage,
   evidence, consolidated findings and verification of corrections.
 - Model choice: follow `agents/claude_model_split.md`. Opus only for critical backend or

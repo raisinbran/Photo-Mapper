@@ -4,6 +4,18 @@
 This is a review procedure and a measurable improvement target, not evidence
 that past reviews met it or that future reviews cannot miss a defect.
 
+## Summary
+
+- Reviewers cover the whole change in the first pass and publish one set of
+  findings (sections 1 to 4).
+- Authors submit a pre-review record, and answer each rejection by naming the
+  defect class and searching sibling paths, not only the cited line
+  (section 5).
+- A third round needs a recorded cause analysis and a fresh independent
+  session. If none exists, the owner decides (section 6).
+- A verdict is not merge readiness. `CONDITIONALLY APPROVED` never counts as
+  ready (section 4).
+
 ## Purpose and authority
 
 The first review must cover the whole change and return the complete set of
@@ -59,7 +71,8 @@ documented path exclusion can make a non-required check inapplicable; it
 cannot waive a required check. Read-only preparation may happen earlier.
 An explicit owner request can authorize review before CI finishes. Record
 that exception and the pending evidence. It does not authorize merge or an
-`APPROVED` verdict while required checks remain unproven.
+`APPROVED` verdict while required checks remain unproven; use
+`CONDITIONALLY APPROVED — CI PENDING` when the source review is otherwise clean.
 
 If the change cannot be read completely in one assignment, divide review
 coverage between reviewers or recommend a coherent PR split before issuing a
@@ -133,10 +146,16 @@ can re-admit work during invalidation.
 Before the first verdict, perform a separate integration sweep after the
 file-by-file pass: look for assumptions that break across modules, consumers
 or lifecycles. For changes involving shared asynchronous resources, destructive
-file operations, migrations, security boundaries or several subsystems, assign
-a fresh reader to challenge the highest-risk interactions. Give that reader
-the exact revision, requirements and coverage brief; do not give it only the
-already discovered findings. Keep delegation bounded. The lead reviewer must
+file operations, migrations, security boundaries or several subsystems, ask for
+a fresh independent session (defined in section 6) to challenge the
+highest-risk interactions. Give it the exact revision, requirements and
+coverage brief, and have it derive its own findings before it sees the lead
+reviewer's. Do not give it only the already discovered findings. Route any
+extra session through the allocation and effort rules in `AGENTS.md`; this
+standard does not raise the effort ceiling. If no fresh session can be
+obtained, record the second read as missing evidence and apply the owner
+route in section 6. A second pass by the same session is a recheck, not an
+independent review, and must not be described as one. The lead reviewer must
 reconcile all findings and fill coverage gaps before publishing.
 
 Evaluate critique rather than accepting it automatically. Check the claimed
@@ -153,8 +172,13 @@ issuing a verdict. Keep a finding on an older head explicitly historical.
 If the target changed, assess the new integration and refresh evidence that
 depends on it. Required up-to-date checks still apply.
 
-Use `APPROVED` or `REJECTED` as the first word of a formal review comment,
-followed by the full reviewed head SHA. Post a formal PR review when available;
+Use `APPROVED`, `REJECTED` or `CONDITIONALLY APPROVED — CI PENDING` as the
+first words of a formal review comment, followed by the full reviewed head SHA.
+The conditional status is only for a completed source review with no
+outstanding blocker other than named checks that are still pending, as in the
+early-review exception in section 1. It is not permission to merge, and it
+cannot cover failed or cancelled checks or missing substantive evidence; those
+require `REJECTED` or a withheld verdict. Post a formal PR review when available;
 otherwise post the same complete verdict as a PR conversation comment. Use
 the comment review event when needed to preserve the required verdict wording.
 Supply the reviewed SHA as the review's commit ID when the API supports it.
@@ -185,10 +209,22 @@ PR's accepted scope; name that limit without claiming native acceptance.
 `REJECTED` identifies the concrete defect or missing evidence that prevents
 approval. It must not imply uninspected areas passed.
 
+A verdict is not merge readiness. Readiness also requires, checked live at
+that time: a current `APPROVED` at the current head (a conditional verdict
+does not count), passing exact-head checks, a current target and an up-to-date
+branch, not a draft, passing privacy checks and the other merge conditions in
+`AGENTS.md`. When checks finish green on unchanged evidence, the reviewer
+posts a new `APPROVED` for that head; that promotion is not a new substantive
+round. Failed checks, a changed head or a changed target make the earlier
+verdict historical even if the head SHA is unchanged, and the latest current
+verdict supersedes it. A review of a draft is a scoped verdict only and never
+makes the PR ready. When a PR is actually ready, state the merge type and
+whether to delete the branch.
+
 Use this compact record, expanding only the applicable evidence:
 
 ```text
-APPROVED or REJECTED — <full head SHA>
+APPROVED, REJECTED or CONDITIONALLY APPROVED — CI PENDING — <full head SHA>
 Round: <substantive round number>
 Base: <branch and SHA>; merge base: <SHA>; parent PR/head if stacked
 Scope and accepted requirements: <links>
@@ -208,11 +244,28 @@ locations, paths, credentials or attribution trailers.
 
 ## 5. Verify a correction as a whole
 
+Before first review the author adds a short record to the PR body. Include
+each applicable item; write N/A with a reason otherwise:
+
+- Ownership: for every delete, truncate, overwrite or rename, how the code
+  knows it created or owns that file.
+- Shared resources: each cache, queue, lock, temporary name or handle added or
+  used, and who else uses it.
+- Lifecycle: cancel, close, reset and retry behavior of new asynchronous work.
+- Admission: renderer calls, native handlers, command list and capabilities.
+- Failure exits: partial success and every error path.
+- Regression evidence: which test fails if the change is reverted.
+
 The author should submit one coherent correction with the changed head,
 passing checks and a response to every finding ID. A disagreement needs
 evidence or an owner decision, not silent omission. Corrections must cover
 the failure mechanism and affected siblings, rather than only the example
-given in the review. Raise a question early if the acceptance condition is
+given in the review. Each response names the defect class, the search or trace
+used to find sibling paths within the affected feature and its shared
+consumers, each site found with its disposition, and targeted regression
+evidence. Do not run indiscriminate repository-wide searches. The reviewer
+checks the class coverage independently, not only the cited line. A genuinely
+new regression is still classified as one and not blamed on the original fix. Raise a question early if the acceptance condition is
 ambiguous; do not guess at a succession of different fixes.
 
 The reviewer must compare both the previous reviewed head to the new head
@@ -247,17 +300,25 @@ been reviewed, stop the piecemeal cycle. Publish the full remaining finding
 set and a short cause analysis in the PR. Distinguish reviewer omissions,
 incomplete fixes and new regressions using the classifications above.
 
-Assign a fresh reviewer who did not author the change or conduct its earlier
-review rounds to inspect the affected feature and the full outstanding scope.
-That reviewer must read the current
-source and requirements, not only validate the last comment. If no independent
-reviewer is available, mark that evidence pending and state the specific
-next action. Reassess scope, shared design assumptions and the verification
+Ask for a fresh independent session: one that did not author the change or
+conduct its earlier rounds. It may be the same product as earlier reviewers
+and need not use a different account. Give it the revision, requirements and
+coverage brief, and have it derive findings from the current source before
+reading the earlier review history. It inspects the affected feature and the
+full outstanding scope. Route it through the allocation and effort rules in
+`AGENTS.md`.
+
+If none can be obtained, record the missing evidence and ask the owner to
+decide among narrowing scope, assigning an independent review or deferring the
+PR. Do not waive independence silently, and do not request another ordinary
+correction while that decision is pending. A real finding is never withheld.
+Reassess scope, shared design assumptions and the verification
 method. Give the author one consolidated recovery plan with stable acceptance
 conditions. Split or redesign only where the evidence justifies it.
 
 A fourth round requires the same recorded analysis plus an explicit explanation
-of why the third-round recovery plan failed. There is no automatic approval,
+of why the third-round recovery plan failed, and an owner decision on the
+recovery approach before the fourth cycle starts. There is no automatic approval,
 finding suppression, safety waiver or closure of the PR to meet a round limit.
 The remedy for repeated rounds is better diagnosis and review coverage.
 
@@ -315,6 +376,14 @@ decision and any ambiguity. These are procedure checks, not application tests.
 | A later reviewer spots a defect already in the first head | Record the earlier miss and repair the review method; do not describe it as new scope. |
 | A finding conflicts with an accepted owner decision | Evaluate the evidence and decision; preserve the decision unless the owner changes it or new evidence requires clarification. |
 | A fourth round is needed despite the target | Keep valid blockers, document the failed recovery plan and obtain the fresh assessment. |
+| The reported deletion site is fixed, but a sibling cleanup path can still delete an unrelated file | The correction response must name the defect class and list the searched sibling paths. The reviewer checks that class and finds the second path before the correction is called complete (sections 2 and 5). |
+| A high-risk first review with only one independent session available | Complete the review, record the missing second read, and ask the owner for a decision on scope, assignment or deferral. Merge gates stay (sections 3 and 6). |
+| A second review still rejects and only one independent session exists | Publish the full set and cause analysis, then the owner route applies before another ordinary correction. No merge gate is relaxed (section 6). |
+| A fourth round is needed and only one independent session exists | Record why the third-round plan failed. The owner decides the recovery approach before the fourth cycle. Real findings stay (section 6). |
+| Early review is clean while checks are pending | Post `CONDITIONALLY APPROVED — CI PENDING` naming the checks. It is not ready (section 4). |
+| Checks later pass on unchanged evidence | Post a new `APPROVED` for that head and verify readiness live. It is not a new round (section 4). |
+| Checks later fail | The conditional verdict is historical. Post `REJECTED` or withhold the verdict, with the failure named (section 4). |
+| The target changes while the head is unchanged | The earlier verdict is superseded. Reassess integration and post a current verdict before readiness (section 4). |
 | A PR has three actionable rounds, is replaced, then gains approval | Preserve the linked history and record four substantive rounds for the continuing change. It is not a new one-round success. |
 
 After adoption, judge this standard by the review records and escaped defects.
