@@ -59,7 +59,7 @@
   import Settings from './lib/Settings.svelte';
   import { applyTheme, loadThemeSetting } from './lib/theme';
   import { tooltip } from './lib/tooltip';
-  import { readBasemap, type Basemap } from './lib/online';
+  import { readBasemap, readScope, type Basemap, type OnlineScope } from './lib/online';
 
   type Scope = 'all' | 'view';
 
@@ -79,7 +79,8 @@
   let sort = $state<SortKey>(isSortKey(savedSort) ? savedSort : 'added');
   let groups = $state.raw<PhotoGroup[]>([]);
   let groupNote = $state<string | null>(null);
-  let online = $state(false);
+  let onlineScope = $state<OnlineScope>('off');
+  const online = $derived(onlineScope !== 'off');
   let onlineError = $state<string | null>(null);
   let showMissing = $state(localStorage.getItem('pm.showMissing') !== 'false');
   let basemap = $state<Basemap>(readBasemap(localStorage.getItem('pm.basemap')));
@@ -179,8 +180,8 @@
     // An unreadable optional setting leaves online maps off; it must not stop the library opening.
     api
       .onlineMaps()
-      .then((on) => (online = on))
-      .catch(() => (online = false));
+      .then((scope) => (onlineScope = readScope(scope)))
+      .catch(() => (onlineScope = 'off'));
     void refreshRestore(restore, restoreCalls);
     void refreshRoots(relink, relinkCalls);
     void refreshDrawings();
@@ -499,8 +500,10 @@
   async function setOnline(on: boolean) {
     onlineError = null;
     try {
-      await api.setOnlineMaps(on);
-      online = on;
+      // Turning maps on agrees to every service Settings lists, never only the old street map.
+      const scope = on ? 'all' : 'off';
+      await api.setOnlineMaps(scope);
+      onlineScope = scope;
     } catch (e) {
       onlineError = `The setting could not be saved: ${e}`;
     }
@@ -638,7 +641,7 @@
               bind:this={mapView}
               points={plottable}
               frame={framed}
-              {online}
+              scope={onlineScope}
               {basemap}
               onbasemap={(b) => (basemap = b)}
               drawings={mapLayers}
@@ -851,6 +854,7 @@
         bind:theme
         {info}
         {online}
+        streetOnly={onlineScope === 'street'}
         onsetonline={setOnline}
         {onlineError}
         onclearcache={() => api.clearTileCache()}

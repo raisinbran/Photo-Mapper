@@ -311,8 +311,9 @@ export const api = {
   cancelExport: () => invoke<void>('cancel_export'),
   checkFiles: () => invoke<CatalogCounts>('check_files'),
   /** Whether this library may contact the online map service. Off until turned on. */
-  onlineMaps: () => invoke<boolean>('online_maps'),
-  setOnlineMaps: (enabled: boolean) => invoke<void>('set_online_maps', { enabled }),
+  /** "off", "street" (OpenStreetMap only, agreed before the imagery maps) or "all". */
+  onlineMaps: () => invoke<string>('online_maps'),
+  setOnlineMaps: (scope: 'off' | 'all') => invoke<void>('set_online_maps', { scope }),
   /** Image bytes of one tile from a named online map; refused natively while online maps are off. */
   onlineTile: (source: string, z: number, x: number, y: number) =>
     invoke<ArrayBuffer>('online_tile', { source, z, x, y }),

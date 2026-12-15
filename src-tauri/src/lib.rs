@@ -56,13 +56,11 @@ struct AppState {
     /// Held for a whole import or file check, so a check's earlier view of the files can never
     /// overwrite the state a concurrent import just wrote, or the reverse.
     file_ops: Mutex<()>,
-    /// One client per online map source, each built on that source's first tile request, never
-    /// before. Indexed by `tiles::Source::index`.
-    tiles: Mutex<[Option<Arc<tiles::TileClient>>; 3]>,
-    /// Whether online maps may be used, in sync with the library setting (see `tiles::Consent`).
+    /// One client per online map source, each built on that source's first tile request or on a
+    /// cache clear, never at launch. Each caches in its own folder in the app data folder.
+    tiles: tiles::Clients,
+    /// Which online maps may be used, in sync with the library setting (see `tiles::Consent`).
     consent: tiles::Consent,
-    /// The app data folder; each source caches tiles in its own folder inside it.
-    tiles_root: std::path::PathBuf,
     /// The page last composed for printing and its number. Saving writes exactly these bytes,
     /// and only while they are still the page the window last previewed.
     print_page: Mutex<PrintSlot>,
@@ -511,28 +509,34 @@ async fn thumbnail(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Resp
     .map_err(|e| e.to_string())?
 }
 
-/// Whether this library may contact the online map service. Off by default.
+/// Which online maps this library may use: "off", "street" (OpenStreetMap only, agreed before the
+/// aerial and satellite services were offered) or "all". Off by default.
 #[tauri::command]
-fn online_maps(state: tauri::State<'_, AppState>) -> CmdResult<bool> {
-    lock(&state)?.online_maps().map_err(|e| e.to_string())
+fn online_maps(state: tauri::State<'_, AppState>) -> CmdResult<&'static str> {
+    Ok(lock(&state)?
+        .online_scope()
+        .map_err(|e| e.to_string())?
+        .as_str())
 }
 
 /// Writes the setting and the in-memory consent together, under the consent lock (the store lock
-/// is taken inside it, never the other way round).
+/// is taken inside it, never the other way round). The window can only turn maps off or agree to
+/// every listed service; "street" exists only as earlier consent carried forward.
 #[tauri::command]
-fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResult<()> {
-    state.consent.set(enabled, || {
+fn set_online_maps(state: tauri::State<'_, AppState>, scope: String) -> CmdResult<()> {
+    let scope = match scope.as_str() {
+        "off" => tiles::Scope::Off,
+        "all" => tiles::Scope::All,
+        _ => return Err("Unknown online map setting.".into()),
+    };
+    state.consent.set(scope, || {
         lock(&state)?
-            .set_online_maps(enabled)
+            .set_online_scope(scope)
             .map_err(|e| e.to_string())
     })?;
-    if !enabled {
+    if scope == tiles::Scope::Off {
         // Requests that began before this are refused from here on; waiting ones give up now.
-        if let Ok(slots) = state.tiles.lock() {
-            for client in slots.iter().flatten() {
-                client.wake();
-            }
-        }
+        state.tiles.wake_all();
     }
     Ok(())
 }
@@ -559,27 +563,14 @@ async fn online_tile(
         let state = app.state::<AppState>();
         state
             .consent
-            .begin()
+            .begin(source)
             .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?
     };
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let key = tiles::TileKey::new(source, z, x, y).map_err(|e| e.to_string())?;
-        let allowed = || state.consent.allows(epoch);
-        let client = {
-            let mut slots = state.tiles.lock().map_err(|_| "tile lock poisoned")?;
-            let slot = &mut slots[source.index()];
-            match slot {
-                Some(c) => c.clone(),
-                None => {
-                    let dir = state.tiles_root.join(source.dir_name());
-                    let c =
-                        Arc::new(tiles::TileClient::new(source, &dir).map_err(|e| e.to_string())?);
-                    *slot = Some(c.clone());
-                    c
-                }
-            }
-        };
+        let allowed = || state.consent.allows(source, epoch);
+        let client = state.tiles.get(source).map_err(|e| e.to_string())?;
         client
             .tile_if(key, &allowed)
             .map(tauri::ipc::Response::new)
@@ -594,23 +585,8 @@ async fn online_tile(
 async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        // Through each client that exists, so tiles still downloading are not saved afterwards.
-        let clients = state
-            .tiles
-            .lock()
-            .map_err(|_| "tile lock poisoned")?
-            .clone();
-        let mut total = tiles::Cleared::default();
-        for source in tiles::Source::ALL {
-            let cleared = match &clients[source.index()] {
-                Some(c) => c.clear(),
-                None => tiles::clear_cache(&state.tiles_root.join(source.dir_name())),
-            }
-            .map_err(|e| e.to_string())?;
-            total.files += cleared.files;
-            total.bytes += cleared.bytes;
-        }
-        Ok(total)
+        // Through every source's client, so tiles still downloading are not saved afterwards.
+        state.tiles.clear_all().map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1230,7 +1206,7 @@ pub fn run() {
                 }
             };
             // An unreadable setting counts as off.
-            let consent = tiles::Consent::new(store.online_maps().unwrap_or(false));
+            let consent = tiles::Consent::new(store.online_scope().unwrap_or(tiles::Scope::Off));
             app.manage(AppState {
                 store: Mutex::new(store),
                 started,
@@ -1247,9 +1223,8 @@ pub fn run() {
                 backup: AtomicBool::new(false),
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
-                tiles: Mutex::new([None, None, None]),
+                tiles: tiles::Clients::new(&dir),
                 consent,
-                tiles_root: dir.clone(),
             });
             // The window is built here rather than from config so that an isolated profile also
             // holds the WebView's own data (WebView2 and WebKitGTK caches, storage).

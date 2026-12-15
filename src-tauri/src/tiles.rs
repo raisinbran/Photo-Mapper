@@ -40,7 +40,7 @@ pub enum Source {
     /// domain; no key.
     UsgsImagery,
     /// EOX Sentinel-2 cloudless 2016 worldwide satellite mosaic (JPEG), about 10 m per pixel.
-    /// CC BY 4.0; later years are not free for distributed apps, so only 2016 is used.
+    /// CC BY 4.0. EOX names 2018 onward as non-commercial or paid; only 2016 is used.
     Eox2016,
 }
 
@@ -79,13 +79,13 @@ impl Source {
     }
 
     /// Highest zoom requested; the map enlarges the last level beyond it. USGS shows imagery to
-    /// about 1:9,028 (zoom 16); the 2016 mosaic is about 10 m per pixel, so zoom 15 already shows
-    /// all its detail and asks EOX for less.
+    /// about 1:9,028 (zoom 16, per its service description). EOX's FAQ gives zoom 0 to 14 for its
+    /// Web Mercator mosaic, about 10 m per pixel, which zoom 14 already shows in full.
     pub fn max_zoom(self) -> u32 {
         match self {
             Source::Osm => 19,
             Source::UsgsImagery => 16,
-            Source::Eox2016 => 15,
+            Source::Eox2016 => 14,
         }
     }
 
@@ -101,6 +101,14 @@ impl Source {
                 format!("/wmts/1.0.0/s2cloudless_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg")
             }
         }
+    }
+
+    /// Whether the service covers only part of the world, so a 404 can mean "no imagery here".
+    /// USGS aerial photos cover the US only. OpenStreetMap and the EOX 2016 mosaic cover the whole
+    /// map grid at every zoom we ask for, so a 404 from them means the address or the service is
+    /// wrong, and it is reported as a failure rather than hidden as a gap.
+    fn has_gaps(self) -> bool {
+        matches!(self, Source::UsgsImagery)
     }
 
     /// Extension of cached tile files: imagery may be JPEG or PNG, so it gets a neutral one.
@@ -130,7 +138,8 @@ pub enum TileError {
     BadCoordinates,
     /// The server answered something other than a small image, or redirected.
     BadResponse(String),
-    /// The service has no tile there (404), such as aerial photos outside their coverage.
+    /// A service with partial coverage (USGS aerial photos) has no tile there (404). Only such a
+    /// service reports this; a 404 from a worldwide one is a `BadResponse`.
     Missing,
     Network(String),
     Cache(String),
@@ -254,50 +263,91 @@ impl Meta {
     }
 }
 
+/// Which online maps the person has agreed to. Stored per library (see `Store::online_scope`).
+/// `Street` is what libraries that turned maps on before the aerial and satellite services were
+/// added agreed to: the Settings text then named OpenStreetMap only, so that agreement does not
+/// reach the other services. Agreeing now always covers the full list shown in Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Off,
+    /// OpenStreetMap only (consent given before USGS and EOX were offered).
+    Street,
+    /// Every service listed in Settings.
+    All,
+}
+
+impl Scope {
+    pub fn permits(self, source: Source) -> bool {
+        match self {
+            Scope::Off => false,
+            Scope::Street => source == Source::Osm,
+            Scope::All => true,
+        }
+    }
+
+    /// Whether every service `self` permits is still permitted by `next`.
+    fn kept_by(self, next: Scope) -> bool {
+        Source::ALL
+            .iter()
+            .all(|&s| !self.permits(s) || next.permits(s))
+    }
+
+    /// The name the window uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Scope::Off => "off",
+            Scope::Street => "street",
+            Scope::All => "all",
+        }
+    }
+}
+
 /// The person's consent to online maps as one synchronized record, so a request can be bound to
 /// it before it queues and checked against it at logical admission, the last check before the
-/// request is handed to the HTTP library. It holds the setting and an
-/// epoch that grows each time consent is withdrawn; both are read together under one lock, so no
-/// off/on cycle can slip between "same epoch" and "still on". A request bound to an epoch before
-/// a withdrawal is never admitted after it, even if the person turned maps back on; the renderer asks
-/// again. The database stays the stored copy: `set` writes it while holding this lock, and the
-/// check path never touches the database.
+/// request is handed to the HTTP library. It holds the scope (which services are allowed) and an
+/// epoch that grows each time consent to any service is withdrawn; both are read together under
+/// one lock, so no off/on cycle can slip between "same epoch" and "still allowed". A request bound
+/// to an epoch before a withdrawal is never admitted after it, even if the person turned maps back
+/// on; the renderer asks again. The database stays the stored copy: `set` writes it while holding
+/// this lock, and the check path never touches the database.
 pub struct Consent {
-    state: Mutex<(bool, u64)>,
+    state: Mutex<(Scope, u64)>,
 }
 
 impl Consent {
-    pub fn new(enabled: bool) -> Self {
+    pub fn new(scope: Scope) -> Self {
         Consent {
-            state: Mutex::new((enabled, 0)),
+            state: Mutex::new((scope, 0)),
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, (bool, u64)> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, (Scope, u64)> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Binds a new request to the current epoch; `None` when maps are off.
-    pub fn begin(&self) -> Option<u64> {
+    /// Binds a new request for `source` to the current epoch; `None` when that service is not
+    /// allowed.
+    pub fn begin(&self, source: Source) -> Option<u64> {
         let state = self.lock();
-        state.0.then_some(state.1)
+        state.0.permits(source).then_some(state.1)
     }
 
-    /// Whether a request bound to `epoch` may still start.
-    pub fn allows(&self, epoch: u64) -> bool {
+    /// Whether a request for `source` bound to `epoch` may still start.
+    pub fn allows(&self, source: Source, epoch: u64) -> bool {
         let state = self.lock();
-        state.0 && state.1 == epoch
+        state.0.permits(source) && state.1 == epoch
     }
 
-    /// Runs `write` (the database update) and, if it succeeds, records the new setting, all under
-    /// the lock, so storage and admission can never disagree. Turning maps off starts a new epoch.
-    pub fn set<E>(&self, enabled: bool, write: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
+    /// Runs `write` (the database update) and, if it succeeds, records the new scope, all under the
+    /// lock, so storage and admission can never disagree. Any change that takes a service away
+    /// starts a new epoch; widening keeps it, so requests already allowed carry on.
+    pub fn set<E>(&self, scope: Scope, write: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
         let mut state = self.lock();
         write()?;
-        if !enabled {
+        if !state.0.kept_by(scope) {
             state.1 += 1;
         }
-        state.0 = enabled;
+        state.0 = scope;
         Ok(())
     }
 }
@@ -580,8 +630,9 @@ impl TileClient {
             }
             return Ok(bytes);
         }
-        if status == 404 {
-            // A gap in coverage, not a refusal: no pause, and nothing is cached.
+        if status == 404 && self.source.has_gaps() {
+            // Possibly a gap in coverage, not a refusal: no pause, and nothing is cached. The
+            // window decides whether a whole view of these means "no imagery here".
             return Err(TileError::Missing);
         }
         if status != 200 {
@@ -614,6 +665,92 @@ impl TileClient {
             self.store(key, &bytes, &meta, born)?;
         }
         Ok(bytes)
+    }
+}
+
+/// Builds the client for a source, given its cache folder.
+type MakeClient = Box<dyn Fn(Source, &Path) -> Result<TileClient, TileError> + Send + Sync>;
+
+/// The app's one client per online map, each made on first use. Clearing goes through here too,
+/// so no client can come into being part-way through a clear and save a tile the clear removed.
+pub struct Clients {
+    root: PathBuf,
+    slots: Mutex<[Option<Arc<TileClient>>; 3]>,
+    make: MakeClient,
+}
+
+impl Clients {
+    /// Production clients, caching under `root/<source folder>`.
+    pub fn new(root: &Path) -> Self {
+        Self::with(root, Box::new(TileClient::new))
+    }
+
+    fn with(root: &Path, make: MakeClient) -> Self {
+        Clients {
+            root: root.to_path_buf(),
+            slots: Mutex::new([None, None, None]),
+            make,
+        }
+    }
+
+    fn slots(&self) -> std::sync::MutexGuard<'_, [Option<Arc<TileClient>>; 3]> {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn fill(
+        &self,
+        slots: &mut [Option<Arc<TileClient>>; 3],
+        source: Source,
+    ) -> Result<Arc<TileClient>, TileError> {
+        let slot = &mut slots[source.index()];
+        if let Some(c) = slot {
+            return Ok(c.clone());
+        }
+        let c = Arc::new((self.make)(source, &self.root.join(source.dir_name()))?);
+        *slot = Some(c.clone());
+        Ok(c)
+    }
+
+    /// The client for `source`, made now if this is its first use.
+    pub fn get(&self, source: Source) -> Result<Arc<TileClient>, TileError> {
+        self.fill(&mut self.slots(), source)
+    }
+
+    /// After consent is withdrawn: waiting requests on every client ask again now.
+    pub fn wake_all(&self) {
+        for client in self.slots().iter().flatten() {
+            client.wake();
+        }
+    }
+
+    /// Deletes every service's cached tiles. Every service's client is made first, under the slot
+    /// lock, and each folder is then cleared through its client, which ends that client's
+    /// generation. A download that began before its folder was cleared, including the first
+    /// request to a service made while this runs, does not save its tile. Requests that begin
+    /// after the clear are new use and save as usual, so an open online map fills the cache again.
+    pub fn clear_all(&self) -> Result<Cleared, TileError> {
+        self.clear_all_with(|| {})
+    }
+
+    /// `clear_all`, with `between` run after the clients are fixed and before any folder is
+    /// cleared: the moment the earlier design missed.
+    fn clear_all_with(&self, between: impl FnOnce()) -> Result<Cleared, TileError> {
+        let clients = {
+            let mut slots = self.slots();
+            let mut out = Vec::with_capacity(Source::ALL.len());
+            for source in Source::ALL {
+                out.push(self.fill(&mut slots, source)?);
+            }
+            out
+        };
+        between();
+        let mut total = Cleared::default();
+        for client in clients {
+            let cleared = client.clear()?;
+            total.files += cleared.files;
+            total.bytes += cleared.bytes;
+        }
+        Ok(total)
     }
 }
 
@@ -892,14 +1029,14 @@ mod tests {
         let dir = Scratch::new("tiles-flip");
         let (base, arrived, release) = serve_held();
         let c = Arc::new(client(&base, &dir));
-        let consent = Arc::new(Consent::new(true));
+        let consent = Arc::new(Consent::new(Scope::All));
         let mut jobs = Vec::new();
         for x in 0..3u32 {
             let (c, consent) = (c.clone(), consent.clone());
             jobs.push(std::thread::spawn(move || {
-                let epoch = consent.begin().unwrap();
+                let epoch = consent.begin(Source::Osm).unwrap();
                 c.tile_if(TileKey::new(Source::Osm, 2, x, 0).unwrap(), &|| {
-                    consent.allows(epoch)
+                    consent.allows(Source::Osm, epoch)
                 })
             }));
             if x < 2 {
@@ -909,8 +1046,8 @@ mod tests {
             }
         }
         std::thread::sleep(Duration::from_millis(150)); // the third is queued
-        consent.set(false, || Ok::<(), ()>(())).unwrap();
-        consent.set(true, || Ok::<(), ()>(())).unwrap();
+        consent.set(Scope::Off, || Ok::<(), ()>(())).unwrap();
+        consent.set(Scope::All, || Ok::<(), ()>(())).unwrap();
         c.wake();
         std::thread::sleep(Duration::from_millis(100));
         release.store(true, Ordering::SeqCst);
@@ -919,10 +1056,10 @@ mod tests {
         assert_eq!(results[2], Err(TileError::NotPermitted));
         assert_eq!(arrived.load(Ordering::SeqCst), 2);
         // A request that begins after the new opt-in goes out normally.
-        let epoch = consent.begin().unwrap();
+        let epoch = consent.begin(Source::Osm).unwrap();
         assert!(c
             .tile_if(TileKey::new(Source::Osm, 2, 2, 0).unwrap(), &|| consent
-                .allows(epoch))
+                .allows(Source::Osm, epoch))
             .is_ok());
     }
 
@@ -934,20 +1071,20 @@ mod tests {
         let (base, hits, _) =
             serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
         let c = Arc::new(client(&base, &dir));
-        let consent = Arc::new(Consent::new(true));
-        let epoch = consent.begin().unwrap(); // bound at submission
+        let consent = Arc::new(Consent::new(Scope::All));
+        let epoch = consent.begin(Source::Osm).unwrap(); // bound at submission
         let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
         let worker = {
             let (c, consent) = (c.clone(), consent.clone());
             std::thread::spawn(move || {
                 go_rx.recv().unwrap(); // not scheduled until released
                 c.tile_if(TileKey::new(Source::Osm, 1, 0, 0).unwrap(), &|| {
-                    consent.allows(epoch)
+                    consent.allows(Source::Osm, epoch)
                 })
             })
         };
-        consent.set(false, || Ok::<(), ()>(())).unwrap();
-        consent.set(true, || Ok::<(), ()>(())).unwrap();
+        consent.set(Scope::Off, || Ok::<(), ()>(())).unwrap();
+        consent.set(Scope::All, || Ok::<(), ()>(())).unwrap();
         go_tx.send(()).unwrap();
         assert_eq!(worker.join().unwrap(), Err(TileError::NotPermitted));
         assert_eq!(hits.load(Ordering::SeqCst), 0);
@@ -962,15 +1099,15 @@ mod tests {
             let (base, hits, _) =
                 serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
             let c = client(&base, &dir);
-            let consent = Consent::new(true);
-            let epoch = consent.begin().unwrap();
+            let consent = Consent::new(Scope::All);
+            let epoch = consent.begin(Source::Osm).unwrap();
             let calls = AtomicUsize::new(0);
             let permit = || {
                 if calls.fetch_add(1, Ordering::SeqCst) + 1 == cycle_before_call {
-                    consent.set(false, || Ok::<(), ()>(())).unwrap();
-                    consent.set(true, || Ok::<(), ()>(())).unwrap();
+                    consent.set(Scope::Off, || Ok::<(), ()>(())).unwrap();
+                    consent.set(Scope::All, || Ok::<(), ()>(())).unwrap();
                 }
-                consent.allows(epoch)
+                consent.allows(Source::Osm, epoch)
             };
             assert_eq!(
                 c.tile_if(TileKey::new(Source::Osm, 1, 0, 0).unwrap(), &permit),
@@ -983,21 +1120,24 @@ mod tests {
 
     #[test]
     fn consent_set_stores_and_admits_together_and_a_failed_write_changes_nothing() {
-        let consent = Consent::new(false);
-        assert_eq!(consent.begin(), None);
-        consent.set(true, || Ok::<(), ()>(())).unwrap();
-        let first = consent.begin().unwrap();
-        assert!(consent.allows(first));
-        assert!(consent.set(false, || Err(())).is_err());
-        assert!(consent.allows(first), "a failed write must not withdraw");
-        consent.set(false, || Ok::<(), ()>(())).unwrap();
-        assert!(!consent.allows(first) && consent.begin().is_none());
-        consent.set(true, || Ok::<(), ()>(())).unwrap();
+        let consent = Consent::new(Scope::Off);
+        assert_eq!(consent.begin(Source::Osm), None);
+        consent.set(Scope::All, || Ok::<(), ()>(())).unwrap();
+        let first = consent.begin(Source::Osm).unwrap();
+        assert!(consent.allows(Source::Osm, first));
+        assert!(consent.set(Scope::Off, || Err(())).is_err());
         assert!(
-            !consent.allows(first),
+            consent.allows(Source::Osm, first),
+            "a failed write must not withdraw"
+        );
+        consent.set(Scope::Off, || Ok::<(), ()>(())).unwrap();
+        assert!(!consent.allows(Source::Osm, first) && consent.begin(Source::Osm).is_none());
+        consent.set(Scope::All, || Ok::<(), ()>(())).unwrap();
+        assert!(
+            !consent.allows(Source::Osm, first),
             "the old epoch stays dead after a new opt-in"
         );
-        assert!(consent.allows(consent.begin().unwrap()));
+        assert!(consent.allows(Source::Osm, consent.begin(Source::Osm).unwrap()));
     }
 
     /// Consent that is off at the start never reaches the network or the cache.
@@ -1196,11 +1336,8 @@ mod tests {
         for (x, y) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
             let key = TileKey::new(Source::Osm, 1, x, y).unwrap();
             let got = c.tile(key);
-            if (x, y) == (0, 1) {
-                assert_eq!(got, Err(TileError::Missing));
-            } else {
-                assert!(matches!(got, Err(TileError::BadResponse(_))), "{x},{y}");
-            }
+            // A 404 from the worldwide street map is a failure, not a coverage gap.
+            assert!(matches!(got, Err(TileError::BadResponse(_))), "{x},{y}");
             assert!(!c.file(key).exists());
         }
         let key = TileKey::new(Source::Osm, 2, 0, 0).unwrap();
@@ -1255,9 +1392,9 @@ mod tests {
             TileKey::new(Source::UsgsImagery, 17, 0, 0),
             Err(TileError::BadCoordinates)
         );
-        assert!(TileKey::new(Source::Eox2016, 15, 0, 0).is_ok());
+        assert!(TileKey::new(Source::Eox2016, 14, 0, 0).is_ok());
         assert_eq!(
-            TileKey::new(Source::Eox2016, 16, 0, 0),
+            TileKey::new(Source::Eox2016, 15, 0, 0),
             Err(TileError::BadCoordinates)
         );
         let dirs: std::collections::HashSet<_> = Source::ALL.iter().map(|s| s.dir_name()).collect();
@@ -1306,6 +1443,21 @@ mod tests {
         assert!(!usgs.paused());
         let cleared = clear_cache(&dir.path().join("tiles-usgs-imagery")).unwrap();
         assert_eq!(cleared.files, 2);
+
+        // The worldwide services have no gaps: a 404 there means a wrong address or a broken
+        // service, and is reported as such rather than shown as empty map.
+        let eox = source_client(Source::Eox2016, &base, &dir);
+        let key = TileKey::new(Source::Eox2016, 2, 3, 3).unwrap();
+        assert_eq!(
+            eox.tile(key),
+            Err(TileError::BadResponse("status 404".into()))
+        );
+        assert!(!eox.paused());
+        let key = TileKey::new(Source::Osm, 2, 3, 3).unwrap();
+        assert_eq!(
+            osm.tile(key),
+            Err(TileError::BadResponse("status 404".into()))
+        );
     }
 
     #[test]
@@ -1567,23 +1719,139 @@ mod tests {
         assert!(root.join("2.png").exists() && root.join("3.png").exists());
         assert!(!root.join("0.exp").exists());
     }
+
+    /// Consent given before the aerial and satellite services existed allows the street map only.
+    /// Agreeing to all of them later keeps street requests already under way; taking any service
+    /// away starts a new epoch.
+    #[test]
+    fn consent_scope_limits_services_and_only_narrowing_ends_the_epoch() {
+        let consent = Consent::new(Scope::Street);
+        let street = consent.begin(Source::Osm).unwrap();
+        assert_eq!(consent.begin(Source::UsgsImagery), None);
+        assert_eq!(consent.begin(Source::Eox2016), None);
+        assert!(!consent.allows(Source::UsgsImagery, street));
+
+        consent.set(Scope::All, || Ok::<(), ()>(())).unwrap();
+        assert!(consent.allows(Source::Osm, street), "widening keeps it");
+        let aerial = consent.begin(Source::UsgsImagery).unwrap();
+        assert!(consent.allows(Source::UsgsImagery, aerial));
+
+        consent.set(Scope::Street, || Ok::<(), ()>(())).unwrap();
+        assert!(!consent.allows(Source::UsgsImagery, aerial));
+        assert!(
+            !consent.allows(Source::Osm, street),
+            "narrowing ends the epoch"
+        );
+
+        consent.set(Scope::Off, || Ok::<(), ()>(())).unwrap();
+        for s in Source::ALL {
+            assert_eq!(consent.begin(s), None);
+        }
+    }
+
+    /// The first request to a service that starts while the cache is being cleared, through the
+    /// real slot and clear path: the clear must still end that download's generation, so its tile
+    /// is not saved after the clear reports done. Tiles cached before the clear go from all three
+    /// folders. A request that starts after the clear is new use and is cached again.
+    #[test]
+    fn a_first_request_during_a_clear_does_not_put_its_tile_back() {
+        let dir = Scratch::new("tiles-clear-race");
+        let (base, arrived, release) = serve_held();
+        let b = base.clone();
+        let clients = Arc::new(Clients::with(
+            dir.path(),
+            Box::new(move |source, cache| {
+                TileClient::build(
+                    source,
+                    &b,
+                    cache,
+                    false,
+                    production_tls(),
+                    Duration::from_secs(60),
+                )
+            }),
+        ));
+        // Tiles cached earlier, one in each service's folder.
+        for source in Source::ALL {
+            let file = dir
+                .path()
+                .join(source.dir_name())
+                .join(format!("1/0/0.{}", source.ext()));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, png(4)).unwrap();
+        }
+        let key = TileKey::new(Source::Eox2016, 2, 1, 1).unwrap();
+        let mut job = None;
+        let cleared = clients
+            .clear_all_with(|| {
+                // The window asks EOX for its first tile now, after the clear took its clients.
+                let c = clients.clone();
+                job = Some(std::thread::spawn(move || {
+                    c.get(Source::Eox2016).unwrap().tile(key)
+                }));
+                wait_until("request sent", || arrived.load(Ordering::SeqCst) == 1);
+            })
+            .unwrap();
+        assert_eq!(cleared.files, 3);
+        release.store(true, Ordering::SeqCst);
+        assert!(
+            job.unwrap().join().unwrap().is_ok(),
+            "the view still gets its tile"
+        );
+        let eox = clients.get(Source::Eox2016).unwrap();
+        assert!(!eox.file(key).exists(), "a pre-clear download was saved");
+        for source in Source::ALL {
+            let root = dir.path().join(source.dir_name());
+            assert_eq!(clear_cache(&root).unwrap().files, 0, "{source:?}");
+        }
+        // Use after the clear fills the cache again, as it should.
+        eox.tile(key).unwrap();
+        assert!(eox.file(key).exists());
+    }
 }
 
 #[cfg(test)]
 mod live {
     use super::*;
-    /// Manual check of real TLS to the production host: `cargo test live -- --ignored`.
+    /// The tile holding `lon`, `lat` at zoom `z` (Web Mercator).
+    fn tile_at(source: Source, z: u32, lon: f64, lat: f64) -> TileKey {
+        let n = f64::from(1u32 << z);
+        let x = ((lon + 180.0) / 360.0 * n).floor() as u32;
+        let r = lat.to_radians();
+        let y = ((1.0 - (r.tan() + 1.0 / r.cos()).ln() / std::f64::consts::PI) / 2.0 * n).floor()
+            as u32;
+        TileKey::new(source, z, x, y).unwrap()
+    }
+
+    /// Manual check of the real services over TLS: `cargo test live -- --ignored --nocapture`.
+    /// Each source must serve a valid image at zoom 10 and at its configured highest zoom over
+    /// San Francisco, where all three have imagery. It also prints what USGS sends for a tile
+    /// outside the US (Paris), which is the evidence for how coverage gaps look; record that
+    /// line in docs/b3-provider-evidence.md before calling the gap handling verified.
     #[test]
     #[ignore = "contacts tile.openstreetmap.org, basemap.nationalmap.gov and tiles.maps.eox.at"]
     fn production_hosts_serve_valid_tiles_over_tls() {
         let dir = crate::test_support::Scratch::new("tiles-live");
-        // Zoom 10 around the San Francisco Bay, where all three sources have imagery.
         for source in Source::ALL {
             let c = TileClient::new(source, &dir.path().join(source.dir_name())).unwrap();
-            let bytes = c
-                .tile(TileKey::new(source, 10, 163, 395).unwrap())
-                .unwrap_or_else(|e| panic!("{source:?}: {e}"));
-            assert!(source.accepts(None, &bytes), "{source:?}");
+            for z in [10, source.max_zoom()] {
+                let key = tile_at(source, z, -122.4194, 37.7749);
+                let bytes = c
+                    .tile(key)
+                    .unwrap_or_else(|e| panic!("{source:?} zoom {z}: {e}"));
+                assert!(source.accepts(None, &bytes), "{source:?} zoom {z}");
+                eprintln!("{source:?} zoom {z}: valid image, {} bytes", bytes.len());
+            }
         }
+        let c = TileClient::new(Source::UsgsImagery, &dir.path().join("usgs-outside")).unwrap();
+        let outside = c.tile(tile_at(Source::UsgsImagery, 10, 2.3522, 48.8566));
+        match &outside {
+            Ok(bytes) => eprintln!("USGS outside the US: an image of {} bytes", bytes.len()),
+            Err(e) => eprintln!("USGS outside the US: {e}"),
+        }
+        assert!(
+            matches!(outside, Ok(_) | Err(TileError::Missing)),
+            "USGS outside the US gave neither an image nor a 404: {outside:?}"
+        );
     }
 }
