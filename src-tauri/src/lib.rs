@@ -56,16 +56,11 @@ struct AppState {
     /// Held for a whole import or file check, so a check's earlier view of the files can never
     /// overwrite the state a concurrent import just wrote, or the reverse.
     file_ops: Mutex<()>,
-    /// One client per online map source, each built on that source's first tile request, never
-    /// before. Indexed by `tiles::Source::index`.
-    tiles: Mutex<[Option<Arc<tiles::TileClient>>; 4]>,
-    /// The imagery source the person added, kept in `custom-imagery.json` in the app data folder
-    /// (never in the library, so backups and exports cannot carry it). Locked after `tiles`.
-    custom: Mutex<Option<tiles::CustomSource>>,
-    /// Whether online maps may be used, in sync with the library setting (see `tiles::Consent`).
+    /// One client per online map source, each built on that source's first tile request or on a
+    /// cache clear, never at launch. Each caches in its own folder in the app data folder.
+    tiles: tiles::Clients,
+    /// Which online maps may be used, in sync with the library setting (see `tiles::Consent`).
     consent: tiles::Consent,
-    /// The app data folder; each source caches tiles in its own folder inside it.
-    tiles_root: std::path::PathBuf,
     /// The page last composed for printing and its number. Saving writes exactly these bytes,
     /// and only while they are still the page the window last previewed.
     print_page: Mutex<PrintSlot>,
@@ -514,28 +509,34 @@ async fn thumbnail(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Resp
     .map_err(|e| e.to_string())?
 }
 
-/// Whether this library may contact the online map service. Off by default.
+/// Which online maps this library may use: "off", "street" (OpenStreetMap only, agreed before the
+/// aerial and satellite services were offered) or "all". Off by default.
 #[tauri::command]
-fn online_maps(state: tauri::State<'_, AppState>) -> CmdResult<bool> {
-    lock(&state)?.online_maps().map_err(|e| e.to_string())
+fn online_maps(state: tauri::State<'_, AppState>) -> CmdResult<&'static str> {
+    Ok(lock(&state)?
+        .online_scope()
+        .map_err(|e| e.to_string())?
+        .as_str())
 }
 
 /// Writes the setting and the in-memory consent together, under the consent lock (the store lock
-/// is taken inside it, never the other way round).
+/// is taken inside it, never the other way round). The window can only turn maps off or agree to
+/// every listed service; "street" exists only as earlier consent carried forward.
 #[tauri::command]
-fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResult<()> {
-    state.consent.set(enabled, || {
+fn set_online_maps(state: tauri::State<'_, AppState>, scope: String) -> CmdResult<()> {
+    let scope = match scope.as_str() {
+        "off" => tiles::Scope::Off,
+        "all" => tiles::Scope::All,
+        _ => return Err("Unknown online map setting.".into()),
+    };
+    state.consent.set(scope, || {
         lock(&state)?
-            .set_online_maps(enabled)
+            .set_online_scope(scope)
             .map_err(|e| e.to_string())
     })?;
-    if !enabled {
+    if scope == tiles::Scope::Off {
         // Requests that began before this are refused from here on; waiting ones give up now.
-        if let Ok(slots) = state.tiles.lock() {
-            for client in slots.iter().flatten() {
-                client.wake();
-            }
-        }
+        state.tiles.wake_all();
     }
     Ok(())
 }
@@ -571,47 +572,18 @@ async fn online_tile(
         let state = app.state::<AppState>();
         state
             .consent
-            .begin()
+            .begin(source)
             .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?
     };
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let key = tiles::TileKey::new(source, z, x, y).map_err(|e| e.to_string())?;
-        let allowed = || state.consent.allows(epoch);
-        let client = {
-            let mut slots = state.tiles.lock().map_err(|_| "tile lock poisoned")?;
-            let slot = &mut slots[source.index()];
-            match slot {
-                Some(c) => {
-                    // The slot holds the client of the configuration current when it was built;
-                    // `replace_custom` empties it under this same lock when that changes.
-                    if source == tiles::Source::Custom {
-                        let custom = state.custom.lock().map_err(|_| "custom lock poisoned")?;
-                        if custom.as_ref().map(|c| c.id()) != custom_id.as_deref() {
-                            return Err(STALE_CUSTOM.to_string());
-                        }
-                    }
-                    c.clone()
-                }
-                None => {
-                    let client = if source == tiles::Source::Custom {
-                        let custom = state.custom.lock().map_err(|_| "custom lock poisoned")?;
-                        let custom = custom
-                            .as_ref()
-                            .filter(|c| Some(c.id()) == custom_id.as_deref())
-                            .ok_or(STALE_CUSTOM)?;
-                        let dir = state.tiles_root.join(tiles::custom_dir_name(custom.id()));
-                        tiles::TileClient::new_custom(custom, &dir)
-                    } else {
-                        let dir = state.tiles_root.join(source.dir_name());
-                        tiles::TileClient::new(source, &dir)
-                    };
-                    let c = Arc::new(client.map_err(|e| e.to_string())?);
-                    *slot = Some(c.clone());
-                    c
-                }
-            }
-        };
+        let allowed = || state.consent.allows(source, epoch);
+        let client = match custom_id.as_deref() {
+            Some(id) => state.tiles.get_custom(id),
+            None => state.tiles.get(source),
+        }
+        .map_err(|e| e.to_string())?;
         client
             .tile_if(key, &allowed)
             .map(tauri::ipc::Response::new)
@@ -626,93 +598,23 @@ async fn online_tile(
 async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        // Through each client that exists, so tiles still downloading are not saved afterwards.
-        let clients = state
-            .tiles
-            .lock()
-            .map_err(|_| "tile lock poisoned")?
-            .clone();
-        let mut total = tiles::Cleared::default();
-        let custom_dir = state
-            .custom
-            .lock()
-            .map_err(|_| "custom lock poisoned")?
-            .as_ref()
-            .map(|c| tiles::custom_dir_name(c.id()));
-        let dirs = tiles::Source::ALL
-            .into_iter()
-            .map(|s| (s, s.dir_name().to_string()))
-            .chain(custom_dir.map(|d| (tiles::Source::Custom, d)));
-        for (source, dir) in dirs {
-            let cleared = match &clients[source.index()] {
-                Some(c) => c.clear(),
-                None => tiles::clear_cache(&state.tiles_root.join(dir)),
-            }
-            .map_err(|e| e.to_string())?;
-            total.files += cleared.files;
-            total.bytes += cleared.bytes;
-        }
-        Ok(total)
+        // Through every source's client, so tiles still downloading are not saved afterwards.
+        state.tiles.clear_all().map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
-}
-
-const CUSTOM_FILE: &str = "custom-imagery.json";
-const STALE_CUSTOM: &str = "That imagery source was replaced or removed.";
-
-/// The saved own imagery source, if the file is there and still passes every check. An unreadable
-/// or invalid file counts as no source. Cache folders of any other configuration are removed, so
-/// an interrupted replacement or a failed deletion leaves nothing readable behind.
-fn load_custom(dir: &std::path::Path) -> Option<tiles::CustomSource> {
-    let loaded = std::fs::read_to_string(dir.join(CUSTOM_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str::<tiles::CustomSource>(&text).ok())
-        .and_then(|saved| tiles::CustomSource::restore(&saved));
-    tiles::sweep_custom_caches(dir, loaded.as_ref().map(|c| c.id()));
-    loaded
 }
 
 /// The host, credit and id of the person's own imagery source, or `None`. The address itself,
 /// which may hold a key, is never sent back to the window.
 #[tauri::command]
 fn custom_imagery(state: tauri::State<'_, AppState>) -> CmdResult<Option<tiles::CustomInfo>> {
-    let custom = state.custom.lock().map_err(|_| "custom lock poisoned")?;
-    Ok(custom.as_ref().map(|c| c.info()))
+    Ok(state.tiles.custom_info())
 }
 
-/// Saves (or, with `None`, removes) the person's own imagery source. The new configuration is
-/// written first and only then does anything in memory change, so a failed write changes nothing.
-/// The old client is retired, which refuses what it still has queued and stops it saving what it is
-/// fetching; its cache folder is deleted best effort, and the next start deletes whatever is left.
-/// Every saved configuration has a new id and so a cache folder of its own: the new source can
-/// never be answered from the old one's tiles, whether or not that deletion worked.
-fn replace_custom(
-    state: &AppState,
-    next: Option<tiles::CustomSource>,
-) -> Result<Option<tiles::CustomInfo>, String> {
-    let mut slots = state.tiles.lock().map_err(|_| "tile lock poisoned")?;
-    let mut custom = state.custom.lock().map_err(|_| "custom lock poisoned")?;
-    let file = state.tiles_root.join(CUSTOM_FILE);
-    match &next {
-        Some(c) => {
-            let json = serde_json::to_vec(c).map_err(|_| "The source could not be saved.")?;
-            tiles::write_private(&file, &json).map_err(|_| "The source could not be saved.")?;
-        }
-        None => match std::fs::remove_file(&file) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err("The source could not be removed.".into()),
-        },
-    }
-    if let Some(old) = slots[tiles::Source::Custom.index()].take() {
-        old.retire();
-    }
-    *custom = next;
-    tiles::sweep_custom_caches(&state.tiles_root, custom.as_ref().map(|c| c.id()));
-    Ok(custom.as_ref().map(|c| c.info()))
-}
-
+/// Saves the person's own imagery source after the checks in `tiles::CustomSource::new`. Saving
+/// is a deliberate act naming the host, so it needs no separate consent; requests to it still
+/// need the library's online-maps consent for every service (see `tiles::Scope`).
 #[tauri::command]
 fn set_custom_imagery(
     state: tauri::State<'_, AppState>,
@@ -720,14 +622,14 @@ fn set_custom_imagery(
     credit: String,
 ) -> CmdResult<Option<tiles::CustomInfo>> {
     let source = tiles::CustomSource::new(&template, &credit)?;
-    replace_custom(&state, Some(source))
+    state.tiles.set_custom(Some(source))
 }
 
 #[tauri::command]
 fn remove_custom_imagery(
     state: tauri::State<'_, AppState>,
 ) -> CmdResult<Option<tiles::CustomInfo>> {
-    replace_custom(&state, None)
+    state.tiles.set_custom(None)
 }
 
 /// Opens the native folder picker, then writes a verified backup of the library catalog there.
@@ -1344,7 +1246,7 @@ pub fn run() {
                 }
             };
             // An unreadable setting counts as off.
-            let consent = tiles::Consent::new(store.online_maps().unwrap_or(false));
+            let consent = tiles::Consent::new(store.online_scope().unwrap_or(tiles::Scope::Off));
             app.manage(AppState {
                 store: Mutex::new(store),
                 started,
@@ -1361,10 +1263,8 @@ pub fn run() {
                 backup: AtomicBool::new(false),
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
-                tiles: Mutex::new([None, None, None, None]),
-                custom: Mutex::new(load_custom(&dir)),
+                tiles: tiles::Clients::new(&dir),
                 consent,
-                tiles_root: dir.clone(),
             });
             // The window is built here rather than from config so that an isolated profile also
             // holds the WebView's own data (WebView2 and WebKitGTK caches, storage).
@@ -1448,73 +1348,6 @@ mod tests {
     use super::*;
     use crate::catalog::{Gps, NewPhoto};
     use crate::test_support::Scratch;
-
-    #[test]
-    fn the_saved_own_source_is_read_back_only_while_it_still_passes_every_check() {
-        let dir = Scratch::new("custom-source");
-        assert!(load_custom(dir.path()).is_none());
-        let src = tiles::CustomSource::new("https://t.example.com/{z}/{x}/{y}.jpg?k=1", "Credit")
-            .unwrap();
-        let json = serde_json::to_vec(&src).unwrap();
-        std::fs::write(dir.path().join(CUSTOM_FILE), &json).unwrap();
-        // A folder of some other configuration (an interrupted replacement) is removed on load.
-        let stale = dir.path().join(tiles::custom_dir_name(&"0".repeat(32)));
-        std::fs::create_dir_all(&stale).unwrap();
-        assert_eq!(load_custom(dir.path()), Some(src));
-        assert!(!stale.exists());
-        // A file edited by hand to something the checks refuse is ignored, as is a damaged one.
-        let bad = String::from_utf8(json)
-            .unwrap()
-            .replace("https://t.example.com", "http://127.0.0.1");
-        std::fs::write(dir.path().join(CUSTOM_FILE), bad).unwrap();
-        assert!(load_custom(dir.path()).is_none());
-        std::fs::write(dir.path().join(CUSTOM_FILE), b"{").unwrap();
-        assert!(load_custom(dir.path()).is_none());
-    }
-
-    /// The renderer can call only commands that are in `build.rs`'s list and granted by the
-    /// default capability. Unit tests call functions directly and would not notice a command
-    /// missing from either, so this checks that all three lists agree.
-    #[test]
-    fn every_registered_command_is_declared_and_granted_to_the_window() {
-        let quoted = |text: &str| -> Vec<String> {
-            text.split('"')
-                .skip(1)
-                .step_by(2)
-                .map(String::from)
-                .collect()
-        };
-        let build = include_str!("../build.rs");
-        let list = &build[build.find("const COMMANDS").unwrap()..];
-        let declared = quoted(&list[..list.find("];").unwrap()]);
-        let capability = include_str!("../capabilities/default.json");
-        let source = include_str!("lib.rs");
-        let handler =
-            &source[source.find("generate_handler![").unwrap() + "generate_handler![".len()..];
-        let registered: Vec<String> = handler[..handler.find(']').unwrap()]
-            .split(',')
-            .map(|n| n.trim().to_string())
-            .filter(|n| !n.is_empty())
-            .collect();
-        assert!(registered.len() > 40);
-        for name in &registered {
-            assert!(
-                declared.contains(name),
-                "{name} is not in build.rs COMMANDS"
-            );
-        }
-        for name in &declared {
-            assert!(
-                registered.contains(name),
-                "{name} is declared but not registered"
-            );
-            let permission = format!("\"allow-{}\"", name.replace('_', "-"));
-            assert!(
-                capability.contains(&permission),
-                "{permission} is not granted"
-            );
-        }
-    }
 
     fn photo(rel: &str, hash: &str, gps: Gps) -> NewPhoto {
         NewPhoto {

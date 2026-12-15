@@ -59,7 +59,7 @@
   import Settings from './lib/Settings.svelte';
   import { applyTheme, loadThemeSetting } from './lib/theme';
   import { tooltip } from './lib/tooltip';
-  import { readBasemap, usableBasemap, type Basemap, type CustomImagery } from './lib/online';
+  import { readBasemap, readScope, usableBasemap, type Basemap, type CustomImagery, type OnlineScope } from './lib/online';
 
   type Scope = 'all' | 'view';
 
@@ -79,7 +79,8 @@
   let sort = $state<SortKey>(isSortKey(savedSort) ? savedSort : 'added');
   let groups = $state.raw<PhotoGroup[]>([]);
   let groupNote = $state<string | null>(null);
-  let online = $state(false);
+  let onlineScope = $state<OnlineScope>('off');
+  const online = $derived(onlineScope !== 'off');
   let onlineError = $state<string | null>(null);
   /** The person's own imagery source (host and credit only), once known. */
   let custom = $state<CustomImagery | null>(null);
@@ -185,8 +186,8 @@
     // An unreadable optional setting leaves online maps off; it must not stop the library opening.
     api
       .onlineMaps()
-      .then((on) => (online = on))
-      .catch(() => (online = false));
+      .then((scope) => (onlineScope = readScope(scope)))
+      .catch(() => (onlineScope = 'off'));
     api
       .customImagery()
       .then((c) => (custom = c))
@@ -510,34 +511,42 @@
   async function setOnline(on: boolean) {
     onlineError = null;
     try {
-      await api.setOnlineMaps(on);
-      online = on;
+      // Turning maps on agrees to every service Settings lists, never only the old street map.
+      const scope = on ? 'all' : 'off';
+      await api.setOnlineMaps(scope);
+      onlineScope = scope;
     } catch (e) {
       onlineError = `The setting could not be saved: ${e}`;
     }
   }
 
-  /** Asks native code what is actually saved, after a call whose outcome is not certain. */
-  async function resyncCustom() {
+  /**
+   * After a failed save or removal, asks native code what is actually saved. "Nothing was changed"
+   * is said only when that shows the same source as before; if it cannot be read, or differs, the
+   * outcome is reported as unconfirmed rather than guessed.
+   */
+  async function failureNote(e: unknown, before: string | null): Promise<string> {
     try {
       custom = await api.customImagery();
     } catch {
-      /* the next successful call corrects it */
+      return `${e} Whether the change was made could not be confirmed.`;
     }
+    return (custom?.id ?? null) === before
+      ? `Nothing was changed. ${e}`
+      : `${e} The saved source differs from before, so the change may have been made.`;
   }
 
   async function saveCustom(template: string, credit: string): Promise<boolean> {
     if (customBusy) return false;
     customBusy = true;
     customError = null;
+    const before = custom?.id ?? null;
     try {
       custom = await api.setCustomImagery(template, credit);
       basemap = 'custom';
       return true;
     } catch (e) {
-      // Native code changes nothing when it refuses or fails to save; what it holds is shown.
-      customError = `Nothing was changed. ${e}`;
-      await resyncCustom();
+      customError = await failureNote(e, before);
       return false;
     } finally {
       customBusy = false;
@@ -548,12 +557,12 @@
     if (customBusy) return;
     customBusy = true;
     customError = null;
+    const before = custom?.id ?? null;
     try {
       custom = await api.removeCustomImagery();
       if (basemap === 'custom') basemap = readBasemap(null);
     } catch (e) {
-      customError = `Nothing was changed. ${e}`;
-      await resyncCustom();
+      customError = await failureNote(e, before);
     } finally {
       customBusy = false;
     }
@@ -691,7 +700,7 @@
               bind:this={mapView}
               points={plottable}
               frame={framed}
-              online={online && (basemap !== 'custom' || customLoaded)}
+              scope={customLoaded || basemap !== 'custom' ? onlineScope : 'off'}
               basemap={usableBasemap(basemap, custom)}
               onbasemap={(b) => (basemap = b)}
               {custom}
@@ -905,6 +914,7 @@
         bind:theme
         {info}
         {online}
+        streetOnly={onlineScope === 'street'}
         onsetonline={setOnline}
         {onlineError}
         {custom}

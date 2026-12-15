@@ -40,7 +40,7 @@ pub enum Source {
     /// domain; no key.
     UsgsImagery,
     /// EOX Sentinel-2 cloudless 2016 worldwide satellite mosaic (JPEG), about 10 m per pixel.
-    /// CC BY 4.0; later years are not free for distributed apps, so only 2016 is used.
+    /// CC BY 4.0. EOX names 2018 onward as non-commercial or paid; only 2016 is used.
     Eox2016,
     /// The one imagery source the person added in Settings. Its template and host live in a
     /// `CustomSource`, not here; every limit below still applies to it.
@@ -87,13 +87,13 @@ impl Source {
     }
 
     /// Highest zoom requested; the map enlarges the last level beyond it. USGS shows imagery to
-    /// about 1:9,028 (zoom 16); the 2016 mosaic is about 10 m per pixel, so zoom 15 already shows
-    /// all its detail and asks EOX for less.
+    /// about 1:9,028 (zoom 16, per its service description). EOX's FAQ gives zoom 0 to 14 for its
+    /// Web Mercator mosaic, about 10 m per pixel, which zoom 14 already shows in full.
     pub fn max_zoom(self) -> u32 {
         match self {
             Source::Osm => 19,
             Source::UsgsImagery => 16,
-            Source::Eox2016 => 15,
+            Source::Eox2016 => 14,
             Source::Custom => 19,
         }
     }
@@ -111,6 +111,15 @@ impl Source {
             }
             Source::Custom => String::new(),
         }
+    }
+
+    /// Whether the service covers only part of the world, so a 404 can mean "no imagery here".
+    /// USGS aerial photos cover the US only. OpenStreetMap and the EOX 2016 mosaic cover the whole
+    /// map grid at every zoom we ask for, so a 404 from them means the address or the service is
+    /// wrong, and it is reported as a failure rather than hidden as a gap.
+    /// The person's own source is not assumed to have gaps: a 404 from it is reported as a failure.
+    fn has_gaps(self) -> bool {
+        matches!(self, Source::UsgsImagery)
     }
 
     /// Extension of cached tile files: imagery may be JPEG or PNG, so it gets a neutral one.
@@ -146,6 +155,10 @@ pub struct CustomSource {
     template: String,
     pub credit: String,
     id: String,
+    /// A fingerprint of id, address and credit, kept only in the settings file. A file edited by
+    /// hand no longer matches it, and its old id (and so its old cache) is then not trusted.
+    #[serde(default)]
+    seal: String,
 }
 
 // By hand, so no derived `Debug` can ever print the template (it may hold a key).
@@ -196,9 +209,16 @@ pub fn parse_custom_name(name: &str) -> Option<&str> {
     name.strip_prefix("custom-").filter(|id| is_config_id(id))
 }
 
-/// Removes every custom-source cache folder except `keep`'s, such as those of replaced or removed
-/// sources whose deletion failed or was interrupted. Best effort: a folder that cannot be removed
-/// is never read, because no client is built for its id, and the next sweep tries again.
+/// Whether `name` is exactly the folder name `custom_dir_name` makes: the prefix and 32 hex digits.
+fn is_custom_dir_name(name: &str) -> bool {
+    name.strip_prefix("tiles-custom-").is_some_and(is_config_id)
+}
+
+/// Removes the cache folders of custom sources other than `keep`, such as those of replaced or
+/// removed sources whose deletion failed or was interrupted. Only folders named exactly like a
+/// generated one are touched, and in each only what the cache itself writes (`clear_cache`) and
+/// then the emptied folder, never a link, an unknown file or an unknown folder. Best effort: one
+/// that cannot be cleared is never read, because no client is built for its id.
 pub fn sweep_custom_caches(root: &Path, keep: Option<&str>) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
@@ -207,38 +227,65 @@ pub fn sweep_custom_caches(root: &Path, keep: Option<&str>) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if name.starts_with("tiles-custom") && Some(name) != keep.as_deref() {
-            let _ = std::fs::remove_dir_all(entry.path());
+        let is_real_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        let doomed = is_real_dir && is_custom_dir_name(name) && Some(name) != keep.as_deref();
+        if doomed && clear_cache(&entry.path()).is_ok() {
+            let _ = std::fs::remove_dir(entry.path());
         }
     }
 }
 
 /// Writes `bytes` to `path` through a new temporary file that only the current user can open
 /// (owner-only mode on Unix; Windows keeps the folder's inherited access list), then renames it.
+/// The temporary file is opened exclusively and is deleted only once this call has created it: a
+/// name someone else already holds is skipped and left alone, as `thumbs::write_atomic` does.
 pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let tmp = path.with_extension(format!(
-        "tmp{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+    let names = std::iter::repeat_with(|| {
+        path.with_extension(format!(
+            "tmp{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ))
+    });
+    write_private_via(path, bytes, names)
+}
+
+fn write_private_via(
+    path: &Path,
+    bytes: &[u8],
+    names: impl IntoIterator<Item = PathBuf>,
+) -> std::io::Result<()> {
+    let mut last = None;
+    for tmp in names.into_iter().take(8) {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = match options.open(&tmp) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                last = Some(e);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        // From here the file is ours and is removed on any failure.
+        let result = (|| {
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&tmp, path)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        return result;
     }
-    let result = (|| {
-        let mut f = options.open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
+    Err(last.unwrap_or_else(|| std::io::Error::other("no free temporary name")))
 }
 
 /// Whether an address is one a public imagery host could have. Refuses loopback, private,
@@ -258,6 +305,7 @@ fn is_public_ip(ip: std::net::IpAddr) -> bool {
                 || (a == 172 && (16..=31).contains(&b))
                 || (a == 192 && b == 0 && c == 0)
                 || (a == 192 && b == 0 && c == 2)
+                || (a == 192 && b == 88 && c == 99)
                 || (a == 192 && b == 168)
                 || (a == 198 && (b == 18 || b == 19))
                 || (a == 198 && b == 51 && c == 100)
@@ -275,6 +323,10 @@ fn is_public_ip(ip: std::net::IpAddr) -> bool {
                 let [c, d] = lo.to_be_bytes();
                 std::net::Ipv4Addr::new(a, b, c, d)
             };
+            // 64:ff9b:1::/48 is local-use translation, not the well-known prefix: refused.
+            if s[..3] == [0x64, 0xff9b, 1] {
+                return false;
+            }
             if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
                 return is_public_ip(IpAddr::V4(embedded(s[6], s[7])));
             }
@@ -290,7 +342,10 @@ fn is_public_ip(ip: std::net::IpAddr) -> bool {
                 || (s[0] & 0xfe00) == 0xfc00 // unique local
                 || (s[0] & 0xffc0) == 0xfe80 // link-local
                 || (s[0] & 0xffc0) == 0xfec0 // deprecated site-local
+                || (s[0] == 0x2001 && s[1] < 0x0200) // 2001::/23 protocol assignments, Teredo, benchmarking
                 || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
+                || (s[0] == 0x3fff && s[1] < 0x1000) // 3fff::/20 documentation
+                || s[0] == 0x5f00 // 5f00::/16 segment-routing identifiers
                 || (s[0] == 0x0100 && s[1..4] == [0, 0, 0])) // discard-only
         }
     }
@@ -410,21 +465,43 @@ impl CustomSource {
         if stripped.contains(['{', '}']) {
             return Err("Only {z}, {x}, {y} and {-y} are understood.".into());
         }
-        Ok(CustomSource {
+        let mut source = CustomSource {
             template: format!("https://{host}{tail}"),
             credit: credit.to_string(),
             id: new_config_id(),
-        })
+            seal: String::new(),
+        };
+        source.seal = source.fingerprint();
+        Ok(source)
     }
 
-    /// A saved source read back: its address and credit must pass every check again, and its id
-    /// must have the right shape, or it counts as no source at all.
-    pub fn restore(saved: &CustomSource) -> Option<CustomSource> {
+    fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        for part in [&self.id, &self.template, &self.credit] {
+            h.update(part.as_bytes());
+            h.update([0u8]);
+        }
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// A saved source read back. Its address and credit must pass every check again, or it counts
+    /// as no source. If its id and fingerprint still match, it is the configuration that was
+    /// saved and keeps its id and cache; if they do not (the file was edited by hand, which is not
+    /// supported, or is from an older build), it gets a new id and so an empty cache. The second
+    /// value says the file should be written again.
+    pub fn restore(saved: &CustomSource) -> Option<(CustomSource, bool)> {
         let checked = CustomSource::new(&saved.template, &saved.credit).ok()?;
-        is_config_id(&saved.id).then(|| CustomSource {
+        let trusted = is_config_id(&saved.id) && saved.seal == saved.fingerprint();
+        if !trusted {
+            return Some((checked, true));
+        }
+        let mut source = CustomSource {
             id: saved.id.clone(),
             ..checked
-        })
+        };
+        source.seal = source.fingerprint();
+        Some((source, false))
     }
 
     pub fn id(&self) -> &str {
@@ -461,12 +538,15 @@ pub enum TileError {
     BadCoordinates,
     /// The server answered something other than a small image, or redirected.
     BadResponse(String),
-    /// The service has no tile there (404), such as aerial photos outside their coverage.
+    /// A service with partial coverage (USGS aerial photos) has no tile there (404). Only such a
+    /// service reports this; a 404 from a worldwide one is a `BadResponse`.
     Missing,
     Network(String),
     Cache(String),
     /// Online maps are off, or were switched off before the request left the app.
     NotPermitted,
+    /// The person's own source was replaced or removed after the window asked for this tile.
+    StaleSource,
 }
 
 impl std::fmt::Display for TileError {
@@ -478,6 +558,7 @@ impl std::fmt::Display for TileError {
             TileError::Cache(e) => write!(f, "tile cache error: {e}"),
             TileError::NotPermitted => f.write_str("Online maps are off for this library."),
             TileError::Missing => f.write_str("no map tile here"),
+            TileError::StaleSource => f.write_str("That imagery source was replaced or removed."),
         }
     }
 }
@@ -585,50 +666,91 @@ impl Meta {
     }
 }
 
+/// Which online maps the person has agreed to. Stored per library (see `Store::online_scope`).
+/// `Street` is what libraries that turned maps on before the aerial and satellite services were
+/// added agreed to: the Settings text then named OpenStreetMap only, so that agreement does not
+/// reach the other services. Agreeing now always covers the full list shown in Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Off,
+    /// OpenStreetMap only (consent given before USGS and EOX were offered).
+    Street,
+    /// Every service listed in Settings.
+    All,
+}
+
+impl Scope {
+    pub fn permits(self, source: Source) -> bool {
+        match self {
+            Scope::Off => false,
+            Scope::Street => source == Source::Osm,
+            Scope::All => true,
+        }
+    }
+
+    /// Whether every service `self` permits is still permitted by `next`.
+    fn kept_by(self, next: Scope) -> bool {
+        Source::ALL
+            .iter()
+            .all(|&s| !self.permits(s) || next.permits(s))
+    }
+
+    /// The name the window uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Scope::Off => "off",
+            Scope::Street => "street",
+            Scope::All => "all",
+        }
+    }
+}
+
 /// The person's consent to online maps as one synchronized record, so a request can be bound to
 /// it before it queues and checked against it at logical admission, the last check before the
-/// request is handed to the HTTP library. It holds the setting and an
-/// epoch that grows each time consent is withdrawn; both are read together under one lock, so no
-/// off/on cycle can slip between "same epoch" and "still on". A request bound to an epoch before
-/// a withdrawal is never admitted after it, even if the person turned maps back on; the renderer asks
-/// again. The database stays the stored copy: `set` writes it while holding this lock, and the
-/// check path never touches the database.
+/// request is handed to the HTTP library. It holds the scope (which services are allowed) and an
+/// epoch that grows each time consent to any service is withdrawn; both are read together under
+/// one lock, so no off/on cycle can slip between "same epoch" and "still allowed". A request bound
+/// to an epoch before a withdrawal is never admitted after it, even if the person turned maps back
+/// on; the renderer asks again. The database stays the stored copy: `set` writes it while holding
+/// this lock, and the check path never touches the database.
 pub struct Consent {
-    state: Mutex<(bool, u64)>,
+    state: Mutex<(Scope, u64)>,
 }
 
 impl Consent {
-    pub fn new(enabled: bool) -> Self {
+    pub fn new(scope: Scope) -> Self {
         Consent {
-            state: Mutex::new((enabled, 0)),
+            state: Mutex::new((scope, 0)),
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, (bool, u64)> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, (Scope, u64)> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Binds a new request to the current epoch; `None` when maps are off.
-    pub fn begin(&self) -> Option<u64> {
+    /// Binds a new request for `source` to the current epoch; `None` when that service is not
+    /// allowed.
+    pub fn begin(&self, source: Source) -> Option<u64> {
         let state = self.lock();
-        state.0.then_some(state.1)
+        state.0.permits(source).then_some(state.1)
     }
 
-    /// Whether a request bound to `epoch` may still start.
-    pub fn allows(&self, epoch: u64) -> bool {
+    /// Whether a request for `source` bound to `epoch` may still start.
+    pub fn allows(&self, source: Source, epoch: u64) -> bool {
         let state = self.lock();
-        state.0 && state.1 == epoch
+        state.0.permits(source) && state.1 == epoch
     }
 
-    /// Runs `write` (the database update) and, if it succeeds, records the new setting, all under
-    /// the lock, so storage and admission can never disagree. Turning maps off starts a new epoch.
-    pub fn set<E>(&self, enabled: bool, write: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
+    /// Runs `write` (the database update) and, if it succeeds, records the new scope, all under the
+    /// lock, so storage and admission can never disagree. Any change that takes a service away
+    /// starts a new epoch; widening keeps it, so requests already allowed carry on.
+    pub fn set<E>(&self, scope: Scope, write: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
         let mut state = self.lock();
         write()?;
-        if !enabled {
+        if !state.0.kept_by(scope) {
             state.1 += 1;
         }
-        state.0 = enabled;
+        state.0 = scope;
         Ok(())
     }
 }
@@ -1000,8 +1122,9 @@ impl TileClient {
             }
             return Ok(bytes);
         }
-        if status == 404 {
-            // A gap in coverage, not a refusal: no pause, and nothing is cached.
+        if status == 404 && self.source.has_gaps() {
+            // Possibly a gap in coverage, not a refusal: no pause, and nothing is cached. The
+            // window decides whether a whole view of these means "no imagery here".
             return Err(TileError::Missing);
         }
         if status != 200 {
@@ -1035,6 +1158,208 @@ impl TileClient {
         }
         Ok(bytes)
     }
+}
+
+/// Builds the client for a source, given its cache folder.
+type MakeClient = Box<dyn Fn(Source, &Path) -> Result<TileClient, TileError> + Send + Sync>;
+/// Builds the client for the person's own source, given its cache folder.
+type MakeCustom = Box<dyn Fn(&CustomSource, &Path) -> Result<TileClient, TileError> + Send + Sync>;
+
+/// The file in the app data folder that holds the person's own imagery source.
+pub const CUSTOM_FILE: &str = "custom-imagery.json";
+
+struct CustomEntry {
+    source: CustomSource,
+    client: Option<Arc<TileClient>>,
+}
+
+struct ClientState {
+    fixed: [Option<Arc<TileClient>>; 3],
+    custom: Option<CustomEntry>,
+}
+
+/// The app's one client per online map, each made on first use, and the person's own source.
+/// Clearing and replacing go through here too, under the same lock as making a client, so no
+/// client can come into being part-way through a clear or a replacement and save a tile the clear
+/// removed or one that belongs to a source that is gone.
+pub struct Clients {
+    root: PathBuf,
+    state: Mutex<ClientState>,
+    make: MakeClient,
+    make_custom: MakeCustom,
+}
+
+impl Clients {
+    /// Production clients, caching under `root/<source folder>`. The saved own source, if any, is
+    /// read back (and any other source's leftover cache folder removed).
+    pub fn new(root: &Path) -> Self {
+        Self::with(root, Box::new(TileClient::new))
+    }
+
+    fn with(root: &Path, make: MakeClient) -> Self {
+        Self::with_makers(root, make, Box::new(TileClient::new_custom))
+    }
+
+    fn with_makers(root: &Path, make: MakeClient, make_custom: MakeCustom) -> Self {
+        let custom = load_custom_file(root);
+        sweep_custom_caches(root, custom.as_ref().map(|c| c.id()));
+        Clients {
+            root: root.to_path_buf(),
+            state: Mutex::new(ClientState {
+                fixed: [None, None, None],
+                custom: custom.map(|source| CustomEntry {
+                    source,
+                    client: None,
+                }),
+            }),
+            make,
+            make_custom,
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, ClientState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn fill(&self, state: &mut ClientState, source: Source) -> Result<Arc<TileClient>, TileError> {
+        // The own source has no fixed slot: `get_custom` handles it.
+        let Some(slot) = state
+            .fixed
+            .get_mut(source.index())
+            .filter(|_| source != Source::Custom)
+        else {
+            return Err(TileError::NotPermitted);
+        };
+        if let Some(c) = slot {
+            return Ok(c.clone());
+        }
+        let c = Arc::new((self.make)(source, &self.root.join(source.dir_name()))?);
+        *slot = Some(c.clone());
+        Ok(c)
+    }
+
+    fn fill_custom(&self, state: &mut ClientState) -> Result<Option<Arc<TileClient>>, TileError> {
+        let Some(entry) = state.custom.as_mut() else {
+            return Ok(None);
+        };
+        if let Some(c) = &entry.client {
+            return Ok(Some(c.clone()));
+        }
+        let dir = self.root.join(custom_dir_name(entry.source.id()));
+        let c = Arc::new((self.make_custom)(&entry.source, &dir)?);
+        entry.client = Some(c.clone());
+        Ok(Some(c))
+    }
+
+    /// The client for a built-in `source`, made now if this is its first use.
+    pub fn get(&self, source: Source) -> Result<Arc<TileClient>, TileError> {
+        self.fill(&mut self.state(), source)
+    }
+
+    /// The client for the own source named `id`, made now if this is its first use. Refused when
+    /// that source was replaced or removed since the window asked: the check and the swap share one
+    /// lock, so a request for an old source can never be handed the new one.
+    pub fn get_custom(&self, id: &str) -> Result<Arc<TileClient>, TileError> {
+        let mut state = self.state();
+        if state.custom.as_ref().map(|e| e.source.id()) != Some(id) {
+            return Err(TileError::StaleSource);
+        }
+        self.fill_custom(&mut state)?.ok_or(TileError::StaleSource)
+    }
+
+    /// What the window may know about the saved own source.
+    pub fn custom_info(&self) -> Option<CustomInfo> {
+        self.state().custom.as_ref().map(|e| e.source.info())
+    }
+
+    /// Saves (or, with `None`, removes) the own source. The file is written first and nothing in
+    /// memory changes unless that worked. Then the old client is retired (it refuses what it still
+    /// has queued and saves nothing more), the new configuration takes over, and other
+    /// configurations' cache folders are removed best effort. Every saved configuration has a new
+    /// id and so a cache folder of its own, so the new source is never answered from the old one's
+    /// tiles even if that removal fails.
+    pub fn set_custom(&self, next: Option<CustomSource>) -> Result<Option<CustomInfo>, String> {
+        let mut state = self.state();
+        let file = self.root.join(CUSTOM_FILE);
+        match &next {
+            Some(c) => {
+                let json = serde_json::to_vec(c).map_err(|_| "The source could not be saved.")?;
+                write_private(&file, &json).map_err(|_| "The source could not be saved.")?;
+            }
+            None => match std::fs::remove_file(&file) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err("The source could not be removed.".into()),
+            },
+        }
+        if let Some(client) = state.custom.take().and_then(|e| e.client) {
+            client.retire();
+        }
+        state.custom = next.map(|source| CustomEntry {
+            source,
+            client: None,
+        });
+        sweep_custom_caches(&self.root, state.custom.as_ref().map(|e| e.source.id()));
+        Ok(state.custom.as_ref().map(|e| e.source.info()))
+    }
+
+    /// After consent is withdrawn: waiting requests on every client ask again now.
+    pub fn wake_all(&self) {
+        let state = self.state();
+        for client in state.fixed.iter().flatten() {
+            client.wake();
+        }
+        if let Some(client) = state.custom.as_ref().and_then(|e| e.client.as_ref()) {
+            client.wake();
+        }
+    }
+
+    /// Deletes every service's cached tiles, the own source's included. Every client is made
+    /// first, under the lock, and each folder is then cleared through its client, which ends that
+    /// client's generation. A download that began before its folder was cleared, including the
+    /// first request to a service made while this runs, does not save its tile. Requests that begin
+    /// after the clear are new use and save as usual, so an open online map fills the cache again.
+    pub fn clear_all(&self) -> Result<Cleared, TileError> {
+        self.clear_all_with(|| {})
+    }
+
+    /// `clear_all`, with `between` run after the clients are fixed and before any folder is
+    /// cleared: the moment the earlier design missed.
+    fn clear_all_with(&self, between: impl FnOnce()) -> Result<Cleared, TileError> {
+        let clients = {
+            let mut state = self.state();
+            let mut out = Vec::with_capacity(Source::ALL.len() + 1);
+            for source in Source::ALL {
+                out.push(self.fill(&mut state, source)?);
+            }
+            out.extend(self.fill_custom(&mut state)?);
+            sweep_custom_caches(&self.root, state.custom.as_ref().map(|e| e.source.id()));
+            out
+        };
+        between();
+        let mut total = Cleared::default();
+        for client in clients {
+            let cleared = client.clear()?;
+            total.files += cleared.files;
+            total.bytes += cleared.bytes;
+        }
+        Ok(total)
+    }
+}
+
+/// The saved own source, if the file is there and still passes every check. An unreadable or
+/// invalid file counts as no source. A file whose fingerprint no longer matches gets a new id and
+/// is written again (best effort), so an edited address never reuses the old cache.
+fn load_custom_file(root: &Path) -> Option<CustomSource> {
+    let text = std::fs::read_to_string(root.join(CUSTOM_FILE)).ok()?;
+    let saved = serde_json::from_str::<CustomSource>(&text).ok()?;
+    let (source, rewrite) = CustomSource::restore(&saved)?;
+    if rewrite {
+        if let Ok(json) = serde_json::to_vec(&source) {
+            let _ = write_private(&root.join(CUSTOM_FILE), &json);
+        }
+    }
+    Some(source)
 }
 
 /// What `clear_cache` removed.
@@ -1312,14 +1637,14 @@ mod tests {
         let dir = Scratch::new("tiles-flip");
         let (base, arrived, release) = serve_held();
         let c = Arc::new(client(&base, &dir));
-        let consent = Arc::new(Consent::new(true));
+        let consent = Arc::new(Consent::new(Scope::All));
         let mut jobs = Vec::new();
         for x in 0..3u32 {
             let (c, consent) = (c.clone(), consent.clone());
             jobs.push(std::thread::spawn(move || {
-                let epoch = consent.begin().unwrap();
+                let epoch = consent.begin(Source::Osm).unwrap();
                 c.tile_if(TileKey::new(Source::Osm, 2, x, 0).unwrap(), &|| {
-                    consent.allows(epoch)
+                    consent.allows(Source::Osm, epoch)
                 })
             }));
             if x < 2 {
@@ -1329,8 +1654,8 @@ mod tests {
             }
         }
         std::thread::sleep(Duration::from_millis(150)); // the third is queued
-        consent.set(false, || Ok::<(), ()>(())).unwrap();
-        consent.set(true, || Ok::<(), ()>(())).unwrap();
+        consent.set(Scope::Off, || Ok::<(), ()>(())).unwrap();
+        consent.set(Scope::All, || Ok::<(), ()>(())).unwrap();
         c.wake();
         std::thread::sleep(Duration::from_millis(100));
         release.store(true, Ordering::SeqCst);
@@ -1339,10 +1664,10 @@ mod tests {
         assert_eq!(results[2], Err(TileError::NotPermitted));
         assert_eq!(arrived.load(Ordering::SeqCst), 2);
         // A request that begins after the new opt-in goes out normally.
-        let epoch = consent.begin().unwrap();
+        let epoch = consent.begin(Source::Osm).unwrap();
         assert!(c
             .tile_if(TileKey::new(Source::Osm, 2, 2, 0).unwrap(), &|| consent
-                .allows(epoch))
+                .allows(Source::Osm, epoch))
             .is_ok());
     }
 
@@ -1354,20 +1679,20 @@ mod tests {
         let (base, hits, _) =
             serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
         let c = Arc::new(client(&base, &dir));
-        let consent = Arc::new(Consent::new(true));
-        let epoch = consent.begin().unwrap(); // bound at submission
+        let consent = Arc::new(Consent::new(Scope::All));
+        let epoch = consent.begin(Source::Osm).unwrap(); // bound at submission
         let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
         let worker = {
             let (c, consent) = (c.clone(), consent.clone());
             std::thread::spawn(move || {
                 go_rx.recv().unwrap(); // not scheduled until released
                 c.tile_if(TileKey::new(Source::Osm, 1, 0, 0).unwrap(), &|| {
-                    consent.allows(epoch)
+                    consent.allows(Source::Osm, epoch)
                 })
             })
         };
-        consent.set(false, || Ok::<(), ()>(())).unwrap();
-        consent.set(true, || Ok::<(), ()>(())).unwrap();
+        consent.set(Scope::Off, || Ok::<(), ()>(())).unwrap();
+        consent.set(Scope::All, || Ok::<(), ()>(())).unwrap();
         go_tx.send(()).unwrap();
         assert_eq!(worker.join().unwrap(), Err(TileError::NotPermitted));
         assert_eq!(hits.load(Ordering::SeqCst), 0);
@@ -1382,15 +1707,15 @@ mod tests {
             let (base, hits, _) =
                 serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
             let c = client(&base, &dir);
-            let consent = Consent::new(true);
-            let epoch = consent.begin().unwrap();
+            let consent = Consent::new(Scope::All);
+            let epoch = consent.begin(Source::Osm).unwrap();
             let calls = AtomicUsize::new(0);
             let permit = || {
                 if calls.fetch_add(1, Ordering::SeqCst) + 1 == cycle_before_call {
-                    consent.set(false, || Ok::<(), ()>(())).unwrap();
-                    consent.set(true, || Ok::<(), ()>(())).unwrap();
+                    consent.set(Scope::Off, || Ok::<(), ()>(())).unwrap();
+                    consent.set(Scope::All, || Ok::<(), ()>(())).unwrap();
                 }
-                consent.allows(epoch)
+                consent.allows(Source::Osm, epoch)
             };
             assert_eq!(
                 c.tile_if(TileKey::new(Source::Osm, 1, 0, 0).unwrap(), &permit),
@@ -1403,21 +1728,24 @@ mod tests {
 
     #[test]
     fn consent_set_stores_and_admits_together_and_a_failed_write_changes_nothing() {
-        let consent = Consent::new(false);
-        assert_eq!(consent.begin(), None);
-        consent.set(true, || Ok::<(), ()>(())).unwrap();
-        let first = consent.begin().unwrap();
-        assert!(consent.allows(first));
-        assert!(consent.set(false, || Err(())).is_err());
-        assert!(consent.allows(first), "a failed write must not withdraw");
-        consent.set(false, || Ok::<(), ()>(())).unwrap();
-        assert!(!consent.allows(first) && consent.begin().is_none());
-        consent.set(true, || Ok::<(), ()>(())).unwrap();
+        let consent = Consent::new(Scope::Off);
+        assert_eq!(consent.begin(Source::Osm), None);
+        consent.set(Scope::All, || Ok::<(), ()>(())).unwrap();
+        let first = consent.begin(Source::Osm).unwrap();
+        assert!(consent.allows(Source::Osm, first));
+        assert!(consent.set(Scope::Off, || Err(())).is_err());
         assert!(
-            !consent.allows(first),
+            consent.allows(Source::Osm, first),
+            "a failed write must not withdraw"
+        );
+        consent.set(Scope::Off, || Ok::<(), ()>(())).unwrap();
+        assert!(!consent.allows(Source::Osm, first) && consent.begin(Source::Osm).is_none());
+        consent.set(Scope::All, || Ok::<(), ()>(())).unwrap();
+        assert!(
+            !consent.allows(Source::Osm, first),
             "the old epoch stays dead after a new opt-in"
         );
-        assert!(consent.allows(consent.begin().unwrap()));
+        assert!(consent.allows(Source::Osm, consent.begin(Source::Osm).unwrap()));
     }
 
     /// Consent that is off at the start never reaches the network or the cache.
@@ -1616,11 +1944,8 @@ mod tests {
         for (x, y) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
             let key = TileKey::new(Source::Osm, 1, x, y).unwrap();
             let got = c.tile(key);
-            if (x, y) == (0, 1) {
-                assert_eq!(got, Err(TileError::Missing));
-            } else {
-                assert!(matches!(got, Err(TileError::BadResponse(_))), "{x},{y}");
-            }
+            // A 404 from the worldwide street map is a failure, not a coverage gap.
+            assert!(matches!(got, Err(TileError::BadResponse(_))), "{x},{y}");
             assert!(!c.file(key).exists());
         }
         let key = TileKey::new(Source::Osm, 2, 0, 0).unwrap();
@@ -1675,9 +2000,9 @@ mod tests {
             TileKey::new(Source::UsgsImagery, 17, 0, 0),
             Err(TileError::BadCoordinates)
         );
-        assert!(TileKey::new(Source::Eox2016, 15, 0, 0).is_ok());
+        assert!(TileKey::new(Source::Eox2016, 14, 0, 0).is_ok());
         assert_eq!(
-            TileKey::new(Source::Eox2016, 16, 0, 0),
+            TileKey::new(Source::Eox2016, 15, 0, 0),
             Err(TileError::BadCoordinates)
         );
         let dirs: std::collections::HashSet<_> = Source::ALL.iter().map(|s| s.dir_name()).collect();
@@ -1686,11 +2011,14 @@ mod tests {
 
     /// A source for a plain-http loopback test server; `CustomSource::new` refuses those on purpose.
     fn loopback_custom(template: &str) -> CustomSource {
-        CustomSource {
+        let mut source = CustomSource {
             template: template.to_string(),
             credit: "c".into(),
             id: new_config_id(),
-        }
+            seal: String::new(),
+        };
+        source.seal = source.fingerprint();
+        source
     }
 
     /// Answers a fixed list of addresses, standing in for DNS.
@@ -1751,6 +2079,11 @@ mod tests {
             "172.32.0.1",
             "100.63.0.1",
             "2606:4700::1111",
+            "2001:4860:4860::8888",
+            "2001:200::1",
+            "3fff:1000::1",
+            "192.88.100.1",
+            "192.88.98.1",
         ] {
             assert!(ip(public), "{public}");
         }
@@ -1786,6 +2119,17 @@ mod tests {
             "64:ff9b::7f00:1",
             "2002:7f00:1::1",
             "2002:c0a8:101::1",
+            "64:ff9b:1::1",
+            "64:ff9b:1:ffff::1",
+            "2001:2::1",
+            "2001:2:0:ffff::1",
+            "2001::1",
+            "2001:1ff::1",
+            "3fff::1",
+            "3fff:fff:ffff::1",
+            "5f00::1",
+            "192.88.99.2",
+            "192.88.99.255",
         ] {
             assert!(!ip(private), "{private}");
         }
@@ -1942,7 +2286,8 @@ mod tests {
             .join("2/1/0.img")
             .exists());
         let key = TileKey::new(Source::Custom, 2, 0, 0).unwrap();
-        assert_eq!(c.tile(key), Err(TileError::Missing));
+        // The own source is not assumed to have coverage gaps: a 404 is a failure, not a blank.
+        assert!(matches!(c.tile(key), Err(TileError::BadResponse(_))));
     }
 
     #[test]
@@ -2015,24 +2360,54 @@ mod tests {
         let dir = Scratch::new("tiles-custom-sweep");
         let keep = new_config_id();
         let old = new_config_id();
+        let (keep_dir, old_dir) = (custom_dir_name(&keep), custom_dir_name(&old));
+        // Folders that merely share the prefix are not ours and are never touched.
+        let unrelated = [
+            "tiles-custom",
+            "tiles-custom-archive",
+            "tiles-custom-notes-2024",
+        ];
         for name in [
             custom_dir_name(&keep),
             custom_dir_name(&old),
-            "tiles-custom".to_string(),
             "tiles-osm".to_string(),
-        ] {
+        ]
+        .into_iter()
+        .chain(unrelated.map(String::from))
+        {
             std::fs::create_dir_all(dir.path().join(&name).join("2/0")).unwrap();
             std::fs::write(dir.path().join(&name).join("2/0/0.img"), b"x").unwrap();
+            if name != keep_dir && name != old_dir {
+                std::fs::write(dir.path().join(&name).join("sentinel.txt"), b"keep").unwrap();
+            }
         }
+        // An old generated folder that also holds something the cache never wrote keeps it, and
+        // is left in place rather than deleted around it.
+        let stuffed = custom_dir_name(&new_config_id());
+        std::fs::create_dir_all(dir.path().join(&stuffed).join("2/0")).unwrap();
+        std::fs::write(dir.path().join(&stuffed).join("2/0/0.img"), b"x").unwrap();
+        std::fs::write(dir.path().join(&stuffed).join("mine.doc"), b"keep").unwrap();
         sweep_custom_caches(dir.path(), Some(&keep));
-        assert!(dir.path().join(custom_dir_name(&keep)).exists());
+        assert!(dir
+            .path()
+            .join(custom_dir_name(&keep))
+            .join("2/0/0.img")
+            .exists());
+        // The old generated folder's tiles are gone and the now-empty folder with them.
         assert!(!dir.path().join(custom_dir_name(&old)).exists());
-        assert!(!dir.path().join("tiles-custom").exists());
-        assert!(dir.path().join("tiles-osm").exists());
-        // Removed source: every custom folder goes, the built-in ones stay.
+        assert!(!dir.path().join(&stuffed).join("2").exists());
+        assert!(dir.path().join(&stuffed).join("mine.doc").exists());
+        for name in unrelated.iter().chain(&["tiles-osm"]) {
+            assert!(
+                dir.path().join(name).join("sentinel.txt").exists(),
+                "{name}"
+            );
+            assert!(dir.path().join(name).join("2/0/0.img").exists(), "{name}");
+        }
+        // Removed source: every generated custom folder's tiles go, the built-in ones stay.
         sweep_custom_caches(dir.path(), None);
         assert!(!dir.path().join(custom_dir_name(&keep)).exists());
-        assert!(dir.path().join("tiles-osm").exists());
+        assert!(dir.path().join("tiles-osm/2/0/0.img").exists());
         sweep_custom_caches(&dir.path().join("missing"), None); // nothing to read: no panic
         assert_eq!(
             parse_custom_name(&format!("custom-{keep}")),
@@ -2050,14 +2425,16 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_source_is_restored_only_if_it_still_passes_every_check() {
+    fn a_saved_source_keeps_its_cache_only_if_the_file_is_as_it_was_saved() {
         let src = CustomSource::new("https://t.example.com/{z}/{x}/{y}.jpg?k=1", "Credit").unwrap();
         let text = serde_json::to_string(&src).unwrap();
         let back: CustomSource = serde_json::from_str(&text).unwrap();
-        assert_eq!(CustomSource::restore(&back), Some(src.clone()));
+        assert_eq!(CustomSource::restore(&back), Some((src.clone(), false)));
         let edited = |from: &str, to: &str| -> CustomSource {
+            assert!(text.contains(from));
             serde_json::from_str(&text.replace(from, to)).unwrap()
         };
+        // Anything that no longer passes the checks is no source at all.
         assert_eq!(
             CustomSource::restore(&edited("https://t.example", "http://t.example")),
             None
@@ -2066,8 +2443,22 @@ mod tests {
             CustomSource::restore(&edited("t.example.com", "10.0.0.1")),
             None
         );
-        assert_eq!(CustomSource::restore(&edited(src.id(), "../../x")), None);
         assert_eq!(CustomSource::restore(&edited("Credit", "")), None);
+        // A valid edit by hand (here the key) is kept as a source but with a new id, so it does
+        // not reuse the old cache; so does a file from before fingerprints, or a bad id.
+        for changed in [
+            edited("k=1", "k=2"),
+            edited("Credit", "Other credit"),
+            edited(src.id(), &"0".repeat(32)),
+            edited(src.id(), "../../x"),
+            serde_json::from_str(&text.replace(&format!(",\"seal\":\"{}\"", src.seal), ""))
+                .unwrap(),
+        ] {
+            let (restored, rewrite) = CustomSource::restore(&changed).unwrap();
+            assert!(rewrite);
+            assert_ne!(restored.id(), src.id());
+            assert!(is_config_id(restored.id()));
+        }
     }
 
     #[test]
@@ -2084,12 +2475,227 @@ mod tests {
             let mode = std::fs::metadata(&file).unwrap().permissions().mode();
             assert_eq!(mode & 0o077, 0, "group/other access: {mode:o}");
         }
-        // A directory where the file should go fails cleanly and removes its temporary file.
+        // A directory where the file should go: the publication fails after this call created
+        // its temporary file, so only that file is removed.
         let blocked = dir.path().join("blocked");
         std::fs::create_dir(&blocked).unwrap();
         std::fs::write(blocked.join("keep"), b"x").unwrap();
         assert!(write_private(&blocked, b"x").is_err());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        assert!(blocked.join("keep").exists());
+    }
+
+    #[test]
+    fn a_temporary_name_someone_else_holds_is_skipped_and_never_deleted() {
+        let dir = Scratch::new("tiles-custom-tmp-owner");
+        let file = dir.path().join("custom-imagery.json");
+        let taken = dir.path().join("custom-imagery.taken");
+        std::fs::write(&taken, b"not ours").unwrap();
+        let free = dir.path().join("custom-imagery.free");
+        write_private_via(&file, b"mine", [taken.clone(), free.clone()]).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine");
+        assert_eq!(std::fs::read(&taken).unwrap(), b"not ours");
+        assert!(!free.exists(), "renamed into place");
+        // Every offered name taken: the call fails and every one of them is left as it was.
+        let again = dir.path().join("custom-imagery.again");
+        std::fs::write(&again, b"also not ours").unwrap();
+        let err = write_private_via(&file, b"new", [taken.clone(), again.clone()]).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine");
+        assert_eq!(std::fs::read(&taken).unwrap(), b"not ours");
+        assert_eq!(std::fs::read(&again).unwrap(), b"also not ours");
+    }
+
+    /// Clients whose own-source clients talk to a plain-http loopback server, for tests.
+    fn loopback_clients(dir: &Scratch) -> Arc<Clients> {
+        Arc::new(Clients::with_makers(
+            dir.path(),
+            Box::new(|source, cache| {
+                TileClient::build(
+                    source,
+                    "",
+                    cache,
+                    false,
+                    production_tls(),
+                    Duration::from_secs(60),
+                )
+            }),
+            Box::new(|custom, cache| {
+                TileClient::custom_with_resolver(
+                    custom,
+                    cache,
+                    false,
+                    production_tls(),
+                    Duration::from_secs(60),
+                    ureq::unversioned::resolver::DefaultResolver::default(),
+                )
+            }),
+        ))
+    }
+
+    #[test]
+    fn consent_to_the_listed_services_reaches_the_own_source_but_street_only_consent_does_not() {
+        assert!(Scope::All.permits(Source::Custom));
+        assert!(!Scope::Street.permits(Source::Custom));
+        assert!(!Scope::Off.permits(Source::Custom));
+        let consent = Consent::new(Scope::Street);
+        assert_eq!(consent.begin(Source::Custom), None);
+        assert!(consent.begin(Source::Osm).is_some());
+        consent.set(Scope::All, || Ok::<(), ()>(())).unwrap();
+        let epoch = consent.begin(Source::Custom).unwrap();
+        assert!(consent.allows(Source::Custom, epoch));
+        // Withdrawing consent ends requests already bound to the own source too.
+        consent.set(Scope::Street, || Ok::<(), ()>(())).unwrap();
+        assert!(!consent.allows(Source::Custom, epoch));
+    }
+
+    #[test]
+    fn the_own_source_is_replaced_removed_and_restored_across_restarts_through_one_lock() {
+        let dir = Scratch::new("tiles-custom-clients");
+        let (base, hits, _) =
+            serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
+        let t = format!("{base}/{{z}}/{{x}}/{{y}}.png");
+        let clients = loopback_clients(&dir);
+        assert_eq!(clients.custom_info(), None);
+        assert!(matches!(
+            clients.get_custom(&new_config_id()),
+            Err(TileError::StaleSource)
+        ));
+        let a = loopback_custom(&t);
+        let info_a = clients.set_custom(Some(a.clone())).unwrap().unwrap();
+        assert_eq!(info_a.id, a.id());
+        let key = TileKey::new(Source::Custom, 2, 1, 1).unwrap();
+        clients.get_custom(a.id()).unwrap().tile(key).unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        // Replaced by the same address saved again: the old id is refused from now on, even
+        // though host and credit are identical, and the new source starts with an empty cache.
+        let b = loopback_custom(&t);
+        let old_client = clients.get_custom(a.id()).unwrap();
+        clients.set_custom(Some(b.clone())).unwrap();
+        assert!(matches!(
+            clients.get_custom(a.id()),
+            Err(TileError::StaleSource)
+        ));
+        assert_eq!(old_client.tile(key), Err(TileError::NotPermitted));
+        clients.get_custom(b.id()).unwrap().tile(key).unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert!(
+            !dir.path().join(custom_dir_name(a.id())).exists(),
+            "old folder swept"
+        );
+        // Removal clears the file and every custom folder.
+        let kept = clients.get_custom(b.id()).unwrap();
+        assert!(dir
+            .path()
+            .join(custom_dir_name(b.id()))
+            .join("2/1/1.img")
+            .exists());
+        clients.set_custom(None).unwrap();
+        assert_eq!(clients.custom_info(), None);
+        assert!(!dir.path().join(CUSTOM_FILE).exists());
+        assert!(!dir.path().join(custom_dir_name(b.id())).exists());
+        assert!(matches!(
+            clients.get_custom(b.id()),
+            Err(TileError::StaleSource)
+        ));
+        assert_eq!(kept.tile(key), Err(TileError::NotPermitted));
+    }
+
+    #[test]
+    fn a_saved_source_and_its_cache_survive_a_restart() {
+        let dir = Scratch::new("tiles-custom-restart");
+        let src = CustomSource::new("https://t.example.com/{z}/{x}/{y}.jpg?k=1", "Credit").unwrap();
+        let clients = loopback_clients(&dir);
+        clients.set_custom(Some(src.clone())).unwrap();
+        // A tile cached by the running app, then an interrupted replacement leaves a stale folder.
+        let folder = dir.path().join(custom_dir_name(src.id())).join("2/1");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("1.img"), b"x").unwrap();
+        let stale = dir
+            .path()
+            .join(custom_dir_name(&new_config_id()))
+            .join("2/0");
+        std::fs::create_dir_all(&stale).unwrap();
+        std::fs::write(stale.join("0.img"), b"x").unwrap();
+        drop(clients);
+        let restarted = loopback_clients(&dir);
+        assert_eq!(
+            restarted.custom_info().map(|i| i.id),
+            Some(src.id().to_string())
+        );
+        assert!(folder.join("1.img").exists());
+        assert!(!stale.exists());
+    }
+
+    #[test]
+    fn a_failed_save_changes_nothing_and_an_edited_file_never_reuses_the_old_cache() {
+        let dir = Scratch::new("tiles-custom-save");
+        let clients = loopback_clients(&dir);
+        let a = loopback_custom("https://t.example.com/{z}/{x}/{y}.png?k=1");
+        clients.set_custom(Some(a.clone())).unwrap();
+        // The settings file cannot be replaced (a folder sits where its temporary names go).
+        let file = dir.path().join(CUSTOM_FILE);
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let b = loopback_custom("https://u.example.com/{z}/{x}/{y}.png");
+        assert!(clients.set_custom(Some(b)).is_err());
+        assert_eq!(
+            clients.custom_info().map(|i| i.id),
+            Some(a.id().to_string())
+        );
+        assert!(
+            clients.get_custom(a.id()).is_ok(),
+            "the old source still serves"
+        );
+        std::fs::remove_dir(&file).unwrap();
+        // Edited by hand: still a valid source, but it gets a new id and is written again.
+        std::fs::write(&file, text.replace("k=1", "k=2")).unwrap();
+        let restarted = loopback_clients(&dir);
+        let info = restarted.custom_info().unwrap();
+        assert_ne!(info.id, a.id());
+        assert!(std::fs::read_to_string(&file).unwrap().contains(&info.id));
+        assert!(!dir.path().join(custom_dir_name(a.id())).exists());
+    }
+
+    #[test]
+    fn a_first_own_source_request_during_a_clear_does_not_put_its_tile_back() {
+        let dir = Scratch::new("tiles-custom-clear-race");
+        let (base, arrived, release) = serve_held();
+        let clients = loopback_clients(&dir);
+        let src = loopback_custom(&format!("{base}/{{z}}/{{x}}/{{y}}.png"));
+        clients.set_custom(Some(src.clone())).unwrap();
+        let key = TileKey::new(Source::Custom, 2, 1, 1).unwrap();
+        // No own-source client exists yet; its first use is a request that is in flight when the
+        // clear starts, and a clear that makes the clients itself must still cover it.
+        let worker = {
+            let (clients, id) = (clients.clone(), src.id().to_string());
+            std::thread::spawn(move || clients.get_custom(&id).unwrap().tile_if(key, &|| true))
+        };
+        wait_until("request in flight", || arrived.load(Ordering::SeqCst) == 1);
+        clients.clear_all_with(|| {}).unwrap();
+        release.store(true, Ordering::SeqCst);
+        assert!(worker.join().unwrap().is_ok());
+        let file = dir.path().join(custom_dir_name(src.id())).join("2/1/1.img");
+        assert!(
+            !file.exists(),
+            "stale content repopulated the cleared cache"
+        );
+        // A client first made by the clear itself covers a request that starts during it.
+        let src2 = loopback_custom(&format!("{base}/{{z}}/{{x}}/{{y}}.png"));
+        clients.set_custom(Some(src2.clone())).unwrap();
+        let (clients2, id2) = (clients.clone(), src2.id().to_string());
+        clients
+            .clear_all_with(move || {
+                let c = clients2.get_custom(&id2).unwrap();
+                assert!(c.tile_if(key, &|| true).is_ok());
+            })
+            .unwrap();
+        assert!(!dir
+            .path()
+            .join(custom_dir_name(src2.id()))
+            .join("2/1/1.img")
+            .exists());
     }
 
     #[test]
@@ -2184,6 +2790,21 @@ mod tests {
         assert!(!usgs.paused());
         let cleared = clear_cache(&dir.path().join("tiles-usgs-imagery")).unwrap();
         assert_eq!(cleared.files, 2);
+
+        // The worldwide services have no gaps: a 404 there means a wrong address or a broken
+        // service, and is reported as such rather than shown as empty map.
+        let eox = source_client(Source::Eox2016, &base, &dir);
+        let key = TileKey::new(Source::Eox2016, 2, 3, 3).unwrap();
+        assert_eq!(
+            eox.tile(key),
+            Err(TileError::BadResponse("status 404".into()))
+        );
+        assert!(!eox.paused());
+        let key = TileKey::new(Source::Osm, 2, 3, 3).unwrap();
+        assert_eq!(
+            osm.tile(key),
+            Err(TileError::BadResponse("status 404".into()))
+        );
     }
 
     #[test]
@@ -2445,23 +3066,139 @@ mod tests {
         assert!(root.join("2.png").exists() && root.join("3.png").exists());
         assert!(!root.join("0.exp").exists());
     }
+
+    /// Consent given before the aerial and satellite services existed allows the street map only.
+    /// Agreeing to all of them later keeps street requests already under way; taking any service
+    /// away starts a new epoch.
+    #[test]
+    fn consent_scope_limits_services_and_only_narrowing_ends_the_epoch() {
+        let consent = Consent::new(Scope::Street);
+        let street = consent.begin(Source::Osm).unwrap();
+        assert_eq!(consent.begin(Source::UsgsImagery), None);
+        assert_eq!(consent.begin(Source::Eox2016), None);
+        assert!(!consent.allows(Source::UsgsImagery, street));
+
+        consent.set(Scope::All, || Ok::<(), ()>(())).unwrap();
+        assert!(consent.allows(Source::Osm, street), "widening keeps it");
+        let aerial = consent.begin(Source::UsgsImagery).unwrap();
+        assert!(consent.allows(Source::UsgsImagery, aerial));
+
+        consent.set(Scope::Street, || Ok::<(), ()>(())).unwrap();
+        assert!(!consent.allows(Source::UsgsImagery, aerial));
+        assert!(
+            !consent.allows(Source::Osm, street),
+            "narrowing ends the epoch"
+        );
+
+        consent.set(Scope::Off, || Ok::<(), ()>(())).unwrap();
+        for s in Source::ALL {
+            assert_eq!(consent.begin(s), None);
+        }
+    }
+
+    /// The first request to a service that starts while the cache is being cleared, through the
+    /// real slot and clear path: the clear must still end that download's generation, so its tile
+    /// is not saved after the clear reports done. Tiles cached before the clear go from all three
+    /// folders. A request that starts after the clear is new use and is cached again.
+    #[test]
+    fn a_first_request_during_a_clear_does_not_put_its_tile_back() {
+        let dir = Scratch::new("tiles-clear-race");
+        let (base, arrived, release) = serve_held();
+        let b = base.clone();
+        let clients = Arc::new(Clients::with(
+            dir.path(),
+            Box::new(move |source, cache| {
+                TileClient::build(
+                    source,
+                    &b,
+                    cache,
+                    false,
+                    production_tls(),
+                    Duration::from_secs(60),
+                )
+            }),
+        ));
+        // Tiles cached earlier, one in each service's folder.
+        for source in Source::ALL {
+            let file = dir
+                .path()
+                .join(source.dir_name())
+                .join(format!("1/0/0.{}", source.ext()));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, png(4)).unwrap();
+        }
+        let key = TileKey::new(Source::Eox2016, 2, 1, 1).unwrap();
+        let mut job = None;
+        let cleared = clients
+            .clear_all_with(|| {
+                // The window asks EOX for its first tile now, after the clear took its clients.
+                let c = clients.clone();
+                job = Some(std::thread::spawn(move || {
+                    c.get(Source::Eox2016).unwrap().tile(key)
+                }));
+                wait_until("request sent", || arrived.load(Ordering::SeqCst) == 1);
+            })
+            .unwrap();
+        assert_eq!(cleared.files, 3);
+        release.store(true, Ordering::SeqCst);
+        assert!(
+            job.unwrap().join().unwrap().is_ok(),
+            "the view still gets its tile"
+        );
+        let eox = clients.get(Source::Eox2016).unwrap();
+        assert!(!eox.file(key).exists(), "a pre-clear download was saved");
+        for source in Source::ALL {
+            let root = dir.path().join(source.dir_name());
+            assert_eq!(clear_cache(&root).unwrap().files, 0, "{source:?}");
+        }
+        // Use after the clear fills the cache again, as it should.
+        eox.tile(key).unwrap();
+        assert!(eox.file(key).exists());
+    }
 }
 
 #[cfg(test)]
 mod live {
     use super::*;
-    /// Manual check of real TLS to the production host: `cargo test live -- --ignored`.
+    /// The tile holding `lon`, `lat` at zoom `z` (Web Mercator).
+    fn tile_at(source: Source, z: u32, lon: f64, lat: f64) -> TileKey {
+        let n = f64::from(1u32 << z);
+        let x = ((lon + 180.0) / 360.0 * n).floor() as u32;
+        let r = lat.to_radians();
+        let y = ((1.0 - (r.tan() + 1.0 / r.cos()).ln() / std::f64::consts::PI) / 2.0 * n).floor()
+            as u32;
+        TileKey::new(source, z, x, y).unwrap()
+    }
+
+    /// Manual check of the real services over TLS: `cargo test live -- --ignored --nocapture`.
+    /// Each source must serve a valid image at zoom 10 and at its configured highest zoom over
+    /// San Francisco, where all three have imagery. It also prints what USGS sends for a tile
+    /// outside the US (Paris), which is the evidence for how coverage gaps look; record that
+    /// line in docs/b3-provider-evidence.md before calling the gap handling verified.
     #[test]
     #[ignore = "contacts tile.openstreetmap.org, basemap.nationalmap.gov and tiles.maps.eox.at"]
     fn production_hosts_serve_valid_tiles_over_tls() {
         let dir = crate::test_support::Scratch::new("tiles-live");
-        // Zoom 10 around the San Francisco Bay, where all three sources have imagery.
         for source in Source::ALL {
             let c = TileClient::new(source, &dir.path().join(source.dir_name())).unwrap();
-            let bytes = c
-                .tile(TileKey::new(source, 10, 163, 395).unwrap())
-                .unwrap_or_else(|e| panic!("{source:?}: {e}"));
-            assert!(source.accepts(None, &bytes), "{source:?}");
+            for z in [10, source.max_zoom()] {
+                let key = tile_at(source, z, -122.4194, 37.7749);
+                let bytes = c
+                    .tile(key)
+                    .unwrap_or_else(|e| panic!("{source:?} zoom {z}: {e}"));
+                assert!(source.accepts(None, &bytes), "{source:?} zoom {z}");
+                eprintln!("{source:?} zoom {z}: valid image, {} bytes", bytes.len());
+            }
         }
+        let c = TileClient::new(Source::UsgsImagery, &dir.path().join("usgs-outside")).unwrap();
+        let outside = c.tile(tile_at(Source::UsgsImagery, 10, 2.3522, 48.8566));
+        match &outside {
+            Ok(bytes) => eprintln!("USGS outside the US: an image of {} bytes", bytes.len()),
+            Err(e) => eprintln!("USGS outside the US: {e}"),
+        }
+        assert!(
+            matches!(outside, Ok(_) | Err(TileError::Missing)),
+            "USGS outside the US gave neither an image nor a 404: {outside:?}"
+        );
     }
 }
