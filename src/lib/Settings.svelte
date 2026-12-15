@@ -6,6 +6,7 @@
   import { restoreLines, type RestoreView } from './restoreJob';
   import { emptyLine, rootLine, type RelinkView } from './relinkJob';
   import type { ThemeSetting } from './theme';
+  import type { PictureTimingOutcome, Timings } from './pictureBench';
 
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
   type Props = {
@@ -38,8 +39,10 @@
     bench: BenchResult | null;
     benchRunning: boolean;
     onrunbench: () => void;
+    pictureTiming: PictureTimingOutcome | null;
+    ontimepictures: () => void;
   };
-  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench }: Props =
+  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
     $props();
 
   function probeWebGl() {
@@ -187,6 +190,15 @@
     {/if}
   </section>
 
+  {#snippet timed(label: string, t: Timings)}
+    {#if t.stops > 0}
+      {label}: median {ms(t.p50Ms)}, 95th percentile {ms(t.p95Ms)}, slowest {ms(t.maxMs)}, over
+      {t.stops} stops.
+    {:else}
+      {label}: no stops.
+    {/if}
+  {/snippet}
+
   <section class="card" aria-labelledby="diagnostics">
     <h2 id="diagnostics">Diagnostics</h2>
     <dl>
@@ -207,10 +219,32 @@
           Not run
         {/if}
       </dd>
+      <dt>Map pictures test</dt>
+      <dd>
+        {#if !pictureTiming}
+          Not run
+        {:else if !pictureTiming.ok}
+          Stopped with no result. {pictureTiming.reason}
+        {:else}
+          {@render timed('No new preview requests', pictureTiming.fromMemory)}
+          {@render timed('Previews requested during the stop', pictureTiming.loaded)}
+          Over {pictureTiming.stops} stops (up to {pictureTiming.mostPictures} pictures):
+          {pictureTiming.timedOut} not ready within 3 seconds, {pictureTiming.noPictures} with no
+          photo to picture, {pictureTiming.allMissing} where no chosen photo had a preview{#if pictureTiming.withMissing > 0},
+            {pictureTiming.withMissing} timed without a picture that has no preview{/if}. Moving (every
+          round): {pictureTiming.frames} frames, median {ms(pictureTiming.frameP50Ms)}, 95th percentile
+          {ms(pictureTiming.frameP95Ms)}.
+        {/if}
+      </dd>
     </dl>
-    <button class="button" onclick={onrunbench} disabled={benchRunning || readyMs === null}>
-      {benchRunning ? 'Running…' : 'Run 5-second test'}
-    </button>
+    <div class="actions">
+      <button class="button" onclick={onrunbench} disabled={benchRunning || readyMs === null}>
+        {benchRunning ? 'Running…' : 'Run 5-second test'}
+      </button>
+      <button class="button" onclick={ontimepictures} disabled={benchRunning || readyMs === null}>
+        Time pictures here
+      </button>
+    </div>
   </section>
 
   <section class="card" aria-labelledby="about">
@@ -308,6 +342,11 @@
   }
   dd {
     margin: 0;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
   }
   .mono {
     font-family: var(--font-mono);

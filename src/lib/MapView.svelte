@@ -21,6 +21,8 @@
   import { HoverTracker, hoverCardAnchor, worldShift } from './hover';
   import ClusterPreview from './ClusterPreview.svelte';
   import { buildThumbElement, overThumbnail, routeMove, ThumbHoverOwner, thumbShift } from './thumbElement';
+  import type { PictureRun, PictureTimingOutcome } from './pictureBench';
+  import { startPictureTiming } from './pictureTiming';
   import { chooseMarkers, loadForMarker, MarkerLoader, nearestCopy, THUMB_SPACING_PX, ThumbLayer } from './thumbMarkers';
   import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, pickHover, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
@@ -201,6 +203,10 @@
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
     return Number.isFinite(root) && root > 0 ? root * 3 + 12 : THUMB_SPACING_PX;
   };
+  /** When the map last reported that the camera stopped, before it put any picture back. */
+  let lastStopAt = 0;
+  /** The picture timing run in progress, if any; it is stopped by data changes and unmounting. */
+  let pictureRun: PictureRun | null = null;
   const markerLoader = new MarkerLoader(thumbs, loadForMarker(thumbs), () => renderThumbs());
   /** Stops picture loading and drops every picture and wish; the next update starts again. */
   function retireThumbs() {
@@ -506,6 +512,8 @@
       clusterTracker.leave();
     });
     m.on('moveend', () => {
+      // First, before any picture is put back: the picture timing test measures from here.
+      lastStopAt = performance.now();
       thumbLayer.end();
       emitBounds();
       updateCounts();
@@ -608,9 +616,11 @@
       themeWatch.disconnect();
       tracker.leave();
       clusterTracker.leave();
+      pictureRun?.stop('The map was closed while the test was running.');
       retireThumbs();
       thumbs.clear();
       m.remove();
+      map = undefined;
     };
   });
 
@@ -621,6 +631,7 @@
     stack = null;
     tracker.leave();
     clusterTracker.leave();
+    pictureRun?.stop('The photos changed while the test was running.');
     retireThumbs();
     markerLoader.forgetMissing();
     (map?.getSource('items') as GeoJSONSource | undefined)?.setData(toFeatureCollection(points));
@@ -679,13 +690,18 @@
     };
   }
 
+  /** A camera move the person asked for ends a picture timing run first, which then leaves the camera alone. */
+  const personMoves = () => pictureRun?.stop('You moved the map while the test was running.', true);
+
   export function flyTo(id: number) {
+    personMoves();
     const a = points.find((x) => x.id === id);
     if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15) });
   }
 
   /** Frames the camera on a box; resizes first because the map may have been hidden behind another screen. */
   export function frameBox(box: [[number, number], [number, number]]) {
+    personMoves();
     if (!map) return;
     map.resize();
     map.fitBounds(box, { padding: 48, maxZoom: 15 });
@@ -720,6 +736,84 @@
       };
       m.once('idle', done);
     });
+  }
+
+  /** Images decoded for the picture timing run, by the address they were decoded from. */
+  const decoded = new WeakMap<HTMLImageElement, { src: string; state: 'pending' | 'done' | 'failed' }>();
+
+  /** 'done' once the picture's current image has loaded and decoded; starts the decode if needed. */
+  function imageState(img: HTMLImageElement): 'pending' | 'done' | 'failed' {
+    const known = decoded.get(img);
+    if (known && known.src === img.src) return known.state;
+    if (!img.complete) return 'pending';
+    if (img.naturalWidth === 0) return 'failed';
+    const entry = { src: img.src, state: 'pending' as 'pending' | 'done' | 'failed' };
+    decoded.set(img, entry);
+    img.decode().then(
+      () => (entry.state = 'done'),
+      () => (entry.state = 'failed'),
+    );
+    return 'pending';
+  }
+
+  /**
+   * A diagnostic: short moves around the current view, timing from each stop the map reports to
+   * the first animation frame where every chosen picture is drawn with its image decoded. See
+   * pictureTiming.ts for what stops it and what it puts back.
+   */
+  export async function timePictures(): Promise<PictureTimingOutcome> {
+    if (!map) return { ok: false, reason: 'The map is not ready.', byPerson: false };
+    if (pictureRun) return { ok: false, reason: 'A timing test is already running.', byPerson: false };
+    const m = map;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    const home = { center: m.getCenter(), zoom: m.getZoom() };
+    const at = (dx: number, dy: number, dz: number) => ({ center: m.unproject([w / 2 + dx, h / 2 + dy]), zoom: home.zoom + dz });
+    // A pan right, a pan down and in, a pan up-left and out, and home: every move changes the camera.
+    const places = [at(w * 0.25, 0, 0), at(w * 0.25, h * 0.2, 0.5), at(-w * 0.2, -h * 0.15, -0.5), home];
+    const timing = startPictureTiming({
+      map: m,
+      home,
+      places,
+      now: () => performance.now(),
+      lastStopAt: () => lastStopAt,
+      pictures: () => {
+        let ready = 0;
+        let missing = 0;
+        for (const wanted of thumbLayer.wanted) {
+          const e = thumbLayer.entry(wanted.id);
+          const state = e ? imageState(e.img) : null;
+          if (state === 'done') ready++;
+          else if (state === 'failed' || markerLoader.isMissing(wanted)) missing++;
+        }
+        return { chosen: thumbLayer.wanted.length, ready, missing };
+      },
+      reads: () => markerLoader.reads,
+      hidden: () => document.hidden || container.clientWidth === 0 || container.clientHeight === 0,
+      hoverOpen: () => thumbs.foregroundActive,
+      onInput: (fn) => {
+        const types = ['pointerdown', 'wheel', 'keydown', 'touchstart'] as const;
+        for (const t of types) container.addEventListener(t, fn, { capture: true });
+        return () => {
+          for (const t of types) container.removeEventListener(t, fn, { capture: true });
+        };
+      },
+      live: () => map === m,
+      requestFrame: (fn) => {
+        const id = requestAnimationFrame(fn);
+        return () => cancelAnimationFrame(id);
+      },
+      setTimer: (fn, ms) => {
+        const id = setTimeout(fn, ms);
+        return () => clearTimeout(id);
+      },
+    });
+    pictureRun = timing.run;
+    try {
+      return await timing.done;
+    } finally {
+      if (pictureRun === timing.run) pictureRun = null;
+    }
   }
 
   /** Scripted pan/zoom for a fixed time; returns render-to-render frame intervals in ms. */
