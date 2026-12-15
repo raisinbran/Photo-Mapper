@@ -28,8 +28,8 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { BASEMAPS, basemapInfo, parseTileUrl, permits, shownBasemap as shownFor, tileTrouble, TILE_SCHEME, tileUrl,
-    type Basemap, type OnlineScope } from './online';
+  import { basemapChoices, basemapInfo, parseTileUrl, permits, shownBasemap as shownFor, tileTrouble, TILE_SCHEME, tileUrl,
+    type Basemap, type CustomImagery, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
@@ -62,17 +62,19 @@
     basemap: Basemap;
     /** The person picked another online map. */
     onbasemap: (b: Basemap) => void;
+    /** The person's own imagery source, if they added one. */
+    custom: CustomImagery | null;
     /** Registered CAD drawings, drawn as lines under the photos. */
     drawings: MapDrawing[];
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, frame, selectedId, onselect, onbounds, onready, scope, basemap, onbasemap, drawings, label }: Props =
+  let { points, frame, selectedId, onselect, onbounds, onready, scope, basemap, onbasemap, custom, drawings, label }: Props =
     $props();
   const online = $derived(scope !== 'off');
   /** The map on screen: the pick, or the street map while only that is agreed to. */
   const shown = $derived(shownFor(scope, basemap) ?? basemap);
-  const credit = $derived(basemapInfo(shown));
+  const credit = $derived(basemapInfo(shown, custom));
 
   /** Share of a drawing's opacity used for its filled areas. */
   const FILL_OPACITY = 0.25;
@@ -330,11 +332,13 @@
 
   /** The online map now on the map, or null. */
   let shownBasemap: Basemap | null = null;
+  /** The own-source value the current layer was built from; a replaced source reloads the layer. */
+  let shownOwn: CustomImagery | null = null;
 
-  function applyOnline(on: boolean, which: Basemap) {
+  function applyOnline(on: boolean, which: Basemap, own: CustomImagery | null) {
     if (!map) return;
     const want = on ? which : null;
-    if (want === shownBasemap) return;
+    if (want === shownBasemap && (want !== 'custom' || own === shownOwn)) return;
     if (shownBasemap !== null) {
       map.removeLayer('online');
       map.removeSource('online');
@@ -343,16 +347,17 @@
     }
     shownBasemap = null;
     if (want !== null) {
-      const info = basemapInfo(want);
+      const info = basemapInfo(want, own);
       map.addSource('online', {
         type: 'raster',
-        tiles: [tileUrl(want)],
+        tiles: [tileUrl(want, own)],
         tileSize: 256,
         maxzoom: info.maxzoom,
         attribution: info.credit,
       });
       map.addLayer({ id: 'online', type: 'raster', source: 'online' }, 'graticule');
       shownBasemap = want;
+      shownOwn = own;
     }
   }
 
@@ -526,7 +531,7 @@
     m.on('movestart', () => (noImagery = null));
     m.on('load', () => {
       applyPalette();
-      applyOnline(online, shown);
+      applyOnline(online, shown, custom);
       syncDrawings(drawings);
       loaded = true;
       startGuard.loaded();
@@ -676,7 +681,8 @@
   $effect(() => {
     const on = online;
     const which = shown;
-    if (loaded) applyOnline(on, which);
+    const own = custom;
+    if (loaded) applyOnline(on, which, own);
   });
 
   // With no located photo there is nothing else to frame, so the drawings are framed when they
@@ -898,7 +904,7 @@
     value={shown}
     onchange={(e) => onbasemap(e.currentTarget.value as Basemap)}
   >
-    {#each BASEMAPS as b (b.id)}
+    {#each basemapChoices(custom) as b (b.id)}
       {@const allowed = permits(scope, b.id)}
       <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
     {/each}

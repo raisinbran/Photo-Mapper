@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BASEMAPS,
   DEFAULT_BASEMAP,
+  basemapChoices,
   basemapInfo,
   parseTileUrl,
   permits,
@@ -10,6 +11,7 @@ import {
   shownBasemap,
   tileTrouble,
   tileUrl,
+  usableBasemap,
 } from './online';
 
 describe('parseTileUrl', () => {
@@ -111,5 +113,34 @@ describe('tile trouble', () => {
   });
   it('ignores tiles the map stopped wanting', () => {
     expect(tileTrouble('usgs', 'AbortError: Tile no longer wanted.')).toBeNull();
+  });
+});
+
+describe('own imagery source', () => {
+  it('never explains a missing tile from the own source as a coverage gap', () => {
+    expect(tileTrouble('custom', 'Error: no map tile here')).toEqual({ kind: 'unavailable' });
+  });
+  const own = { host: 'tiles.example.com', credit: 'Example Imagery Co.', id: 'a'.repeat(32) };
+  it('is offered only while one is saved, labelled by host, with the credit the person entered', () => {
+    expect(basemapChoices(null).map((b) => b.id)).toEqual(['usgs', 'eox2016', 'osm']);
+    const choices = basemapChoices(own);
+    expect(choices.map((b) => b.id)).toEqual(['usgs', 'eox2016', 'osm', 'custom']);
+    expect(choices[3]).toMatchObject({ label: 'Own source (tiles.example.com)', maxzoom: 19, credit: own.credit });
+    expect(basemapInfo('custom', null).id).toBe('usgs');
+  });
+  it('addresses tiles by name only, never by a template or host', () => {
+    const named = `custom-${own.id}`;
+    expect(tileUrl('custom', own)).toBe(`pmtile://${named}/{z}/{x}/{y}`);
+    expect(parseTileUrl(`pmtile://${named}/3/1/2`)).toEqual({ source: named, z: 3, x: 1, y: 2 });
+    expect(tileUrl('custom', { ...own, id: 'b'.repeat(32) })).not.toBe(tileUrl('custom', own));
+    for (const bad of ['pmtile://custom/3/1/2', 'pmtile://custom-xyz/3/1/2', `pmtile://custom-${'A'.repeat(32)}/3/1/2`]) {
+      expect(parseTileUrl(bad)).toBeNull();
+    }
+  });
+  it('keeps the stored choice but only shows it while the source exists', () => {
+    expect(readBasemap('custom')).toBe('custom');
+    expect(usableBasemap('custom', own)).toBe('custom');
+    expect(usableBasemap('custom', null)).toBe('usgs');
+    expect(usableBasemap('osm', null)).toBe('osm');
   });
 });

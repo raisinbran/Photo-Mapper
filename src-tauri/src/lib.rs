@@ -548,7 +548,7 @@ fn set_online_maps(state: tauri::State<'_, AppState>, scope: String) -> CmdResul
     Ok(())
 }
 
-/// Image bytes of one tile from the named online map source (`osm`, `usgs` or `eox2016`; anything
+/// Image bytes of one tile from the named online map source (`osm`, `usgs`, `eox2016` or `custom`; anything
 /// else is refused). The request is bound to the current consent epoch on entry,
 /// before it can wait anywhere, and checked against it after any wait for a slot, after the
 /// cooldown, and once more immediately before it is handed to the HTTP library. That last check is
@@ -563,7 +563,16 @@ async fn online_tile(
     x: u32,
     y: u32,
 ) -> CmdResult<tauri::ipc::Response> {
-    let source = tiles::Source::parse(&source).ok_or("Unknown map source.")?;
+    // `custom-<id>` names the person's own source as it was when the window built its layer; any
+    // other custom name is refused. The id is checked again below, under the same lock that
+    // swaps sources, so a request for a replaced source can never reach the new one.
+    let (source, custom_id) = match tiles::parse_custom_name(&source) {
+        Some(id) => (tiles::Source::Custom, Some(id.to_string())),
+        None => (
+            tiles::Source::parse(&source).ok_or("Unknown map source.")?,
+            None,
+        ),
+    };
     // Bound here, before the work is handed to the blocking pool, so time spent waiting for a
     // pool thread cannot move the request into a later epoch.
     let epoch = {
@@ -577,7 +586,11 @@ async fn online_tile(
         let state = app.state::<AppState>();
         let key = tiles::TileKey::new(source, z, x, y).map_err(|e| e.to_string())?;
         let allowed = || state.consent.allows(source, epoch);
-        let client = state.tiles.get(source).map_err(|e| e.to_string())?;
+        let client = match custom_id.as_deref() {
+            Some(id) => state.tiles.get_custom(id),
+            None => state.tiles.get(source),
+        }
+        .map_err(|e| e.to_string())?;
         client
             .tile_if(key, &allowed)
             .map(tauri::ipc::Response::new)
@@ -597,6 +610,33 @@ async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The host, credit and id of the person's own imagery source, or `None`. The address itself,
+/// which may hold a key, is never sent back to the window.
+#[tauri::command]
+fn custom_imagery(state: tauri::State<'_, AppState>) -> CmdResult<Option<tiles::CustomInfo>> {
+    Ok(state.tiles.custom_info())
+}
+
+/// Saves the person's own imagery source after the checks in `tiles::CustomSource::new`. Saving
+/// is a deliberate act naming the host, so it needs no separate consent; requests to it still
+/// need the library's online-maps consent for every service (see `tiles::Scope`).
+#[tauri::command]
+fn set_custom_imagery(
+    state: tauri::State<'_, AppState>,
+    template: String,
+    credit: String,
+) -> CmdResult<Option<tiles::CustomInfo>> {
+    let source = tiles::CustomSource::new(&template, &credit)?;
+    state.tiles.set_custom(Some(source))
+}
+
+#[tauri::command]
+fn remove_custom_imagery(
+    state: tauri::State<'_, AppState>,
+) -> CmdResult<Option<tiles::CustomInfo>> {
+    state.tiles.set_custom(None)
 }
 
 /// Opens the native folder picker, then writes a verified backup of the library catalog there.
@@ -1277,6 +1317,9 @@ pub fn run() {
             set_online_maps,
             online_tile,
             clear_tile_cache,
+            custom_imagery,
+            set_custom_imagery,
+            remove_custom_imagery,
             backup_library,
             restore_state,
             stage_restore,

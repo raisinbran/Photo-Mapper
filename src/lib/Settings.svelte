@@ -2,6 +2,7 @@
   import { getVersion as maplibreVersion } from 'maplibre-gl';
   import { COPYRIGHT, versionLine } from './about';
   import type { AppInfo } from './api';
+  import type { CustomImagery } from './online';
   import type { BackupState } from './backupJob';
   import { restoreLines, type RestoreView } from './restoreJob';
   import { emptyLine, rootLine, type RelinkView } from './relinkJob';
@@ -18,6 +19,14 @@
     onsetonline: (on: boolean) => void;
     /** Why the last change failed, if it did. */
     onlineError: string | null;
+    /** The person's own imagery source (host and credit only), if one is saved. */
+    custom: CustomImagery | null;
+    customError: string | null;
+    /** A save or removal is running. */
+    customBusy: boolean;
+    /** Saves the source after native checks; resolves true when it was accepted. */
+    onsavecustom: (template: string, credit: string) => Promise<boolean>;
+    onremovecustom: () => void;
     /** Deletes cached map tiles; resolves to what was removed. */
     onclearcache: () => Promise<{ files: number; bytes: number }>;
     /** The backup's state, owned by the app so it survives leaving this screen. */
@@ -44,8 +53,22 @@
     pictureTiming: PictureTimingOutcome | null;
     ontimepictures: () => void;
   };
-  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
+  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
     $props();
+
+  const EXAMPLE = 'https://tiles.example.com/{z}/{x}/{y}.jpg';
+  const FLIPPED = '{-y}';
+  let template = $state('');
+  let creditText = $state('');
+
+  async function saveCustom() {
+    // The address may hold a key: it is cleared from this form as soon as it is accepted, and
+    // kept only when the save was refused so it can be corrected.
+    if (await onsavecustom(template, creditText)) {
+      template = '';
+      creditText = '';
+    }
+  }
 
   function probeWebGl() {
     const gl = document.createElement('canvas').getContext('webgl2');
@@ -116,8 +139,8 @@
     {#if streetOnly}
       <p class="note" role="status">
         This library turned the online map on when it offered only the OpenStreetMap street map, so
-        only that map is used. The aerial photos (USGS) and satellite map (EOX) above are not
-        contacted until you allow them.
+        only that map is used. The aerial photos (USGS), satellite map (EOX) and any source of your
+        own are not contacted until you allow them.
       </p>
       <button class="button" onclick={() => onsetonline(true)}>Allow aerial photos and satellite</button>
     {/if}
@@ -128,6 +151,42 @@
       (<span class="mono">https://www.openstreetmap.org/copyright</span>). Cached tiles stay on
       this computer when the map is turned off but are not shown until it is turned on again.
     </p>
+    <h3 class="sub">Your own imagery source</h3>
+    <p class="note">
+      Add an imagery service your organisation already has the right to use, as an XYZ tile address
+      such as <span class="mono">{EXAMPLE}</span>
+      (use <span class="mono">{FLIPPED}</span> for flipped rows). Only https addresses on a
+      public host name are accepted (the app also refuses to connect to any private or local
+      address the name points to, and ignores system proxy settings for this source), and a credit
+      line is required; it is shown on the map. The address is saved in this app's own settings
+      file on this computer (not in the library, so backups and exports never carry it), as
+      readable text because it may contain a key. Only you can open the file on macOS and Linux;
+      on Windows it has the same access as the rest of the app's data folder. This form handles
+      the address while you type it, and nothing else in the window sees it after it is saved.
+      Online maps must be on for it to be used, and allowing them includes your own source: its
+      host sees the map area you view and your network address, like the other services.
+    </p>
+    {#if custom}
+      <p class="note" role="status">
+        Saved: <span class="mono">{custom.host}</span>. Credit: {custom.credit}
+      </p>
+      <button class="button" onclick={onremovecustom} disabled={customBusy}>Remove your own source</button>
+    {/if}
+    <label class="field">
+      Tile address
+      <input type="text" bind:value={template} autocomplete="off" spellcheck="false" />
+    </label>
+    <label class="field">
+      Credit line
+      <input type="text" bind:value={creditText} maxlength="200" />
+    </label>
+    <button class="button" onclick={saveCustom} disabled={customBusy || template.trim() === ''}>
+      {custom ? 'Replace your own source' : 'Save your own source'}
+    </button>
+    {#if customError}
+      <p class="note" role="alert">{customError}</p>
+    {/if}
+
     <button class="button" onclick={clearCache} disabled={clearing}>
       {clearing ? 'Clearing…' : 'Clear cached map tiles'}
     </button>

@@ -243,7 +243,7 @@ fn read_cached(cache: &Path, path: &Path) -> Option<Vec<u8>> {
 /// Writes a uniquely named, newly created temporary file beside the target and renames it, so a
 /// crash never leaves a partial file under the final name and two writers never share a
 /// temporary file.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let names = std::iter::repeat_with(|| {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);

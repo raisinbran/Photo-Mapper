@@ -60,7 +60,7 @@
   import Settings from './lib/Settings.svelte';
   import { applyTheme, loadThemeSetting } from './lib/theme';
   import { tooltip } from './lib/tooltip';
-  import { readBasemap, readScope, type Basemap, type OnlineScope } from './lib/online';
+  import { readBasemap, readScope, usableBasemap, type Basemap, type CustomImagery, type OnlineScope } from './lib/online';
 
   type Scope = 'all' | 'view';
 
@@ -83,6 +83,12 @@
   let onlineScope = $state<OnlineScope>('off');
   const online = $derived(onlineScope !== 'off');
   let onlineError = $state<string | null>(null);
+  /** The person's own imagery source (host and credit only), once known. */
+  let custom = $state<CustomImagery | null>(null);
+  let customLoaded = $state(false);
+  let customError = $state<string | null>(null);
+  /** A save or removal is running; the form's buttons wait for it. */
+  let customBusy = $state(false);
   let showMissing = $state(localStorage.getItem('pm.showMissing') !== 'false');
   let basemap = $state<Basemap>(readBasemap(localStorage.getItem('pm.basemap')));
   let readyMs = $state<number | null>(null);
@@ -183,6 +189,11 @@
       .onlineMaps()
       .then((scope) => (onlineScope = readScope(scope)))
       .catch(() => (onlineScope = 'off'));
+    api
+      .customImagery()
+      .then((c) => (custom = c))
+      .catch(() => (custom = null))
+      .finally(() => (customLoaded = true));
     void refreshRestore(restore, restoreCalls);
     void refreshRoots(relink, relinkCalls);
     void refreshDrawings();
@@ -510,6 +521,54 @@
     }
   }
 
+  /**
+   * After a failed save or removal, asks native code what is actually saved. "Nothing was changed"
+   * is said only when that shows the same source as before; if it cannot be read, or differs, the
+   * outcome is reported as unconfirmed rather than guessed.
+   */
+  async function failureNote(e: unknown, before: string | null): Promise<string> {
+    try {
+      custom = await api.customImagery();
+    } catch {
+      return `${e} Whether the change was made could not be confirmed.`;
+    }
+    return (custom?.id ?? null) === before
+      ? `Nothing was changed. ${e}`
+      : `${e} The saved source differs from before, so the change may have been made.`;
+  }
+
+  async function saveCustom(template: string, credit: string): Promise<boolean> {
+    if (customBusy) return false;
+    customBusy = true;
+    customError = null;
+    const before = custom?.id ?? null;
+    try {
+      custom = await api.setCustomImagery(template, credit);
+      basemap = 'custom';
+      return true;
+    } catch (e) {
+      customError = await failureNote(e, before);
+      return false;
+    } finally {
+      customBusy = false;
+    }
+  }
+
+  async function removeCustom() {
+    if (customBusy) return;
+    customBusy = true;
+    customError = null;
+    const before = custom?.id ?? null;
+    try {
+      custom = await api.removeCustomImagery();
+      if (basemap === 'custom') basemap = readBasemap(null);
+    } catch (e) {
+      customError = await failureNote(e, before);
+    } finally {
+      customBusy = false;
+    }
+  }
+
   async function toggleFlag(id: number) {
     try {
       await flagger.toggle(id);
@@ -642,9 +701,10 @@
               bind:this={mapView}
               points={plottable}
               frame={framed}
-              scope={onlineScope}
-              {basemap}
+              scope={customLoaded || basemap !== 'custom' ? onlineScope : 'off'}
+              basemap={usableBasemap(basemap, custom)}
               onbasemap={(b) => (basemap = b)}
+              {custom}
               drawings={mapLayers}
               label={`Map of ${listName.toLowerCase()}`}
             {selectedId}
@@ -859,6 +919,11 @@
         streetOnly={onlineScope === 'street'}
         onsetonline={setOnline}
         {onlineError}
+        {custom}
+        {customError}
+        {customBusy}
+        onsavecustom={saveCustom}
+        onremovecustom={removeCustom}
         onclearcache={() => api.clearTileCache()}
         {backup}
         {restore}
