@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vitest';
+import type { PrintArea, PrintSet } from './api';
+import {
+  boxBetween,
+  buildPublishRequest,
+  extentOf,
+  moved,
+  newAreaName,
+  newSetName,
+  pageName,
+  publishBlocked,
+  rectOf,
+  resized,
+  scaleLabel,
+  SCALES,
+  withChanges,
+  type Projector,
+} from './printAreas';
+
+const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
+  id,
+  setId: 1,
+  name: `Area ${id}`,
+  extent: { west: 0, south: 0, east: 1, north: 1 },
+  paper: 'letter',
+  landscape: true,
+  scale: null,
+  included: true,
+  revision: id * 10,
+  ...over,
+});
+const set = (areas: PrintArea[]): PrintSet => ({ id: 1, name: 'Site', areas });
+
+/** A flat map: 100 pixels a degree, x from longitude 0, y from latitude 0 downwards, centred at `c`. */
+const flat = (c = 0): Projector => ({
+  project: (lon, lat) => ({ x: lon * 100, y: -lat * 100 }),
+  unproject: (x, y) => ({ lon: x / 100, lat: -y / 100 }),
+  centerLon: () => c,
+});
+
+describe('print area names', () => {
+  it('numbers new areas and sets past any name already used, ignoring letter case', () => {
+    expect(newAreaName([])).toBe('Area 1');
+    expect(newAreaName([{ name: 'Area 1' }])).toBe('Area 2');
+    expect(newAreaName([{ name: 'north' }, { name: 'AREA 3' }])).toBe('Area 4');
+    expect(newSetName([{ name: 'print set 1' }])).toBe('Print set 2');
+  });
+
+  it('labels every scale the library offers the way its sheets print it', () => {
+    expect(SCALES.map((s) => s.value).sort((a, b) => a - b)).toEqual([240, 480, 500, 600, 1000, 1200]);
+    expect(scaleLabel(240)).toBe('1" = 20\' (1:240)');
+    expect(scaleLabel(1000)).toBe('1:1,000');
+    expect(scaleLabel(null)).toBe('Fit to page');
+  });
+});
+
+describe('editing areas', () => {
+  it('sends back every setting, with only the changed ones different', () => {
+    const a = area(3, { scale: 480, included: false });
+    expect(withChanges(a, { paper: 'a3' })).toEqual({
+      name: 'Area 3',
+      extent: a.extent,
+      paper: 'a3',
+      landscape: true,
+      scale: 480,
+      included: false,
+    });
+  });
+
+  it('moves one area up or down, and does nothing past either end', () => {
+    expect(moved([1, 2, 3], 0, 1)).toEqual([2, 1, 3]);
+    expect(moved([1, 2, 3], 2, -1)).toEqual([1, 3, 2]);
+    expect(moved([1, 2, 3], 0, -1)).toBeNull();
+    expect(moved([1, 2, 3], 2, 1)).toBeNull();
+  });
+
+  it('keeps a dragged corner from crossing the opposite one', () => {
+    const r = { x: 10, y: 10, w: 100, h: 50 };
+    expect(resized(r, 'se', 20, 10)).toEqual({ x: 10, y: 10, w: 120, h: 60 });
+    expect(resized(r, 'nw', 20, 10)).toEqual({ x: 30, y: 20, w: 80, h: 40 });
+    expect(resized(r, 'nw', 500, 500)).toEqual({ x: 102, y: 52, w: 8, h: 8 });
+    expect(resized(r, 'ne', -500, 0).w).toBe(8);
+    expect(boxBetween({ x: 50, y: 5 }, { x: 10, y: 40 })).toEqual({ x: 10, y: 5, w: 40, h: 35 });
+  });
+});
+
+describe('frames on screen', () => {
+  it('turns an area into a box on screen and back', () => {
+    const e = { west: 1, south: 2, east: 3, north: 5 };
+    const r = rectOf(e, flat());
+    expect(r).toEqual({ x: 100, y: -500, w: 200, h: 300 });
+    expect(extentOf(r, flat())).toEqual(e);
+  });
+
+  it('draws the copy of an area nearest the view, so one across the date line shows where it is', () => {
+    const e = { west: 170, south: 0, east: 190, north: 1 };
+    expect(rectOf(e, flat(-178)).x).toBe(-19000);
+    expect(rectOf(e, flat(180)).x).toBe(17000);
+  });
+
+  it('keeps a box inside the latitude limit and never more than once around the world', () => {
+    const e = extentOf({ x: -30000, y: -9000, w: 70000, h: 18000 }, flat());
+    expect(e.west).toBe(-300);
+    expect(e.east).toBe(60);
+    expect(e.north).toBeLessThan(85.06);
+    expect(e.south).toBeGreaterThan(-85.06);
+  });
+
+  it('puts the east edge east of the west one when the map wraps longitudes', () => {
+    const wrapping: Projector = { ...flat(), unproject: (x, y) => ({ lon: x > 0 ? -170 : 170, lat: -y / 100 }) };
+    const e = extentOf({ x: -10, y: 0, w: 20, h: 10 }, wrapping);
+    expect(e.west).toBe(170);
+    expect(e.east).toBe(190);
+  });
+});
+
+describe('publishing a set', () => {
+  it('says why a set cannot be published', () => {
+    expect(publishBlocked(null)).toContain('Choose or make');
+    expect(publishBlocked(set([area(1, { included: false })]))).toContain('at least one');
+    expect(publishBlocked(set(Array.from({ length: 51 }, (_, i) => area(i + 1))))).toContain('at most 50');
+    expect(publishBlocked(set([area(1)]))).toBeNull();
+  });
+
+  it('asks for the included areas in sheet order at the revisions shown', () => {
+    const s = set([area(4), area(2, { included: false }), area(9)]);
+    const r = buildPublishRequest(s, '  Site plan ', null, [{ id: 1, lon: 0, lat: 0 }], []);
+    expect(r).toEqual({
+      setId: 1,
+      title: 'Site plan',
+      keyPage: null,
+      areas: [
+        { id: 4, revision: 40 },
+        { id: 9, revision: 90 },
+      ],
+      photos: [{ id: 1, lon: 0, lat: 0 }],
+      drawings: [],
+    });
+  });
+
+  it('names each page of the file, the key page first when there is one', () => {
+    const areas = [area(1, { name: 'North' }), area(2, { name: 'South' })];
+    expect(pageName(0, areas, true)).toBe('Key page');
+    expect(pageName(2, areas, true)).toBe('Sheet 2: South');
+    expect(pageName(0, areas, false)).toBe('Sheet 1: North');
+    expect(pageName(5, areas, false)).toBe('Page 6');
+  });
+});
