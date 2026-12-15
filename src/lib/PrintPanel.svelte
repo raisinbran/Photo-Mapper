@@ -20,7 +20,7 @@
     ondismiss,
   }: {
     settings: PrintSettings;
-    /** Whether the online street map is on, so the panel can say it is not printed. */
+    /** Whether the online map is on, so the panel can say it is not printed. */
     online: boolean;
     /** The request for the map's view right now, or why there is nothing to print. */
     request: () => PrintRequest | string;
