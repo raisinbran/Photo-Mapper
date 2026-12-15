@@ -145,15 +145,31 @@ struct ToSave {
 }
 
 impl ToSave {
-    /// Refuses a published set whose areas changed after the preview. Checked before the save
-    /// dialog opens and again, under the library lock, right before the file is written, since
-    /// the window can change the set while the dialog is open. A single page has nothing to
-    /// check.
+    /// Refuses a published set whose areas changed after the preview. A single page has nothing
+    /// to check.
     fn still_current(&self, store: &Store) -> CmdResult<()> {
         match &self.binding {
             Some(b) => print::publish::still_current(store, b),
             None => Ok(()),
         }
+    }
+
+    /// For a published set: takes the library lock, checks the set is unchanged and returns the
+    /// lock, which the caller keeps until the file is written so the set cannot change between
+    /// the check and the write. A single page has nothing to check and never touches the lock,
+    /// so a slow destination cannot hold up the rest of the app.
+    fn hold_if_bound<'a>(
+        &self,
+        store: &'a Mutex<Store>,
+    ) -> CmdResult<Option<std::sync::MutexGuard<'a, Store>>> {
+        if self.binding.is_none() {
+            return Ok(None);
+        }
+        let guard = store
+            .lock()
+            .map_err(|_| "library lock poisoned".to_string())?;
+        self.still_current(&guard)?;
+        Ok(Some(guard))
     }
 }
 
@@ -839,8 +855,9 @@ async fn print_page_preview(
 /// chosen name, asks in a dialog of the app's own whether to replace that file, and replaces it
 /// only if it is still the file that was found. The window never sends a path. Returns `None`
 /// when the person closes the save dialog or chooses not to replace. While it runs, no page can
-/// be made or saved, so the bytes copied at the start are the ones written; the library lock is
-/// not held at any point, including while a dialog is open.
+/// be made or saved, so the bytes copied at the start are the ones written. A single page never
+/// takes the library lock. A published set takes it briefly to check the set before the dialog,
+/// and again for the last check and the write; it is never held while a dialog is open.
 #[tauri::command]
 async fn save_print(
     app: tauri::AppHandle,
@@ -855,7 +872,9 @@ async fn save_print(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .copy(token)?;
-        saving.still_current(&*lock(&state)?)?;
+        // Checked now so a stale set is refused before the person picks a file; the lock is
+        // dropped at the end of this statement.
+        drop(saving.hold_if_bound(&state.store)?);
         let Some(picked) = app
             .dialog()
             .file()
@@ -894,9 +913,8 @@ async fn save_print(
                 existing.confirmed()
             }
         };
-        // Held only for the last check and the write, never while a dialog is open.
-        let store = lock(&state)?;
-        saving.still_current(&store)?;
+        // For a published set, held through the write; for a single page, no lock at all.
+        let _held = saving.hold_if_bound(&state.store)?;
         print::job::publish(&saving.pdf, &dest).map(Some)
     })
     .await
@@ -1608,6 +1626,33 @@ mod tests {
             (b"page 2".to_vec(), "map.pdf".to_string())
         );
         assert!(slot.copy(first).is_err());
+    }
+
+    #[test]
+    fn saving_a_single_page_never_takes_the_library_lock() {
+        let dir = Scratch::new("lib-save-lock");
+        let (s, r) = print::publish::tests::set_up(&dir);
+        let bound = print::publish::prepare_publish(&s, &r).unwrap();
+        let store = Mutex::new(s);
+        // A poisoned lock fails whoever takes it, so it shows whether a save tried to.
+        let _ = std::thread::scope(|t| {
+            t.spawn(|| {
+                let _g = store.lock().unwrap();
+                panic!("poison the library lock");
+            })
+            .join()
+        });
+        assert!(store.is_poisoned());
+        let mut slot = PrintSlot::default();
+        let token = slot.keep(prepared("one page"));
+        assert!(slot
+            .copy(token)
+            .unwrap()
+            .hold_if_bound(&store)
+            .unwrap()
+            .is_none());
+        let token = slot.keep(bound);
+        assert!(slot.copy(token).unwrap().hold_if_bound(&store).is_err());
     }
 
     #[test]

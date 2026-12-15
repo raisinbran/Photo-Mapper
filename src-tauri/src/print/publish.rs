@@ -136,19 +136,25 @@ pub fn scale_label(scale: u32) -> String {
 /// [-180, 180): the circle minus its widest gap between sheets. With no gap, the whole world,
 /// centred on the first sheet.
 fn covering_arc(sheets: &[Extent]) -> (f64, f64) {
-    let mut runs: Vec<(f64, f64)> = sheets
-        .iter()
-        .map(|e| {
-            let w = e.west.rem_euclid(360.0);
-            (w, w + (e.east - e.west))
-        })
-        .collect();
     let whole = || {
         let c = (sheets[0].west + sheets[0].east) / 2.0;
         (c - 180.0, c + 180.0)
     };
-    if runs.iter().any(|(w, e)| e - w >= 360.0) {
-        return whole();
+    // Each sheet on the circle [0, 360), a sheet that passes 360 split in two at that seam, so
+    // no run reaches past the seam and none can hide another across it.
+    let mut runs: Vec<(f64, f64)> = Vec::new();
+    for e in sheets {
+        let width = e.east - e.west;
+        if width >= 360.0 {
+            return whole();
+        }
+        let w = e.west.rem_euclid(360.0);
+        if w + width > 360.0 {
+            runs.push((w, 360.0));
+            runs.push((0.0, w + width - 360.0));
+        } else {
+            runs.push((w, w + width));
+        }
     }
     runs.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut merged: Vec<(f64, f64)> = Vec::new();
@@ -158,6 +164,7 @@ fn covering_arc(sheets: &[Extent]) -> (f64, f64) {
             _ => merged.push((w, e)),
         }
     }
+    // The widest gap, the one after the last run reaching round to the first.
     let n = merged.len();
     let (mut gap, mut after) = (f64::NEG_INFINITY, 0);
     for i in 0..n {
@@ -578,6 +585,82 @@ pub(crate) mod tests {
         let world = [lon(-180.0, -60.0), lon(-70.0, 60.0), lon(50.0, 190.0)];
         let k = key_extent(&world);
         assert!((k.east - k.west - 360.0).abs() < 1e-9, "{k:?}");
+        // A sheet holding another, the outer one crossing 0 degrees (350 to 400 once moved onto
+        // the circle), and two overlapping sheets across the date line, in both orders.
+        for (a, b, span) in [
+            (lon(-10.0, 40.0), lon(10.0, 30.0), 50.0),
+            (lon(170.0, 200.0), lon(-175.0, -150.0), 40.0),
+            (lon(-200.0, -170.0), lon(150.0, 185.0), 40.0),
+        ] {
+            for pair in [[a, b], [b, a]] {
+                assert_eq!(
+                    covering_arc(&pair).1 - covering_arc(&pair).0,
+                    span,
+                    "{pair:?}"
+                );
+                let k = key_extent(&pair);
+                assert!(all_inside(&k, &pair), "{pair:?} {k:?}");
+            }
+        }
+    }
+
+    /// The shortest covering run found by trying each sheet's west edge as the start: from
+    /// there, each sheet is taken on its first copy at or past the start.
+    fn shortest_by_trying(sheets: &[Extent]) -> f64 {
+        sheets
+            .iter()
+            .map(|s| {
+                sheets
+                    .iter()
+                    .map(|e| s.west + (e.west - s.west).rem_euclid(360.0) + (e.east - e.west))
+                    .fold(f64::NEG_INFINITY, f64::max)
+                    - s.west
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    #[test]
+    fn the_covering_run_is_the_shortest_that_holds_every_sheet() {
+        // A fixed, repeatable spread of sheets: wide and narrow, crossing the date line and 0
+        // degrees, some holding others.
+        let mut seed: u64 = 0x5eed;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for _ in 0..500 {
+            let count = 1 + (next() * 5.0) as usize;
+            let sheets: Vec<Extent> = (0..count)
+                .map(|_| {
+                    let west = -180.0 + next() * 360.0;
+                    let width = 0.01 + next().powi(3) * 200.0;
+                    lon(west, west + width)
+                })
+                .collect();
+            let (west, east) = covering_arc(&sheets);
+            assert!((-180.0..180.0).contains(&west), "{sheets:?}");
+            let key = Extent {
+                west,
+                south: 0.0,
+                east,
+                north: 1.0,
+            };
+            let shortest = shortest_by_trying(&sheets);
+            if shortest < 360.0 {
+                // Every sheet whole inside the run (when they cover the world, one is always
+                // cut at its edge, and the key page draws it on both sides instead).
+                assert!(all_inside(&key, &sheets), "{sheets:?} {key:?}");
+                assert!(
+                    (east - west - shortest).abs() < 1e-9,
+                    "{sheets:?}: {} vs {shortest}",
+                    east - west
+                );
+            } else {
+                assert!((east - west - 360.0).abs() < 1e-9, "{sheets:?}");
+            }
+        }
     }
 
     /// The key page's outline rectangles and labels, read back from its content: rectangles
@@ -688,6 +771,22 @@ pub(crate) mod tests {
                 *x >= bx && *x < bx + bw && *y >= by && *y < by + bh,
                 "{labels:?}"
             );
+        }
+
+        // A sheet holding another across 0 degrees: both whole inside the map.
+        let held = [lon(-10.0, 40.0), lon(10.0, 30.0)];
+        for order in [held, [held[1], held[0]]] {
+            let (pdf, [bx, by, bw, bh]) = key_page_for(&order);
+            let (rects, labels) = key_marks(&pdf);
+            let whole = rects
+                .iter()
+                .filter(|r| r[0] >= bx - 0.01 && r[0] + r[2] <= bx + bw + 0.01)
+                .count();
+            assert_eq!(whole, 2, "{rects:?}");
+            assert_eq!(labels.len(), 2);
+            for (x, y, _) in &labels {
+                assert!(*x >= bx && *x < bx + bw && *y >= by && *y < by + bh);
+            }
         }
 
         // The pair across the date line stays a small, whole pair.
