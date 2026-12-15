@@ -48,8 +48,11 @@ export type PictureBenchDeps = {
   look: () => Snapshot;
   /** Preview reads started for map pictures so far, a running count. */
   reads: () => number;
-  /** Resolves on the next animation frame (or soon after, so a hidden page cannot hang the run). */
-  nextFrame: () => Promise<void>;
+  /**
+   * Resolves true on the next animation frame, or false when a short timer ran out first (so a
+   * page that stops drawing cannot hang the run). Only a real frame is ever looked at.
+   */
+  nextFrame: () => Promise<boolean>;
   /** Why the run must stop, or null to carry on. Checked after every wait. */
   stopped: () => { reason: string; byPerson: boolean } | null;
 };
@@ -59,12 +62,18 @@ export type Timings = { stops: number; p50Ms: number; p95Ms: number; maxMs: numb
 export type PictureBenchResult = {
   /** Counted stops (the warm-up round is left out). */
   stops: number;
-  /** Stops whose pictures were all in memory: no preview read started during the stop. */
+  /**
+   * Stops during which the map pictures made no new preview request: the request counter did not
+   * change from the move's start to the stop being ready. A request already pending from an
+   * earlier stop is not seen, so this is the counter's view, not a proof of what was in memory.
+   */
   fromMemory: Timings;
-  /** Stops where at least one preview had to be read during the stop. */
+  /** Stops during which the map pictures requested at least one preview. */
   loaded: Timings;
-  /** Stops where the view had no picture to show. */
+  /** Stops where the view had no photo chosen for a picture. */
   noPictures: number;
+  /** Stops where every chosen photo had no preview, so no picture could show. */
+  allMissing: number;
   /** Stops still not ready when the time limit passed (also when first seen ready after it). */
   timedOut: number;
   /** Timed stops where some chosen picture had no preview; the others were timed. */
@@ -72,6 +81,9 @@ export type PictureBenchResult = {
   /** The most pictures ready at one stop. */
   mostPictures: number;
 };
+
+/** Frames in a row the timer may win before the run stops: the map is not drawing. */
+export const MAX_MISSED_FRAMES = 4;
 
 /** What the map's timing test gives Settings: a result, or why it stopped with none. */
 export type PictureTimingOutcome =
@@ -99,6 +111,7 @@ export async function runPictureBench(
   const loaded: number[] = [];
   let stops = 0;
   let noPictures = 0;
+  let allMissing = 0;
   let timedOut = 0;
   let withMissing = 0;
   let mostPictures = 0;
@@ -112,10 +125,17 @@ export async function runPictureBench(
       let state: PictureState = 'waiting';
       let snap: Snapshot | null = null;
       let at = deps.now();
+      let missed = 0;
       while (at - stopAt <= timeoutMs) {
-        await deps.nextFrame();
+        const framed = await deps.nextFrame();
         check();
         at = deps.now();
+        if (!framed) {
+          if (++missed >= MAX_MISSED_FRAMES)
+            throw new PictureBenchStopped('The map stopped drawing frames, so the pictures could not be timed.');
+          continue;
+        }
+        missed = 0;
         snap = deps.look();
         state = pictureState(snap);
         if (state !== 'waiting') break;
@@ -124,7 +144,10 @@ export async function runPictureBench(
       if (round === 0) continue;
       stops++;
       if (state === 'waiting' || at - stopAt > timeoutMs) timedOut++;
-      else if (state === 'none') noPictures++;
+      else if (state === 'none') {
+        if (snap!.chosen > 0) allMissing++;
+        else noPictures++;
+      }
       else {
         (deps.reads() === readsBefore ? fromMemory : loaded).push(at - stopAt);
         if (snap!.missing > 0) withMissing++;
@@ -137,6 +160,7 @@ export async function runPictureBench(
     fromMemory: timings(fromMemory),
     loaded: timings(loaded),
     noPictures,
+    allMissing,
     timedOut,
     withMissing,
     mostPictures,
@@ -184,20 +208,21 @@ export class PictureRun {
   }
 
   /**
-   * Waits for something that calls `done` once; `schedule` returns its own cancel. Ends at once
-   * when the run stops.
+   * Waits for something that calls `done` once with a value; `schedule` returns its own cancel.
+   * Ends at once with `ifStopped` when the run stops.
    */
-  wait(schedule: (done: () => void) => () => void): Promise<void> {
+  wait<T>(schedule: (done: (value: T) => void) => () => void, ifStopped: T): Promise<T> {
     return new Promise((resolve) => {
-      if (this.why || this.disposed) return resolve();
+      if (this.why || this.disposed) return resolve(ifStopped);
       let cancel = () => {};
-      const done = () => {
-        if (!this.waits.delete(done)) return;
+      const end = (value: T) => {
+        if (!this.waits.delete(stop)) return;
         cancel();
-        resolve();
+        resolve(value);
       };
-      this.waits.add(done);
-      cancel = schedule(done);
+      const stop = () => end(ifStopped);
+      this.waits.add(stop);
+      cancel = schedule(end);
     });
   }
 

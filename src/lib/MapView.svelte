@@ -21,7 +21,8 @@
   import { HoverTracker, hoverCardAnchor, worldShift } from './hover';
   import ClusterPreview from './ClusterPreview.svelte';
   import { buildThumbElement, overThumbnail, routeMove, ThumbHoverOwner, thumbShift } from './thumbElement';
-  import { PictureBenchStopped, PictureRun, runPictureBench, type PictureTimingOutcome } from './pictureBench';
+  import type { PictureRun, PictureTimingOutcome } from './pictureBench';
+  import { startPictureTiming } from './pictureTiming';
   import { chooseMarkers, loadForMarker, MarkerLoader, nearestCopy, THUMB_SPACING_PX, ThumbLayer } from './thumbMarkers';
   import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, pickHover, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
@@ -689,13 +690,18 @@
     };
   }
 
+  /** A camera move the person asked for ends a picture timing run first, which then leaves the camera alone. */
+  const personMoves = () => pictureRun?.stop('You moved the map while the test was running.', true);
+
   export function flyTo(id: number) {
+    personMoves();
     const a = points.find((x) => x.id === id);
     if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15) });
   }
 
   /** Frames the camera on a box; resizes first because the map may have been hidden behind another screen. */
   export function frameBox(box: [[number, number], [number, number]]) {
+    personMoves();
     if (!map) return;
     map.resize();
     map.fitBounds(box, { padding: 48, maxZoom: 15 });
@@ -752,134 +758,61 @@
 
   /**
    * A diagnostic: short moves around the current view, timing from each stop the map reports to
-   * the first animation frame where every chosen picture is drawn with its image decoded. Frame
-   * intervals are taken during the moves only. Touching the map, a data change, a hover card, a
-   * hidden map or unmounting stops it with no result. The view is put back afterwards unless the
-   * person moved the map themselves.
+   * the first animation frame where every chosen picture is drawn with its image decoded. See
+   * pictureTiming.ts for what stops it and what it puts back.
    */
   export async function timePictures(): Promise<PictureTimingOutcome> {
     if (!map) return { ok: false, reason: 'The map is not ready.', byPerson: false };
     if (pictureRun) return { ok: false, reason: 'A timing test is already running.', byPerson: false };
     const m = map;
-    const run = new PictureRun();
-    pictureRun = run;
-    const home = { center: m.getCenter(), zoom: m.getZoom() };
     const w = container.clientWidth;
     const h = container.clientHeight;
+    const home = { center: m.getCenter(), zoom: m.getZoom() };
     const at = (dx: number, dy: number, dz: number) => ({ center: m.unproject([w / 2 + dx, h / 2 + dy]), zoom: home.zoom + dz });
-    // Home, a pan right, a pan down and in, and a pan up-left and out, all within about a screen.
-    const places = [at(0, 0, 0), at(w * 0.25, 0, 0), at(w * 0.25, h * 0.2, 0.5), at(-w * 0.2, -h * 0.15, -0.5)];
-    const intervals: number[] = [];
-    let last = 0;
-    const onRender = () => {
-      const t = performance.now();
-      if (last) intervals.push(t - last);
-      last = t;
-    };
-    // Any input on the map, or a move the person started, ends the run without moving the map back.
-    const byPerson = () => run.stop('You used the map while the test was running.', true);
-    for (const type of ['pointerdown', 'wheel', 'keydown', 'touchstart'] as const) {
-      container.addEventListener(type, byPerson, { capture: true });
-      run.own(() => container.removeEventListener(type, byPerson, { capture: true }));
-    }
-    const onMoveStart = (e: { originalEvent?: unknown }) => {
-      if (e.originalEvent) byPerson();
-    };
-    const onIdle = () => {
-      if (!m.isMoving()) run.idle();
-    };
-    m.on('movestart', onMoveStart);
-    m.on('idle', onIdle);
-    run.own(() => {
-      m.off('movestart', onMoveStart);
-      m.off('idle', onIdle);
-      m.off('render', onRender);
+    // A pan right, a pan down and in, a pan up-left and out, and home: every move changes the camera.
+    const places = [at(w * 0.25, 0, 0), at(w * 0.25, h * 0.2, 0.5), at(-w * 0.2, -h * 0.15, -0.5), home];
+    const timing = startPictureTiming({
+      map: m,
+      home,
+      places,
+      now: () => performance.now(),
+      lastStopAt: () => lastStopAt,
+      pictures: () => {
+        let ready = 0;
+        let missing = 0;
+        for (const wanted of thumbLayer.wanted) {
+          const e = thumbLayer.entry(wanted.id);
+          const state = e ? imageState(e.img) : null;
+          if (state === 'done') ready++;
+          else if (state === 'failed' || markerLoader.isMissing(wanted)) missing++;
+        }
+        return { chosen: thumbLayer.wanted.length, ready, missing };
+      },
+      reads: () => markerLoader.reads,
+      hidden: () => document.hidden || container.clientWidth === 0 || container.clientHeight === 0,
+      hoverOpen: () => thumbs.foregroundActive,
+      onInput: (fn) => {
+        const types = ['pointerdown', 'wheel', 'keydown', 'touchstart'] as const;
+        for (const t of types) container.addEventListener(t, fn, { capture: true });
+        return () => {
+          for (const t of types) container.removeEventListener(t, fn, { capture: true });
+        };
+      },
+      live: () => map === m,
+      requestFrame: (fn) => {
+        const id = requestAnimationFrame(fn);
+        return () => cancelAnimationFrame(id);
+      },
+      setTimer: (fn, ms) => {
+        const id = setTimeout(fn, ms);
+        return () => clearTimeout(id);
+      },
     });
-    const hidden = () => document.hidden || container.clientWidth === 0 || container.clientHeight === 0;
+    pictureRun = timing.run;
     try {
-      const result = await runPictureBench({
-        now: () => performance.now(),
-        move: (place) =>
-          run.move((ended, failed) => {
-            last = 0;
-            m.on('render', onRender);
-            const onEnd = (e: { originalEvent?: unknown }) => {
-              if (e.originalEvent) return;
-              stopListening();
-              // Written by the map's own stop handler before it puts pictures back.
-              ended(lastStopAt);
-            };
-            // A move to where the camera already is may end without a moveend event.
-            const fallback = setTimeout(() => {
-              stopListening();
-              if (m.isMoving()) failed('The map did not stop moving.');
-              else ended(performance.now());
-            }, 2000);
-            const stopListening = () => {
-              clearTimeout(fallback);
-              m.off('moveend', onEnd);
-              m.off('render', onRender);
-            };
-            run.own(stopListening);
-            m.on('moveend', onEnd);
-            try {
-              m.easeTo({ ...places[place], duration: 400 });
-            } catch (e) {
-              stopListening();
-              failed(`The map could not move: ${e}`);
-            }
-          }),
-        look: () => {
-          let ready = 0;
-          let missing = 0;
-          for (const wanted of thumbLayer.wanted) {
-            const e = thumbLayer.entry(wanted.id);
-            const state = e ? imageState(e.img) : null;
-            if (state === 'done') ready++;
-            else if (state === 'failed' || markerLoader.isMissing(wanted)) missing++;
-          }
-          return {
-            moving: m.isMoving(),
-            settled: m.loaded() || run.idleSinceStop,
-            chosen: thumbLayer.wanted.length,
-            ready,
-            missing,
-          };
-        },
-        reads: () => markerLoader.reads,
-        nextFrame: () =>
-          run.wait((done) => {
-            const frame = requestAnimationFrame(done);
-            // A hidden page sends no frames; the run notices it is hidden and stops.
-            const timer = setTimeout(done, 250);
-            return () => {
-              cancelAnimationFrame(frame);
-              clearTimeout(timer);
-            };
-          }),
-        stopped: () => {
-          if (!run.stopped && hidden()) run.stop('The map was hidden while the test was running.');
-          if (!run.stopped && thumbs.foregroundActive) run.stop('A preview card opened while the test was running.');
-          // The test's own moves have ended by the time it looks; any other movement is not its own.
-          if (!run.stopped && m.isMoving()) run.stop('The map moved while the test was running.');
-          return run.stopped;
-        },
-      });
-      return {
-        ok: true,
-        ...result,
-        frames: intervals.length,
-        frameP50Ms: percentile(intervals, 50),
-        frameP95Ms: percentile(intervals, 95),
-      };
-    } catch (e) {
-      if (e instanceof PictureBenchStopped) return { ok: false, reason: e.reason, byPerson: e.byPerson };
-      return { ok: false, reason: `The test failed: ${e}`, byPerson: false };
+      return await timing.done;
     } finally {
-      run.dispose();
-      if (pictureRun === run) pictureRun = null;
-      // Only on the same live map, and never over a move the person made.
-      if (map === m && !run.stopped?.byPerson) m.jumpTo(home);
+      if (pictureRun === timing.run) pictureRun = null;
     }
   }
 

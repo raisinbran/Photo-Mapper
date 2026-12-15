@@ -23,6 +23,8 @@ type Visit = {
   frameMs?: number;
   /** The move fails with this reason. */
   fail?: string;
+  /** Waits the timer wins (250 ms each) before each real frame. */
+  timerFirst?: number;
 };
 
 const shown: Partial<Snapshot> = { chosen: 3, ready: 3 };
@@ -34,6 +36,7 @@ function fake(script: (visit: number, place: number) => Visit) {
   let left = 0;
   let reads = 0;
   let current: Visit = {};
+  let timerLeft = 0;
   let stop: { reason: string; byPerson: boolean } | null = null;
   const moves: number[] = [];
   const deps: PictureBenchDeps = {
@@ -44,6 +47,7 @@ function fake(script: (visit: number, place: number) => Visit) {
       current = script(visit, place);
       if (current.fail) throw new PictureBenchStopped(current.fail);
       left = current.frames ?? 0;
+      timerLeft = current.timerFirst ?? 0;
       clock += 400;
       const stopAt = clock;
       reads += current.reads ?? 0;
@@ -57,8 +61,15 @@ function fake(script: (visit: number, place: number) => Visit) {
     },
     reads: () => reads,
     nextFrame: async () => {
+      if (timerLeft > 0) {
+        timerLeft--;
+        clock += 250;
+        return false;
+      }
+      timerLeft = current.timerFirst ?? 0;
       clock += current.frameMs ?? 10;
       left--;
+      return true;
     },
     stopped: () => stop,
   };
@@ -117,7 +128,7 @@ describe('runPictureBench', () => {
       end: place === 0 ? { chosen: 3, ready: 2, missing: 1 } : { chosen: 2, ready: 0, missing: 2 },
     }));
     const r = await runPictureBench(f.deps, { places: 2, rounds: 2 });
-    expect(r).toMatchObject({ stops: 2, withMissing: 1, noPictures: 1, mostPictures: 2 });
+    expect(r).toMatchObject({ stops: 2, withMissing: 1, noPictures: 0, allMissing: 1, mostPictures: 2 });
     expect(r.fromMemory.stops).toBe(1);
   });
 
@@ -157,13 +168,31 @@ describe('runPictureBench', () => {
       return { frames: visit === 2 ? 1_000_000 : 1, end: shown };
     });
     const slow = { ...f.deps, nextFrame: async () => {
-      await f.deps.nextFrame();
+      const framed = await f.deps.nextFrame();
       await new Promise((r) => setTimeout(r));
+      return framed;
     } };
     const err = await runPictureBench(slow, { places: 2, rounds: 4, timeoutMs: 1e9 }).catch((e) => e);
     expect(err).toBeInstanceOf(PictureBenchStopped);
     expect(err).toMatchObject({ reason: 'You used the map.', byPerson: true });
     expect(f.moves).toEqual([0, 1, 0]);
+  });
+
+  it('never looks at the map when the timer, not a frame, ended the wait', async () => {
+    // Pictures ready from the start, but each frame comes only after two timer waits.
+    const f = fake(() => ({ frames: 0, end: shown, timerFirst: 2 }));
+    const r = await runPictureBench(f.deps, { places: 1, rounds: 2 });
+    expect(r.fromMemory).toMatchObject({ stops: 1, p95Ms: 510 });
+    // With the limit passing during timer waits, the stop is timed out, not ready.
+    const g = fake(() => ({ frames: 0, end: shown, timerFirst: 3 }));
+    expect(await runPictureBench(g.deps, { places: 1, rounds: 2, timeoutMs: 600 })).toMatchObject({ timedOut: 1 });
+  });
+
+  it('stops with no result when the map stops drawing frames', async () => {
+    const f = fake(() => ({ frames: 0, end: shown, timerFirst: 100 }));
+    await expect(runPictureBench(f.deps, { places: 1, rounds: 2 })).rejects.toMatchObject({
+      reason: 'The map stopped drawing frames, so the pictures could not be timed.',
+    });
   });
 
   it('stops with the reason when a move fails', async () => {
@@ -223,16 +252,16 @@ describe('PictureRun', () => {
   it('ends pending frame waits and fails the pending move when stopped; the first reason wins', async () => {
     const run = new PictureRun();
     const cancel = vi.fn();
-    const frame = run.wait(() => cancel);
+    const frame = run.wait(() => cancel, 'stopped');
     const move = run.move(() => {});
     run.stop('The photos changed.');
     run.stop('Later reason.', true);
-    await frame;
+    expect(await frame).toBe('stopped');
     expect(cancel).toHaveBeenCalledOnce();
     await expect(move).rejects.toMatchObject({ reason: 'The photos changed.', byPerson: false });
     expect(run.stopped).toEqual({ reason: 'The photos changed.', byPerson: false });
     // Nothing waits once stopped.
-    await run.wait(() => () => {});
+    expect(await run.wait(() => () => {}, false)).toBe(false);
     await expect(run.move(() => {})).rejects.toBeInstanceOf(PictureBenchStopped);
   });
 

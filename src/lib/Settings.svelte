@@ -226,13 +226,14 @@
         {:else if !pictureTiming.ok}
           Stopped with no result. {pictureTiming.reason}
         {:else}
-          {@render timed('Previews already in memory', pictureTiming.fromMemory)}
-          {@render timed('Previews read during the stop', pictureTiming.loaded)}
+          {@render timed('No new preview requests', pictureTiming.fromMemory)}
+          {@render timed('Previews requested during the stop', pictureTiming.loaded)}
           Over {pictureTiming.stops} stops (up to {pictureTiming.mostPictures} pictures):
           {pictureTiming.timedOut} not ready within 3 seconds, {pictureTiming.noPictures} with no
-          pictures to show{#if pictureTiming.withMissing > 0}, {pictureTiming.withMissing} timed without a
-            picture that has no preview{/if}. Moving: {pictureTiming.frames} frames, median
-          {ms(pictureTiming.frameP50Ms)}, 95th percentile {ms(pictureTiming.frameP95Ms)}.
+          photo to picture, {pictureTiming.allMissing} where no chosen photo had a preview{#if pictureTiming.withMissing > 0},
+            {pictureTiming.withMissing} timed without a picture that has no preview{/if}. Moving (every
+          round): {pictureTiming.frames} frames, median {ms(pictureTiming.frameP50Ms)}, 95th percentile
+          {ms(pictureTiming.frameP95Ms)}.
         {/if}
       </dd>
     </dl>
