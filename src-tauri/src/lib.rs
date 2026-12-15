@@ -555,7 +555,16 @@ async fn online_tile(
     x: u32,
     y: u32,
 ) -> CmdResult<tauri::ipc::Response> {
-    let source = tiles::Source::parse(&source).ok_or("Unknown map source.")?;
+    // `custom-<id>` names the person's own source as it was when the window built its layer; any
+    // other custom name is refused. The id is checked again below, under the same lock that
+    // swaps sources, so a request for a replaced source can never reach the new one.
+    let (source, custom_id) = match tiles::parse_custom_name(&source) {
+        Some(id) => (tiles::Source::Custom, Some(id.to_string())),
+        None => (
+            tiles::Source::parse(&source).ok_or("Unknown map source.")?,
+            None,
+        ),
+    };
     // Bound here, before the work is handed to the blocking pool, so time spent waiting for a
     // pool thread cannot move the request into a later epoch.
     let epoch = {
@@ -573,16 +582,28 @@ async fn online_tile(
             let mut slots = state.tiles.lock().map_err(|_| "tile lock poisoned")?;
             let slot = &mut slots[source.index()];
             match slot {
-                Some(c) => c.clone(),
+                Some(c) => {
+                    // The slot holds the client of the configuration current when it was built;
+                    // `replace_custom` empties it under this same lock when that changes.
+                    if source == tiles::Source::Custom {
+                        let custom = state.custom.lock().map_err(|_| "custom lock poisoned")?;
+                        if custom.as_ref().map(|c| c.id()) != custom_id.as_deref() {
+                            return Err(STALE_CUSTOM.to_string());
+                        }
+                    }
+                    c.clone()
+                }
                 None => {
-                    let dir = state.tiles_root.join(source.dir_name());
                     let client = if source == tiles::Source::Custom {
                         let custom = state.custom.lock().map_err(|_| "custom lock poisoned")?;
                         let custom = custom
                             .as_ref()
-                            .ok_or("Add your own imagery source in Settings first.")?;
+                            .filter(|c| Some(c.id()) == custom_id.as_deref())
+                            .ok_or(STALE_CUSTOM)?;
+                        let dir = state.tiles_root.join(tiles::custom_dir_name(custom.id()));
                         tiles::TileClient::new_custom(custom, &dir)
                     } else {
+                        let dir = state.tiles_root.join(source.dir_name());
                         tiles::TileClient::new(source, &dir)
                     };
                     let c = Arc::new(client.map_err(|e| e.to_string())?);
@@ -612,10 +633,20 @@ async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
             .map_err(|_| "tile lock poisoned")?
             .clone();
         let mut total = tiles::Cleared::default();
-        for source in tiles::Source::CACHED {
+        let custom_dir = state
+            .custom
+            .lock()
+            .map_err(|_| "custom lock poisoned")?
+            .as_ref()
+            .map(|c| tiles::custom_dir_name(c.id()));
+        let dirs = tiles::Source::ALL
+            .into_iter()
+            .map(|s| (s, s.dir_name().to_string()))
+            .chain(custom_dir.map(|d| (tiles::Source::Custom, d)));
+        for (source, dir) in dirs {
             let cleared = match &clients[source.index()] {
                 Some(c) => c.clear(),
-                None => tiles::clear_cache(&state.tiles_root.join(source.dir_name())),
+                None => tiles::clear_cache(&state.tiles_root.join(dir)),
             }
             .map_err(|e| e.to_string())?;
             total.files += cleared.files;
@@ -628,25 +659,34 @@ async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
 }
 
 const CUSTOM_FILE: &str = "custom-imagery.json";
+const STALE_CUSTOM: &str = "That imagery source was replaced or removed.";
 
 /// The saved own imagery source, if the file is there and still passes every check. An unreadable
-/// or invalid file counts as no source.
+/// or invalid file counts as no source. Cache folders of any other configuration are removed, so
+/// an interrupted replacement or a failed deletion leaves nothing readable behind.
 fn load_custom(dir: &std::path::Path) -> Option<tiles::CustomSource> {
-    let text = std::fs::read_to_string(dir.join(CUSTOM_FILE)).ok()?;
-    let saved: tiles::CustomSource = serde_json::from_str(&text).ok()?;
-    tiles::CustomSource::new(&saved.template(), &saved.credit).ok()
+    let loaded = std::fs::read_to_string(dir.join(CUSTOM_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str::<tiles::CustomSource>(&text).ok())
+        .and_then(|saved| tiles::CustomSource::restore(&saved));
+    tiles::sweep_custom_caches(dir, loaded.as_ref().map(|c| c.id()));
+    loaded
 }
 
-/// The host and credit of the person's own imagery source, or `None`. The address itself, which
-/// may hold a key, is never sent to the window.
+/// The host, credit and id of the person's own imagery source, or `None`. The address itself,
+/// which may hold a key, is never sent back to the window.
 #[tauri::command]
 fn custom_imagery(state: tauri::State<'_, AppState>) -> CmdResult<Option<tiles::CustomInfo>> {
     let custom = state.custom.lock().map_err(|_| "custom lock poisoned")?;
     Ok(custom.as_ref().map(|c| c.info()))
 }
 
-/// Saves (or, with `None`, removes) the person's own imagery source. Its cached tiles are cleared,
-/// because tiles from the old address must never answer for the new one.
+/// Saves (or, with `None`, removes) the person's own imagery source. The new configuration is
+/// written first and only then does anything in memory change, so a failed write changes nothing.
+/// The old client is retired, which refuses what it still has queued and stops it saving what it is
+/// fetching; its cache folder is deleted best effort, and the next start deletes whatever is left.
+/// Every saved configuration has a new id and so a cache folder of its own: the new source can
+/// never be answered from the old one's tiles, whether or not that deletion worked.
 fn replace_custom(
     state: &AppState,
     next: Option<tiles::CustomSource>,
@@ -656,23 +696,20 @@ fn replace_custom(
     let file = state.tiles_root.join(CUSTOM_FILE);
     match &next {
         Some(c) => {
-            let json = serde_json::to_vec(c).map_err(|e| e.to_string())?;
-            thumbs::write_atomic(&file, &json)
-                .map_err(|e| format!("The source could not be saved: {e}"))?;
+            let json = serde_json::to_vec(c).map_err(|_| "The source could not be saved.")?;
+            tiles::write_private(&file, &json).map_err(|_| "The source could not be saved.")?;
         }
         None => match std::fs::remove_file(&file) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("The source could not be removed: {e}")),
+            Err(_) => return Err("The source could not be removed.".into()),
         },
     }
-    let index = tiles::Source::Custom.index();
-    match slots[index].take() {
-        Some(client) => client.clear(),
-        None => tiles::clear_cache(&state.tiles_root.join(tiles::Source::Custom.dir_name())),
+    if let Some(old) = slots[tiles::Source::Custom.index()].take() {
+        old.retire();
     }
-    .map_err(|e| e.to_string())?;
     *custom = next;
+    tiles::sweep_custom_caches(&state.tiles_root, custom.as_ref().map(|c| c.id()));
     Ok(custom.as_ref().map(|c| c.info()))
 }
 
@@ -1420,7 +1457,11 @@ mod tests {
             .unwrap();
         let json = serde_json::to_vec(&src).unwrap();
         std::fs::write(dir.path().join(CUSTOM_FILE), &json).unwrap();
+        // A folder of some other configuration (an interrupted replacement) is removed on load.
+        let stale = dir.path().join(tiles::custom_dir_name(&"0".repeat(32)));
+        std::fs::create_dir_all(&stale).unwrap();
         assert_eq!(load_custom(dir.path()), Some(src));
+        assert!(!stale.exists());
         // A file edited by hand to something the checks refuse is ignored, as is a damaged one.
         let bad = String::from_utf8(json)
             .unwrap()
@@ -1429,6 +1470,50 @@ mod tests {
         assert!(load_custom(dir.path()).is_none());
         std::fs::write(dir.path().join(CUSTOM_FILE), b"{").unwrap();
         assert!(load_custom(dir.path()).is_none());
+    }
+
+    /// The renderer can call only commands that are in `build.rs`'s list and granted by the
+    /// default capability. Unit tests call functions directly and would not notice a command
+    /// missing from either, so this checks that all three lists agree.
+    #[test]
+    fn every_registered_command_is_declared_and_granted_to_the_window() {
+        let quoted = |text: &str| -> Vec<String> {
+            text.split('"')
+                .skip(1)
+                .step_by(2)
+                .map(String::from)
+                .collect()
+        };
+        let build = include_str!("../build.rs");
+        let list = &build[build.find("const COMMANDS").unwrap()..];
+        let declared = quoted(&list[..list.find("];").unwrap()]);
+        let capability = include_str!("../capabilities/default.json");
+        let source = include_str!("lib.rs");
+        let handler =
+            &source[source.find("generate_handler![").unwrap() + "generate_handler![".len()..];
+        let registered: Vec<String> = handler[..handler.find(']').unwrap()]
+            .split(',')
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .collect();
+        assert!(registered.len() > 40);
+        for name in &registered {
+            assert!(
+                declared.contains(name),
+                "{name} is not in build.rs COMMANDS"
+            );
+        }
+        for name in &declared {
+            assert!(
+                registered.contains(name),
+                "{name} is declared but not registered"
+            );
+            let permission = format!("\"allow-{}\"", name.replace('_', "-"));
+            assert!(
+                capability.contains(&permission),
+                "{permission} is not granted"
+            );
+        }
     }
 
     fn photo(rel: &str, hash: &str, gps: Gps) -> NewPhoto {

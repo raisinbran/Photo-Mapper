@@ -85,6 +85,8 @@
   let custom = $state<CustomImagery | null>(null);
   let customLoaded = $state(false);
   let customError = $state<string | null>(null);
+  /** A save or removal is running; the form's buttons wait for it. */
+  let customBusy = $state(false);
   let showMissing = $state(localStorage.getItem('pm.showMissing') !== 'false');
   let basemap = $state<Basemap>(readBasemap(localStorage.getItem('pm.basemap')));
   let readyMs = $state<number | null>(null);
@@ -515,25 +517,45 @@
     }
   }
 
+  /** Asks native code what is actually saved, after a call whose outcome is not certain. */
+  async function resyncCustom() {
+    try {
+      custom = await api.customImagery();
+    } catch {
+      /* the next successful call corrects it */
+    }
+  }
+
   async function saveCustom(template: string, credit: string): Promise<boolean> {
+    if (customBusy) return false;
+    customBusy = true;
     customError = null;
     try {
       custom = await api.setCustomImagery(template, credit);
       basemap = 'custom';
       return true;
     } catch (e) {
-      customError = String(e);
+      // Native code changes nothing when it refuses or fails to save; what it holds is shown.
+      customError = `Nothing was changed. ${e}`;
+      await resyncCustom();
       return false;
+    } finally {
+      customBusy = false;
     }
   }
 
   async function removeCustom() {
+    if (customBusy) return;
+    customBusy = true;
     customError = null;
     try {
       custom = await api.removeCustomImagery();
       if (basemap === 'custom') basemap = readBasemap(null);
     } catch (e) {
-      customError = String(e);
+      customError = `Nothing was changed. ${e}`;
+      await resyncCustom();
+    } finally {
+      customBusy = false;
     }
   }
 
@@ -887,6 +909,7 @@
         {onlineError}
         {custom}
         {customError}
+        {customBusy}
         onsavecustom={saveCustom}
         onremovecustom={removeCustom}
         onclearcache={() => api.clearTileCache()}

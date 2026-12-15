@@ -5,7 +5,7 @@ export const TILE_SCHEME = 'pmtile';
 export type Basemap = 'usgs' | 'eox2016' | 'osm' | 'custom';
 
 /** The person's own imagery source as native code reports it: never the address, which may hold a key. */
-export type CustomImagery = { host: string; credit: string };
+export type CustomImagery = { host: string; credit: string; id: string };
 
 export type BasemapInfo = {
   id: Basemap;
@@ -63,16 +63,22 @@ export function usableBasemap(choice: Basemap, custom: CustomImagery | null): Ba
   return choice === 'custom' && !custom ? DEFAULT_BASEMAP : choice;
 }
 
-export function tileUrl(id: Basemap): string {
-  return `${TILE_SCHEME}://${id}/{z}/{x}/{y}`;
+/**
+ * The tile address template of a map layer. The person's own source is named by its configuration
+ * id, which is new on every save, so a late answer for a replaced source can never be taken for
+ * the current one: native code refuses an id that is no longer current.
+ */
+export function tileUrl(id: Basemap, own: CustomImagery | null = null): string {
+  const name = id === 'custom' && own ? `custom-${own.id}` : id;
+  return `${TILE_SCHEME}://${name}/{z}/{x}/{y}`;
 }
 
 /** The native refusal for a tile outside a service's coverage; the map just shows nothing there. */
 export const MISSING_TILE = 'no map tile here';
 
 /** Source, z, x and y from a `pmtile://source/z/x/y` URL, or null for anything else. */
-export function parseTileUrl(url: string): { source: Basemap; z: number; x: number; y: number } | null {
-  const m = /^pmtile:\/\/(usgs|eox2016|osm|custom)\/(\d{1,2})\/(\d{1,10})\/(\d{1,10})$/.exec(url);
+export function parseTileUrl(url: string): { source: string; z: number; x: number; y: number } | null {
+  const m = /^pmtile:\/\/(usgs|eox2016|osm|custom-[0-9a-f]{32})\/(\d{1,2})\/(\d{1,10})\/(\d{1,10})$/.exec(url);
   if (!m) return null;
-  return { source: m[1] as Basemap, z: Number(m[2]), x: Number(m[3]), y: Number(m[4]) };
+  return { source: m[1], z: Number(m[2]), x: Number(m[3]), y: Number(m[4]) };
 }

@@ -8,7 +8,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -49,15 +49,7 @@ pub enum Source {
 
 impl Source {
     /// The sources with a fixed, built-in host.
-    #[cfg(test)]
     pub const ALL: [Source; 3] = [Source::Osm, Source::UsgsImagery, Source::Eox2016];
-    /// Every source that has a cache folder, the person's own included.
-    pub const CACHED: [Source; 4] = [
-        Source::Osm,
-        Source::UsgsImagery,
-        Source::Eox2016,
-        Source::Custom,
-    ];
 
     /// The name the window uses; anything else is refused.
     pub fn parse(name: &str) -> Option<Source> {
@@ -65,7 +57,6 @@ impl Source {
             "osm" => Some(Source::Osm),
             "usgs" => Some(Source::UsgsImagery),
             "eox2016" => Some(Source::Eox2016),
-            "custom" => Some(Source::Custom),
             _ => None,
         }
     }
@@ -80,6 +71,7 @@ impl Source {
             Source::Osm => "tiles-osm",
             Source::UsgsImagery => "tiles-usgs-imagery",
             Source::Eox2016 => "tiles-eox-2016",
+            // Only the shared prefix: each configuration has its own folder (`custom_dir_name`).
             Source::Custom => "tiles-custom",
         }
     }
@@ -144,11 +136,26 @@ impl Source {
 
 /// An imagery source the person typed in: an XYZ template such as
 /// `https://tiles.example.com/{z}/{x}/{y}.jpg?key=...`. Templates often carry a company key, so
-/// only `host` and `credit` ever leave native code.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+/// after the person has typed it, only `host`, `credit` and `id` ever leave native code.
+///
+/// `id` names this exact configuration: it is random and new on every save, so a replaced source
+/// (even on the same host with the same credit) never shares a cache folder, a request binding or
+/// a map layer with the one before it. It reveals nothing about the template.
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CustomSource {
     template: String,
     pub credit: String,
+    id: String,
+}
+
+// By hand, so no derived `Debug` can ever print the template (it may hold a key).
+impl std::fmt::Debug for CustomSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CustomSource")
+            .field("host", &self.host())
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the window may know about the person's own source.
@@ -156,6 +163,164 @@ pub struct CustomSource {
 pub struct CustomInfo {
     pub host: String,
     pub credit: String,
+    pub id: String,
+}
+
+/// 32 lower-case hex digits, from the operating system's per-process random seed, the clock and a
+/// counter. It only has to be unique and unguessable enough not to collide, not secret.
+fn new_config_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut out = String::with_capacity(32);
+    for _ in 0..2 {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(NEXT.fetch_add(1, Ordering::Relaxed));
+        h.write_u64(now());
+        h.write_u32(std::process::id());
+        out.push_str(&format!("{:016x}", h.finish()));
+    }
+    out
+}
+
+fn is_config_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The cache folder's name for one configuration.
+pub fn custom_dir_name(id: &str) -> String {
+    format!("tiles-custom-{id}")
+}
+
+/// The configuration id in a window-supplied source name `custom-<id>`, if it has that shape.
+pub fn parse_custom_name(name: &str) -> Option<&str> {
+    name.strip_prefix("custom-").filter(|id| is_config_id(id))
+}
+
+/// Removes every custom-source cache folder except `keep`'s, such as those of replaced or removed
+/// sources whose deletion failed or was interrupted. Best effort: a folder that cannot be removed
+/// is never read, because no client is built for its id, and the next sweep tries again.
+pub fn sweep_custom_caches(root: &Path, keep: Option<&str>) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let keep = keep.map(custom_dir_name);
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.starts_with("tiles-custom") && Some(name) != keep.as_deref() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Writes `bytes` to `path` through a new temporary file that only the current user can open
+/// (owner-only mode on Unix; Windows keeps the folder's inherited access list), then renames it.
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let tmp = path.with_extension(format!(
+        "tmp{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let result = (|| {
+        let mut f = options.open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Whether an address is one a public imagery host could have. Refuses loopback, private,
+/// link-local, shared (carrier-grade NAT), documentation, benchmarking, multicast, unspecified and
+/// reserved ranges, and any IPv6 form that embeds or maps such an IPv4 address.
+fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            !(a == 0
+                || a == 10
+                || a == 127
+                || a >= 224
+                || (a == 100 && (64..=127).contains(&b))
+                || (a == 169 && b == 254)
+                || (a == 172 && (16..=31).contains(&b))
+                || (a == 192 && b == 0 && c == 0)
+                || (a == 192 && b == 0 && c == 2)
+                || (a == 192 && b == 168)
+                || (a == 198 && (b == 18 || b == 19))
+                || (a == 198 && b == 51 && c == 100)
+                || (a == 203 && b == 0 && c == 113))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(v4));
+            }
+            let s = v6.segments();
+            // Built-in forms that carry an IPv4 address: NAT64 (64:ff9b::/96), 6to4 (2002::/16)
+            // and the deprecated IPv4-compatible form (::a.b.c.d).
+            let embedded = |hi: u16, lo: u16| {
+                let [a, b] = hi.to_be_bytes();
+                let [c, d] = lo.to_be_bytes();
+                std::net::Ipv4Addr::new(a, b, c, d)
+            };
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                return is_public_ip(IpAddr::V4(embedded(s[6], s[7])));
+            }
+            if s[0] == 0x2002 {
+                return is_public_ip(IpAddr::V4(embedded(s[1], s[2])));
+            }
+            if s[..6] == [0; 6] {
+                return false;
+            }
+            !(v6.is_unspecified()
+                || v6.is_loopback()
+                || v6.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00 // unique local
+                || (s[0] & 0xffc0) == 0xfe80 // link-local
+                || (s[0] & 0xffc0) == 0xfec0 // deprecated site-local
+                || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
+                || (s[0] == 0x0100 && s[1..4] == [0, 0, 0])) // discard-only
+        }
+    }
+}
+
+/// Resolves host names like `inner` but returns only public addresses, and fails when none is:
+/// the check happens on every connection, so a name that later points somewhere private, or
+/// returns a mix, never reaches a non-public address, and there is no fallback to unchecked ones.
+#[derive(Debug)]
+struct PublicOnly<R>(R);
+
+impl<R: ureq::unversioned::resolver::Resolver> ureq::unversioned::resolver::Resolver
+    for PublicOnly<R>
+{
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let all = self.0.resolve(uri, config, timeout)?;
+        let mut out = self.empty();
+        for addr in all.iter().filter(|a| is_public_ip(a.ip())) {
+            out.push(*addr);
+        }
+        if out.is_empty() {
+            return Err(ureq::Error::HostNotFound);
+        }
+        Ok(out)
+    }
 }
 
 const MAX_TEMPLATE: usize = 1000;
@@ -248,12 +413,22 @@ impl CustomSource {
         Ok(CustomSource {
             template: format!("https://{host}{tail}"),
             credit: credit.to_string(),
+            id: new_config_id(),
         })
     }
 
-    /// The validated address, for saving it again.
-    pub fn template(&self) -> String {
-        self.template.clone()
+    /// A saved source read back: its address and credit must pass every check again, and its id
+    /// must have the right shape, or it counts as no source at all.
+    pub fn restore(saved: &CustomSource) -> Option<CustomSource> {
+        let checked = CustomSource::new(&saved.template, &saved.credit).ok()?;
+        is_config_id(&saved.id).then(|| CustomSource {
+            id: saved.id.clone(),
+            ..checked
+        })
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     pub fn host(&self) -> String {
@@ -265,6 +440,7 @@ impl CustomSource {
         CustomInfo {
             host: self.host(),
             credit: self.credit.clone(),
+            id: self.id.clone(),
         }
     }
 
@@ -463,6 +639,9 @@ pub struct TileClient {
     base: String,
     /// Set only for `Source::Custom`.
     custom: Option<CustomSource>,
+    /// Set when the person replaced or removed this client's source: it then admits nothing new
+    /// and saves nothing, so nothing it was still fetching can reach another configuration.
+    retired: AtomicBool,
     cache: PathBuf,
     gate: Gate,
     writes: Mutex<u32>,
@@ -471,6 +650,23 @@ pub struct TileClient {
     generation: Mutex<u64>,
     cooldown: Duration,
     paused_until: Mutex<Option<Instant>>,
+}
+
+fn agent_config(
+    tls: TlsConfig,
+    https_only: bool,
+) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    ureq::Agent::config_builder()
+        .user_agent(concat!(
+            "PhotoMapper/",
+            env!("CARGO_PKG_VERSION"),
+            " (desktop app; +https://github.com/raisinbran/Photo-Mapper)"
+        ))
+        .tls_config(tls)
+        .max_redirects(0)
+        .https_only(https_only)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(10)))
 }
 
 fn now() -> u64 {
@@ -537,9 +733,58 @@ impl TileClient {
 
     /// The client for the person's own source. Same limits as the built-in ones.
     pub fn new_custom(custom: &CustomSource, cache: &Path) -> Result<Self, TileError> {
-        let mut client = Self::build(Source::Custom, "", cache, true, production_tls(), COOLDOWN)?;
+        Self::custom_with_resolver(
+            custom,
+            cache,
+            true,
+            production_tls(),
+            COOLDOWN,
+            PublicOnly(ureq::unversioned::resolver::DefaultResolver::default()),
+        )
+    }
+
+    /// The person's own source gets two protections the built-in hosts do not need: connections
+    /// only go to public addresses (checked on every name lookup), and system proxy settings are
+    /// ignored, because a proxy would do the lookup itself and bypass that check.
+    fn custom_with_resolver(
+        custom: &CustomSource,
+        cache: &Path,
+        https_only: bool,
+        tls: TlsConfig,
+        cooldown: Duration,
+        resolver: impl ureq::unversioned::resolver::Resolver,
+    ) -> Result<Self, TileError> {
+        let config = agent_config(tls, https_only).proxy(None).build();
+        let agent = ureq::Agent::with_parts(
+            config,
+            ureq::unversioned::transport::DefaultConnector::default(),
+            resolver,
+        );
+        let mut client = Self::build_with(Source::Custom, "", cache, agent, cooldown)?;
         client.custom = Some(custom.clone());
         Ok(client)
+    }
+
+    /// Ends this client's use: from now on it admits nothing, waiting requests give up, and
+    /// downloads still in flight are not saved.
+    pub fn retire(&self) {
+        self.retired.store(true, Ordering::SeqCst);
+        *self.generation.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.wake();
+    }
+
+    fn is_retired(&self) -> bool {
+        self.retired.load(Ordering::SeqCst)
+    }
+
+    /// Error text for the window. For the person's own source it never repeats what the transport
+    /// said, because that can quote the address, which may hold a key.
+    fn say(&self, detail: impl std::fmt::Display) -> String {
+        if self.custom.is_some() {
+            "the imagery host could not be used".to_string()
+        } else {
+            detail.to_string()
+        }
     }
 
     fn build(
@@ -550,25 +795,29 @@ impl TileClient {
         tls: TlsConfig,
         cooldown: Duration,
     ) -> Result<Self, TileError> {
+        Self::build_with(
+            source,
+            base,
+            cache,
+            agent_config(tls, https_only).build().into(),
+            cooldown,
+        )
+    }
+
+    fn build_with(
+        source: Source,
+        base: &str,
+        cache: &Path,
+        agent: ureq::Agent,
+        cooldown: Duration,
+    ) -> Result<Self, TileError> {
         std::fs::create_dir_all(cache).map_err(|e| TileError::Cache(e.to_string()))?;
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .user_agent(concat!(
-                "PhotoMapper/",
-                env!("CARGO_PKG_VERSION"),
-                " (desktop app; +https://github.com/raisinbran/Photo-Mapper)"
-            ))
-            .tls_config(tls)
-            .max_redirects(0)
-            .https_only(https_only)
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(10)))
-            .build()
-            .into();
         Ok(TileClient {
             agent,
             source,
             base: base.to_string(),
             custom: None,
+            retired: AtomicBool::new(false),
             cache: cache.to_path_buf(),
             gate: Gate {
                 busy: Mutex::new(0),
@@ -610,7 +859,7 @@ impl TileClient {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         // Held until the write is done, so a clear cannot slip between the check and the rename.
         let generation = self.generation.lock().unwrap_or_else(|e| e.into_inner());
-        if *generation != born {
+        if *generation != born || self.is_retired() {
             return Ok(());
         }
         let file = self.file(key);
@@ -661,6 +910,9 @@ impl TileClient {
     /// without touching the network. One admitted before a withdrawal is not recalled: the transport
     /// may still open its connection, and one already open finishes.
     pub fn tile_if(&self, key: TileKey, permit: &dyn Fn() -> bool) -> Result<Vec<u8>, TileError> {
+        // A retired client is refused at every check, including the last one before the request
+        // is handed to the HTTP library.
+        let permit = &|| permit() && !self.is_retired();
         if !permit() {
             return Err(TileError::NotPermitted);
         }
@@ -730,7 +982,7 @@ impl TileClient {
         if !permit() {
             return Err(TileError::NotPermitted);
         }
-        let mut resp = req.call().map_err(|e| TileError::Network(e.to_string()))?;
+        let mut resp = req.call().map_err(|e| TileError::Network(self.say(e)))?;
         let status = resp.status().as_u16();
         let header = |name: &str| {
             resp.headers()
@@ -774,7 +1026,7 @@ impl TileClient {
             .with_config()
             .limit(MAX_TILE_BYTES)
             .read_to_vec()
-            .map_err(|e| TileError::BadResponse(e.to_string()))?;
+            .map_err(|e| TileError::BadResponse(self.say(e)))?;
         if !self.source.accepts(Some(&kind), &bytes) {
             return Err(TileError::BadResponse("not an image this map sends".into()));
         }
@@ -1432,6 +1684,160 @@ mod tests {
         assert_eq!(dirs.len(), 3);
     }
 
+    /// A source for a plain-http loopback test server; `CustomSource::new` refuses those on purpose.
+    fn loopback_custom(template: &str) -> CustomSource {
+        CustomSource {
+            template: template.to_string(),
+            credit: "c".into(),
+            id: new_config_id(),
+        }
+    }
+
+    /// Answers a fixed list of addresses, standing in for DNS.
+    #[derive(Debug)]
+    struct Fake(Arc<Mutex<Vec<std::net::SocketAddr>>>);
+
+    impl ureq::unversioned::resolver::Resolver for Fake {
+        fn resolve(
+            &self,
+            _: &ureq::http::Uri,
+            _: &ureq::config::Config,
+            _: ureq::unversioned::transport::NextTimeout,
+        ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+            let mut out = self.empty();
+            for a in self.0.lock().unwrap().iter() {
+                out.push(*a);
+            }
+            Ok(out)
+        }
+    }
+
+    fn lookup(
+        answer: &Arc<Mutex<Vec<std::net::SocketAddr>>>,
+    ) -> Result<Vec<std::net::SocketAddr>, ureq::Error> {
+        use ureq::unversioned::resolver::Resolver;
+        let r = PublicOnly(Fake(answer.clone()));
+        let uri: ureq::http::Uri = "https://tiles.example.com/".parse().unwrap();
+        let timeout = ureq::unversioned::transport::NextTimeout {
+            after: ureq::unversioned::transport::time::Duration::NotHappening,
+            reason: ureq::Timeout::Global,
+            per_read: None,
+            per_write: None,
+        };
+        r.resolve(&uri, &ureq::config::Config::default(), timeout)
+            .map(|a| a.iter().copied().collect())
+    }
+
+    /// A client for the loopback test server: plain http and no address filter, like the other
+    /// tests; the filter itself is tested on its own and through `new_custom`.
+    fn loopback_client(custom: &CustomSource, dir: &Scratch) -> TileClient {
+        TileClient::custom_with_resolver(
+            custom,
+            &dir.path().join(custom_dir_name(custom.id())),
+            false,
+            production_tls(),
+            Duration::from_secs(60),
+            ureq::unversioned::resolver::DefaultResolver::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn only_public_addresses_are_ever_used() {
+        let ip = |s: &str| is_public_ip(s.parse().unwrap());
+        for public in [
+            "93.184.216.34",
+            "8.8.8.8",
+            "172.32.0.1",
+            "100.63.0.1",
+            "2606:4700::1111",
+        ] {
+            assert!(ip(public), "{public}");
+        }
+        for private in [
+            "0.0.0.0",
+            "10.1.2.3",
+            "127.0.0.1",
+            "127.255.255.254",
+            "169.254.169.254",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
+            "100.64.0.1",
+            "198.18.0.1",
+            "192.0.2.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "fe80::1",
+            "fc00::1",
+            "fd12:3456::1",
+            "fec0::1",
+            "ff02::1",
+            "2001:db8::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:192.168.0.1",
+            "::10.0.0.1",
+            "64:ff9b::a00:1",
+            "64:ff9b::7f00:1",
+            "2002:7f00:1::1",
+            "2002:c0a8:101::1",
+        ] {
+            assert!(!ip(private), "{private}");
+        }
+        // The same names with a public address inside are fine.
+        assert!(ip("::ffff:93.184.216.34"));
+        assert!(ip("64:ff9b::5db8:d822"));
+    }
+
+    #[test]
+    fn the_resolver_drops_non_public_answers_each_time_and_never_falls_back() {
+        let sa = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+        let answer = Arc::new(Mutex::new(vec![
+            sa("127.0.0.1:443"),
+            sa("93.184.216.34:443"),
+            sa("[::1]:443"),
+            sa("10.0.0.5:443"),
+            sa("[2606:4700::1111]:443"),
+        ]));
+        // A mixed answer keeps only the public addresses.
+        assert_eq!(
+            lookup(&answer).unwrap(),
+            vec![sa("93.184.216.34:443"), sa("[2606:4700::1111]:443")]
+        );
+        // The name later points somewhere private: refused, with no unchecked fallback.
+        *answer.lock().unwrap() = vec![sa("192.168.1.10:443"), sa("[fe80::1]:443")];
+        assert!(matches!(lookup(&answer), Err(ureq::Error::HostNotFound)));
+        // And back again: the check is made on every lookup, not remembered.
+        *answer.lock().unwrap() = vec![sa("8.8.8.8:443")];
+        assert_eq!(lookup(&answer).unwrap(), vec![sa("8.8.8.8:443")]);
+    }
+
+    #[test]
+    fn a_production_custom_client_will_not_connect_to_a_loopback_address() {
+        let dir = Scratch::new("tiles-custom-private");
+        let (base, hits, _) =
+            serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
+        let custom = loopback_custom(&format!("{base}/{{z}}/{{x}}/{{y}}.png"));
+        // Plain http allowed so only the address filter can be what refuses it.
+        let c = TileClient::custom_with_resolver(
+            &custom,
+            &dir.path().join(custom_dir_name(custom.id())),
+            false,
+            production_tls(),
+            Duration::from_secs(60),
+            PublicOnly(ureq::unversioned::resolver::DefaultResolver::default()),
+        )
+        .unwrap();
+        let key = TileKey::new(Source::Custom, 1, 0, 0).unwrap();
+        assert!(matches!(c.tile(key), Err(TileError::Network(_))));
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
     #[test]
     fn a_custom_source_must_be_https_on_a_public_host_with_all_placeholders_and_a_credit() {
         // Built apart so no address-like text sits in the source (the privacy gate looks for it).
@@ -1443,10 +1849,18 @@ mod tests {
             src.info(),
             CustomInfo {
                 host: "tiles.example.com".into(),
-                credit: "Example Imagery Co.".into()
+                credit: "Example Imagery Co.".into(),
+                id: src.id().to_string(),
             }
         );
+        assert!(is_config_id(src.id()));
+        // Neither the window's view nor any debug text can show the address or its key.
         assert!(!format!("{:?}", src.info()).contains("SECRET"));
+        assert!(!format!("{src:?}").contains("SECRET"));
+        assert!(!serde_json::to_string(&src.info())
+            .unwrap()
+            .contains("SECRET"));
+        assert!(!src.id().contains("SECRET"));
         assert!(ok("https://tiles.example.com:443/{z}/{x}/{-y}.png").is_ok());
         assert!(ok("https://a.b/{z}/{x}/{y}").is_ok());
         for bad in [
@@ -1499,9 +1913,9 @@ mod tests {
             TileKey::new(Source::Custom, 20, 0, 0),
             Err(TileError::BadCoordinates)
         );
-        assert_eq!(Source::parse("custom"), Some(Source::Custom));
+        // The window names its own source `custom-<id>`; the bare word is not a source.
+        assert_eq!(Source::parse("custom"), None);
         assert_eq!(Source::Custom.index(), 3);
-        assert_eq!(Source::CACHED[3], Source::Custom);
         assert_eq!(Source::Custom.dir_name(), "tiles-custom");
     }
 
@@ -1515,20 +1929,205 @@ mod tests {
             _ => response("404 Not Found", "", b"no"),
         });
         // Built by hand: `CustomSource::new` refuses the plain-http loopback address on purpose.
-        let custom = CustomSource {
-            template: format!("{base}/t/{{z}}/{{x}}/{{-y}}.jpg?k=1"),
-            credit: "c".into(),
-        };
-        let mut c = source_client(Source::Custom, "", &dir);
-        c.custom = Some(custom);
+        let custom = loopback_custom(&format!("{base}/t/{{z}}/{{x}}/{{-y}}.jpg?k=1"));
+        let c = loopback_client(&custom, &dir);
         // z=2, x=1, y=0 flips to row 3.
         let key = TileKey::new(Source::Custom, 2, 1, 0).unwrap();
         assert_eq!(c.tile(key).unwrap(), jpeg);
         assert_eq!(c.tile(key).unwrap(), jpeg);
         assert_eq!(hits.load(Ordering::SeqCst), 1);
-        assert!(dir.path().join("tiles-custom/2/1/0.img").exists());
+        assert!(dir
+            .path()
+            .join(custom_dir_name(custom.id()))
+            .join("2/1/0.img")
+            .exists());
         let key = TileKey::new(Source::Custom, 2, 0, 0).unwrap();
         assert_eq!(c.tile(key), Err(TileError::Missing));
+    }
+
+    #[test]
+    fn a_retired_custom_client_refuses_what_is_queued_and_saves_nothing_in_flight() {
+        let dir = Scratch::new("tiles-custom-retire");
+        let (base, arrived, release) = serve_held();
+        let custom = loopback_custom(&format!("{base}/{{z}}/{{x}}/{{y}}.png"));
+        let c = Arc::new(loopback_client(&custom, &dir));
+        let mut jobs = Vec::new();
+        for x in 0..3u32 {
+            let c = c.clone();
+            jobs.push(std::thread::spawn(move || {
+                c.tile_if(TileKey::new(Source::Custom, 2, x, 0).unwrap(), &|| true)
+            }));
+            if x < 2 {
+                wait_until("slot taken", || {
+                    arrived.load(Ordering::SeqCst) == x as usize + 1
+                });
+            }
+        }
+        std::thread::sleep(Duration::from_millis(150)); // the third is now queued
+        c.retire();
+        std::thread::sleep(Duration::from_millis(100));
+        release.store(true, Ordering::SeqCst);
+        let results: Vec<_> = jobs.into_iter().map(|j| j.join().unwrap()).collect();
+        // The queued request gave up and never reached the network.
+        assert_eq!(results[2], Err(TileError::NotPermitted));
+        assert_eq!(arrived.load(Ordering::SeqCst), 2);
+        // The two already on the wire may finish for their callers, but nothing was kept.
+        for x in 0..3u32 {
+            assert!(!c
+                .file(TileKey::new(Source::Custom, 2, x, 0).unwrap())
+                .exists());
+        }
+        // A retired client admits nothing new, even a tile it once held.
+        let key = TileKey::new(Source::Custom, 2, 0, 0).unwrap();
+        assert_eq!(c.tile(key), Err(TileError::NotPermitted));
+        assert_eq!(arrived.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_replaced_source_never_answers_for_the_next_even_on_the_same_host() {
+        let dir = Scratch::new("tiles-custom-replace");
+        let (base, hits, _) =
+            serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
+        let t = format!("{base}/{{z}}/{{x}}/{{y}}.png");
+        let a = loopback_custom(&t);
+        let b = loopback_custom(&t); // identical address and credit, saved again
+        assert_ne!(a.id(), b.id());
+        let key = TileKey::new(Source::Custom, 2, 1, 1).unwrap();
+        let ca = loopback_client(&a, &dir);
+        ca.tile(key).unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        // The old folder is still there (as if its deletion had failed), yet the new source
+        // starts empty and asks the host itself.
+        assert!(ca.file(key).exists());
+        let cb = loopback_client(&b, &dir);
+        assert!(!cb.file(key).exists());
+        cb.tile(key).unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        // The real constructor gives two saves of the same text two ids as well.
+        let one = CustomSource::new("https://t.example.com/{z}/{x}/{y}.jpg", "c").unwrap();
+        let two = CustomSource::new("https://t.example.com/{z}/{x}/{y}.jpg", "c").unwrap();
+        assert_ne!(one.id(), two.id());
+        assert_ne!(custom_dir_name(one.id()), custom_dir_name(two.id()));
+    }
+
+    #[test]
+    fn leftover_custom_cache_folders_are_swept_except_the_current_one() {
+        let dir = Scratch::new("tiles-custom-sweep");
+        let keep = new_config_id();
+        let old = new_config_id();
+        for name in [
+            custom_dir_name(&keep),
+            custom_dir_name(&old),
+            "tiles-custom".to_string(),
+            "tiles-osm".to_string(),
+        ] {
+            std::fs::create_dir_all(dir.path().join(&name).join("2/0")).unwrap();
+            std::fs::write(dir.path().join(&name).join("2/0/0.img"), b"x").unwrap();
+        }
+        sweep_custom_caches(dir.path(), Some(&keep));
+        assert!(dir.path().join(custom_dir_name(&keep)).exists());
+        assert!(!dir.path().join(custom_dir_name(&old)).exists());
+        assert!(!dir.path().join("tiles-custom").exists());
+        assert!(dir.path().join("tiles-osm").exists());
+        // Removed source: every custom folder goes, the built-in ones stay.
+        sweep_custom_caches(dir.path(), None);
+        assert!(!dir.path().join(custom_dir_name(&keep)).exists());
+        assert!(dir.path().join("tiles-osm").exists());
+        sweep_custom_caches(&dir.path().join("missing"), None); // nothing to read: no panic
+        assert_eq!(
+            parse_custom_name(&format!("custom-{keep}")),
+            Some(&keep[..])
+        );
+        for bad in [
+            "custom",
+            "custom-",
+            "custom-xyz",
+            "custom-../../etc",
+            &format!("custom-{}", keep.to_uppercase()),
+        ] {
+            assert_eq!(parse_custom_name(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_saved_source_is_restored_only_if_it_still_passes_every_check() {
+        let src = CustomSource::new("https://t.example.com/{z}/{x}/{y}.jpg?k=1", "Credit").unwrap();
+        let text = serde_json::to_string(&src).unwrap();
+        let back: CustomSource = serde_json::from_str(&text).unwrap();
+        assert_eq!(CustomSource::restore(&back), Some(src.clone()));
+        let edited = |from: &str, to: &str| -> CustomSource {
+            serde_json::from_str(&text.replace(from, to)).unwrap()
+        };
+        assert_eq!(
+            CustomSource::restore(&edited("https://t.example", "http://t.example")),
+            None
+        );
+        assert_eq!(
+            CustomSource::restore(&edited("t.example.com", "10.0.0.1")),
+            None
+        );
+        assert_eq!(CustomSource::restore(&edited(src.id(), "../../x")), None);
+        assert_eq!(CustomSource::restore(&edited("Credit", "")), None);
+    }
+
+    #[test]
+    fn the_custom_source_file_is_private_and_leaves_no_temporary_file() {
+        let dir = Scratch::new("tiles-custom-file");
+        let file = dir.path().join("custom-imagery.json");
+        write_private(&file, b"one").unwrap();
+        write_private(&file, b"two").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"two");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "group/other access: {mode:o}");
+        }
+        // A directory where the file should go fails cleanly and removes its temporary file.
+        let blocked = dir.path().join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        std::fs::write(blocked.join("keep"), b"x").unwrap();
+        assert!(write_private(&blocked, b"x").is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn custom_errors_never_repeat_the_address_or_its_key() {
+        let dir = Scratch::new("tiles-custom-errors");
+        // A port nothing listens on: the transport's own message would quote the address.
+        let closed = {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}", l.local_addr().unwrap())
+        };
+        let custom = loopback_custom(&format!(
+            "{closed}/KEYMARKER42/{{z}}/{{x}}/{{y}}.png?key=KEYMARKER42"
+        ));
+        let c = loopback_client(&custom, &dir);
+        let key = TileKey::new(Source::Custom, 1, 0, 0).unwrap();
+        let err = c.tile(key).unwrap_err();
+        let text = err.to_string();
+        assert!(matches!(err, TileError::Network(_)), "{text}");
+        assert!(
+            !text.contains("KEYMARKER42") && !text.contains("127.0.0.1"),
+            "{text}"
+        );
+        assert!(!format!("{err:?}").contains("KEYMARKER42"));
+        // An oversize body, which the transport reports with its own wording.
+        let (base, _, _) = serve(|_, _| {
+            response(
+                "200 OK",
+                "Content-Type: image/png\r\n",
+                &png(MAX_TILE_BYTES as usize + 10),
+            )
+        });
+        let custom = loopback_custom(&format!("{base}/KEYMARKER42/{{z}}/{{x}}/{{y}}.png"));
+        let c = loopback_client(&custom, &dir);
+        let text = c.tile(key).unwrap_err().to_string();
+        assert!(
+            !text.contains("KEYMARKER42") && !text.contains("127.0.0.1"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -1536,11 +2135,8 @@ mod tests {
         let dir = Scratch::new("tiles-custom-http");
         let (base, hits, _) =
             serve(|_, _| response("200 OK", "Content-Type: image/png\r\n", &png(4)));
-        let custom = CustomSource {
-            template: format!("{base}/{{z}}/{{x}}/{{y}}.png"),
-            credit: "c".into(),
-        };
-        let c = TileClient::new_custom(&custom, &dir.path().join("tiles-custom")).unwrap();
+        let custom = loopback_custom(&format!("{base}/{{z}}/{{x}}/{{y}}.png"));
+        let c = TileClient::new_custom(&custom, &dir.path().join("tiles-custom-x")).unwrap();
         let key = TileKey::new(Source::Custom, 1, 0, 0).unwrap();
         assert!(matches!(c.tile(key), Err(TileError::Network(_))));
         assert_eq!(hits.load(Ordering::SeqCst), 0);

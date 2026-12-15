@@ -340,7 +340,7 @@
       const info = basemapInfo(want, own);
       map.addSource('online', {
         type: 'raster',
-        tiles: [tileUrl(want)],
+        tiles: [tileUrl(want, own)],
         tileSize: 256,
         maxzoom: info.maxzoom,
         attribution: info.credit,

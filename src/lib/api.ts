@@ -317,10 +317,10 @@ export const api = {
   onlineTile: (source: string, z: number, x: number, y: number) =>
     invoke<ArrayBuffer>('online_tile', { source, z, x, y }),
   /** Host and credit of the person's own imagery source, or null. The address is never returned. */
-  customImagery: () => invoke<{ host: string; credit: string } | null>('custom_imagery'),
+  customImagery: () => invoke<{ host: string; credit: string; id: string } | null>('custom_imagery'),
   /** Saves the person's own imagery source after native checks; rejects with the reason. */
   setCustomImagery: (template: string, credit: string) =>
-    invoke<{ host: string; credit: string } | null>('set_custom_imagery', { template, credit }),
+    invoke<{ host: string; credit: string; id: string } | null>('set_custom_imagery', { template, credit }),
   removeCustomImagery: () => invoke<null>('remove_custom_imagery'),
   /** Deletes cached online map tiles; they are fetched again when needed. */
   clearTileCache: () => invoke<{ files: number; bytes: number }>('clear_tile_cache'),

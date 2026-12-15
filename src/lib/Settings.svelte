@@ -20,6 +20,8 @@
     /** The person's own imagery source (host and credit only), if one is saved. */
     custom: CustomImagery | null;
     customError: string | null;
+    /** A save or removal is running. */
+    customBusy: boolean;
     /** Saves the source after native checks; resolves true when it was accepted. */
     onsavecustom: (template: string, credit: string) => Promise<boolean>;
     onremovecustom: () => void;
@@ -49,25 +51,20 @@
     pictureTiming: PictureTimingOutcome | null;
     ontimepictures: () => void;
   };
-  let { theme = $bindable(), info, online, onsetonline, onlineError, custom, customError, onsavecustom, onremovecustom, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
+  let { theme = $bindable(), info, online, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
     $props();
 
   const EXAMPLE = 'https://tiles.example.com/{z}/{x}/{y}.jpg';
   const FLIPPED = '{-y}';
   let template = $state('');
   let creditText = $state('');
-  let savingCustom = $state(false);
 
   async function saveCustom() {
-    savingCustom = true;
-    try {
-      // The address may hold a key: it is cleared from this form as soon as it is accepted.
-      if (await onsavecustom(template, creditText)) {
-        template = '';
-        creditText = '';
-      }
-    } finally {
-      savingCustom = false;
+    // The address may hold a key: it is cleared from this form as soon as it is accepted, and
+    // kept only when the save was refused so it can be corrected.
+    if (await onsavecustom(template, creditText)) {
+      template = '';
+      creditText = '';
     }
   }
 
@@ -148,16 +145,20 @@
       Add an imagery service your organisation already has the right to use, as an XYZ tile address
       such as <span class="mono">{EXAMPLE}</span>
       (use <span class="mono">{FLIPPED}</span> for flipped rows). Only https addresses on a
-      public host name are accepted, and a credit line is required; it is shown on the map. The
-      address is saved in this app's own settings file on this computer (not in the library, so
-      backups and exports never carry it), as readable text because it may contain a key. The
-      window only ever sees the host name. Online maps must be on for it to be used.
+      public host name are accepted (the app also refuses to connect to any private or local
+      address the name points to, and ignores system proxy settings for this source), and a credit
+      line is required; it is shown on the map. The address is saved in this app's own settings
+      file on this computer (not in the library, so backups and exports never carry it), as
+      readable text because it may contain a key. Only you can open the file on macOS and Linux;
+      on Windows it has the same access as the rest of the app's data folder. This form handles
+      the address while you type it, and nothing else in the window sees it after it is saved.
+      Online maps must be on for it to be used.
     </p>
     {#if custom}
       <p class="note" role="status">
         Saved: <span class="mono">{custom.host}</span>. Credit: {custom.credit}
       </p>
-      <button class="button" onclick={onremovecustom}>Remove your own source</button>
+      <button class="button" onclick={onremovecustom} disabled={customBusy}>Remove your own source</button>
     {/if}
     <label class="field">
       Tile address
@@ -167,7 +168,7 @@
       Credit line
       <input type="text" bind:value={creditText} maxlength="200" />
     </label>
-    <button class="button" onclick={saveCustom} disabled={savingCustom || template.trim() === ''}>
+    <button class="button" onclick={saveCustom} disabled={customBusy || template.trim() === ''}>
       {custom ? 'Replace your own source' : 'Save your own source'}
     </button>
     {#if customError}
