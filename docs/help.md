@@ -137,6 +137,22 @@ The page is a vector drawing of the photos and drawings only: each photo is its 
 
 The PDF shows where your photos were taken, so keep it as private as the photos. As with export, the folder must be on a file system that supports hard links. Very large drawings can make a page too big to print. Saving and replacing in the native dialogs on Windows and macOS are not yet verified. Another PDF viewer may show the text in a slightly different font from the preview, because the file leaves the font choice to the viewer. See [Print to PDF: known limits](print-limits.md) for details.
 
+## Print several areas into one PDF
+
+Like publishing several sheets at once from a CAD program, you can save named areas of the map and print them together, one sheet each, into one PDF.
+
+1. Click **Print**, then **Print several areas…**. The print areas panel opens on the right of the map, and each saved area shows on the map as a numbered frame.
+2. Choose a **Print set** or click **New set**. A set is a named list of areas. Sets are separate from your projects and tags and from each other, so unrelated work can keep its own sets. Rename a set in **Set name**; **Delete set** asks first and removes the set and its areas only.
+3. Add areas: click **Draw area** and drag a box on the map (Esc stops), or click **Add current view**. A new area starts with the paper, orientation and scale of the area you chose last.
+4. Click an area in the list or its label on the map to choose it, then set its **Name**, **Paper**, **Orientation** and **Scale**:
+   - **Fit to page** fits the area to the page. Drag its corners to resize it.
+   - A fixed scale (1" = 20', 40', 50' or 100', or 1:500 or 1:1,000) sizes the frame from the paper and the scale, around the area's centre. You can move it but not resize it; choose other paper or another scale to change its size.
+   - Drag a frame's edges or label to move it, or press its label and use the arrow keys (Shift for bigger steps). With the label pressed, Alt and the arrow keys resize a fit-to-page frame from its lower-right corner. **Show on map** moves the map to the area.
+5. In the list, the tick box says whether an area is printed, the arrows change the sheet order, **Copy** makes a copy right after it and **Delete** asks first.
+6. Under **Publish**, set the **Title on every page** and whether to start with a **key page** that outlines and numbers each sheet's area. Click **Preview … pages**. Use **Previous** and **Next** to look through the pages, which are drawn from the file that will be saved, then click **Save PDF…**.
+
+Frames show only while the map faces north and is flat; **Turn north-up** puts it back. Each sheet shows the photos and drawings the map shows now (with the current filters) that fall inside its area, printed the same way as a single page. A set publishes at most 50 areas at once and holds at most 100. Photos and drawings are checked when the pages are made; changing them afterwards does not change the file you save. If an included area is edited, added, removed, left out or moved after the preview, the app refuses to save; make the pages again. See [Print to PDF: known limits](print-limits.md).
+
 ## Check the version
 
 **Settings > About** shows the app's version, how many changes have been added since that version and the short id of the commit it was built from (for example `0.8.1 + 3 changes (abc1234)`), the date of the last update it was built from, the author and where the third-party licences are listed. Quote the whole version line when you report a problem.

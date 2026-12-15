@@ -294,6 +294,39 @@ export type PrintPreview = {
   summary: PrintSummary;
   suggestedName: string;
   bytes: number;
+  /** Pages in the file; the preview shows the first. */
+  pages: number;
+};
+/** Another page of a prepared file, drawn from the same bytes. */
+export type PrintPagePreview = { svg: string; widthPt: number; heightPt: number; summary: PrintSummary };
+export type Extent = { west: number; south: number; east: number; north: number };
+/** One area of a print set. `scale` is a denominator (1:scale), or null to fit the page. */
+export type PrintArea = {
+  id: number;
+  setId: number;
+  name: string;
+  extent: Extent;
+  paper: Paper;
+  landscape: boolean;
+  scale: number | null;
+  /** Whether the area is printed when the set is. */
+  included: boolean;
+  /** Goes up by one on every change. */
+  revision: number;
+};
+/** A named list of areas printed together; independent of projects, tags and other sets. */
+export type PrintSet = { id: number; name: string; areas: PrintArea[] };
+/** Every setting of an area. A fixed-scale box is sized for its page around the box's centre. */
+export type AreaInput = Omit<PrintArea, 'id' | 'setId' | 'revision'>;
+/** Publishes the set's included areas, in order, at the revisions the window showed. */
+export type PublishRequest = {
+  setId: number;
+  title: string;
+  /** The key page's paper, or null for no key page. */
+  keyPage: { paper: Paper; landscape: boolean } | null;
+  areas: { id: number; revision: number }[];
+  photos: PrintRequest['photos'];
+  drawings: PrintRequest['drawings'];
 };
 export type PrintSaved = { fileName: string; bytes: number; replaced: boolean; tempLeft: string | null };
 
@@ -395,6 +428,26 @@ export const api = {
   preparePrint: (request: PrintRequest) => invoke<PrintPreview>('prepare_print', { request }),
   /** Saves the previewed page through the native dialog; null when the person cancels. */
   savePrint: (token: number) => invoke<PrintSaved | null>('save_print', { token }),
+  /** Every print set with its areas in sheet order, sets in name order. */
+  listPrintSets: () => invoke<PrintSet[]>('list_print_sets'),
+  /** Rejects an empty, over-long or already used name (letter case ignored). */
+  createPrintSet: (name: string) => invoke<PrintSet>('create_print_set', { name }),
+  renamePrintSet: (id: number, name: string) => invoke<string>('rename_print_set', { id, name }),
+  /** Removes the set and its areas; nothing else changes. */
+  deletePrintSet: (id: number) => invoke<void>('delete_print_set', { id }),
+  /** Adds the area at the end of the set; resolves to it as stored. */
+  addPrintArea: (setId: number, area: AreaInput) => invoke<PrintArea>('add_print_area', { setId, area }),
+  updatePrintArea: (id: number, area: AreaInput) => invoke<PrintArea>('update_print_area', { id, area }),
+  deletePrintArea: (id: number) => invoke<void>('delete_print_area', { id }),
+  /** A copy named "… copy", placed right after the original. */
+  duplicatePrintArea: (id: number) => invoke<PrintArea>('duplicate_print_area', { id }),
+  /** `ids` must name each of the set's areas once. */
+  reorderPrintAreas: (setId: number, ids: number[]) => invoke<void>('reorder_print_areas', { setId, ids }),
+  /** Composes the set's file from the library; refused if the set or the content changed. */
+  preparePublish: (request: PublishRequest) => invoke<PrintPreview>('prepare_publish', { request }),
+  /** Page `page` (from 0) of the file `token` names. */
+  printPagePreview: (token: number, page: number) =>
+    invoke<PrintPagePreview>('print_page_preview', { token, page }),
   /** Projects first, then tags, each in name order. */
   listGroups: () => invoke<PhotoGroup[]>('list_groups'),
   /** Rejects an empty, over-long or already used name (letter case ignored). */

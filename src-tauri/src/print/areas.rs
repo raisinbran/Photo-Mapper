@@ -1,0 +1,858 @@
+//! Print sets and their areas (#103, schema v12): named lists of map areas to print together
+//! into one file, like publishing several sheets at once from a CAD program. Kept in the library
+//! only. Sets are independent of each other and of projects and tags, so unrelated work can keep
+//! its own sets side by side.
+
+use super::{
+    centre, fixed_extent, projects_large_enough, Extent, Page, Paper, FIXED_SCALES, MAX_LAT,
+};
+use crate::db::{Result, Store, StoreError};
+use crate::organize::{clean_name, MAX_NAME_CHARS};
+use rusqlite::{params, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+
+/// Most areas one set holds.
+pub const MAX_AREAS_PER_SET: usize = 100;
+/// The margin of every published sheet and key page, the one the print panel uses. A
+/// fixed-scale area is sized for its page with this margin when it is saved, so the box that is
+/// stored, shown and printed is one box.
+pub const SHEET_MARGIN_PT: f64 = 36.0;
+/// How far, in degrees, a stored fixed-scale box may differ from the box its centre, page and
+/// scale give, and still be that box: about a millimetre, far below anything a page shows,
+/// and far above the rounding of storing and recomputing it.
+pub const SAME_BOX_DEG: f64 = 1e-8;
+/// Smallest width or height of an area, in degrees, about a metre at the equator.
+const MIN_SPAN_DEG: f64 = 1e-5;
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintSet {
+    pub id: i64,
+    pub name: String,
+    /// The set's areas in sheet order.
+    pub areas: Vec<PrintArea>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintArea {
+    pub id: i64,
+    pub set_id: i64,
+    pub name: String,
+    pub extent: Extent,
+    pub paper: Paper,
+    pub landscape: bool,
+    /// The scale as a denominator (1:`scale`), or `None` to fit the area to the page.
+    pub scale: Option<u32>,
+    /// Whether the area is printed when the set is.
+    pub included: bool,
+    /// Goes up by one on every change, so a publish can tell the area changed since it was shown.
+    pub revision: i64,
+}
+
+/// What the window may set on an area. Every field is typed.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AreaInput {
+    pub name: String,
+    pub extent: Extent,
+    pub paper: Paper,
+    pub landscape: bool,
+    pub scale: Option<u32>,
+    pub included: bool,
+}
+
+/// The extent as stored: west moved into [-180, 180) by whole turns, inside the map's latitude
+/// limit, at least about a metre each way. A fixed-scale area is sized for its page around the
+/// centre it was given, so the stored box is the one that prints.
+pub fn clean_extent(
+    e: Extent,
+    paper: Paper,
+    landscape: bool,
+    scale: Option<u32>,
+) -> Result<Extent> {
+    let bad = |why| Err(StoreError::InvalidValue(why));
+    if ![e.west, e.south, e.east, e.north]
+        .iter()
+        .all(|v| v.is_finite())
+    {
+        return bad("An area's edges must be numbers.");
+    }
+    if e.east - e.west < MIN_SPAN_DEG || e.north - e.south < MIN_SPAN_DEG {
+        return bad("An area is too small to print.");
+    }
+    if e.east - e.west > 360.0 {
+        return bad("An area can be at most once around the world.");
+    }
+    if e.south < -MAX_LAT || e.north > MAX_LAT {
+        return bad("An area reaches beyond the map's latitude limit.");
+    }
+    let e = match scale {
+        None => e,
+        Some(s) => {
+            if !FIXED_SCALES.contains(&s) {
+                return bad("That scale is not one the app offers.");
+            }
+            let (lon, lat) = centre(e);
+            let page = Page {
+                paper,
+                landscape,
+                margin_pt: SHEET_MARGIN_PT,
+            };
+            fixed_extent(lon, lat, page, s).map_err(|_| {
+                StoreError::InvalidValue("At that scale the area reaches beyond the map's limit.")
+            })?
+        }
+    };
+    let turns = ((e.west + 180.0) / 360.0).floor() * 360.0;
+    let mut out = Extent {
+        west: e.west - turns,
+        east: e.east - turns,
+        ..e
+    };
+    // Rounding can leave west a hair under -180 or at 180.
+    if out.west < -180.0 {
+        out.west += 360.0;
+        out.east += 360.0;
+    } else if out.west >= 180.0 {
+        out.west -= 360.0;
+        out.east -= 360.0;
+    }
+    if !projects_large_enough(out) {
+        return bad("An area is too small to print.");
+    }
+    Ok(out)
+}
+
+/// Whether a stored box is the one its scale, page and centre give, within [`SAME_BOX_DEG`].
+fn fits_its_scale(a: &PrintArea) -> bool {
+    let Some(scale) = a.scale else {
+        return true;
+    };
+    clean_extent(a.extent, a.paper, a.landscape, Some(scale)).is_ok_and(|e| {
+        [
+            (e.west, a.extent.west),
+            (e.south, a.extent.south),
+            (e.east, a.extent.east),
+            (e.north, a.extent.north),
+        ]
+        .iter()
+        .all(|(x, y)| (x - y).abs() <= SAME_BOX_DEG)
+    })
+}
+
+fn read_area(r: &Row<'_>) -> rusqlite::Result<(PrintArea, String, String)> {
+    let scale: Option<i64> = r.get(9)?;
+    Ok((
+        PrintArea {
+            id: r.get(0)?,
+            set_id: r.get(1)?,
+            name: r.get(2)?,
+            extent: Extent {
+                west: r.get(3)?,
+                south: r.get(4)?,
+                east: r.get(5)?,
+                north: r.get(6)?,
+            },
+            // Set from the stored name by the caller, which refuses one it does not know.
+            paper: Paper::Letter,
+            landscape: r.get::<_, i64>(8)? == 1,
+            scale: scale.and_then(|s| u32::try_from(s).ok()),
+            included: r.get::<_, i64>(10)? == 1,
+            revision: r.get(11)?,
+        },
+        r.get(12)?,
+        r.get(7)?,
+    ))
+}
+
+/// Every area row in set order with its stored place, for the read check.
+fn read_area_placed(r: &Row<'_>) -> rusqlite::Result<((PrintArea, String, String), i64)> {
+    Ok((read_area(r)?, r.get(13)?))
+}
+
+const AREA_COLUMNS: &str = "id, set_id, name, west, south, east, north, paper, landscape, \
+                            scale, included, revision, name_key";
+
+/// The name with " copy", or " copy 2" and up, cut so the whole stays within the name limit.
+fn copy_name(name: &str, n: usize) -> String {
+    let suffix = if n == 1 {
+        " copy".to_string()
+    } else {
+        format!(" copy {n}")
+    };
+    let keep = MAX_NAME_CHARS - suffix.chars().count();
+    let base: String = name.chars().take(keep).collect();
+    format!("{}{suffix}", base.trim_end())
+}
+
+impl Store {
+    /// Every print set with its areas, sets in name order. Fails if a stored value is not one
+    /// the app would write (a restored library is read with this): a bad name, paper, scale or
+    /// box, a fixed-scale box that is not the one its scale gives, places in a set that are not
+    /// 0, 1, 2 and on, or more areas in a set than it may hold. Nothing is changed or dropped.
+    pub fn print_sets(&self) -> Result<Vec<PrintSet>> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT id, name, name_key FROM print_set ORDER BY name_key, id")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut sets = Vec::new();
+        for row in rows {
+            let (id, name, key) = row?;
+            match clean_name(&name) {
+                Ok(clean) if clean == (name.clone(), key) => {}
+                _ => {
+                    return Err(StoreError::InvalidValue(
+                        "A print set name in this library is not valid.",
+                    ))
+                }
+            }
+            sets.push(PrintSet {
+                id,
+                name,
+                areas: Vec::new(),
+            });
+        }
+        let index: std::collections::HashMap<i64, usize> =
+            sets.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {AREA_COLUMNS}, position FROM print_area ORDER BY set_id, position, id"
+        ))?;
+        let rows = stmt.query_map([], read_area_placed)?;
+        let bad = || StoreError::InvalidValue("A print area in this library is not valid.");
+        for row in rows {
+            let ((mut area, key, paper), position) = row?;
+            area.paper = Paper::parse(&paper).ok_or_else(bad)?;
+            let name_ok = matches!(clean_name(&area.name), Ok(c) if c == (area.name.clone(), key));
+            let extent_ok = clean_extent(area.extent, area.paper, area.landscape, None)
+                .is_ok_and(|e| e == area.extent);
+            let scale_ok = area.scale.is_none_or(|s| FIXED_SCALES.contains(&s));
+            if !name_ok || !extent_ok || !scale_ok || !fits_its_scale(&area) {
+                return Err(bad());
+            }
+            let set = index.get(&area.set_id).ok_or_else(bad)?;
+            let areas = &mut sets[*set].areas;
+            if usize::try_from(position).ok() != Some(areas.len())
+                || areas.len() >= MAX_AREAS_PER_SET
+            {
+                return Err(StoreError::InvalidValue(
+                    "A print set in this library has areas out of order or too many areas.",
+                ));
+            }
+            areas.push(area);
+        }
+        Ok(sets)
+    }
+
+    /// One set with its areas.
+    pub fn print_set(&self, id: i64) -> Result<PrintSet> {
+        self.print_sets()?
+            .into_iter()
+            .find(|s| s.id == id)
+            .ok_or(StoreError::UnknownId(id))
+    }
+
+    pub fn create_print_set(&self, raw_name: &str) -> Result<PrintSet> {
+        let (name, key) = clean_name(raw_name)?;
+        if self.set_name_in_use(&key, None)? {
+            return Err(set_taken());
+        }
+        self.conn().execute(
+            "INSERT INTO print_set (name, name_key) VALUES (?1, ?2)",
+            params![name, key],
+        )?;
+        Ok(PrintSet {
+            id: self.conn().last_insert_rowid(),
+            name,
+            areas: Vec::new(),
+        })
+    }
+
+    /// Renaming to a different letter case of the same name is allowed.
+    pub fn rename_print_set(&self, id: i64, raw_name: &str) -> Result<String> {
+        let (name, key) = clean_name(raw_name)?;
+        self.require_set(id)?;
+        if self.set_name_in_use(&key, Some(id))? {
+            return Err(set_taken());
+        }
+        self.conn().execute(
+            "UPDATE print_set SET name = ?2, name_key = ?3 WHERE id = ?1",
+            params![id, name, key],
+        )?;
+        Ok(name)
+    }
+
+    /// Removes the set and its areas. Nothing else in the library changes.
+    pub fn delete_print_set(&self, id: i64) -> Result<()> {
+        let changed = self
+            .conn()
+            .execute("DELETE FROM print_set WHERE id = ?1", [id])?;
+        if changed == 0 {
+            return Err(StoreError::UnknownId(id));
+        }
+        Ok(())
+    }
+
+    /// Adds an area at the end of the set.
+    pub fn add_print_area(&mut self, set_id: i64, input: &AreaInput) -> Result<PrintArea> {
+        let (name, key) = clean_name(&input.name)?;
+        let extent = clean_extent(input.extent, input.paper, input.landscape, input.scale)?;
+        let tx = self.conn_mut().transaction()?;
+        let id = insert_area(&tx, set_id, None, &name, &key, extent, input)?;
+        tx.commit()?;
+        self.print_area(id)
+    }
+
+    /// Changes every setting of an area and moves its revision on.
+    pub fn update_print_area(&self, id: i64, input: &AreaInput) -> Result<PrintArea> {
+        let (name, key) = clean_name(&input.name)?;
+        let extent = clean_extent(input.extent, input.paper, input.landscape, input.scale)?;
+        let set_id = self.print_area(id)?.set_id;
+        if self.area_name_in_use(set_id, &key, Some(id))? {
+            return Err(area_taken());
+        }
+        self.conn().execute(
+            "UPDATE print_area SET name = ?2, name_key = ?3, west = ?4, south = ?5, east = ?6,
+             north = ?7, paper = ?8, landscape = ?9, scale = ?10, included = ?11,
+             revision = revision + 1
+             WHERE id = ?1",
+            params![
+                id,
+                name,
+                key,
+                extent.west,
+                extent.south,
+                extent.east,
+                extent.north,
+                input.paper.as_str(),
+                i64::from(input.landscape),
+                input.scale,
+                i64::from(input.included),
+            ],
+        )?;
+        self.print_area(id)
+    }
+
+    /// Removes an area; the areas after it move up one place.
+    pub fn delete_print_area(&mut self, id: i64) -> Result<()> {
+        let area = self.print_area_position(id)?;
+        let tx = self.conn_mut().transaction()?;
+        tx.execute("DELETE FROM print_area WHERE id = ?1", [id])?;
+        tx.execute(
+            "UPDATE print_area SET position = position - 1 WHERE set_id = ?1 AND position > ?2",
+            params![area.0, area.1],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A copy of an area, named "… copy" (or "… copy 2" and up), placed right after it.
+    pub fn duplicate_print_area(&mut self, id: i64) -> Result<PrintArea> {
+        let original = self.print_area(id)?;
+        let (set_id, position) = self.print_area_position(id)?;
+        let mut n = 1;
+        let (name, key) = loop {
+            let (name, key) = clean_name(&copy_name(&original.name, n))?;
+            if !self.area_name_in_use(set_id, &key, None)? {
+                break (name, key);
+            }
+            n += 1;
+            if n > MAX_AREAS_PER_SET + 1 {
+                return Err(area_taken());
+            }
+        };
+        let input = AreaInput {
+            name: name.clone(),
+            extent: original.extent,
+            paper: original.paper,
+            landscape: original.landscape,
+            scale: original.scale,
+            included: original.included,
+        };
+        let tx = self.conn_mut().transaction()?;
+        let new_id = insert_area(
+            &tx,
+            set_id,
+            Some(position + 1),
+            &name,
+            &key,
+            original.extent,
+            &input,
+        )?;
+        tx.commit()?;
+        self.print_area(new_id)
+    }
+
+    /// Puts the set's areas in the order given, which must name each of its areas exactly once.
+    pub fn reorder_print_areas(&mut self, set_id: i64, ids: &[i64]) -> Result<()> {
+        let set = self.print_set(set_id)?;
+        let mut current: Vec<i64> = set.areas.iter().map(|a| a.id).collect();
+        let mut asked = ids.to_vec();
+        current.sort_unstable();
+        asked.sort_unstable();
+        if current != asked {
+            return Err(StoreError::InvalidValue(
+                "The new order must list each of the set's areas once. Refresh and try again.",
+            ));
+        }
+        let tx = self.conn_mut().transaction()?;
+        // Moved out of the way first, so no two areas ever share a place mid-way.
+        tx.execute(
+            "UPDATE print_area SET position = position + ?2 WHERE set_id = ?1",
+            params![set_id, i64::try_from(ids.len()).unwrap_or(i64::MAX / 2)],
+        )?;
+        for (place, id) in ids.iter().enumerate() {
+            tx.execute(
+                "UPDATE print_area SET position = ?2 WHERE id = ?1",
+                params![id, i64::try_from(place).unwrap_or(0)],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn print_area(&self, id: i64) -> Result<PrintArea> {
+        let row = self
+            .conn()
+            .query_row(
+                &format!("SELECT {AREA_COLUMNS} FROM print_area WHERE id = ?1"),
+                [id],
+                read_area,
+            )
+            .optional()?;
+        let (mut area, _, paper) = row.ok_or(StoreError::UnknownId(id))?;
+        area.paper = Paper::parse(&paper).ok_or(StoreError::InvalidValue(
+            "A print area in this library is not valid.",
+        ))?;
+        Ok(area)
+    }
+
+    fn print_area_position(&self, id: i64) -> Result<(i64, i64)> {
+        self.conn()
+            .query_row(
+                "SELECT set_id, position FROM print_area WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(StoreError::UnknownId(id))
+    }
+
+    fn require_set(&self, id: i64) -> Result<()> {
+        let found: Option<i64> = self
+            .conn()
+            .query_row("SELECT id FROM print_set WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?;
+        found.map(|_| ()).ok_or(StoreError::UnknownId(id))
+    }
+
+    fn set_name_in_use(&self, key: &str, except: Option<i64>) -> Result<bool> {
+        Ok(self
+            .conn()
+            .prepare("SELECT 1 FROM print_set WHERE name_key = ?1 AND id IS NOT ?2")?
+            .exists(params![key, except])?)
+    }
+
+    fn area_name_in_use(&self, set_id: i64, key: &str, except: Option<i64>) -> Result<bool> {
+        Ok(self
+            .conn()
+            .prepare(
+                "SELECT 1 FROM print_area WHERE set_id = ?1 AND name_key = ?2 AND id IS NOT ?3",
+            )?
+            .exists(params![set_id, key, except])?)
+    }
+}
+
+/// Inserts an area at `place` (or at the end), moving later areas down one. Checks the set,
+/// its size and the name inside the transaction.
+fn insert_area(
+    tx: &rusqlite::Transaction<'_>,
+    set_id: i64,
+    place: Option<i64>,
+    name: &str,
+    key: &str,
+    extent: Extent,
+    input: &AreaInput,
+) -> Result<i64> {
+    let exists: Option<i64> = tx
+        .query_row("SELECT id FROM print_set WHERE id = ?1", [set_id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    exists.ok_or(StoreError::UnknownId(set_id))?;
+    let count: i64 = tx.query_row(
+        "SELECT count(*) FROM print_area WHERE set_id = ?1",
+        [set_id],
+        |r| r.get(0),
+    )?;
+    if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_AREAS_PER_SET {
+        return Err(StoreError::InvalidValue(
+            "A print set can hold at most 100 areas.",
+        ));
+    }
+    if tx
+        .prepare("SELECT 1 FROM print_area WHERE set_id = ?1 AND name_key = ?2")?
+        .exists(params![set_id, key])?
+    {
+        return Err(area_taken());
+    }
+    let place = place.unwrap_or(count);
+    // Moved from the end backwards, so no two areas ever share a place mid-way.
+    let mut later = tx.prepare(
+        "SELECT id FROM print_area WHERE set_id = ?1 AND position >= ?2 ORDER BY position DESC",
+    )?;
+    let ids: Vec<i64> = later
+        .query_map(params![set_id, place], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        tx.execute(
+            "UPDATE print_area SET position = position + 1 WHERE id = ?1",
+            [id],
+        )?;
+    }
+    tx.execute(
+        "INSERT INTO print_area (set_id, position, name, name_key, west, south, east, north,
+         paper, landscape, scale, included)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        params![
+            set_id,
+            place,
+            name,
+            key,
+            extent.west,
+            extent.south,
+            extent.east,
+            extent.north,
+            input.paper.as_str(),
+            i64::from(input.landscape),
+            input.scale,
+            i64::from(input.included),
+        ],
+    )?;
+    Ok(tx.last_insert_rowid())
+}
+
+fn set_taken() -> StoreError {
+    StoreError::InvalidValue("A print set with that name already exists.")
+}
+
+fn area_taken() -> StoreError {
+    StoreError::InvalidValue("An area with that name is already in this set.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::MIGRATIONS;
+    use crate::test_support::Scratch;
+    use rusqlite::Connection;
+
+    fn store(dir: &Scratch) -> Store {
+        Store::open(&dir.path().join("library.sqlite3")).unwrap()
+    }
+
+    fn area(name: &str, west: f64) -> AreaInput {
+        AreaInput {
+            name: name.into(),
+            extent: Extent {
+                west,
+                south: 40.0,
+                east: west + 0.01,
+                north: 40.01,
+            },
+            paper: Paper::Letter,
+            landscape: true,
+            scale: None,
+            included: true,
+        }
+    }
+
+    fn names(s: &Store, set: i64) -> Vec<String> {
+        s.print_set(set)
+            .unwrap()
+            .areas
+            .into_iter()
+            .map(|a| a.name)
+            .collect()
+    }
+
+    #[test]
+    fn a_v11_library_upgrades_with_no_print_sets() {
+        let dir = Scratch::new("areas-v11");
+        let path = dir.path().join("library.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "foreign_keys", true).unwrap();
+            for step in &MIGRATIONS[..11] {
+                conn.execute_batch(step).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 11).unwrap();
+        }
+        let mut s = Store::open(&path).unwrap();
+        assert_eq!(s.schema_version().unwrap(), crate::db::SCHEMA_VERSION);
+        assert!(s.print_sets().unwrap().is_empty());
+        let set = s.create_print_set("Site A").unwrap().id;
+        s.add_print_area(set, &area("North", -73.9)).unwrap();
+        assert_eq!(names(&s, set), ["North"]);
+    }
+
+    #[test]
+    fn sets_are_named_once_whatever_the_case_and_stay_apart() {
+        let dir = Scratch::new("areas-sets");
+        let mut s = store(&dir);
+        let a = s.create_print_set("  Site A ").unwrap();
+        assert_eq!(a.name, "Site A");
+        assert!(s.create_print_set("site a").is_err());
+        assert!(s.create_print_set("").is_err());
+        let b = s.create_print_set("Site B").unwrap().id;
+        assert!(s.rename_print_set(b, "SITE A").is_err());
+        assert_eq!(s.rename_print_set(a.id, "SITE A").unwrap(), "SITE A");
+        // The same area name in two sets is two areas.
+        s.add_print_area(a.id, &area("North", -73.9)).unwrap();
+        s.add_print_area(b, &area("North", 10.0)).unwrap();
+        assert!(s.add_print_area(b, &area("north", 11.0)).is_err());
+        s.delete_print_set(a.id).unwrap();
+        let left = s.print_sets().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].areas.len(), 1);
+        let rows: i64 = s
+            .conn()
+            .query_row("SELECT count(*) FROM print_area", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1, "the deleted set's areas go with it");
+        assert!(matches!(
+            s.delete_print_set(a.id),
+            Err(StoreError::UnknownId(_))
+        ));
+        assert!(s.add_print_area(a.id, &area("East", 0.0)).is_err());
+    }
+
+    #[test]
+    fn areas_keep_their_order_through_every_change() {
+        let dir = Scratch::new("areas-order");
+        let mut s = store(&dir);
+        let set = s.create_print_set("Sheets").unwrap().id;
+        let a = s.add_print_area(set, &area("A", 0.0)).unwrap();
+        let b = s.add_print_area(set, &area("B", 1.0)).unwrap();
+        let c = s.add_print_area(set, &area("C", 2.0)).unwrap();
+        assert_eq!(names(&s, set), ["A", "B", "C"]);
+        let copy = s.duplicate_print_area(a.id).unwrap();
+        assert_eq!(copy.extent, a.extent);
+        s.duplicate_print_area(a.id).unwrap();
+        assert_eq!(names(&s, set), ["A", "A copy 2", "A copy", "B", "C"]);
+        s.delete_print_area(copy.id).unwrap();
+        assert_eq!(names(&s, set), ["A", "A copy 2", "B", "C"]);
+        let ids: Vec<i64> = s
+            .print_set(set)
+            .unwrap()
+            .areas
+            .iter()
+            .map(|a| a.id)
+            .collect();
+        s.reorder_print_areas(set, &[c.id, ids[1], a.id, b.id])
+            .unwrap();
+        assert_eq!(names(&s, set), ["C", "A copy 2", "A", "B"]);
+        // Not every area once: refused, order unchanged.
+        assert!(s.reorder_print_areas(set, &[c.id, a.id, b.id]).is_err());
+        assert!(s
+            .reorder_print_areas(set, &[c.id, c.id, a.id, b.id])
+            .is_err());
+        assert_eq!(names(&s, set), ["C", "A copy 2", "A", "B"]);
+        let positions: Vec<i64> = s
+            .conn()
+            .prepare("SELECT position FROM print_area WHERE set_id = ?1 ORDER BY position")
+            .unwrap()
+            .query_map([set], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(positions, [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn an_update_moves_the_revision_on_and_a_long_name_copies_within_the_limit() {
+        let dir = Scratch::new("areas-update");
+        let mut s = store(&dir);
+        let set = s.create_print_set("Sheets").unwrap().id;
+        let long = "x".repeat(MAX_NAME_CHARS);
+        let a = s.add_print_area(set, &area(&long, 0.0)).unwrap();
+        assert_eq!(a.revision, 1);
+        let copy = s.duplicate_print_area(a.id).unwrap();
+        assert_eq!(copy.name.chars().count(), MAX_NAME_CHARS);
+        assert!(copy.name.ends_with(" copy"));
+        let mut changed = area("Renamed", 5.0);
+        changed.included = false;
+        let after = s.update_print_area(a.id, &changed).unwrap();
+        assert_eq!(after.revision, 2);
+        assert!(!after.included);
+        assert_eq!(after.name, "Renamed");
+        assert!(s.update_print_area(a.id, &area(&copy.name, 0.0)).is_err());
+        assert!(matches!(
+            s.update_print_area(9999, &area("Z", 0.0)),
+            Err(StoreError::UnknownId(9999))
+        ));
+    }
+
+    #[test]
+    fn extents_are_checked_and_moved_onto_the_first_world() {
+        let p = Paper::Letter;
+        let e = |west: f64, south: f64, east: f64, north: f64| Extent {
+            west,
+            south,
+            east,
+            north,
+        };
+        // Panned two turns east: same place, west back in [-180, 180).
+        let moved = clean_extent(e(530.0, 1.0, 531.0, 2.0), p, false, None).unwrap();
+        assert!((moved.west - 170.0).abs() < 1e-9 && (moved.east - 171.0).abs() < 1e-9);
+        let across = clean_extent(e(179.5, 1.0, 180.5, 2.0), p, false, None).unwrap();
+        assert_eq!((across.west, across.east), (179.5, 180.5));
+        for bad in [
+            e(0.0, 1.0, 0.0, 2.0),
+            e(0.0, 2.0, 1.0, 1.0),
+            e(0.0, 1.0, 361.0, 2.0),
+            e(0.0, 80.0, 1.0, 86.0),
+            e(f64::NAN, 1.0, 1.0, 2.0),
+        ] {
+            assert!(clean_extent(bad, p, false, None).is_err(), "{bad:?}");
+        }
+        assert!(clean_extent(e(0.0, 1.0, 1.0, 2.0), p, false, Some(250)).is_err());
+    }
+
+    #[test]
+    fn a_fixed_scale_area_is_sized_for_its_page_around_its_centre() {
+        let dir = Scratch::new("areas-scale");
+        let mut s = store(&dir);
+        let set = s.create_print_set("Sheets").unwrap().id;
+        let mut input = area("Scaled", -122.4);
+        input.scale = Some(240);
+        let a = s.add_print_area(set, &input).unwrap();
+        let (lon, lat) = centre(a.extent);
+        let (was_lon, was_lat) = centre(input.extent);
+        assert!((lon - was_lon).abs() < 1e-9 && (lat - was_lat).abs() < 1e-9);
+        let page = Page {
+            paper: Paper::Letter,
+            landscape: true,
+            margin_pt: SHEET_MARGIN_PT,
+        };
+        assert_eq!(a.extent, fixed_extent(was_lon, was_lat, page, 240).unwrap());
+        // Read back as saved, which a restored library is checked against.
+        assert_eq!(s.print_sets().unwrap()[0].areas[0], a);
+    }
+
+    #[test]
+    fn a_stored_value_the_app_would_not_write_is_refused_on_read() {
+        let dir = Scratch::new("areas-bad");
+        let mut s = store(&dir);
+        let set = s.create_print_set("Sheets").unwrap().id;
+        let a = s.add_print_area(set, &area("A", 0.0)).unwrap();
+        s.conn()
+            .execute("UPDATE print_area SET name = ' A' WHERE id = ?1", [a.id])
+            .unwrap();
+        assert!(s.print_sets().is_err());
+        s.conn()
+            .execute(
+                "UPDATE print_area SET name = 'A', north = 89 WHERE id = ?1",
+                [a.id],
+            )
+            .unwrap();
+        assert!(s.print_sets().is_err());
+        s.conn()
+            .execute("UPDATE print_area SET north = 40.01 WHERE id = ?1", [a.id])
+            .unwrap();
+        assert!(s.print_sets().is_ok());
+        // The table itself refuses a scale or paper the app does not offer.
+        assert!(s
+            .conn()
+            .execute("UPDATE print_area SET scale = 250 WHERE id = ?1", [a.id])
+            .is_err());
+        assert!(s
+            .conn()
+            .execute("UPDATE print_area SET paper = 'a5' WHERE id = ?1", [a.id])
+            .is_err());
+    }
+
+    #[test]
+    fn a_set_holds_at_most_its_limit_of_areas() {
+        let dir = Scratch::new("areas-limit");
+        let mut s = store(&dir);
+        let set = s.create_print_set("Sheets").unwrap().id;
+        for i in 0..MAX_AREAS_PER_SET {
+            s.add_print_area(set, &area(&format!("A{i}"), 0.0)).unwrap();
+        }
+        assert!(s.add_print_area(set, &area("One more", 0.0)).is_err());
+        let first = s.print_set(set).unwrap().areas[0].id;
+        assert!(s.duplicate_print_area(first).is_err());
+    }
+
+    #[test]
+    fn a_set_must_hold_its_areas_in_places_0_1_2_and_no_more_than_its_limit() {
+        let dir = Scratch::new("areas-places");
+        let mut s = store(&dir);
+        let set = s.create_print_set("Sheets").unwrap().id;
+        let a = s.add_print_area(set, &area("A", 0.0)).unwrap().id;
+        let b = s.add_print_area(set, &area("B", 1.0)).unwrap().id;
+        let place = |s: &Store, id: i64, at: i64| {
+            s.conn()
+                .execute(
+                    "UPDATE print_area SET position = ?2 WHERE id = ?1",
+                    [id, at],
+                )
+                .unwrap();
+        };
+        for (at_a, at_b) in [(0, 10), (0, 0), (1, 2)] {
+            place(&s, a, at_a);
+            place(&s, b, at_b);
+            assert!(s.print_sets().is_err(), "{at_a} {at_b}");
+        }
+        place(&s, a, 1);
+        place(&s, b, 0);
+        assert_eq!(names(&s, set), ["B", "A"]);
+        // More areas than a set may hold, written past the app.
+        for i in 2..=MAX_AREAS_PER_SET {
+            s.conn()
+                .execute(
+                    "INSERT INTO print_area (set_id, position, name, name_key, west, south, east,
+                     north, paper, landscape) VALUES (?1, ?2, ?3, ?3, 0, 40, 0.01, 40.01,
+                     'letter', 1)",
+                    rusqlite::params![set, i as i64, format!("x{i}")],
+                )
+                .unwrap();
+        }
+        assert!(s.print_sets().is_err());
+    }
+
+    #[test]
+    fn a_stored_fixed_scale_box_must_be_the_one_its_scale_gives() {
+        let dir = Scratch::new("areas-scale-read");
+        let mut s = store(&dir);
+        let set = s.create_print_set("Sheets").unwrap().id;
+        let mut input = area("Scaled", 10.0);
+        input.scale = Some(500);
+        let a = s.add_print_area(set, &input).unwrap();
+        let nudge = |s: &Store, by: f64| {
+            s.conn()
+                .execute(
+                    "UPDATE print_area SET east = ?2 WHERE id = ?1",
+                    rusqlite::params![a.id, a.extent.east + by],
+                )
+                .unwrap();
+        };
+        nudge(&s, SAME_BOX_DEG / 10.0);
+        assert!(s.print_sets().is_ok(), "within the tolerance");
+        nudge(&s, 0.001);
+        assert!(s.print_sets().is_err(), "not the box 1:500 gives");
+        // The same box fitted to the page is fine.
+        nudge(&s, 0.0);
+        s.conn()
+            .execute("UPDATE print_area SET scale = NULL WHERE id = ?1", [a.id])
+            .unwrap();
+        assert!(s.print_sets().is_ok());
+    }
+}

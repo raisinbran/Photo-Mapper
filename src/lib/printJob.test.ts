@@ -143,6 +143,7 @@ describe('print text', () => {
     summary: { photos, paths, mapBox: [0, 0, 1, 1], scaleBarM: 100 },
     suggestedName: 'Photo map.pdf',
     bytes: 2048,
+    pages: 1,
   });
   it('says what the page holds', () => {
     expect(previewLine(preview(1, 0))).toBe('The page shows 1 photo.');

@@ -17,6 +17,7 @@
     settings = $bindable(),
     online,
     request,
+    onareas,
     ondismiss,
   }: {
     settings: PrintSettings;
@@ -24,6 +25,8 @@
     online: boolean;
     /** The request for the map's view right now, or why there is nothing to print. */
     request: () => PrintRequest | string;
+    /** Switches to printing several saved areas into one file. */
+    onareas: () => void;
     ondismiss: () => void;
   } = $props();
 
@@ -94,7 +97,10 @@
 
 <div class="panel" role="dialog" aria-label="Print map to PDF">
   {#if stage === 'setup' || stage === 'preparing'}
-    <p>Make a PDF page of the map's current area, with the photos and drawings it shows.</p>
+    <div class="row">
+      <p class="grow">Make a PDF page of the map's current area, with the photos and drawings it shows.</p>
+      <button class="btn" onclick={onareas} disabled={busy}>Print several areas…</button>
+    </div>
     <ul class="notes">
       {#each printNotes(online) as note}
         <li>{note}</li>

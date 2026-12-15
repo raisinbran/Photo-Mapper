@@ -49,6 +49,7 @@
   import { idleRelink, refreshRoots, relinkRoot } from './lib/relinkJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import PrintPanel from './lib/PrintPanel.svelte';
+  import PrintAreasPanel from './lib/PrintAreasPanel.svelte';
   import { buildPrintRequest, defaultPrintSettings, printArea, printBlocked } from './lib/printJob';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
   import { createPlacementGuards, drawingFrame, holdsMap, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
@@ -148,6 +149,8 @@
   let exportSnapshot = $state<ExportSnapshot>({ items: [], missing: 0 });
   let exportCancelling = $state(false);
   let printOpen = $state(false);
+  // The print window prints the current view, or several saved areas into one file.
+  let printMode = $state<'view' | 'areas'>('view');
   let removing = $state(false);
   let removeNote = $state<{ text: string; error: boolean } | null>(null);
   // True from the moment a removal commits until a newer list load applies its rows: the list may
@@ -476,6 +479,21 @@
     const area = printArea(mapView?.camera() ?? null);
     if (typeof area === 'string') return area;
     return buildPrintRequest(printSettings, area, plottable, mapLayers);
+  }
+
+  /** What the map draws now, for publishing a print set; each sheet keeps what is inside its area. */
+  function printContent() {
+    const why = printBlocked(fixtures, mapMounted);
+    if (why) return why;
+    return {
+      photos: plottable.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
+      drawings: mapLayers.map((d) => ({ id: d.id, display: d.display })),
+    };
+  }
+
+  function closePrint() {
+    printOpen = false;
+    printMode = 'view';
   }
 
   /** Step 1: pick the folder and preview which names already exist there. Nothing is written. */
@@ -813,7 +831,23 @@
           />
         {/if}
         {#if printOpen}
-          <PrintPanel bind:settings={printSettings} {online} request={printRequest} ondismiss={() => (printOpen = false)} />
+          {#if printMode === 'view'}
+            <PrintPanel
+              bind:settings={printSettings}
+              {online}
+              request={printRequest}
+              onareas={() => (printMode = 'areas')}
+              ondismiss={closePrint}
+            />
+          {:else}
+            <PrintAreasPanel
+              host={mapView?.areaHost() ?? null}
+              camera={() => mapView?.camera() ?? null}
+              content={printContent}
+              onshow={(e) => mapView?.frameBox([[e.west, e.south], [e.east, e.north]])}
+              ondismiss={closePrint}
+            />
+          {/if}
         {/if}
         {#if error}
           <div class="error" role="alert">{error}</div>

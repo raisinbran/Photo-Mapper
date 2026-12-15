@@ -10,6 +10,8 @@
     "allow-preview-registration", "allow-register-drawing", "allow-set-drawing-unit", "allow-clear-drawing-registration", "allow-drawing-map-geometry",
     "allow-list-known-crs", "allow-suggest-known-crs", "allow-suggest-crs-for-drawing", "allow-place-drawing-with-crs",
     "allow-prepare-print", "allow-save-print",
+    "allow-list-print-sets", "allow-create-print-set", "allow-rename-print-set", "allow-delete-print-set", "allow-add-print-area",
+    "allow-update-print-area", "allow-delete-print-area", "allow-duplicate-print-area", "allow-reorder-print-areas", "allow-prepare-publish", "allow-print-page-preview",
     "allow-list-groups", "allow-create-group", "allow-rename-group", "allow-delete-group", "allow-set-group-members",
     "allow-remove-photos"]
 }

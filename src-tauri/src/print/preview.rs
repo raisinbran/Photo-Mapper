@@ -32,10 +32,23 @@ fn refuse(what: &str) -> String {
     format!("The page preview could not be drawn ({what}).")
 }
 
-/// Draws the preview of `pdf`, which must be a page the composer wrote.
+/// Draws the preview of the first page of `pdf`, which must be a file the composer wrote.
 pub fn preview(pdf: &[u8]) -> Result<Preview, String> {
-    let (width_pt, height_pt) = media_box(pdf)?;
-    let content = content_stream(pdf)?;
+    preview_page(pdf, 0)
+}
+
+/// Draws the preview of page `index` (from 0) of a file the composer wrote. The composer writes
+/// each page's object just before its content, so the pages are read in order.
+pub fn preview_page(pdf: &[u8], index: usize) -> Result<Preview, String> {
+    let mut from = 0;
+    let mut page = None;
+    for _ in 0..=index {
+        let (size, at) = media_box(pdf, from)?;
+        let (content, next) = content_stream(pdf, at)?;
+        page = Some((size, content));
+        from = next;
+    }
+    let ((width_pt, height_pt), content) = page.ok_or_else(|| refuse("no page"))?;
     let mut body = String::new();
     let mut defs = 0usize;
     let mut path = String::new();
@@ -263,22 +276,23 @@ fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|i| i + from)
 }
 
-fn media_box(pdf: &[u8]) -> Result<(f64, f64), String> {
+/// The size of the next page from `from`, and where its box ends.
+fn media_box(pdf: &[u8], from: usize) -> Result<((f64, f64), usize), String> {
     let bad = || refuse("no page size");
-    let start = find(pdf, b"/MediaBox [0 0 ", 0).ok_or_else(bad)? + 15;
+    let start = find(pdf, b"/MediaBox [0 0 ", from).ok_or_else(bad)? + 15;
     let end = find(pdf, b"]", start).ok_or_else(bad)?;
     let text = std::str::from_utf8(&pdf[start..end]).map_err(|_| bad())?;
     let n = numbers(&text.split(' ').collect::<Vec<_>>())?;
     match n[..] {
-        [w, h] if w > 0.0 && h > 0.0 => Ok((w, h)),
+        [w, h] if w > 0.0 && h > 0.0 => Ok(((w, h), end)),
         _ => Err(bad()),
     }
 }
 
-/// The page's content stream, found by its stated length.
-fn content_stream(pdf: &[u8]) -> Result<&str, String> {
+/// The next content stream from `from`, found by its stated length, and where it ends.
+fn content_stream(pdf: &[u8], from: usize) -> Result<(&str, usize), String> {
     let bad = || refuse("no page content");
-    let at = find(pdf, b"<< /Length ", 0).ok_or_else(bad)? + 11;
+    let at = find(pdf, b"<< /Length ", from).ok_or_else(bad)? + 11;
     let end = find(pdf, b" >>\nstream\n", at).ok_or_else(bad)?;
     let len: usize = std::str::from_utf8(&pdf[at..end])
         .ok()
@@ -289,7 +303,8 @@ fn content_stream(pdf: &[u8]) -> Result<&str, String> {
     if pdf.get(start + len..start + len + 9) != Some(b"endstream") {
         return Err(bad());
     }
-    std::str::from_utf8(body).map_err(|_| bad())
+    let text = std::str::from_utf8(body).map_err(|_| bad())?;
+    Ok((text, start + len + 9))
 }
 
 #[cfg(test)]
@@ -402,6 +417,7 @@ mod tests {
                 fill: Fill::Outer,
                 colour: [0xd9, 0x48, 0x0f],
             }],
+            outlines: vec![],
         };
         let (pdf, _) = render(&scene).unwrap();
         let p = preview(&pdf).unwrap();
