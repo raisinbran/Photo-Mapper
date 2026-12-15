@@ -113,9 +113,15 @@
     if (!s?.areas.some((a) => a.id === areaId)) areaId = null;
   }
 
-  /** Runs one change at a time, then reads the sets again so every frame and row is as stored. */
+  /**
+   * Runs one change at a time, then reads the sets again so every frame and row is as stored. Any
+   * pending delete question is dropped first: its text named the set as it was, and a change of
+   * any kind can make that wrong. The confirmed delete runs through here too, after its question
+   * has closed.
+   */
   async function run(change: () => Promise<void>) {
     if (busy || !current) return;
+    confirming = null;
     busy = true;
     error = null;
     let changed = false;
@@ -144,6 +150,7 @@
 
   async function retryLoad() {
     if (busy) return;
+    confirming = null;
     busy = true;
     error = null;
     await reload(false);
@@ -237,6 +244,7 @@
     }
     error = null;
     drawing = false;
+    confirming = null;
     stage = 'preparing';
     const key = keyPage ? { paper: keyPaper, landscape: keyLandscape } : null;
     const request = buildPublishRequest(set, title, key, c.photos, c.drawings);
@@ -339,7 +347,9 @@
   {#if stage === 'edit'}
     <div class="row">
       <h2 class="grow">Print areas</h2>
-      <button class="btn" onclick={ondismiss}>Close</button>
+      <!-- Off while a change and its re-read are under way, so no closed panel keeps working behind
+           a new one; a failed re-read ends the work and turns it back on. -->
+      <button class="btn" onclick={ondismiss} disabled={working}>Close</button>
     </div>
     <p class="muted">
       Print several areas of the map into one PDF, one sheet each, with a key page that shows where they are.

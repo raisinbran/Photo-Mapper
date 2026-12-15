@@ -305,6 +305,82 @@ describe('PrintAreasPanel', () => {
     expect(button('Add current view').disabled).toBe(false);
   });
 
+  it('drops a pending delete question when its own set changes, so the text never goes stale', async () => {
+    const one: PrintSet = { id: 1, name: 'Site', areas: [area(1)] };
+    const two: PrintSet = { id: 1, name: 'Site', areas: [area(1), area(4)] };
+    m.listPrintSets.mockResolvedValueOnce([one]).mockResolvedValue([two]);
+    m.addPrintArea.mockResolvedValue(area(4));
+    await mountPanel();
+    button('Delete set').click();
+    await mounted!.settle();
+    expect(text()).toContain('Delete “Site” and its 1 area?');
+    button('Add current view').click();
+    await mounted!.settle();
+    expect(m.addPrintArea).toHaveBeenCalled();
+    expect(text()).not.toContain('Delete “Site”');
+    expect(mounted!.target.querySelector('.confirm')).toBeNull();
+    expect(m.deletePrintSet).not.toHaveBeenCalled();
+    // Asked again, the question counts what is stored now.
+    button('Delete set').click();
+    await mounted!.settle();
+    expect(text()).toContain('Delete “Site” and its 2 areas?');
+  });
+
+  it('drops a pending delete question when the set is renamed or the pages are made', async () => {
+    m.renamePrintSet.mockResolvedValue(undefined as never);
+    m.preparePublish.mockResolvedValue(file);
+    m.printPagePreview.mockResolvedValue({ svg: '<svg/>', widthPt: 792, heightPt: 612 } as never);
+    await mountPanel();
+    button('Delete set').click();
+    await mounted!.settle();
+    const name = mounted!.target.querySelector('input[type=text]') as HTMLInputElement;
+    name.value = 'Renamed';
+    name.dispatchEvent(new Event('change', { bubbles: true }));
+    await mounted!.settle();
+    expect(m.renamePrintSet).toHaveBeenCalledWith(1, 'Renamed');
+    expect(mounted!.target.querySelector('.confirm')).toBeNull();
+    button('Delete set').click();
+    await mounted!.settle();
+    button('Preview 3 pages').click();
+    await mounted!.settle();
+    button('Back to areas').click();
+    await mounted!.settle();
+    expect(mounted!.target.querySelector('.confirm')).toBeNull();
+    expect(m.deletePrintSet).not.toHaveBeenCalled();
+  });
+
+  it('keeps Close off while a two-step add and its re-read are under way', async () => {
+    let created!: (s: PrintSet) => void;
+    let added!: (a: PrintArea) => void;
+    m.listPrintSets.mockResolvedValueOnce([]);
+    m.createPrintSet.mockReturnValue(new Promise((r) => (created = r)));
+    m.addPrintArea.mockReturnValue(new Promise((r) => (added = r)));
+    let reread!: (e: unknown) => void;
+    m.listPrintSets.mockReturnValueOnce(new Promise((_, no) => (reread = no)));
+    const calls = await mountPanel();
+    expect(button('Close').disabled).toBe(false);
+    button('Add current view').click();
+    await mounted!.settle();
+    expect(button('Close').disabled).toBe(true);
+    created({ id: 7, name: 'Print set 1', areas: [] });
+    await mounted!.settle();
+    expect(button('Close').disabled).toBe(true);
+    added(area(1, { setId: 7 }));
+    await mounted!.settle();
+    expect(m.listPrintSets).toHaveBeenCalledTimes(2);
+    expect(button('Close').disabled).toBe(true);
+    button('Close').click();
+    expect(calls.ondismiss).not.toHaveBeenCalled();
+    // A failed re-read ends the work: Close and the reload come back.
+    reread('locked');
+    await mounted!.settle();
+    expect(button('Close').disabled).toBe(false);
+    expect(text()).toContain('Your change was saved, but the print sets could not be read again (locked).');
+    expect(button('Reload print sets')).toBeTruthy();
+    button('Close').click();
+    expect(calls.ondismiss).toHaveBeenCalledTimes(1);
+  });
+
   it('starts a set with the first area when there is none yet', async () => {
     m.listPrintSets.mockResolvedValue([]);
     m.createPrintSet.mockResolvedValue({ id: 7, name: 'Print set 1', areas: [] });
