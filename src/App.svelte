@@ -1070,7 +1070,7 @@
     padding: 0 var(--space-2);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-control);
-    background: var(--color-card-inset);
+    background-color: var(--color-card-inset);
     color: var(--color-text);
     font: inherit;
     max-width: 100%;
