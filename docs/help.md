@@ -133,11 +133,11 @@ Like publishing several sheets at once from a CAD program, you can save named ar
 4. Click an area in the list or its label on the map to choose it, then set its **Name**, **Paper**, **Orientation** and **Scale**:
    - **Fit to page** fits the area to the page. Drag its corners to resize it.
    - A fixed scale (1" = 20', 40', 50' or 100', or 1:500 or 1:1,000) sizes the frame from the paper and the scale, around the area's centre. You can move it but not resize it; choose other paper or another scale to change its size.
-   - Drag a frame's edges or label to move it, or press its label and use the arrow keys (Shift for bigger steps). **Show on map** moves the map to the area.
+   - Drag a frame's edges or label to move it, or press its label and use the arrow keys (Shift for bigger steps). With the label pressed, Alt and the arrow keys resize a fit-to-page frame from its lower-right corner. **Show on map** moves the map to the area.
 5. In the list, the tick box says whether an area is printed, the arrows change the sheet order, **Copy** makes a copy right after it and **Delete** asks first.
 6. Under **Publish**, set the **Title on every page** and whether to start with a **key page** that outlines and numbers each sheet's area. Click **Preview … pages**. Use **Previous** and **Next** to look through the pages, which are drawn from the file that will be saved, then click **Save PDF…**.
 
-Frames show only while the map faces north and is flat; **Turn north-up** puts it back. Each sheet shows the photos and drawings the map shows now (with the current filters) that fall inside its area, printed the same way as a single page. A set publishes at most 50 areas at once and holds at most 100. If the set or the photos change after the preview, the app refuses to save; preview the pages again. See [Print to PDF: known limits](print-limits.md).
+Frames show only while the map faces north and is flat; **Turn north-up** puts it back. Each sheet shows the photos and drawings the map shows now (with the current filters) that fall inside its area, printed the same way as a single page. A set publishes at most 50 areas at once and holds at most 100. Photos and drawings are checked when the pages are made; changing them afterwards does not change the file you save. If an included area is edited, added, removed, left out or moved after the preview, the app refuses to save; make the pages again. See [Print to PDF: known limits](print-limits.md).
 
 ## Check the version
 

@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import type { ComponentProps } from 'svelte';
+import { flushSync, type ComponentProps } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../test/dom';
+import { box } from '../test/reactive.svelte';
 import AreaOverlay from './AreaOverlay.svelte';
 import type { PrintArea } from './api';
 import type { AreaHost } from './printAreas';
@@ -21,39 +22,50 @@ const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
   ...over,
 });
 
-/** 100 pixels a degree, x from longitude 0 and y down from latitude 0. */
+/** 100 pixels a degree, x from longitude 0 and y down from latitude 0, shifted by `offset` degrees. */
 function host(level = true) {
-  let view: (() => void) | null = null;
-  const h: AreaHost = {
-    project: (lon, lat) => ({ x: lon * 100, y: -lat * 100 }),
-    unproject: (x, y) => ({ lon: x / 100, lat: -y / 100 }),
+  const views = new Set<() => void>();
+  const state = { moving: false, offset: 0 };
+  const h: AreaHost & { state: typeof state; fire: () => void } = {
+    state,
+    fire: () => views.forEach((cb) => cb()),
+    project: (lon, lat) => ({ x: (lon - state.offset) * 100, y: -lat * 100 }),
+    unproject: (x, y) => ({ lon: x / 100 + state.offset, lat: -y / 100 }),
     centerLon: () => 0,
+    moving: () => state.moving,
     level: () => level,
     makeLevel: vi.fn(),
     onview: (cb) => {
-      view = cb;
-      return () => (view = null);
+      views.add(cb);
+      return () => views.delete(cb);
     },
   };
-  return { h, moveView: () => view?.() };
+  return { h };
 }
 
-function mountOverlay(props: Partial<ComponentProps<typeof AreaOverlay>> = {}) {
+type Props = ComponentProps<typeof AreaOverlay>;
+/** Mounts the overlay; `live` changes its host, areas, drawing and busy props after mounting. */
+function mountOverlay(props: Partial<Props> = {}) {
   const calls = { onselect: vi.fn(), onchange: vi.fn(), ondraw: vi.fn(), oncanceldraw: vi.fn() };
+  const live = {
+    host: box<AreaHost | null>(props.host === undefined ? host().h : props.host),
+    areas: box(props.areas ?? [area(1)]),
+    drawing: box(props.drawing ?? false),
+    busy: box(props.busy ?? false),
+  };
   mounted = render(AreaOverlay, {
-    host: host().h,
-    areas: [area(1)],
-    selectedId: null,
-    drawing: false,
-    busy: false,
+    get host() { return live.host.value; },
+    get areas() { return live.areas.value; },
+    get drawing() { return live.drawing.value; },
+    get busy() { return live.busy.value; },
+    selectedId: props.selectedId ?? null,
     ...calls,
-    ...props,
-  });
-  return calls;
+  } as never);
+  return { ...calls, live };
 }
 const q = (sel: string) => mounted!.target.querySelector(sel) as HTMLElement;
-const pointer = (el: Element, type: string, x: number, y: number) =>
-  el.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, pointerId: 1 }));
+const pointer = (el: Element, type: string, x: number, y: number, pointerId = 1) =>
+  el.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, pointerId }));
 
 afterEach(() => {
   mounted?.destroy();
@@ -113,10 +125,107 @@ describe('AreaOverlay', () => {
     expect(mounted!.target.querySelector('.handle')).toBeNull();
   });
 
-  it('moves the area with the arrow keys from its label', () => {
+  it('moves the area with the arrow keys from its label, and resizes a fit-to-page one with Alt', () => {
     const calls = mountOverlay();
-    q('.tag').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }));
+    const key = (k: string, more: KeyboardEventInit = {}) =>
+      q('.tag').dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...more }));
+    key('ArrowRight', { shiftKey: true });
     expect(calls.onchange.mock.calls[0][1]).toEqual({ west: 1.5, south: -2, east: 3.5, north: -1 });
+    key('ArrowRight', { altKey: true });
+    expect(calls.onchange.mock.calls[1][1]).toEqual({ west: 1, south: -2, east: 3.1, north: -1 });
+    key('ArrowUp', { altKey: true });
+    expect(calls.onchange.mock.calls[2][1]).toEqual({ west: 1, south: -1.9, east: 3, north: -1 });
+    mounted!.destroy();
+    const fixed = mountOverlay({ areas: [area(1, { scale: 480 })] });
+    q('.tag').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true }));
+    expect(fixed.onchange).not.toHaveBeenCalled();
+  });
+
+  it('saves where the pointer was let go, even with no move event before it', () => {
+    const calls = mountOverlay();
+    const tag = q('.tag');
+    pointer(tag, 'pointerdown', 150, 90);
+    pointer(tag, 'pointerup', 350, 90);
+    expect(calls.onchange.mock.calls[0][1]).toEqual({ west: 3, south: -2, east: 5, north: -1 });
+  });
+
+  it('drops a drag, without saving, when the view changes before it is let go', () => {
+    const h = host().h;
+    const { onchange } = mountOverlay({ host: h });
+    const tag = q('.tag');
+    pointer(tag, 'pointerdown', 150, 90);
+    pointer(tag, 'pointermove', 160, 90);
+    h.state.offset = 1;
+    h.fire();
+    flushSync();
+    pointer(q('.tag'), 'pointerup', 160, 90);
+    expect(onchange).not.toHaveBeenCalled();
+  });
+
+  it('starts no drag while the map is moving', () => {
+    const h = host().h;
+    h.state.moving = true;
+    const { onchange, ondraw, live } = mountOverlay({ host: h });
+    const tag = q('.tag');
+    pointer(tag, 'pointerdown', 150, 90);
+    pointer(tag, 'pointerup', 250, 90);
+    live.drawing.value = true;
+    flushSync();
+    pointer(q('.sketch-layer'), 'pointerdown', 300, 100);
+    pointer(q('.sketch-layer'), 'pointerup', 100, 300);
+    expect(onchange).not.toHaveBeenCalled();
+    expect(ondraw).not.toHaveBeenCalled();
+  });
+
+  it('lets only the pointer that started a drag move or end it', () => {
+    const { onchange } = mountOverlay();
+    const tag = q('.tag');
+    pointer(tag, 'pointerdown', 150, 90, 1);
+    pointer(tag, 'pointerdown', 150, 90, 2);
+    pointer(tag, 'pointermove', 450, 90, 2);
+    pointer(tag, 'pointerup', 450, 90, 2);
+    expect(onchange).not.toHaveBeenCalled();
+    pointer(tag, 'lostpointercapture', 150, 90, 2);
+    pointer(tag, 'pointerup', 250, 90, 1);
+    expect(onchange).toHaveBeenCalledOnce();
+    expect(onchange.mock.calls[0][1].west).toBe(2);
+  });
+
+  it('drops a drag when its pointer loses capture or is cancelled', () => {
+    const { onchange, ondraw, live } = mountOverlay();
+    const tag = q('.tag');
+    pointer(tag, 'pointerdown', 150, 90);
+    pointer(tag, 'lostpointercapture', 150, 90);
+    pointer(tag, 'pointerup', 250, 90);
+    live.drawing.value = true;
+    flushSync();
+    const layer = q('.sketch-layer');
+    pointer(layer, 'pointerdown', 300, 100);
+    pointer(layer, 'pointercancel', 300, 100);
+    pointer(layer, 'pointerup', 100, 300);
+    expect(onchange).not.toHaveBeenCalled();
+    expect(ondraw).not.toHaveBeenCalled();
+  });
+
+  it('drops a drag when the areas are read again, the map is replaced or drawing is switched', () => {
+    const { onchange, ondraw, live } = mountOverlay();
+    pointer(q('.tag'), 'pointerdown', 150, 90);
+    live.areas.value = [area(1, { revision: 2 }), area(2)];
+    flushSync();
+    pointer(q('.tag'), 'pointerup', 250, 90);
+    pointer(q('.tag'), 'pointerdown', 150, 90);
+    live.host.value = host().h;
+    flushSync();
+    pointer(q('.tag'), 'pointerup', 250, 90);
+    live.drawing.value = true;
+    flushSync();
+    pointer(q('.sketch-layer'), 'pointerdown', 300, 100);
+    live.drawing.value = false;
+    live.drawing.value = true;
+    flushSync();
+    pointer(q('.sketch-layer'), 'pointerup', 100, 300);
+    expect(onchange).not.toHaveBeenCalled();
+    expect(ondraw).not.toHaveBeenCalled();
   });
 
   it('changes nothing while a change is being saved', () => {

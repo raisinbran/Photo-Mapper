@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { Extent, PrintArea } from './api';
   import {
     boxBetween,
@@ -38,6 +39,27 @@
     oncanceldraw: () => void;
   } = $props();
 
+  /**
+   * A drag is a box on screen read against the camera it started with, so anything that could
+   * change what that box means ends it without saving: the view moving or resizing, another map,
+   * the areas being read again, drawing switched, or a change being saved.
+   */
+  type Drag = { pointer: number; id: number; handle: Handle | 'move'; from: Pt; start: Rect; rect: Rect };
+  type Sketch = { pointer: number; from: Pt; rect: Rect };
+  let drag = $state<Drag | null>(null);
+  let sketch = $state<Sketch | null>(null);
+  let layer = $state<HTMLDivElement>();
+
+  function cancel() {
+    drag = null;
+    sketch = null;
+  }
+
+  /** A pointer lost or cancelled ends its own drag, never another one. */
+  function lose(e: PointerEvent) {
+    if (drag?.pointer === e.pointerId || sketch?.pointer === e.pointerId) cancel();
+  }
+
   // Bumped on every view change so the frames follow the map.
   let tick = $state(0);
   let level = $state(true);
@@ -45,17 +67,24 @@
     if (!host) return;
     const h = host;
     const update = () => {
+      cancel();
       tick++;
       level = h.level();
     };
-    update();
+    untrack(update);
     return h.onview(update);
   });
 
-  type Drag = { id: number; handle: Handle | 'move'; from: Pt; start: Rect; rect: Rect };
-  let drag = $state<Drag | null>(null);
-  let sketch = $state<{ from: Pt; rect: Rect } | null>(null);
-  let layer = $state<HTMLDivElement>();
+  $effect(() => {
+    void host;
+    void areas;
+    void drawing;
+    void busy;
+    untrack(cancel);
+  });
+
+  /** A new drag starts only with no other under way, on a settled map, with nothing being saved. */
+  const canStart = (e: PointerEvent) => e.button === 0 && !drag && !sketch && !busy && !!host && !host.moving();
 
   const rects = $derived.by(() => {
     void tick;
@@ -73,30 +102,36 @@
     if (e.button !== 0) return;
     onselect(a.id);
     const start = rects.get(a.id);
-    if (busy || !start) return;
+    if (!canStart(e) || !start) return;
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-    drag = { id: a.id, handle, from: point(e), start, rect: start };
+    drag = { pointer: e.pointerId, id: a.id, handle, from: point(e), start, rect: start };
   }
 
   function follow(e: PointerEvent) {
-    if (!drag) return;
+    if (!drag || e.pointerId !== drag.pointer) return;
     const p = point(e);
     const dx = p.x - drag.from.x;
     const dy = p.y - drag.from.y;
     drag.rect = drag.handle === 'move' ? shifted(drag.start, dx, dy) : resized(drag.start, drag.handle, dx, dy);
   }
 
-  function release() {
+  /** Ends only the drag this pointer started, and saves the box where the pointer was let go. */
+  function release(e: PointerEvent) {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    follow(e);
     const d = drag;
     drag = null;
-    if (!d || !host) return;
+    if (!host) return;
     const a = areas.find((x) => x.id === d.id);
     const same = d.rect.x === d.start.x && d.rect.y === d.start.y && d.rect.w === d.start.w && d.rect.h === d.start.h;
     if (a && !same) onchange(a, extentOf(d.rect, host));
   }
 
-  /** Arrow keys move the chosen frame 10 pixels, or 50 with Shift. */
+  /**
+   * Arrow keys move the frame 10 pixels, or 50 with Shift. With Alt (Option on a Mac) they move
+   * the right and bottom edges instead, resizing a fit-to-page frame.
+   */
   function nudge(e: KeyboardEvent, a: PrintArea) {
     const step = e.shiftKey ? 50 : 10;
     const by: Record<string, [number, number]> = {
@@ -107,25 +142,32 @@
     };
     const d = by[e.key];
     const r = rects.get(a.id);
-    if (!d || !r || !host || busy) return;
+    if (!d || !r || !host || busy || drag || sketch || host.moving()) return;
     e.preventDefault();
     onselect(a.id);
-    onchange(a, extentOf(shifted(r, d[0], d[1]), host));
+    if (e.altKey) {
+      if (a.scale !== null) return;
+      onchange(a, extentOf(resized(r, 'se', d[0], d[1]), host));
+    } else {
+      onchange(a, extentOf(shifted(r, d[0], d[1]), host));
+    }
   }
 
   function startSketch(e: PointerEvent) {
-    if (e.button !== 0 || busy) return;
+    if (!canStart(e)) return;
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     const p = point(e);
-    sketch = { from: p, rect: { ...p, w: 0, h: 0 } };
+    sketch = { pointer: e.pointerId, from: p, rect: { ...p, w: 0, h: 0 } };
   }
 
   function growSketch(e: PointerEvent) {
-    if (sketch) sketch.rect = boxBetween(sketch.from, point(e));
+    if (sketch && e.pointerId === sketch.pointer) sketch.rect = boxBetween(sketch.from, point(e));
   }
 
-  function endSketch() {
+  function endSketch(e: PointerEvent) {
+    if (!sketch || e.pointerId !== sketch.pointer) return;
+    growSketch(e);
     const s = sketch;
     sketch = null;
     if (!s || !host) return;
@@ -135,8 +177,7 @@
 
   function onkey(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
-    if (sketch) sketch = null;
-    else if (drag) drag = null;
+    if (sketch || drag) cancel();
     else if (drawing) oncanceldraw();
   }
 
@@ -163,16 +204,18 @@
           style={style(r)}
         >
           {#each ['top', 'right', 'bottom', 'left'] as edge (edge)}
-            <div class="edge {edge}" role="presentation" onpointerdown={(e) => grab(e, a, 'move')} onpointermove={follow} onpointerup={release} onpointercancel={() => (drag = null)}></div>
+            <div class="edge {edge}" role="presentation" onpointerdown={(e) => grab(e, a, 'move')} onpointermove={follow} onpointerup={release} onpointercancel={lose}
+              onlostpointercapture={lose}></div>
           {/each}
           <button
             class="tag"
             aria-pressed={a.id === selectedId}
-            aria-label={`Print area ${i + 1}, ${a.name}${a.included ? '' : ', left out'}. Arrow keys move it.`}
+            aria-label={`Print area ${i + 1}, ${a.name}${a.included ? '' : ', left out'}. Arrow keys move it${a.scale === null ? '; Alt with arrow keys resizes it' : ''}.`}
             onpointerdown={(e) => grab(e, a, 'move')}
             onpointermove={follow}
             onpointerup={release}
-            onpointercancel={() => (drag = null)}
+            onpointercancel={lose}
+              onlostpointercapture={lose}
             onkeydown={(e) => nudge(e, a)}
             onclick={() => onselect(a.id)}
           >
@@ -187,7 +230,8 @@
                 onpointerdown={(e) => grab(e, a, h)}
                 onpointermove={follow}
                 onpointerup={release}
-                onpointercancel={() => (drag = null)}
+                onpointercancel={lose}
+              onlostpointercapture={lose}
               ></div>
             {/each}
           {/if}
@@ -201,7 +245,8 @@
         onpointerdown={startSketch}
         onpointermove={growSketch}
         onpointerup={endSketch}
-        onpointercancel={() => (sketch = null)}
+        onpointercancel={lose}
+        onlostpointercapture={lose}
       >
         {#if sketch}
           <div class="frame chosen sketch" style={style(sketch.rect)}></div>

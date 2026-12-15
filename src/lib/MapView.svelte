@@ -706,6 +706,7 @@
         return { lon: l.lng, lat: l.lat };
       },
       centerLon: () => m.getCenter().lng,
+      moving: () => m.isMoving(),
       level: () => Math.abs(m.getBearing()) < 1e-9 && Math.abs(m.getPitch()) < 1e-9,
       makeLevel: () => m.easeTo({ bearing: 0, pitch: 0 }),
       onview: (cb) => {

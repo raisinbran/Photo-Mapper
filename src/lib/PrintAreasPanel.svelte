@@ -19,7 +19,7 @@
     type AreaHost,
     type PageSettings,
   } from './printAreas';
-  import { canSavePreview, PAPERS, PREVIEW_FAILED, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
+  import { canSavePreview, PAPERS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
   import { formatBytes } from './exportJob';
 
   let {
@@ -47,7 +47,14 @@
   let error = $state<string | null>(null);
   /** Bumped when a change is refused, so the controls show the stored values again. */
   let refused = $state(0);
-  let confirming = $state<{ kind: 'set' | 'area'; id: number } | null>(null);
+  /**
+   * What a Delete asks about: the target and the words it showed, kept together, so the question
+   * and the delete always name the same thing. Cleared whenever the chosen set changes.
+   */
+  type Confirm = { kind: 'set' | 'area'; id: number; setId: number; text: string };
+  let confirming = $state<Confirm | null>(null);
+  /** False once a read of the sets failed: the list may not be what is stored, so nothing can change. */
+  let current = $state(false);
   /** The page settings new areas start with: those of the area chosen last. */
   let nextPage = $state<PageSettings>({ ...DEFAULT_PAGE });
 
@@ -70,6 +77,10 @@
   let saved = $state.raw<PrintSaved | null>(null);
 
   const set = $derived(sets.find((s) => s.id === setId) ?? null);
+  // Another set chosen (or the chosen one gone): a question about the old one no longer stands.
+  $effect(() => {
+    if (confirming && confirming.setId !== setId) confirming = null;
+  });
   const area = $derived(set?.areas.find((a) => a.id === areaId) ?? null);
   const why = $derived(publishBlocked(set));
   const sheets = $derived(set ? includedAreas(set).length : 0);
@@ -94,7 +105,9 @@
   });
 
   async function load() {
+    current = false;
     sets = await api.listPrintSets();
+    current = true;
     if (!sets.some((s) => s.id === setId)) setId = sets[0]?.id ?? null;
     const s = sets.find((x) => x.id === setId);
     if (!s?.areas.some((a) => a.id === areaId)) areaId = null;
@@ -102,25 +115,42 @@
 
   /** Runs one change at a time, then reads the sets again so every frame and row is as stored. */
   async function run(change: () => Promise<void>) {
-    if (busy) return;
+    if (busy || !current) return;
     busy = true;
     error = null;
+    let changed = false;
     try {
       await change();
+      changed = true;
     } catch (e) {
       error = e instanceof Error ? e.message : `${e}`;
       refused++;
     }
+    await reload(changed);
+    busy = false;
+  }
+
+  /** Reads the sets again; on failure says what is known and leaves editing off until a retry. */
+  async function reload(changed: boolean) {
     try {
       await load();
     } catch (e) {
-      error ??= `${e}`;
-    } finally {
-      busy = false;
+      const why = e instanceof Error ? e.message : `${e}`;
+      error = changed
+        ? `Your change was saved, but the print sets could not be read again (${why}). Reload them before changing anything else.`
+        : `The print sets could not be read (${why}). Reload them before changing anything.`;
     }
   }
 
-  onMount(() => void run(async () => {}));
+  async function retryLoad() {
+    if (busy) return;
+    busy = true;
+    error = null;
+    await reload(false);
+    busy = false;
+  }
+
+  onMount(() => void retryLoad());
 
   function choose(a: PrintArea) {
     areaId = a.id;
@@ -184,15 +214,22 @@
       areaId = (await api.duplicatePrintArea(a.id)).id;
     });
 
-  const remove = (c: { kind: 'set' | 'area'; id: number }) =>
-    run(async () => {
-      confirming = null;
+  function ask(kind: 'set' | 'area', id: number, text: string) {
+    if (setId !== null) confirming = { kind, id, setId, text };
+  }
+
+  function remove(c: Confirm) {
+    confirming = null;
+    // Only the target the question named, and only while its set is still the one shown.
+    if (c.setId !== setId) return;
+    return run(async () => {
       if (c.kind === 'set') await api.deletePrintSet(c.id);
       else await api.deletePrintArea(c.id);
     });
+  }
 
   async function publish() {
-    if (!set || why || busy) return;
+    if (!set || why || busy || !current) return;
     const c = content();
     if (typeof c === 'string') {
       error = c;
@@ -209,13 +246,17 @@
       previewAreas = includedAreas(set);
       previewKey = key !== null;
       pageIndex = 0;
-      seen = new Set([0]);
+      seen = new Set();
       pageSvg = { svg: p.svg, widthPt: p.widthPt, heightPt: p.heightPt };
       stage = 'preview';
     } catch (e) {
-      error = `${e}`;
+      const refusal = `${e}`;
+      busy = true;
       stage = 'edit';
-      await load().catch(() => {});
+      await reload(false);
+      // The refusal comes first; a failed read adds its own line.
+      error = error ? `${refusal} ${error}` : refusal;
+      busy = false;
     }
   }
 
@@ -227,7 +268,6 @@
       const p = await api.printPagePreview(preview.token, index);
       pageIndex = index;
       pageSvg = p;
-      seen = new Set([...seen, index]);
     } catch (e) {
       error = `${e}`;
     } finally {
@@ -262,11 +302,20 @@
     saved = null;
     error = null;
     stage = 'edit';
-    void run(async () => {});
+    void retryLoad();
+  }
+
+  /** The image for the page on screen now was drawn; an older page's image, still loading, counts nothing. */
+  function shown(img: Element) {
+    if (img.getAttribute('src') !== imageUrl) return;
+    image = 'shown';
+    seen = new Set([...seen, pageIndex]);
   }
 
   const done = $derived(saved ? savedLines(saved) : null);
   const working = $derived(busy || stage === 'preparing' || stage === 'saving');
+  // Editing also stays off while the list on screen may not be what is stored.
+  const locked = $derived(working || !current);
 </script>
 
 {#if stage === 'edit'}
@@ -275,7 +324,7 @@
     areas={set?.areas ?? []}
     selectedId={areaId}
     {drawing}
-    busy={working}
+    busy={locked}
     onselect={(id) => {
       const a = set?.areas.find((x) => x.id === id);
       if (a) choose(a);
@@ -297,42 +346,50 @@
       Each set is separate from your projects and from other sets.
     </p>
 
+    {#if !current && !working}
+      <button class="btn" onclick={retryLoad}>Reload print sets</button>
+    {/if}
     <div class="row">
       <label class="field grow">
         <span>Print set</span>
-        <select value={setId} onchange={(e) => (setId = Number(e.currentTarget.value), areaId = null)} disabled={working || sets.length === 0}>
+        <select value={setId} onchange={(e) => (setId = Number(e.currentTarget.value), areaId = null)} disabled={locked || sets.length === 0}>
           {#if sets.length === 0}<option value={null}>No sets yet</option>{/if}
           {#each sets as s (s.id)}
             <option value={s.id}>{s.name}</option>
           {/each}
         </select>
       </label>
-      <button class="btn" onclick={newSet} disabled={working}>New set</button>
+      <button class="btn" onclick={newSet} disabled={locked}>New set</button>
     </div>
     {#key refused}
     {#if set}
       <div class="row">
         <label class="field grow">
           <span>Set name</span>
-          <input type="text" maxlength={NAME_MAX} value={set.name} onchange={(e) => renameSet(e.currentTarget.value)} disabled={working} />
+          <input type="text" maxlength={NAME_MAX} value={set.name} onchange={(e) => renameSet(e.currentTarget.value)} disabled={locked} />
         </label>
-        <button class="btn" onclick={() => (confirming = { kind: 'set', id: set.id })} disabled={working}>Delete set</button>
+        <button
+          class="btn"
+          onclick={() =>
+            ask('set', set.id, `Delete “${set.name}” and its ${set.areas.length} ${set.areas.length === 1 ? 'area' : 'areas'}? Photos and drawings are not touched.`)}
+          disabled={locked}>Delete set</button
+        >
       </div>
     {/if}
     {/key}
-    {#if confirming?.kind === 'set' && set}
+    {#if confirming?.kind === 'set'}
       <div class="confirm" role="alert">
-        <p>Delete “{set.name}” and its {set.areas.length} {set.areas.length === 1 ? 'area' : 'areas'}? Photos and drawings are not touched.</p>
-        <button class="btn danger" onclick={() => confirming && remove(confirming)} disabled={working}>Delete</button>
+        <p>{confirming.text}</p>
+        <button class="btn danger" onclick={() => confirming && remove(confirming)} disabled={locked}>Delete</button>
         <button class="btn" onclick={() => (confirming = null)}>Keep</button>
       </div>
     {/if}
 
     <div class="row">
-      <button class="btn" class:primary={drawing} aria-pressed={drawing} onclick={() => (drawing = !drawing)} disabled={working}>
+      <button class="btn" class:primary={drawing} aria-pressed={drawing} onclick={() => (drawing = !drawing)} disabled={locked}>
         {drawing ? 'Drawing: drag on the map' : 'Draw area'}
       </button>
-      <button class="btn" onclick={addView} disabled={working}>Add current view</button>
+      <button class="btn" onclick={addView} disabled={locked}>Add current view</button>
     </div>
     {#if drawing}
       <p class="muted">Drag a box on the map. Press Esc to stop.</p>
@@ -348,18 +405,18 @@
               checked={a.included}
               aria-label={`Print ${a.name}`}
               onchange={(e) => update(a, { included: e.currentTarget.checked })}
-              disabled={working}
+              disabled={locked}
             />
             <button class="name" aria-pressed={a.id === areaId} onclick={() => choose(a)}>{i + 1}. {a.name}</button>
-            <button class="mini" aria-label={`Move ${a.name} up`} onclick={() => reorder(i, -1)} disabled={working || i === 0}>↑</button>
-            <button class="mini" aria-label={`Move ${a.name} down`} onclick={() => reorder(i, 1)} disabled={working || i === set.areas.length - 1}>↓</button>
-            <button class="mini" aria-label={`Copy ${a.name}`} onclick={() => duplicate(a)} disabled={working || set.areas.length >= MAX_AREAS}>Copy</button>
-            <button class="mini" aria-label={`Delete ${a.name}`} onclick={() => (confirming = { kind: 'area', id: a.id })} disabled={working}>Delete</button>
+            <button class="mini" aria-label={`Move ${a.name} up`} onclick={() => reorder(i, -1)} disabled={locked || i === 0}>↑</button>
+            <button class="mini" aria-label={`Move ${a.name} down`} onclick={() => reorder(i, 1)} disabled={locked || i === set.areas.length - 1}>↓</button>
+            <button class="mini" aria-label={`Copy ${a.name}`} onclick={() => duplicate(a)} disabled={locked || set.areas.length >= MAX_AREAS}>Copy</button>
+            <button class="mini" aria-label={`Delete ${a.name}`} onclick={() => ask('area', a.id, `Delete “${a.name}”?`)} disabled={locked}>Delete</button>
           </li>
           {#if confirming?.kind === 'area' && confirming.id === a.id}
             <li class="confirm" role="alert">
-              <p>Delete “{a.name}”?</p>
-              <button class="btn danger" onclick={() => confirming && remove(confirming)} disabled={working}>Delete</button>
+              <p>{confirming.text}</p>
+              <button class="btn danger" onclick={() => confirming && remove(confirming)} disabled={locked}>Delete</button>
               <button class="btn" onclick={() => (confirming = null)}>Keep</button>
             </li>
           {/if}
@@ -370,7 +427,7 @@
     {/if}
 
     {#if area}
-      <fieldset class="settings" disabled={working}>
+      <fieldset class="settings" disabled={locked}>
         <legend>{area.name}</legend>
         <label class="field">
           <span>Name</span>
@@ -413,7 +470,7 @@
     {/key}
 
     {#if set && set.areas.length > 0}
-      <fieldset class="settings" disabled={working}>
+      <fieldset class="settings" disabled={locked}>
         <legend>Publish</legend>
         <label class="field">
           <span>Title on every page</span>
@@ -439,7 +496,7 @@
             </label>
           </div>
         {/if}
-        <button class="btn primary" onclick={publish} disabled={working || why !== null}>
+        <button class="btn primary" onclick={publish} disabled={locked || why !== null}>
           Preview {sheets + (keyPage && sheets > 0 ? 1 : 0)} {sheets + (keyPage && sheets > 0 ? 1 : 0) === 1 ? 'page' : 'pages'}
         </button>
         {#if why}<p class="muted">{why}</p>{/if}
@@ -448,6 +505,7 @@
   {:else if stage === 'preparing'}
     <p>Making the pages…</p>
   {:else if (stage === 'preview' || stage === 'saving') && preview && pageSvg}
+    {#key imageUrl}
     {#if imageUrl}
       <img
         class="page"
@@ -455,10 +513,13 @@
         src={imageUrl}
         alt={`Preview of ${pageName(pageIndex, previewAreas, previewKey)}`}
         style:aspect-ratio={`${pageSvg.widthPt} / ${pageSvg.heightPt}`}
-        onload={() => (image = 'shown')}
-        onerror={() => (image = 'failed')}
+        onload={(e) => shown(e.currentTarget)}
+        onerror={(e) => {
+          if (e.currentTarget.getAttribute('src') === imageUrl) image = 'failed';
+        }}
       />
     {/if}
+    {/key}
     <div class="row">
       <button class="btn" onclick={() => showPage(pageIndex - 1)} disabled={working || pageIndex === 0}>Previous</button>
       <p class="grow center" aria-live="polite">
@@ -467,11 +528,15 @@
       <button class="btn" onclick={() => showPage(pageIndex + 1)} disabled={working || pageIndex >= preview.pages - 1}>Next</button>
     </div>
     {#if image === 'failed'}
-      <p class="error" role="alert">{PREVIEW_FAILED.replace('Change settings', 'Back to areas')}</p>
+      <p class="error" role="alert">
+        This page could not be shown, so the file cannot be saved from here.
+        <button class="btn" onclick={() => showPage(pageIndex)} disabled={working}>Try this page again</button>
+      </p>
     {/if}
     <p class="muted">
       You have looked at {seen.size} of {preview.pages} pages. {formatBytes(preview.bytes)} PDF. These pages are drawn
-      from the file that will be saved; changing the areas or the map now does not change it.
+      from the file that will be saved. Moving the map or changing photos now does not change it; changing the set's
+      areas means making the pages again before you can save.
     </p>
     {#if stage === 'saving'}
       <p>Choose where to save in the window that opened.</p>

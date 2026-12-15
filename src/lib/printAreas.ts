@@ -111,6 +111,8 @@ export type Projector = {
 
 /** The map as the print areas overlay uses it. */
 export type AreaHost = Projector & {
+  /** Whether the camera is moving now; no frame can be grabbed then. */
+  moving: () => boolean;
   /** Whether the view is north-up and flat; frames are only drawn and edited then. */
   level: () => boolean;
   /** Turns the view north-up and flat. */
