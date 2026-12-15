@@ -236,7 +236,7 @@ fn finish_consent_reset(dir: &Path) -> Result<(), String> {
 fn withdraw_consent(path: &Path) -> Result<(), String> {
     Store::open(path)
         .and_then(|store| {
-            store.set_online_maps(false)?;
+            store.set_online_scope(crate::tiles::Scope::Off)?;
             store.clear_file_stamps()
         })
         .map_err(|_| "That backup could not be prepared for restore.".to_string())
@@ -963,7 +963,7 @@ mod tests {
         let src = Scratch::new("rs-bk-src");
         let mut store = Store::open(&src.path().join(LIBRARY)).unwrap();
         fill(&mut store, 2);
-        store.set_online_maps(true).unwrap();
+        store.set_online_scope(crate::tiles::Scope::All).unwrap();
         let store = Mutex::new(store);
         let file = bk
             .path()
@@ -975,7 +975,7 @@ mod tests {
         let before = std::fs::read(&file).unwrap();
         // The restoring profile has its own library, with online maps on or off.
         let live = Store::open(&lib.path().join(LIBRARY)).unwrap();
-        live.set_online_maps(true).unwrap();
+        live.set_online_scope(crate::tiles::Scope::All).unwrap();
         drop(live);
         stage(lib.path(), &file).unwrap();
         assert!(!Store::open(&lib.path().join(PENDING))
@@ -1105,7 +1105,9 @@ mod tests {
             stage(lib.path(), &file).unwrap();
             {
                 let legacy = Store::open(&lib.path().join(PENDING)).unwrap();
-                legacy.set_online_maps(true).unwrap();
+                legacy
+                    .set_online_scope(crate::tiles::Scope::Street)
+                    .unwrap();
             }
             settle(&lib.path().join(PENDING)).unwrap();
             assert!(Store::open(&lib.path().join(PENDING))
@@ -1145,7 +1147,7 @@ mod tests {
             let pending = lib.path().join(PENDING);
             Store::open(&pending)
                 .unwrap()
-                .set_online_maps(true)
+                .set_online_scope(crate::tiles::Scope::Street)
                 .unwrap();
             settle(&pending).unwrap();
             let journal_path = lib.path().join(JOURNAL);
@@ -1234,7 +1236,7 @@ mod tests {
         let _ = std::fs::remove_file(lib.path().join(JOURNAL));
         {
             let on = Store::open(&lib.path().join(LIBRARY)).unwrap();
-            on.set_online_maps(true).unwrap();
+            on.set_online_scope(crate::tiles::Scope::All).unwrap();
         }
         settle(&lib.path().join(LIBRARY)).unwrap();
         apply_pending(lib.path(), "20261209T000001Z").unwrap();
@@ -1268,7 +1270,7 @@ mod tests {
         std::fs::write(&library, good).unwrap();
         {
             let on = Store::open(&library).unwrap();
-            on.set_online_maps(true).unwrap();
+            on.set_online_scope(crate::tiles::Scope::All).unwrap();
         }
         settle(&library).unwrap();
         apply_pending(lib.path(), "20261209T000002Z").unwrap();
