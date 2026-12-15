@@ -49,7 +49,8 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
 - Reviews state `APPROVED`, `REJECTED` or `CONDITIONALLY APPROVED — CI PENDING` at the exact head
   reviewed. A conditional review is never merge-ready. Follow
   [the PR review standard](agents/pr-review-standard.md) for complete coverage,
-  evidence, consolidated findings and verification of corrections.
+  evidence, consolidated findings and verification of corrections. Authors fill in the pre-review
+  record and read `agents/review-lessons.md` first.
 - Model choice: follow `agents/claude_model_split.md`. Opus only for critical backend or
   infrastructure work; other new tasks run in their own Sonnet 5.5 Medium-effort thread. Several
   threads in parallel are fine; do not limit them without evidence of higher cost.

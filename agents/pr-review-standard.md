@@ -10,11 +10,43 @@ that past reviews met it or that future reviews cannot miss a defect.
   findings (sections 1 to 4).
 - Authors submit a pre-review record, and answer each rejection by naming the
   defect class and searching sibling paths, not only the cited line
-  (section 5).
+  ([For authors](#for-authors)).
 - A third round needs a recorded cause analysis and a fresh independent
   session. If none exists, the owner decides (section 6).
 - A verdict is not merge readiness. `CONDITIONALLY APPROVED` never counts as
   ready (section 4).
+
+## For authors
+
+Most repeated rounds in this repository came from a known class of defect
+being fixed once per site, not once per class. Authors therefore carry these
+duties before and after review.
+
+1. Read the applicable rows of [review lessons](review-lessons.md) for the
+   feature you touch.
+2. Add this record to the PR body before requesting review. Write N/A with a
+   reason for an item that does not apply. A template section in
+   `.github/pull_request_template.md` prompts for it; a filled template is not
+   proof, and the reviewer still verifies each item.
+   - Ownership: for every delete, truncate, overwrite or rename, the code's
+     positive ownership of the target, or a specific authorization of that
+     target and operation. Automatic cleanup needs positive ownership
+     evidence; an explicitly authorized overwrite need not involve a file the
+     application created.
+   - Shared resources: each cache, queue, lock, temporary name or handle added
+     or used, and who else uses it.
+   - Lifecycle: cancel, close, reset and retry behavior of new asynchronous
+     work.
+   - Admission: renderer calls, native handlers, command list and capabilities.
+   - Failure exits: partial success and every error path.
+   - Regression evidence: which test fails if the change is reverted. This does
+     not apply to harmless prose edits.
+3. After a rejection, submit one coherent correction with the changed head,
+   passing checks and a response to every finding ID. The response names the
+   defect class, the search or trace used to find sibling paths within the
+   affected feature and its shared consumers, each site found with its
+   disposition, and targeted regression evidence. Do not run indiscriminate
+   repository-wide searches.
 
 ## Purpose and authority
 
@@ -61,6 +93,8 @@ Record the following in the review record:
 - Actual CI jobs and results for that head. Read the workflow to determine
   what was checked out and tested. Link the runs; do not infer coverage from
   a green badge, a successful job name or a result from an earlier head.
+- The applicable rows of [review lessons](review-lessons.md) for the touched
+  feature.
 - Review ownership, areas needing another reader, and any unavailable evidence.
   Capture repository status before and after local review; report unexpected
   tracked changes without discarding the author's work.
@@ -213,9 +247,10 @@ A verdict is not merge readiness. Readiness also requires, checked live at
 that time: a current `APPROVED` at the current head (a conditional verdict
 does not count), passing exact-head checks, a current target and an up-to-date
 branch, not a draft, passing privacy checks and the other merge conditions in
-`AGENTS.md`. When checks finish green on unchanged evidence, the reviewer
-posts a new `APPROVED` for that head; that promotion is not a new substantive
-round. Failed checks, a changed head or a changed target make the earlier
+`AGENTS.md`. When every pending check named in an existing `CONDITIONALLY APPROVED`
+finishes green and the reviewed evidence is unchanged, the reviewer posts a new
+`APPROVED` for that head; that promotion is not a new substantive round.
+Passing checks never clear a `REJECTED`. Failed checks, a changed head or a changed target make the earlier
 verdict historical even if the head SHA is unchanged, and the latest current
 verdict supersedes it. A review of a draft is a scoped verdict only and never
 makes the PR ready. When a PR is actually ready, state the merge type and
@@ -244,29 +279,17 @@ locations, paths, credentials or attribution trailers.
 
 ## 5. Verify a correction as a whole
 
-Before first review the author adds a short record to the PR body. Include
-each applicable item; write N/A with a reason otherwise:
+The author duties for a correction are in [For authors](#for-authors).
 
-- Ownership: for every delete, truncate, overwrite or rename, how the code
-  knows it created or owns that file.
-- Shared resources: each cache, queue, lock, temporary name or handle added or
-  used, and who else uses it.
-- Lifecycle: cancel, close, reset and retry behavior of new asynchronous work.
-- Admission: renderer calls, native handlers, command list and capabilities.
-- Failure exits: partial success and every error path.
-- Regression evidence: which test fails if the change is reverted.
-
-The author should submit one coherent correction with the changed head,
+The author must submit one coherent correction with the changed head,
 passing checks and a response to every finding ID. A disagreement needs
 evidence or an owner decision, not silent omission. Corrections must cover
 the failure mechanism and affected siblings, rather than only the example
-given in the review. Each response names the defect class, the search or trace
-used to find sibling paths within the affected feature and its shared
-consumers, each site found with its disposition, and targeted regression
-evidence. Do not run indiscriminate repository-wide searches. The reviewer
+given in the review. The reviewer
 checks the class coverage independently, not only the cited line. A genuinely
-new regression is still classified as one and not blamed on the original fix. Raise a question early if the acceptance condition is
-ambiguous; do not guess at a succession of different fixes.
+new regression is still classified as one and not blamed on the original fix.
+Raise a question early if the acceptance condition is ambiguous; do not guess
+at a succession of different fixes.
 
 The reviewer must compare both the previous reviewed head to the new head
 and the new head to its base. Recheck every earlier finding, the correction's
@@ -310,8 +333,11 @@ full outstanding scope. Route it through the allocation and effort rules in
 
 If none can be obtained, record the missing evidence and ask the owner to
 decide among narrowing scope, assigning an independent review or deferring the
-PR. Do not waive independence silently, and do not request another ordinary
-correction while that decision is pending. A real finding is never withheld.
+PR. Do not waive independence silently. The pause on further ordinary
+correction applies only while a required fresh session cannot be obtained and
+that owner decision is pending; when one is available, the recovery plan
+proceeds without waiting for the owner. A real finding is always reported
+immediately and never withheld.
 Reassess scope, shared design assumptions and the verification
 method. Give the author one consolidated recovery plan with stable acceptance
 conditions. Split or redesign only where the evidence justifies it.
@@ -337,7 +363,9 @@ waiting updates, duplicate comments and status polling do not count. Do not
 relabel an actionable rejection as preliminary to hide a round.
 
 Record round number, head, verdict, finding IDs and each later finding's
-classification in the PR comments. A reviewer miss is recorded even when it
+classification in the PR comments, and add one line per PR to
+[the review record](review-record.md) when it is approved, abandoned or
+replaced. A reviewer miss is recorded even when it
 occurs in round two. A defect discovered after approval or merge must be
 linked back to the original review as an escape, including its original head
 and the missed coverage. Reopening or replacing a PR does not reset its
@@ -345,7 +373,8 @@ history for this measurement.
 
 Start the measurement with adoption of this standard. At every third-round
 exception and after each 20 approved PRs, the reviewer
-performing that review summarizes the rolling window from linked records:
+performing that review computes the rolling window from the review record
+and the linked PR comments:
 one-, two-, three- and four-plus-round counts; earlier-review misses;
 incomplete corrections; correction regressions; unresolved origins; and
 defects found after approval. Include abandoned
@@ -384,6 +413,10 @@ decision and any ambiguity. These are procedure checks, not application tests.
 | Checks later pass on unchanged evidence | Post a new `APPROVED` for that head and verify readiness live. It is not a new round (section 4). |
 | Checks later fail | The conditional verdict is historical. Post `REJECTED` or withhold the verdict, with the failure named (section 4). |
 | The target changes while the head is unchanged | The earlier verdict is superseded. Reassess integration and post a current verdict before readiness (section 4). |
+| The author omits the pre-review record, or marks an applicable item N/A without a reason | The reviewer does not complete an approval; the missing item is a finding (For authors). |
+| The PR touches a feature with an applicable lessons row that the record does not mention | The reviewer treats the lesson as unchecked and verifies that mechanism directly (For authors, section 2). |
+| The template section is present but its items are empty or unsupported | Filled boxes are not proof; the reviewer verifies each item independently (For authors). |
+| A third-round PR has an available fresh session | The recovery plan proceeds without an owner reply; only an unavailable session or a fourth cycle needs the owner (section 6). |
 | A PR has three actionable rounds, is replaced, then gains approval | Preserve the linked history and record four substantive rounds for the continuing change. It is not a new one-round success. |
 
 After adoption, judge this standard by the review records and escaped defects.
