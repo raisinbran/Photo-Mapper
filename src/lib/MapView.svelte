@@ -13,12 +13,18 @@
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
   import type { Located } from './geo';
-  import { coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
+  import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
   import { api } from './api';
   import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
-  import { HoverTracker, worldShift } from './hover';
+  import { HoverTracker, hoverCardAnchor, worldShift } from './hover';
+  import ClusterPreview from './ClusterPreview.svelte';
+  import { buildThumbElement, overThumbnail, routeMove, ThumbHoverOwner, thumbShift } from './thumbElement';
+  import type { PictureRun, PictureTimingOutcome } from './pictureBench';
+  import { startPictureTiming } from './pictureTiming';
+  import { chooseMarkers, loadForMarker, MarkerLoader, nearestCopy, THUMB_SPACING_PX, ThumbLayer } from './thumbMarkers';
+  import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, pickHover, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
@@ -92,25 +98,121 @@
   }
 
   /** Shows the card for the photo under the pointer, on the world copy under the pointer. */
-  function showHover({ id, shift }: { id: number; shift: number }) {
+  function showHover({ id, shift, lift }: { id: number; shift: number; lift: number }) {
     const p = points.find((x) => x.id === id);
     if (!map || !p || stack) return;
-    const { x, y } = map.project([p.lon + shift, p.lat]);
+    const { x, y: dotY } = map.project([p.lon + shift, p.lat]);
+    const { y, below } = hoverCardAnchor(dotY, lift, HOVER_HEIGHT);
     const w = container.clientWidth;
     hover = {
       p,
       shared: coLocated(points, p.lon, p.lat).length,
       x: Math.min(Math.max(x, HOVER_HALF), w - HOVER_HALF),
       y,
-      below: y < HOVER_HEIGHT,
+      below,
     };
   }
 
   const tracker = new HoverTracker(showHover, hideHover);
 
+  const CLUSTER_HALF = 110;
+  const CLUSTER_HEIGHT = 130;
+  let clusterCard = $state<{
+    items: { id: number; rev: string | null; label: string }[];
+    count: number;
+    x: number;
+    y: number;
+    below: boolean;
+  } | null>(null);
+
+  async function loadClusterIds(t: ClusterTarget): Promise<number[]> {
+    const source = map?.getSource('items') as GeoJSONSource | undefined;
+    if (!source) return [];
+    return leafIds(await source.getClusterLeaves(t.clusterId, CLUSTER_PREVIEW_MAX, 0));
+  }
+
+  function showCluster(t: ClusterTarget, ids: number[]) {
+    if (!map || stack) return;
+    const items = ids.flatMap((id) => {
+      const p = points.find((x) => x.id === id);
+      return p ? [{ id: p.id, rev: p.rev, label: p.label }] : [];
+    });
+    if (items.length === 0) return;
+    const { x, y } = map.project([t.lon + t.shift, t.lat]);
+    clusterCard = {
+      items,
+      count: t.count,
+      x: clampCardX(x, CLUSTER_HALF, container.clientWidth),
+      y,
+      below: y < CLUSTER_HEIGHT,
+    };
+  }
+
+  const clusterTracker = new ClusterHover(loadClusterIds, showCluster, () => (clusterCard = null));
+  const leaveHover = () => {
+    tracker.leave();
+    clusterTracker.leave();
+  };
+
   const POPOVER_HALF = 150;
   const POPOVER_HEIGHT = 240;
   const countMarkers = new Map<number, Marker>();
+  const thumbOwner = new ThumbHoverOwner();
+  type ThumbEntry = { id: number; marker: Marker; el: HTMLDivElement; img: HTMLImageElement; drawnLon: number };
+  const thumbLayer = new ThumbLayer<ThumbEntry>({
+    create(p) {
+      const entry = { id: p.id, drawnLon: p.lon } as ThumbEntry;
+      const { el, img } = buildThumbElement(p.url, {
+        // The card opens above the picture, on the world copy the picture is drawn on.
+        enter: () => {
+          const stored = points.find((x) => x.id === entry.id);
+          if (!stored) return;
+          clusterTracker.leave();
+          thumbOwner.enter(entry.id);
+          tracker.move(entry.id, thumbShift(stored.lon, entry.drawnLon), (el.offsetHeight || 48) + 8);
+        },
+        leave: () => {
+          thumbOwner.release();
+          tracker.leave();
+        },
+        select: () => onselect(entry.id),
+      });
+      entry.el = el;
+      entry.img = img;
+      entry.marker = new Marker({ element: el, anchor: 'bottom', offset: [0, -8] })
+        .setLngLat([p.lon, p.lat])
+        .addTo(map!);
+      return entry;
+    },
+    update(e, p) {
+      e.img.src = p.url;
+      e.drawnLon = p.lon;
+      e.marker.setLngLat([p.lon, p.lat]);
+    },
+    setSelected: (e, selected) => e.el.classList.toggle('selected', selected),
+    remove: (e) => {
+      // A picture that goes away under the pointer never sends a leave.
+      if (thumbOwner.dropped(e.id)) tracker.leave();
+      e.marker.remove();
+    },
+  });
+  /** Photos sharing an exact spot with another one: they get no picture, only their cluster or stack. */
+  const stacked = $derived(stackedIds(points));
+  /** A picture's width in pixels, from the page's real root size, plus a gap for its border. */
+  const thumbSpacing = () => {
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return Number.isFinite(root) && root > 0 ? root * 3 + 12 : THUMB_SPACING_PX;
+  };
+  /** When the map last reported that the camera stopped, before it put any picture back. */
+  let lastStopAt = 0;
+  /** The picture timing run in progress, if any; it is stopped by data changes and unmounting. */
+  let pictureRun: PictureRun | null = null;
+  const markerLoader = new MarkerLoader(thumbs, loadForMarker(thumbs), () => renderThumbs());
+  /** Stops picture loading and drops every picture and wish; the next update starts again. */
+  function retireThumbs() {
+    markerLoader.stop();
+    thumbLayer.retire();
+  }
 
   const cssVar = (name: string) =>
     getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -263,6 +365,47 @@
     }
   }
 
+  /** Pictures above the single photo dots in view; clusters and crowded dots keep just their dots. */
+  function updateThumbs() {
+    if (!map || !loaded || map.isMoving() || !map.getSource('items') || !map.isSourceLoaded('items')) return;
+    const byId = new Map(points.map((p) => [p.id, p]));
+    const centreLon = map.getCenter().lng;
+    const candidates = [];
+    for (const f of map.queryRenderedFeatures({ layers: ['points'] })) {
+      const p = byId.get(f.properties.id as number);
+      if (!p || stacked.has(p.id)) continue;
+      // The picture is drawn on the world copy nearest the view's centre, so spacing uses that copy.
+      const { x, y } = map.project([nearestCopy(p.lon, centreLon), p.lat]);
+      candidates.push({ id: p.id, x, y });
+    }
+    const ids = chooseMarkers(
+      candidates,
+      { x: container.clientWidth / 2, y: container.clientHeight / 2 },
+      selectedId,
+      undefined,
+      thumbSpacing(),
+    );
+    const list = ids.map((id) => ({ id, rev: byId.get(id)?.rev ?? null }));
+    if (!thumbLayer.choose(list)) return;
+    markerLoader.want(list);
+    renderThumbs();
+  }
+
+  /** Shows a picture for each chosen photo whose preview is already loaded, and removes the rest. */
+  function renderThumbs() {
+    if (!map) return;
+    const byId = new Map(points.map((p) => [p.id, p]));
+    const centreLon = map.getCenter().lng;
+    thumbLayer.render(
+      (w) => thumbs.peek(w.id, w.rev),
+      (id) => {
+        const p = byId.get(id);
+        return p && { lon: nearestCopy(p.lon, centreLon), lat: p.lat };
+      },
+      selectedId,
+    );
+  }
+
   /** Opens the stack for a spot holding several photos; false when it holds only one. */
   function openStack(lon: number, lat: number): boolean {
     const items = coLocated(points, lon, lat);
@@ -362,14 +505,24 @@
       );
     });
     m.on('movestart', () => {
+      thumbLayer.begin();
+      markerLoader.stop();
       stack = null;
       tracker.leave();
+      clusterTracker.leave();
     });
     m.on('moveend', () => {
+      // First, before any picture is put back: the picture timing test measures from here.
+      lastStopAt = performance.now();
+      thumbLayer.end();
       emitBounds();
       updateCounts();
+      updateThumbs();
     });
-    m.on('idle', updateCounts);
+    m.on('idle', () => {
+      updateCounts();
+      updateThumbs();
+    });
     m.on('click', 'clusters', async (e: MapLayerMouseEvent) => {
       const f = e.features?.[0];
       if (!f) return;
@@ -405,30 +558,69 @@
     m.on('resize', () => {
       closeStack();
       tracker.leave();
+      clusterTracker.leave();
     });
     for (const layer of ['clusters', 'points']) {
       m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
-      m.on('mouseleave', layer, () => {
-        m.getCanvas().style.cursor = '';
-        tracker.leave();
-      });
+      m.on('mouseleave', layer, () => (m.getCanvas().style.cursor = ''));
     }
-    m.on('mousemove', 'points', (e: MapLayerMouseEvent) => {
-      const f = e.features?.[0];
-      const id = f?.properties.id;
-      if (!f || typeof id !== 'number') return;
-      const p = points.find((x) => x.id === id);
-      if (p) tracker.move(id, worldShift(e.lngLat.lng, p.lon));
+    // Transitions between markers belong to the combined hit test above; only leaving the map
+    // clears both cards.
+    m.getCanvas().addEventListener('mouseleave', leaveHover);
+    // One owner for the hover card: the topmost marker under the pointer, whichever layer it is on.
+    m.on('mousemove', (e: MapMouseEvent) => {
+      if (!loaded) return;
+      const over = overThumbnail(e.originalEvent.target);
+      // A picture sits above the map's canvas, but its moves bubble here: the picture's own enter and
+      // leave own the card then, so the dot and cluster tests below are skipped.
+      const hit = over ? null : pickHover(m.queryRenderedFeatures(e.point, { layers: ['clusters', 'points'] }));
+      routeMove(over, hit, {
+        overPicture: () => {},
+        cluster: ({ clusterId, count, lon, lat }) => {
+          thumbOwner.release();
+          tracker.leave();
+          clusterTracker.move({ clusterId, count, lon, lat, shift: worldShift(e.lngLat.lng, lon) });
+        },
+        point: (id) => {
+          thumbOwner.release();
+          clusterTracker.leave();
+          const p = points.find((x) => x.id === id);
+          if (p) tracker.move(id, worldShift(e.lngLat.lng, p.lon));
+        },
+        nothing: () => {
+          thumbOwner.release();
+          tracker.leave();
+          clusterTracker.leave();
+        },
+      });
     });
-    m.on('mousedown', () => tracker.leave());
+    m.on('mousedown', () => {
+      tracker.leave();
+      clusterTracker.leave();
+    });
     const themeWatch = new MutationObserver(applyPalette);
     themeWatch.observe(document.documentElement, { attributeFilter: ['data-theme'] });
+    // Picture loading that gave way to a hover card starts again shortly after the last card goes,
+    // not between two cards the pointer is sliding across.
+    let resume: ReturnType<typeof setTimeout> | undefined;
+    const stopWatchingCards = thumbs.onForegroundIdle(() => {
+      clearTimeout(resume);
+      resume = setTimeout(() => {
+        if (!thumbs.foregroundActive) updateThumbs();
+      }, 250);
+    });
     return () => {
+      clearTimeout(resume);
+      stopWatchingCards();
       startGuard.dispose();
       themeWatch.disconnect();
       tracker.leave();
+      clusterTracker.leave();
+      pictureRun?.stop('The map was closed while the test was running.');
+      retireThumbs();
       thumbs.clear();
       m.remove();
+      map = undefined;
     };
   });
 
@@ -438,6 +630,10 @@
     if (!loaded) return;
     stack = null;
     tracker.leave();
+    clusterTracker.leave();
+    pictureRun?.stop('The photos changed while the test was running.');
+    retireThumbs();
+    markerLoader.forgetMissing();
     (map?.getSource('items') as GeoJSONSource | undefined)?.setData(toFeatureCollection(points));
   });
   $effect(() => {
@@ -475,6 +671,7 @@
   $effect(() => {
     const id = selectedId ?? -1;
     if (loaded) map?.setFilter('selected', ['==', ['get', 'id'], id]);
+    if (loaded) untrack(updateThumbs);
   });
 
   /** Only located points are here, so an unlocated photo's id leaves the camera where it is. */
@@ -493,13 +690,18 @@
     };
   }
 
+  /** A camera move the person asked for ends a picture timing run first, which then leaves the camera alone. */
+  const personMoves = () => pictureRun?.stop('You moved the map while the test was running.', true);
+
   export function flyTo(id: number) {
+    personMoves();
     const a = points.find((x) => x.id === id);
     if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15) });
   }
 
   /** Frames the camera on a box; resizes first because the map may have been hidden behind another screen. */
   export function frameBox(box: [[number, number], [number, number]]) {
+    personMoves();
     if (!map) return;
     map.resize();
     map.fitBounds(box, { padding: 48, maxZoom: 15 });
@@ -534,6 +736,84 @@
       };
       m.once('idle', done);
     });
+  }
+
+  /** Images decoded for the picture timing run, by the address they were decoded from. */
+  const decoded = new WeakMap<HTMLImageElement, { src: string; state: 'pending' | 'done' | 'failed' }>();
+
+  /** 'done' once the picture's current image has loaded and decoded; starts the decode if needed. */
+  function imageState(img: HTMLImageElement): 'pending' | 'done' | 'failed' {
+    const known = decoded.get(img);
+    if (known && known.src === img.src) return known.state;
+    if (!img.complete) return 'pending';
+    if (img.naturalWidth === 0) return 'failed';
+    const entry = { src: img.src, state: 'pending' as 'pending' | 'done' | 'failed' };
+    decoded.set(img, entry);
+    img.decode().then(
+      () => (entry.state = 'done'),
+      () => (entry.state = 'failed'),
+    );
+    return 'pending';
+  }
+
+  /**
+   * A diagnostic: short moves around the current view, timing from each stop the map reports to
+   * the first animation frame where every chosen picture is drawn with its image decoded. See
+   * pictureTiming.ts for what stops it and what it puts back.
+   */
+  export async function timePictures(): Promise<PictureTimingOutcome> {
+    if (!map) return { ok: false, reason: 'The map is not ready.', byPerson: false };
+    if (pictureRun) return { ok: false, reason: 'A timing test is already running.', byPerson: false };
+    const m = map;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    const home = { center: m.getCenter(), zoom: m.getZoom() };
+    const at = (dx: number, dy: number, dz: number) => ({ center: m.unproject([w / 2 + dx, h / 2 + dy]), zoom: home.zoom + dz });
+    // A pan right, a pan down and in, a pan up-left and out, and home: every move changes the camera.
+    const places = [at(w * 0.25, 0, 0), at(w * 0.25, h * 0.2, 0.5), at(-w * 0.2, -h * 0.15, -0.5), home];
+    const timing = startPictureTiming({
+      map: m,
+      home,
+      places,
+      now: () => performance.now(),
+      lastStopAt: () => lastStopAt,
+      pictures: () => {
+        let ready = 0;
+        let missing = 0;
+        for (const wanted of thumbLayer.wanted) {
+          const e = thumbLayer.entry(wanted.id);
+          const state = e ? imageState(e.img) : null;
+          if (state === 'done') ready++;
+          else if (state === 'failed' || markerLoader.isMissing(wanted)) missing++;
+        }
+        return { chosen: thumbLayer.wanted.length, ready, missing };
+      },
+      reads: () => markerLoader.reads,
+      hidden: () => document.hidden || container.clientWidth === 0 || container.clientHeight === 0,
+      hoverOpen: () => thumbs.foregroundActive,
+      onInput: (fn) => {
+        const types = ['pointerdown', 'wheel', 'keydown', 'touchstart'] as const;
+        for (const t of types) container.addEventListener(t, fn, { capture: true });
+        return () => {
+          for (const t of types) container.removeEventListener(t, fn, { capture: true });
+        };
+      },
+      live: () => map === m,
+      requestFrame: (fn) => {
+        const id = requestAnimationFrame(fn);
+        return () => cancelAnimationFrame(id);
+      },
+      setTimer: (fn, ms) => {
+        const id = setTimeout(fn, ms);
+        return () => clearTimeout(id);
+      },
+    });
+    pictureRun = timing.run;
+    try {
+      return await timing.done;
+    } finally {
+      if (pictureRun === timing.run) pictureRun = null;
+    }
   }
 
   /** Scripted pan/zoom for a fixed time; returns render-to-render frame intervals in ms. */
@@ -573,7 +853,11 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && tracker.dismiss()} />
+<svelte:window onkeydown={(e) => {
+    if (e.key !== 'Escape') return;
+    tracker.dismiss();
+    clusterTracker.dismiss();
+  }} />
 <div class="map" bind:this={container} role="region" aria-label={label}></div>
 {#if online}
   <div class="credit">
@@ -601,6 +885,16 @@
     x={hover.x}
     y={hover.y}
     below={hover.below}
+  />
+{/if}
+{#if clusterCard && !stack}
+  <ClusterPreview
+    cache={thumbs}
+    items={clusterCard.items}
+    count={clusterCard.count}
+    x={clusterCard.x}
+    y={clusterCard.y}
+    below={clusterCard.below}
   />
 {/if}
 {#if stack}
@@ -660,6 +954,26 @@
     place-content: center;
     text-align: center;
     color: var(--color-danger);
+  }
+  :global(.pm-thumb) {
+    cursor: pointer;
+    width: 3rem;
+    height: 3rem;
+    padding: 2px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background: var(--color-card);
+  }
+  :global(.pm-thumb.selected) {
+    border-color: var(--color-accent);
+    border-width: 2px;
+  }
+  :global(.pm-thumb img) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: var(--radius-control);
   }
   :global(.pm-cluster-count) {
     pointer-events: none;

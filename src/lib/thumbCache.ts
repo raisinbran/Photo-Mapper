@@ -8,6 +8,38 @@ export class ThumbCache {
   private pending = new Map<string, Promise<string>>();
   /** Bumped by `clear`; an answer that began before it must not touch the cache. */
   private epoch = 0;
+  private foreground = 0;
+  private idleListeners = new Set<() => void>();
+
+  /**
+   * A card the person asked for (hover) is showing: automatic loading must give way to it. Call the
+   * returned function when the card goes away.
+   */
+  acquireForeground(): () => void {
+    this.foreground++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.foreground--;
+      if (this.foreground === 0) for (const l of [...this.idleListeners]) l();
+    };
+  }
+
+  get foregroundActive(): boolean {
+    return this.foreground > 0;
+  }
+
+  /** Called whenever the last foreground card goes away, so paused automatic loading can resume. */
+  onForegroundIdle(listener: () => void): () => void {
+    this.idleListeners.add(listener);
+    return () => this.idleListeners.delete(listener);
+  }
+
+  /** Changes whenever the cache is cleared, so a caller can tell a cleared cache from a displaced read. */
+  get generation(): number {
+    return this.epoch;
+  }
   private active = 0;
   /** Sweeping over many markers must not queue a decode for each: only the newest one waits. */
   private waiting: { start: () => void; drop: () => void } | null = null;
@@ -96,4 +128,37 @@ export class ThumbCache {
     for (const url of this.urls.values()) URL.revokeObjectURL(url);
     this.urls.clear();
   }
+}
+
+export type PreviewResult =
+  | { kind: "ok"; url: string }
+  | { kind: "missing" }
+  /** Pushed out by a newer read twice: never tried, so not a missing preview. */
+  | { kind: "late" };
+
+const isAbort = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
+
+/**
+ * Loads a preview for a card. A read pushed out of the cache's single waiting slot by a newer one
+ * was never tried, so it is asked for once more, but only while `stale()` is false and the cache
+ * has not been cleared meanwhile. A second push-out is reported as late, never as a missing file;
+ * a stale card or a cleared cache is reported as late too, and starts nothing.
+ */
+export async function loadPreview(
+  cache: ThumbCache,
+  id: number,
+  rev: string | null,
+  stale: () => boolean = () => false,
+): Promise<PreviewResult> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (stale()) return { kind: "late" };
+    const generation = cache.generation;
+    try {
+      return { kind: "ok", url: await cache.load(id, rev) };
+    } catch (e) {
+      if (!isAbort(e)) return { kind: "missing" };
+      if (cache.generation !== generation) return { kind: "late" };
+    }
+  }
+  return { kind: "late" };
 }

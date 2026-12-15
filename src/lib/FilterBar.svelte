@@ -1,11 +1,72 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import type { PhotoGroup } from './api';
+  import type { Bounds } from './geo';
   import { isActive, noFilters, type Filters } from './filters';
+  import { tooltip } from './tooltip';
 
-  type Props = { filters: Filters; cameras: string[]; matched: number; total: number };
-  let { filters = $bindable(), cameras, matched, total }: Props = $props();
+  type Props = {
+    filters: Filters;
+    cameras: string[];
+    matched: number;
+    total: number;
+    /** Projects and tags, offered only when there are some. */
+    groups?: PhotoGroup[];
+    /** The map's view as it is now, or why it can't be used; absent when there is no map. */
+    takearea?: () => Bounds | string;
+    /** Moves the map to show the area that is set. */
+    onshowarea?: (area: Bounds) => void;
+  };
+  let { filters = $bindable(), cameras, matched, total, groups = [], takearea, onshowarea }: Props = $props();
+
+  let areaNote = $state<string | null>(null);
+  let areaBox = $state<HTMLElement>();
+
+  async function focusArea(text: string) {
+    await tick();
+    [...(areaBox?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.trim() === text)?.focus();
+  }
+  function useView() {
+    if (!takearea) return;
+    const r = takearea();
+    if (typeof r === 'string') {
+      areaNote = r;
+      return;
+    }
+    areaNote = null;
+    filters = { ...filters, area: r };
+    void focusArea('Remove area');
+  }
+  function removeArea() {
+    filters = { ...filters, area: null };
+    void focusArea('Use map view as area');
+  }
+  let searchBox = $state<HTMLInputElement>();
+  /** Clear turns itself off, so focus moves to the first filter instead of falling to the page. */
+  async function clearAll() {
+    filters = { ...noFilters };
+    await tick();
+    searchBox?.focus();
+  }
+
+  const projects = $derived(groups.filter((g) => g.kind === 'project'));
+  const tags = $derived(groups.filter((g) => g.kind === 'tag'));
+  const projectValue = $derived(filters.project === null ? '' : String(filters.project));
+
+  function pickProject(v: string) {
+    filters = { ...filters, project: v === '' ? null : v === 'none' ? 'none' : Number(v) };
+  }
+  function toggleTag(id: number) {
+    const on = filters.tags.includes(id);
+    filters = { ...filters, tags: on ? filters.tags.filter((t) => t !== id) : [...filters.tags, id] };
+  }
 </script>
 
 <div class="filters" role="group" aria-label="Photo filters">
+  <label class="search">
+    File name contains
+    <input type="search" bind:value={filters.search} bind:this={searchBox} placeholder="Any" />
+  </label>
   <label>
     Camera
     <select bind:value={filters.camera}>
@@ -15,6 +76,18 @@
       {/each}
     </select>
   </label>
+  {#if projects.length > 0}
+    <label>
+      Project
+      <select value={projectValue} onchange={(e) => pickProject(e.currentTarget.value)}>
+        <option value="">Any</option>
+        <option value="none">In no project</option>
+        {#each projects as p (p.id)}
+          <option value={String(p.id)}>{p.name}</option>
+        {/each}
+      </select>
+    </label>
+  {/if}
   <label>
     From
     <input
@@ -41,7 +114,36 @@
       <option value="only">Only these</option>
     </select>
   </label>
-  <button disabled={!isActive(filters)} onclick={() => (filters = { ...noFilters })}>Clear</button>
+  <div class="area" role="group" aria-label="Map area" bind:this={areaBox}>
+    {#if filters.area}
+      <span class="area-state">Map area set</span>
+      {#if onshowarea}
+        <button onclick={() => filters.area && onshowarea(filters.area)}>Show area</button>
+      {/if}
+      <button onclick={removeArea}>Remove area</button>
+    {:else}
+      <button
+        disabled={!takearea}
+        use:tooltip={!takearea
+          ? 'There is no map to take an area from.'
+          : 'Keep only photos inside the map as it is shown now. Moving the map later does not change it.'}
+        onclick={useView}>Use map view as area</button
+      >
+    {/if}
+  </div>
+  {#if areaNote && !filters.area}
+    <p class="area-note" role="alert">{areaNote}</p>
+  {/if}
+  {#if tags.length > 0}
+    <div class="tags" role="group" aria-label="Tags (a photo needs every one chosen)">
+      {#each tags as t (t.id)}
+        <button class="tag" use:tooltip={t.name} aria-pressed={filters.tags.includes(t.id)} onclick={() => toggleTag(t.id)}>
+          {t.name}
+        </button>
+      {/each}
+    </div>
+  {/if}
+  <button disabled={!isActive(filters)} onclick={clearAll}>Clear</button>
 </div>
 <p class="hint" role="status">
   {#if isActive(filters)}
@@ -50,6 +152,12 @@
       Showing only photos without a date; From and To are not used.
     {:else}
       Photos without a date are hidden while a date is set, unless "No date" says otherwise.
+    {/if}
+    {#if filters.tags.length > 1}
+      A photo needs every chosen tag.
+    {/if}
+    {#if filters.area}
+      Photos without a location are left out while a map area is set.
     {/if}
   {:else}
     Dates are the camera's own calendar date, no time zone applied.
@@ -82,6 +190,8 @@
     color: var(--color-text);
     font: inherit;
     max-width: 100%;
+    /* A select or date box may shrink below its widest option instead of widening the list panel. */
+    min-width: 0;
   }
   button {
     cursor: pointer;
@@ -89,6 +199,47 @@
   button:disabled {
     cursor: default;
     opacity: 0.6;
+  }
+  /* Many tags scroll inside about two rows, so the photo list and Clear stay in reach. */
+  .search {
+    flex: 1 1 100%;
+  }
+  .area {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
+  }
+  .area-note {
+    flex: 1 1 100%;
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-danger);
+  }
+  .area-state {
+    font-size: var(--text-sm);
+    color: var(--color-text);
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    max-height: calc(2 * var(--control-height) + var(--space-1));
+    overflow-y: auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .tag {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .tag[aria-pressed='true'] {
+    border-color: var(--color-accent);
+    color: var(--color-accent);
   }
   .hint {
     margin: 0;
