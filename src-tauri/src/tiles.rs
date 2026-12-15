@@ -631,8 +631,8 @@ impl TileClient {
             return Ok(bytes);
         }
         if status == 404 && self.source.has_gaps() {
-            // Possibly a gap in coverage, not a refusal: no pause, and nothing is cached. The
-            // window decides whether a whole view of these means "no imagery here".
+            // Possibly a gap in coverage, possibly a fault: no pause, nothing cached. The window
+            // reports it as "no imagery sent", never as proof the place is outside coverage.
             return Err(TileError::Missing);
         }
         if status != 200 {

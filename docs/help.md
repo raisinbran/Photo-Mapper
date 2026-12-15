@@ -109,7 +109,7 @@ Large or complex drawings can be incomplete or refused on the map even if import
 
 In **Settings > Online map**, tick **Show an online map under my photos**. The setting is off by default and stored per library. Then pick the map in the top-right corner of the map:
 
-- **Aerial photos (US)**, the default: USGS aerial photos, about 1 m per pixel in the lower 48 states. Outside the US the service has no imagery; when nothing in view has any, the map says so once and suggests the satellite map.
+- **Aerial photos (US)**, the default: USGS aerial photos, about 1 m per pixel in the lower 48 states. Outside the US the service has no imagery. When it sends nothing for part of the view, the map says so in one line and mentions the satellite map; that line only reports what the service sent, so it can also appear if the service has a fault.
 - **Satellite (world, 2016)**: EOX's worldwide 2016 satellite map, about 10 m per pixel. Good for context; too soft to see site detail. Zoomed in further, the map enlarges it.
 - **Street map**: OpenStreetMap's street tiles.
 
