@@ -28,7 +28,8 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { ATTRIBUTION, parseTileUrl, TILE_SCHEME, TILE_URL } from './online';
+  import { BASEMAPS, basemapInfo, parseTileUrl, permits, shownBasemap as shownFor, tileTrouble, TILE_SCHEME, tileUrl,
+    type Basemap, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
@@ -40,7 +41,7 @@
     if (abort.signal.aborted) throw new DOMException('Tile no longer wanted.', 'AbortError');
     const t = parseTileUrl(params.url);
     if (!t) throw new Error('Unsupported tile address.');
-    return { data: await api.onlineTile(t.z, t.x, t.y) };
+    return { data: await api.onlineTile(t.source, t.z, t.x, t.y) };
   });
 
   type Props = {
@@ -52,14 +53,26 @@
     onbounds: (b: Bounds) => void;
     /** `rendered` counts drawn points and clusters; it is zero if the worker never built tiles. */
     onready: (ms: number, rendered: number) => void;
-    /** Show the OpenStreetMap layer under the photos. Off unless the person turned it on. */
-    online: boolean;
+    /**
+     * Which online maps this library agreed to; off unless the person turned them on. With
+     * `street` (consent from before the aerial and satellite maps) only the street map shows.
+     */
+    scope: OnlineScope;
+    /** The online map the person picked; shown when `scope` allows it. */
+    basemap: Basemap;
+    /** The person picked another online map. */
+    onbasemap: (b: Basemap) => void;
     /** Registered CAD drawings, drawn as lines under the photos. */
     drawings: MapDrawing[];
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, frame, selectedId, onselect, onbounds, onready, online, drawings, label }: Props = $props();
+  let { points, frame, selectedId, onselect, onbounds, onready, scope, basemap, onbasemap, drawings, label }: Props =
+    $props();
+  const online = $derived(scope !== 'off');
+  /** The map on screen: the pick, or the street map while only that is agreed to. */
+  const shown = $derived(shownFor(scope, basemap) ?? basemap);
+  const credit = $derived(basemapInfo(shown));
 
   /** Share of a drawing's opacity used for its filled areas. */
   const FILL_OPACITY = 0.25;
@@ -71,6 +84,8 @@
   let failure = $state<string | null>(null);
   /** The online layer could not load tiles; the blank map stays usable underneath. */
   let onlineProblem = $state<string | null>(null);
+  /** A partial-coverage map sent no imagery for some tile of the current view. */
+  let noImagery = $state<string | null>(null);
   let linkProblem = $state<string | null>(null);
 
   $effect(() => {
@@ -313,22 +328,31 @@
     }
   }
 
-  function applyOnline(on: boolean) {
+  /** The online map now on the map, or null. */
+  let shownBasemap: Basemap | null = null;
+
+  function applyOnline(on: boolean, which: Basemap) {
     if (!map) return;
-    const present = map.getSource('osm') !== undefined;
-    if (on && !present) {
-      map.addSource('osm', {
-        type: 'raster',
-        tiles: [TILE_URL],
-        tileSize: 256,
-        maxzoom: 19,
-        attribution: ATTRIBUTION,
-      });
-      map.addLayer({ id: 'osm', type: 'raster', source: 'osm' }, 'graticule');
-    } else if (!on && present) {
-      map.removeLayer('osm');
-      map.removeSource('osm');
+    const want = on ? which : null;
+    if (want === shownBasemap) return;
+    if (shownBasemap !== null) {
+      map.removeLayer('online');
+      map.removeSource('online');
       onlineProblem = null;
+      noImagery = null;
+    }
+    shownBasemap = null;
+    if (want !== null) {
+      const info = basemapInfo(want);
+      map.addSource('online', {
+        type: 'raster',
+        tiles: [tileUrl(want)],
+        tileSize: 256,
+        maxzoom: info.maxzoom,
+        attribution: info.credit,
+      });
+      map.addLayer({ id: 'online', type: 'raster', source: 'online' }, 'graticule');
+      shownBasemap = want;
     }
   }
 
@@ -487,15 +511,22 @@
     m.keyboard.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-left');
     m.on('error', (e: { error?: { message?: string }; sourceId?: string }) => {
-      if (e.sourceId === 'osm') onlineProblem = e.error?.message ?? 'Online map tiles are unavailable.';
+      if (e.sourceId === 'online') {
+        // Only for the map on screen now: switching maps removes the old layer and its notes.
+        const trouble = shownBasemap && tileTrouble(shownBasemap, e.error?.message ?? 'Online map tiles are unavailable.');
+        if (trouble?.kind === 'missing') noImagery = trouble.note;
+        else if (trouble) onlineProblem = 'unavailable';
+      }
       else if (!loaded) startGuard.error(e.error?.message ?? 'The map failed to load.');
     });
     m.on('sourcedata', (e: { sourceId?: string; isSourceLoaded?: boolean; tile?: unknown }) => {
-      if (e.sourceId === 'osm' && e.tile) onlineProblem = null;
+      if (e.sourceId === 'online' && e.tile) onlineProblem = null;
     });
+    // A note about missing tiles describes the view it came from; a new view starts without one.
+    m.on('movestart', () => (noImagery = null));
     m.on('load', () => {
       applyPalette();
-      applyOnline(online);
+      applyOnline(online, shown);
       syncDrawings(drawings);
       loaded = true;
       startGuard.loaded();
@@ -644,7 +675,8 @@
 
   $effect(() => {
     const on = online;
-    if (loaded) applyOnline(on);
+    const which = shown;
+    if (loaded) applyOnline(on, which);
   });
 
   // With no located photo there is nothing else to frame, so the drawings are framed when they
@@ -860,19 +892,36 @@
   }} />
 <div class="map" bind:this={container} role="region" aria-label={label}></div>
 {#if online}
+  <select
+    class="basemap"
+    aria-label="Online map"
+    value={shown}
+    onchange={(e) => onbasemap(e.currentTarget.value as Basemap)}
+  >
+    {#each BASEMAPS as b (b.id)}
+      {@const allowed = permits(scope, b.id)}
+      <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
+    {/each}
+  </select>
   <div class="credit">
     {#if onlineProblem}
       <p role="status">Online map tiles unavailable right now. Photos still show.</p>
+    {:else if noImagery}
+      <p role="status">{noImagery}</p>
     {/if}
     {#if linkProblem}
       <p role="status">{linkProblem}</p>
     {/if}
-    <p>
-      ©
-      <button type="button" class="credit-link" onclick={openCredit}
-        >OpenStreetMap contributors</button
-      >
-    </p>
+    {#if shown === 'osm'}
+      <p>
+        ©
+        <button type="button" class="credit-link" onclick={openCredit}
+          >OpenStreetMap contributors</button
+        >
+      </p>
+    {:else}
+      <p>{credit.credit}</p>
+    {/if}
   </div>
 {/if}
 {#if hover && !stack}
@@ -937,6 +986,13 @@
   }
   .credit p {
     margin: 0;
+  }
+  .basemap {
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-2);
+    z-index: 1;
+    font-size: var(--text-xs);
   }
   .credit-link {
     padding: 0;

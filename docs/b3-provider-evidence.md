@@ -16,12 +16,32 @@ Fit: the native tile boundary (#25) implements the app-named User-Agent, per-vie
 
 ## USGS imagery (aerial, US)
 
-Source: the service's [REST description](https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer?f=pjson) and [USGS FAQ](https://www.usgs.gov/faqs/what-are-urls-imagery-services-national-map-and-are-they-cached-or-dynamic).
+Source: the service's [REST description](https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer?f=pjson), [USGS FAQ](https://www.usgs.gov/faqs/what-are-urls-imagery-services-national-map-and-are-they-cached-or-dynamic) and [terms of use for The National Map](https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map) (read 2026-12-15).
 
 - The details below come from the service's `?f=pjson` description and the USGS FAQ. They were not re-checked from a machine that can reach the service (blocked from the cloud environment), so treat them as unverified until then.
 - Cached Web Mercator service, 256 px tiles, LOD 0 to 23. Credit text: "USDA, USGS The National Map: Orthoimagery".
-- Mostly 1 m NAIP for the conterminous US (public domain as downloadable data); Alaska is 10 m SPOT under a license that blocks direct download. Imagery dates 2017 to 2021 for CONUS.
-- Not found: any statement of service usage limits, quota, or terms for programmatic tile use. Unknown means blocked until confirmed.
+- Mostly 1 m NAIP for the conterminous US (public domain as downloadable data); Alaska is 10 m SPOT provided for viewing only, which the service description says "will not be available for direct download from the National Map due to license restrictions". Imagery dates 2017 to 2021 for CONUS.
+- Display versus data: the app shows the map service's tiles and does not download source datasets. The general terms above cover using the public map service; the Alaska download restriction is about the underlying SPOT data, so it does not limit viewing but does mean nothing here may be described as freely downloadable imagery for Alaska.
+- Terms (2026-12-15): "There are no restrictions"; USGS asks for the credit "Map services and data available from U.S. Geological Survey, National Geospatial Program." Free of charge and not protected by copyright. No published request limit was found.
+- Fit (#11, 2026-12-15): enabled as the default online map, keyless. Fixed host `https://basemap.nationalmap.gov`, path `/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}`, zoom 0 to 16 (the service shows imagery to about 1:9,028; the map enlarges zoom 16 beyond that). JPEG or PNG accepted ("MIXED"). USGS is the only source that covers part of the world, so only its 404 is reported as a missing tile (not cached, no pause). When it does, the map shows one neutral line for the current view: the service sent no imagery for part of it, and it covers the US only. It does not claim the view is outside coverage, because a 404 may also be a fault. **Unverified:** whether USGS answers outside its coverage with a 404 or with a blank image; the ignored live test prints what it sends for a tile over Paris. Until that is recorded here, the gap handling is by design only. The map shows the service's own credit; Settings shows the requested acknowledgement's sources.
+
+## EOX Sentinel-2 cloudless 2016 (satellite, worldwide)
+
+Source: [EOX FAQ](https://cloudless.eox.at/documentation/faq), [licence page](https://cloudless.eox.at/documentation/license) and the [WMTS capabilities](https://tiles.maps.eox.at/wmts/1.0.0/WMTSCapabilities.xml) (read 2026-12-15).
+
+- The 2016 mosaic is CC BY 4.0. The FAQ: "Commercial apps may access the free 2016 endpoint under CC BY 4.0, provided traffic is reasonable", with no published numeric limit; it recommends caching tiles on the device.
+- EOX's FAQ and its year-by-year licence table (https://cloudless.eox.at/license-non-commercial, read 2026-12-15) name 2018 onward as CC BY-NC-SA 4.0 (non-commercial) or paid; EOX says paid or freemium apps do not qualify for those and public endpoints may not serve commercial production apps. The table has no separate 2017 entry, so a 2017 layer's eligibility is unverified. Only the 2016 layer is used.
+- No key or account is mentioned for the public endpoint. About 10 m per pixel (Sentinel-2); good for context, too soft for site detail.
+- Credit: the licence table's own line for the 2016 layer, "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)", which names data from both years. The app shows it on the map and in Settings with "CC BY 4.0".
+- Fit (#11, 2026-12-15): enabled as a choice. Fixed host `https://tiles.maps.eox.at`, layer `s2cloudless_3857` (titled "for 2016" in the capabilities), matrix set GoogleMapsCompatible, JPEG, zoom 0 to 14 (the FAQ gives zoom 0 to 14 for the Web Mercator mosaic, which holds no more detail; the map enlarges zoom 14 beyond that). Same limits and disk cache as the other sources. The worldwide mosaic has no gaps, so a 404 from EOX is reported as a failure, not shown as empty map. **Unverified:** the layer, matrix set and URL template are read from a stored copy of the capabilities, which list `http://` resource URLs; HTTPS, the exact template and zoom 14 have not been fetched from a machine that can reach the host. The ignored live test checks zoom 10 and zoom 14 for each source.
+
+## Other worldwide imagery checked (2026-12-15)
+
+No eligible higher-resolution worldwide option has been identified under the no-account, no-key, no-paid-service constraints. Not finding one does not prove none exists.
+
+
+- NASA GIBS: keyless, NASA mission data CC0, but mostly hundreds of metres per pixel. Not added.
+- Esri `server.arcgisonline.com` World_Imagery without a key: no clear current terms for apps. Not used. Esri's current imagery needs an account and key, which the owner ruled out.
 
 ## Not eligible
 
