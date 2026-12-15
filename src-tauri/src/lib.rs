@@ -58,11 +58,11 @@ struct AppState {
     /// Held for a whole import or file check, so a check's earlier view of the files can never
     /// overwrite the state a concurrent import just wrote, or the reverse.
     file_ops: Mutex<()>,
-    /// Built on the first online tile request, never before.
-    tiles: Mutex<Option<Arc<tiles::TileClient>>>,
-    /// Whether online maps may be used, in sync with the library setting (see `tiles::Consent`).
+    /// One client per online map source, each built on that source's first tile request or on a
+    /// cache clear, never at launch. Each caches in its own folder in the app data folder.
+    tiles: tiles::Clients,
+    /// Which online maps may be used, in sync with the library setting (see `tiles::Consent`).
     consent: tiles::Consent,
-    tiles_dir: std::path::PathBuf,
     /// The page last composed for printing and its number. Saving writes exactly these bytes,
     /// and only while they are still the page the window last previewed.
     print_page: Mutex<PrintSlot>,
@@ -516,33 +516,40 @@ async fn thumbnail(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Resp
     .map_err(|e| e.to_string())?
 }
 
-/// Whether this library may contact the online map service. Off by default.
+/// Which online maps this library may use: "off", "street" (OpenStreetMap only, agreed before the
+/// aerial and satellite services were offered) or "all". Off by default.
 #[tauri::command]
-fn online_maps(state: tauri::State<'_, AppState>) -> CmdResult<bool> {
-    lock(&state)?.online_maps().map_err(|e| e.to_string())
+fn online_maps(state: tauri::State<'_, AppState>) -> CmdResult<&'static str> {
+    Ok(lock(&state)?
+        .online_scope()
+        .map_err(|e| e.to_string())?
+        .as_str())
 }
 
 /// Writes the setting and the in-memory consent together, under the consent lock (the store lock
-/// is taken inside it, never the other way round).
+/// is taken inside it, never the other way round). The window can only turn maps off or agree to
+/// every listed service; "street" exists only as earlier consent carried forward.
 #[tauri::command]
-fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResult<()> {
-    state.consent.set(enabled, || {
+fn set_online_maps(state: tauri::State<'_, AppState>, scope: String) -> CmdResult<()> {
+    let scope = match scope.as_str() {
+        "off" => tiles::Scope::Off,
+        "all" => tiles::Scope::All,
+        _ => return Err("Unknown online map setting.".into()),
+    };
+    state.consent.set(scope, || {
         lock(&state)?
-            .set_online_maps(enabled)
+            .set_online_scope(scope)
             .map_err(|e| e.to_string())
     })?;
-    if !enabled {
+    if scope == tiles::Scope::Off {
         // Requests that began before this are refused from here on; waiting ones give up now.
-        if let Ok(slot) = state.tiles.lock() {
-            if let Some(client) = slot.as_ref() {
-                client.wake();
-            }
-        }
+        state.tiles.wake_all();
     }
     Ok(())
 }
 
-/// PNG bytes of one OpenStreetMap tile. The request is bound to the current consent epoch on entry,
+/// Image bytes of one tile from the named online map source (`osm`, `usgs` or `eox2016`; anything
+/// else is refused). The request is bound to the current consent epoch on entry,
 /// before it can wait anywhere, and checked against it after any wait for a slot, after the
 /// cooldown, and once more immediately before it is handed to the HTTP library. That last check is
 /// the logical admission point. Revocation that lands after it cannot recall the request: the
@@ -551,36 +558,26 @@ fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResul
 #[tauri::command]
 async fn online_tile(
     app: tauri::AppHandle,
+    source: String,
     z: u32,
     x: u32,
     y: u32,
 ) -> CmdResult<tauri::ipc::Response> {
+    let source = tiles::Source::parse(&source).ok_or("Unknown map source.")?;
     // Bound here, before the work is handed to the blocking pool, so time spent waiting for a
     // pool thread cannot move the request into a later epoch.
     let epoch = {
         let state = app.state::<AppState>();
         state
             .consent
-            .begin()
+            .begin(source)
             .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?
     };
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let key = tiles::TileKey::new(z, x, y).map_err(|e| e.to_string())?;
-        let allowed = || state.consent.allows(epoch);
-        let client = {
-            let mut slot = state.tiles.lock().map_err(|_| "tile lock poisoned")?;
-            match &*slot {
-                Some(c) => c.clone(),
-                None => {
-                    let c = Arc::new(
-                        tiles::TileClient::new(&state.tiles_dir).map_err(|e| e.to_string())?,
-                    );
-                    *slot = Some(c.clone());
-                    c
-                }
-            }
-        };
+        let key = tiles::TileKey::new(source, z, x, y).map_err(|e| e.to_string())?;
+        let allowed = || state.consent.allows(source, epoch);
+        let client = state.tiles.get(source).map_err(|e| e.to_string())?;
         client
             .tile_if(key, &allowed)
             .map(tauri::ipc::Response::new)
@@ -595,17 +592,8 @@ async fn online_tile(
 async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        // Through the client when one exists, so tiles still downloading are not saved afterwards.
-        let client = state
-            .tiles
-            .lock()
-            .map_err(|_| "tile lock poisoned")?
-            .clone();
-        match client {
-            Some(c) => c.clear(),
-            None => tiles::clear_cache(&state.tiles_dir),
-        }
-        .map_err(|e| e.to_string())
+        // Through every source's client, so tiles still downloading are not saved afterwards.
+        state.tiles.clear_all().map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1230,7 +1218,7 @@ pub fn run() {
                     }
                 };
             // An unreadable setting counts as off.
-            let consent = tiles::Consent::new(store.online_maps().unwrap_or(false));
+            let consent = tiles::Consent::new(store.online_scope().unwrap_or(tiles::Scope::Off));
             app.manage(AppState {
                 store: Mutex::new(store),
                 started,
@@ -1248,9 +1236,8 @@ pub fn run() {
                 backup: AtomicBool::new(false),
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
-                tiles: Mutex::new(None),
+                tiles: tiles::Clients::new(&dir),
                 consent,
-                tiles_dir: dir.join("tiles-osm"),
             });
             // The window is built here rather than from config so that an isolated profile also
             // holds the WebView's own data (WebView2 and WebKitGTK caches, storage).

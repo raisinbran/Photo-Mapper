@@ -2,6 +2,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::path::Path;
 
+use crate::tiles::Scope;
+
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
 pub const SCHEMA_VERSION: i64 = 11;
 pub const FIXTURE_COUNT: usize = 1000;
@@ -312,8 +314,12 @@ impl Store {
         Ok(())
     }
 
-    /// Whether this library may contact the online map service. Off until the person turns it on.
-    pub fn online_maps(&self) -> Result<bool> {
+    /// Which online maps this library may use. Off until the person turns them on. The stored
+    /// value "on" was written before the aerial and satellite services existed, when Settings
+    /// asked about OpenStreetMap alone, so it allows that service only. "all" is written when the
+    /// person agrees to the full list now shown. Anything else, or no row, is off. An older app
+    /// version reads "all" as off, so going back a version can only turn maps off.
+    pub fn online_scope(&self) -> Result<Scope> {
         let value: Option<String> = self
             .conn
             .query_row(
@@ -322,14 +328,28 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
-        Ok(value.as_deref() == Some("on"))
+        Ok(match value.as_deref() {
+            Some("on") => Scope::Street,
+            Some("all") => Scope::All,
+            _ => Scope::Off,
+        })
     }
 
-    pub fn set_online_maps(&self, on: bool) -> Result<()> {
+    /// Whether any online map is allowed.
+    pub fn online_maps(&self) -> Result<bool> {
+        Ok(self.online_scope()? != Scope::Off)
+    }
+
+    pub fn set_online_scope(&self, scope: Scope) -> Result<()> {
+        let value = match scope {
+            Scope::Off => "off",
+            Scope::Street => "on",
+            Scope::All => "all",
+        };
         self.conn.execute(
             "INSERT INTO setting (key, value) VALUES ('online_maps', ?1)
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            [if on { "on" } else { "off" }],
+            [value],
         )?;
         Ok(())
     }
@@ -730,17 +750,78 @@ mod tests {
         {
             let store = Store::open(&path).unwrap();
             assert!(!store.online_maps().unwrap());
-            store.set_online_maps(true).unwrap();
+            store.set_online_scope(Scope::All).unwrap();
             assert!(store.online_maps().unwrap());
+            assert_eq!(store.online_scope().unwrap(), Scope::All);
         }
         let store = Store::open(&path).unwrap();
         assert!(store.online_maps().unwrap());
-        store.set_online_maps(false).unwrap();
+        store.set_online_scope(Scope::Off).unwrap();
         assert!(!store.online_maps().unwrap());
         assert!(store
             .conn()
             .execute("INSERT INTO setting (key, value) VALUES ('other', 'x')", [])
             .is_err());
+    }
+
+    /// Libraries opted in before the aerial and satellite services existed agreed to OpenStreetMap
+    /// alone. That agreement survives the upgrade and a restart, and covers nothing else.
+    #[test]
+    fn consent_from_before_the_imagery_services_stays_street_only() {
+        let dir = Scratch::new("online-legacy");
+        let path = dir.path().join("library.sqlite3");
+        {
+            // A library from the version that added the setting (v4), opted in then.
+            let conn = Connection::open(&path).unwrap();
+            for step in &MIGRATIONS[..4] {
+                conn.execute_batch(step).unwrap();
+            }
+            conn.execute(
+                "INSERT INTO setting (key, value) VALUES ('online_maps', 'on')",
+                [],
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 4).unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        assert_eq!(store.online_scope().unwrap(), Scope::Street);
+        assert!(store.online_maps().unwrap());
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            store.online_scope().unwrap(),
+            Scope::Street,
+            "after a restart"
+        );
+        assert!(Scope::Street.permits(crate::tiles::Source::Osm));
+        assert!(!Scope::Street.permits(crate::tiles::Source::UsgsImagery));
+        assert!(!Scope::Street.permits(crate::tiles::Source::Eox2016));
+
+        // An opted-out library from then stays off, and a new one starts off.
+        store.set_online_scope(Scope::Off).unwrap();
+        assert_eq!(store.online_scope().unwrap(), Scope::Off);
+        let fresh = Scratch::new("online-new");
+        let new = Store::open(&fresh.path().join("library.sqlite3")).unwrap();
+        assert_eq!(new.online_scope().unwrap(), Scope::Off);
+
+        // Agreeing now covers every service and is what a later start reads.
+        store.set_online_scope(Scope::All).unwrap();
+        drop(store);
+        assert_eq!(
+            Store::open(&path).unwrap().online_scope().unwrap(),
+            Scope::All
+        );
+
+        // An unknown stored value is off, never a guess.
+        let conn = Connection::open(&path).unwrap();
+        conn.execute("UPDATE setting SET value = 'yes'", [])
+            .unwrap();
+        drop(conn);
+        assert_eq!(
+            Store::open(&path).unwrap().online_scope().unwrap(),
+            Scope::Off
+        );
     }
 
     #[test]
