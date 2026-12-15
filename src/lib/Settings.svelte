@@ -13,6 +13,8 @@
     theme: ThemeSetting;
     info: AppInfo | null;
     online: boolean;
+    /** Maps were turned on before the aerial and satellite maps existed: street map only. */
+    streetOnly: boolean;
     onsetonline: (on: boolean) => void;
     /** Why the last change failed, if it did. */
     onlineError: string | null;
@@ -42,7 +44,7 @@
     pictureTiming: PictureTimingOutcome | null;
     ontimepictures: () => void;
   };
-  let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
+  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
     $props();
 
   function probeWebGl() {
@@ -64,7 +66,8 @@
       cleared =
         r.files === 0
           ? 'No cached map tiles to delete.'
-          : `Deleted ${r.files} cached map tile${r.files === 1 ? '' : 's'} (${(r.bytes / 1048576).toFixed(1)} MiB).`;
+          : `Deleted ${r.files} cached map tile${r.files === 1 ? '' : 's'} (${(r.bytes / 1048576).toFixed(1)} MiB).` +
+            (online ? ' The map in view caches tiles again as it loads them.' : '');
     } catch (e) {
       cleared = `The cache could not be cleared: ${e}`;
     } finally {
@@ -98,19 +101,32 @@
         checked={online}
         onchange={(e) => onsetonline(e.currentTarget.checked)}
       />
-      Show the OpenStreetMap street map under my photos
+      Show an online map under my photos
     </label>
     <p class="note">
-      Off by default and set per library. While on, each map view requests the visible tiles from
-      OpenStreetMap's public servers, which can see the map area you look at and your network
-      address. No photos or photo details are sent. The map stays blank when this is off, and
-      nothing is requested at launch or import. The service is best effort and may pause or
-      refuse requests; tiles are cached on this computer.
+      Off by default and set per library. Pick the map in the corner of the map: US aerial photos
+      from the U.S. Geological Survey (USGS), a worldwide 2016 satellite map from EOX (about 10 m
+      per pixel, so too soft for site detail), or the OpenStreetMap street map. None needs an
+      account or key. While on, each map view requests the visible tiles from the chosen service's
+      public servers, which can see the map area you look at and your network address. No photos
+      or photo details are sent. The map stays blank when this is off, and nothing is requested at
+      launch or import. The services are best effort and may pause or refuse requests; tiles are
+      cached on this computer.
     </p>
+    {#if streetOnly}
+      <p class="note" role="status">
+        This library turned the online map on when it offered only the OpenStreetMap street map, so
+        only that map is used. The aerial photos (USGS) and satellite map (EOX) above are not
+        contacted until you allow them.
+      </p>
+      <button class="button" onclick={() => onsetonline(true)}>Allow aerial photos and satellite</button>
+    {/if}
     <p class="note">
-      Map data © OpenStreetMap contributors. Licence and credit details:
-      <span class="mono">https://www.openstreetmap.org/copyright</span>. Cached tiles stay on this
-      computer when the map is turned off but are not shown until it is turned on again.
+      Credits: USDA, USGS The National Map: Orthoimagery; EOxCloudless
+      <span class="mono">https://cloudless.eox.at</span> by EOX IT Services GmbH (Contains modified
+      Copernicus Sentinel data 2016 &amp; 2017), licence CC BY 4.0; map data © OpenStreetMap contributors
+      (<span class="mono">https://www.openstreetmap.org/copyright</span>). Cached tiles stay on
+      this computer when the map is turned off but are not shown until it is turned on again.
     </p>
     <button class="button" onclick={clearCache} disabled={clearing}>
       {clearing ? 'Clearing…' : 'Clear cached map tiles'}
@@ -253,8 +269,8 @@
     <p class="note">{COPYRIGHT}.</p>
     <p class="note">
       Your library, photo details and drawings are kept on this computer. The app does not send your
-      photos or photo details; it requests OpenStreetMap street tiles when you turn on the online
-      map. The Online map card above and Help explain what that shares and its limits.
+      photos or photo details; it requests map tiles from the chosen online map service when you
+      turn on the online map. The Online map card above and Help explain what that shares and its limits.
     </p>
     <p class="note">
       Built with open-source components, including MapLibre, Tauri, Svelte and SQLite. Their
