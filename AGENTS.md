@@ -34,6 +34,7 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   Allowed values: `manual` or `auto`. Only the owner changes this line.
   Independent review is required in both modes: a review comment starting `APPROVED`, stated for
   the PR's current head, plus passing CI, not a draft, and passing privacy checks.
+  `CONDITIONALLY APPROVED — CI PENDING` is never enough to merge.
   - `manual` (default): the owner performs every merge; agents and threads never merge. For each PR
     the agent tells the owner the merge type (merge commit, squash or rebase) and whether to delete
     the branch.
@@ -46,7 +47,13 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   plan reviews, research, eligibility checks, specs and docs drafts, but cannot publish (issue #112)
   and its code needs extra QA; hand it only tasks judged safe for it. Codex is a fallback only, when
   the owner asks or Claude is unavailable. Do not overlap native or backend edits between agents.
-- Reviews state `APPROVED` or `REJECTED` at the exact head reviewed.
+- Reviewer statuses. Every review begins with exactly one of three statuses, as its first words:
+  `APPROVED`, `CONDITIONALLY APPROVED — CI PENDING` or `REJECTED`, followed by the exact head
+  reviewed. No other wording is a status. `CONDITIONALLY APPROVED — CI PENDING` is never
+  merge-ready. Follow
+  [the PR review standard](agents/pr-review-standard.md) for complete coverage,
+  evidence, consolidated findings and verification of corrections. Authors fill in the pre-review
+  record and read `agents/review-lessons.md` first.
 - Model choice: follow `agents/claude_model_split.md`. Opus only for critical backend or
   infrastructure work; other new tasks run in their own Sonnet 5.5 Medium-effort thread. Several
   threads in parallel are fine; do not limit them without evidence of higher cost.
@@ -60,6 +67,20 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
 - No paid services for this app: ad-hoc signing only unless the owner decides to pay.
 - Differences from the Scribe repo's agent docs are listed, with reasons, in
   `agents/scribe-alignment.md`.
+
+## Status reporting rules
+
+These apply to every session that reports PR status to the owner, planners included.
+
+1. Call a PR "ready", or list it as a merge for the owner, only after checking GitHub live in
+   that session for all of: an `APPROVED` review at the PR's current head SHA, passing CI at that
+   head, a branch that is up to date, and not a draft. "Conditionally approved", an approval at an
+   older head, or pending CI is not ready.
+2. Every status list shows each PR's live state taken from GitHub in that session: open or merged,
+   the latest review verdict with its head SHA, and CI. Never take it from memory, earlier chat,
+   a handoff or another agent's summary.
+3. Anything not checked live is labelled "unverified" and is never listed as ready.
+4. A PR waiting on review goes only under "Waiting on review", not under ready.
 
 ## Commands
 

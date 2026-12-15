@@ -40,6 +40,17 @@ export type AppInfo = {
   isolatedProfile: boolean;
   bench: boolean;
   backendReadyMs: number;
+  /** An export the app was stopped in the middle of, found at this start; shown once. */
+  interruptedExport: InterruptedExport | null;
+};
+
+export type InterruptedExport = {
+  /** The folder it was copying into, or null when the app's note of it could not be read. */
+  folder: string | null;
+  /** How far that folder could be looked at. */
+  checked: 'done' | 'partly' | 'folderUnavailable' | 'markerUnreadable';
+  /** Files there named like that export's unfinished copies. Never deleted by the app. */
+  possibleLeftovers: string[];
 };
 
 export type Metrics = {
