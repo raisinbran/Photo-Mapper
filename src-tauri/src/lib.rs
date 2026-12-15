@@ -45,6 +45,8 @@ struct AppState {
     dir: std::path::PathBuf,
     /// A restore applied at this start, shown once in Settings.
     restored: Option<restore::Applied>,
+    /// An export the app was stopped in the middle of, found at this start.
+    interrupted_export: Option<export::Interrupted>,
     /// True while a backup runs, so two cannot overlap.
     backup: AtomicBool,
     /// Cancel flag of the running export; `None` when idle.
@@ -127,6 +129,8 @@ struct AppInfo {
     isolated_profile: bool,
     bench: bool,
     backend_ready_ms: u128,
+    /// An export the app was stopped in the middle of, found at this start.
+    interrupted_export: Option<export::Interrupted>,
 }
 
 #[derive(Deserialize)]
@@ -171,6 +175,7 @@ fn app_info(state: tauri::State<'_, AppState>) -> CmdResult<AppInfo> {
         isolated_profile: state.isolated_profile,
         bench: state.bench,
         backend_ready_ms: state.started.elapsed().as_millis(),
+        interrupted_export: state.interrupted_export.clone(),
     })
 }
 
@@ -466,6 +471,8 @@ async fn export_photos(
         // One file job at a time: a relink must not change source paths under a running export.
         let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
         let items = export_items(&state, &pending.ids)?;
+        // Removed when this export ends; left behind only if the app itself is stopped.
+        let _running = export::Running::begin(&state.dir, &pending.dest);
         let mut throttle = export::Throttle::new(Duration::from_millis(100));
         export::run_with(
             &items,
@@ -1164,6 +1171,7 @@ fn open_library(dir: &Path, seed_fixture: bool) -> Result<Store, Box<dyn std::er
 
 pub fn run() {
     let started = Instant::now();
+    let started_at = std::time::SystemTime::now();
     // Resolve an isolated profile before Tauri starts, so a rejected one exits cleanly with a
     // message instead of a setup panic, and before the WebView creates any data folder.
     let requested = std::env::var_os("PHOTO_MAPPER_PROFILE");
@@ -1198,25 +1206,28 @@ pub fn run() {
                     .map_err(|e| format!("Could not create the library folder: {e}"))?;
                 // First, before anything restores, moves or opens the library.
                 let library_lock = lock::acquire(&dir)?;
+                // The lock proves that the app that ran an unfinished export has stopped.
+                let interrupted = export::recover_interrupted(&dir, started_at);
                 // Before the library opens: a staged restore replaces it, keeping the old one aside.
                 let restored = restore::apply_pending(&dir, &restore::now_stamp())?;
                 let store = open_library(&dir, isolated).map_err(|e| e.to_string())?;
-                Ok::<_, String>((dir, isolated, library_lock, restored, store))
+                Ok::<_, String>((dir, isolated, library_lock, restored, interrupted, store))
             })();
-            let (dir, isolated, library_lock, restored, store) = match started_up {
-                Ok(parts) => parts,
-                Err(message) => {
-                    // Without a window the person would see nothing at all. Say why, then quit.
-                    eprintln!("{message}");
-                    let handle = app.handle().clone();
-                    app.dialog()
-                        .message(message)
-                        .title("Photo Mapper cannot open the library")
-                        .kind(tauri_plugin_dialog::MessageDialogKind::Error)
-                        .show(move |_| handle.exit(1));
-                    return Ok(());
-                }
-            };
+            let (dir, isolated, library_lock, restored, interrupted_export, store) =
+                match started_up {
+                    Ok(parts) => parts,
+                    Err(message) => {
+                        // Without a window the person would see nothing at all. Say why, then quit.
+                        eprintln!("{message}");
+                        let handle = app.handle().clone();
+                        app.dialog()
+                            .message(message)
+                            .title("Photo Mapper cannot open the library")
+                            .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                            .show(move |_| handle.exit(1));
+                        return Ok(());
+                    }
+                };
             // An unreadable setting counts as off.
             let consent = tiles::Consent::new(store.online_maps().unwrap_or(false));
             app.manage(AppState {
@@ -1232,6 +1243,7 @@ pub fn run() {
                 _lock: library_lock,
                 dir: dir.clone(),
                 restored,
+                interrupted_export,
                 backup: AtomicBool::new(false),
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),

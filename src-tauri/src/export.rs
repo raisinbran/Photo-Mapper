@@ -481,6 +481,123 @@ fn find_stale_temps(dest: &Path, now: std::time::SystemTime) -> Vec<String> {
     found
 }
 
+/// Name of the marker an export keeps in the library folder while it runs.
+const RUNNING: &str = "export-running.json";
+
+#[derive(Serialize, Deserialize)]
+struct RunningMark {
+    dest: PathBuf,
+    pid: u32,
+    /// Seconds since 1970 when the export started.
+    started: u64,
+}
+
+/// Kept in the library folder while an export runs and removed when it ends, however it ends,
+/// unless the app itself is stopped. Best effort: if it cannot be written, the export still runs,
+/// and a forced stop then goes unreported as before.
+pub struct Running(PathBuf);
+
+impl Running {
+    pub fn begin(library: &Path, dest: &Path) -> Option<Running> {
+        let mark = RunningMark {
+            dest: dest.to_path_buf(),
+            pid: std::process::id(),
+            started: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+        };
+        let body = serde_json::to_vec(&mark).ok()?;
+        let path = library.join(RUNNING);
+        let written = File::create(&path).and_then(|mut f| {
+            f.write_all(&body)?;
+            f.sync_all()
+        });
+        match written {
+            Ok(()) => Some(Running(path)),
+            Err(_) => {
+                let _ = std::fs::remove_file(&path);
+                None
+            }
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// An export that the app was stopped in the middle of, found at the next start.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Interrupted {
+    /// The folder it was copying into, or `None` if the marker could not be read.
+    pub folder: Option<String>,
+    /// Its unfinished temporary copies, removed now.
+    pub removed: usize,
+    /// Its unfinished temporary copies that could not be removed, by file name.
+    pub left: Vec<String>,
+}
+
+/// Run at start, while this app holds the library lock and before any export can begin. A marker
+/// left in the library folder means the export that wrote it was stopped with the app. Its own
+/// unfinished copies are then known by name: the generated temporary shape with that process's
+/// id, a regular file, last written after that export started and before this start. Only those
+/// are removed; any other file in the folder, including an older leftover of another run, is
+/// left alone and still only reported by a later export.
+pub fn recover_interrupted(
+    library: &Path,
+    app_started: std::time::SystemTime,
+) -> Option<Interrupted> {
+    let path = library.join(RUNNING);
+    let body = std::fs::read(&path).ok()?;
+    let mut found = Interrupted::default();
+    if let Ok(mark) = serde_json::from_slice::<RunningMark>(&body) {
+        found.folder = Some(mark.dest.display().to_string());
+        remove_own_temps(&mark, app_started, &mut found);
+    }
+    let _ = std::fs::remove_file(&path);
+    Some(found)
+}
+
+fn remove_own_temps(
+    mark: &RunningMark,
+    app_started: std::time::SystemTime,
+    found: &mut Interrupted,
+) {
+    let Ok(entries) = std::fs::read_dir(&mark.dest) else {
+        return;
+    };
+    let prefix = format!(".pm-export-{}-", mark.pid);
+    // Two seconds of slack for file systems that store coarse modification times.
+    let since =
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(mark.started.saturating_sub(2));
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !is_temp_name(&name) || !name.starts_with(&prefix) {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        if !meta.is_file() || modified < since || modified >= app_started {
+            continue;
+        }
+        match std::fs::remove_file(entry.path()) {
+            Ok(()) => found.removed += 1,
+            Err(_) => found.left.push(name),
+        }
+    }
+    found.left.sort();
+}
+
 /// A temporary file this export created itself. It is removed on drop unless `keep` was called,
 /// and only ever this exact path: a pre-existing file at a colliding name is never touched.
 pub(crate) struct Temp {
@@ -1610,6 +1727,114 @@ mod tests {
                 "keep.part"
             ]
         );
+    }
+
+    /// Writes the marker a stopped export would have left behind, for `pid`, started `ago`.
+    fn stopped_export(library: &Path, dest: &Path, pid: u32, ago: u64) {
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            - ago;
+        let mark = RunningMark {
+            dest: dest.to_path_buf(),
+            pid,
+            started,
+        };
+        std::fs::write(library.join(RUNNING), serde_json::to_vec(&mark).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_running_marker_is_kept_only_while_an_export_runs() {
+        let lib = Scratch::new("exp-lib");
+        let dst = Scratch::new("exp-dst");
+        let running = Running::begin(lib.path(), dst.path()).expect("marker written");
+        assert_eq!(files_in(lib.path()), [RUNNING]);
+        drop(running);
+        assert!(files_in(lib.path()).is_empty());
+        assert_eq!(
+            recover_interrupted(lib.path(), std::time::SystemTime::now()),
+            None
+        );
+    }
+
+    #[test]
+    fn a_stopped_export_has_only_its_own_unfinished_copies_removed() {
+        let lib = Scratch::new("exp-lib");
+        let dst = Scratch::new("exp-dst");
+        let now = std::time::SystemTime::now();
+        let before_start = now - std::time::Duration::from_secs(7200);
+        let during = now - std::time::Duration::from_secs(60);
+        let after_start = now + std::time::Duration::from_secs(60);
+        let mk = |name: &str, when: std::time::SystemTime| {
+            let f = std::fs::File::create(dst.path().join(name)).unwrap();
+            f.set_modified(when).unwrap();
+        };
+        stopped_export(lib.path(), dst.path(), 4242, 600);
+        mk(".pm-export-4242-17-0.part", during); // its own: removed
+        mk(".pm-export-4242-17-1.part", during); // its own: removed
+        mk(".pm-export-4242-9-0.part", before_start); // same id, older than that export
+        mk(".pm-export-4242-17-2.part", after_start); // written after this start
+        mk(".pm-export-42420-1-0.part", during); // another process id
+        mk(".pm-export-77-1-0.part", during); // another export
+        mk(".pm-export-4242-x.part", during); // not the generated shape
+        mk("photo.jpg", during);
+        std::fs::create_dir(dst.path().join(".pm-export-4242-1-1.part")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            dst.path().join("photo.jpg"),
+            dst.path().join(".pm-export-4242-3-3.part"),
+        )
+        .unwrap();
+
+        let found = recover_interrupted(lib.path(), now).expect("stopped export found");
+        assert_eq!(found.folder, Some(dst.path().display().to_string()));
+        assert_eq!(found.removed, 2);
+        assert!(found.left.is_empty());
+        assert!(files_in(lib.path()).is_empty(), "marker removed");
+        let left = files_in(dst.path());
+        assert!(!left.contains(&".pm-export-4242-17-0.part".to_string()));
+        assert!(!left.contains(&".pm-export-4242-17-1.part".to_string()));
+        for kept in [
+            ".pm-export-4242-9-0.part",
+            ".pm-export-4242-17-2.part",
+            ".pm-export-42420-1-0.part",
+            ".pm-export-77-1-0.part",
+            ".pm-export-4242-x.part",
+            "photo.jpg",
+            ".pm-export-4242-1-1.part",
+        ] {
+            assert!(left.contains(&kept.to_string()), "{kept} kept");
+        }
+        #[cfg(unix)]
+        assert!(
+            left.contains(&".pm-export-4242-3-3.part".to_string()),
+            "link kept"
+        );
+        // Shown once: the next start finds nothing.
+        assert_eq!(recover_interrupted(lib.path(), now), None);
+    }
+
+    #[test]
+    fn an_unreadable_marker_still_reports_the_stopped_export_and_deletes_nothing() {
+        let lib = Scratch::new("exp-lib");
+        let dst = Scratch::new("exp-dst");
+        std::fs::write(dst.path().join(".pm-export-1-2-3.part"), b"x").unwrap();
+        std::fs::write(lib.path().join(RUNNING), b"not json").unwrap();
+        let found = recover_interrupted(lib.path(), std::time::SystemTime::now()).unwrap();
+        assert_eq!(found, Interrupted::default());
+        assert!(files_in(lib.path()).is_empty());
+        assert_eq!(files_in(dst.path()), [".pm-export-1-2-3.part"]);
+    }
+
+    #[test]
+    fn a_missing_export_folder_is_reported_without_removing_anything() {
+        let lib = Scratch::new("exp-lib");
+        let gone = lib.path().join("unplugged-drive");
+        stopped_export(lib.path(), &gone, 7, 60);
+        let found = recover_interrupted(lib.path(), std::time::SystemTime::now()).unwrap();
+        assert_eq!(found.folder, Some(gone.display().to_string()));
+        assert_eq!((found.removed, found.left.len()), (0, 0));
     }
 
     #[test]

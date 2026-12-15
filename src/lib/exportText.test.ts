@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExportReport } from './api';
-import { exportLines, leftoverNotice, tempLeftNotice } from './exportText';
+import { exportLines, interruptedNotice, leftoverNotice, tempLeftNotice } from './exportText';
 
 const r = (over: Partial<ExportReport>, outcomes: ExportReport['results'][number]['outcome'][]): ExportReport => ({
   copied: 0,
@@ -92,5 +92,37 @@ describe('temporary files this export could not remove', () => {
 
   it('uses the singular for one file', () => {
     expect(tempLeftNotice(withLeft('.pm-export-1-2-3.part'))?.text).toContain('It can hold');
+  });
+});
+
+describe('an export the app was stopped in the middle of', () => {
+  it('names the folder and says finished copies are complete', () => {
+    const n = interruptedNotice({ folder: '/Volumes/Card/Out', removed: 0, left: [] });
+    expect(n.text).toBe(
+      'The last export, to /Volumes/Card/Out, did not finish because the app stopped while it ran. ' +
+        'Copies it had finished are complete; run the export again to copy the rest.',
+    );
+    expect(n.names).toEqual([]);
+  });
+
+  it('says how many unfinished copies were removed', () => {
+    expect(interruptedNotice({ folder: '/out', removed: 1, left: [] }).text).toContain(
+      '1 unfinished temporary file from that export was removed.',
+    );
+    expect(interruptedNotice({ folder: '/out', removed: 3, left: [] }).text).toContain(
+      '3 unfinished temporary files from that export were removed.',
+    );
+  });
+
+  it('asks the person to delete copies it could not remove, by name', () => {
+    const n = interruptedNotice({ folder: '/out', removed: 0, left: ['.pm-export-9-1-0.part'] });
+    expect(n.names).toEqual(['.pm-export-9-1-0.part']);
+    expect(n.text).toContain('1 unfinished temporary file could not be removed. It can hold');
+    expect(n.text).toContain('delete it yourself');
+  });
+
+  it('still reports the stop when the folder could not be read back', () => {
+    const n = interruptedNotice({ folder: null, removed: 0, left: [] });
+    expect(n.text.startsWith('The last export did not finish')).toBe(true);
   });
 });

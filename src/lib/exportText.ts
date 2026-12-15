@@ -1,4 +1,4 @@
-import type { ExportReport } from './api';
+import type { ExportReport, InterruptedExport } from './api';
 
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -57,4 +57,25 @@ export function tempLeftNotice(r: ExportReport): { text: string; names: string[]
       `${names.length === 1 ? 'It can hold' : 'They can hold'} the same private data as your photos, so delete ${names.length === 1 ? 'it' : 'them'} yourself.`,
     names,
   };
+}
+
+/**
+ * An export the app was stopped in the middle of, found at the next start. Copies it finished were
+ * placed whole, so only the unfinished ones are in question.
+ */
+export function interruptedNotice(x: InterruptedExport): { text: string; names: string[] } {
+  const where = x.folder ? `, to ${x.folder},` : '';
+  let text =
+    `The last export${where} did not finish because the app stopped while it ran. ` +
+    'Copies it had finished are complete; run the export again to copy the rest.';
+  if (x.removed) {
+    text += ` ${plural(x.removed, 'unfinished temporary file')} from that export ${x.removed === 1 ? 'was' : 'were'} removed.`;
+  }
+  if (x.left.length) {
+    const one = x.left.length === 1;
+    text +=
+      ` ${plural(x.left.length, 'unfinished temporary file')} could not be removed. ` +
+      `${one ? 'It can hold' : 'They can hold'} the same private data as your photos, so delete ${one ? 'it' : 'them'} yourself.`;
+  }
+  return { text, names: x.left };
 }

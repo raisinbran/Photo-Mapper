@@ -26,6 +26,7 @@
   import { runRemoval } from './lib/removeJob';
   import { listLoads } from './lib/listLoads';
   import RemoveNote from './lib/RemoveNote.svelte';
+  import InterruptedExportNote from './lib/InterruptedExportNote.svelte';
   import { runFilterBench } from './lib/filterBench';
   import { createFlagger } from './lib/flags';
   import { isLocated, listed, withMissing, type Bounds } from './lib/geo';
@@ -758,6 +759,7 @@
             />
           {/if}
           <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} />
+          <InterruptedExportNote found={info?.interruptedExport ?? null} />
         </header>
         {#if visible.length > 0}
           <PointList
