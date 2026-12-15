@@ -108,9 +108,9 @@ export class ThumbLayer<E> {
     return this.chosen;
   }
 
-  /** How many pictures are on the map now. */
-  get drawn(): number {
-    return this.entries.size;
+  /** The picture drawn for a photo, if there is one now. */
+  entry(id: number): E | undefined {
+    return this.entries.get(id)?.entry;
   }
 
   /** Draws a picture for each chosen photo whose preview is loaded; removes the others. */
@@ -154,6 +154,7 @@ export class ThumbLayer<E> {
 export class MarkerLoader {
   private turn = 0;
   private missing = new Set<string>();
+  private started = 0;
 
   constructor(
     private cache: Pick<ThumbCache, 'peek'>,
@@ -168,6 +169,16 @@ export class MarkerLoader {
 
   private key = (w: Wanted) => `${w.id}:${w.rev ?? ''}`;
 
+  /** How many preview reads this loader has started, ever; a timing test compares two readings. */
+  get reads(): number {
+    return this.started;
+  }
+
+  /** True when this photo's preview was found missing and will not be asked for again. */
+  isMissing(w: Wanted): boolean {
+    return this.missing.has(this.key(w));
+  }
+
   /** Starts loading the pictures not yet in the cache, in order. */
   want(list: Wanted[]): void {
     const mine = ++this.turn;
@@ -176,6 +187,7 @@ export class MarkerLoader {
       for (const w of list) {
         if (stale()) return;
         if (this.missing.has(this.key(w)) || this.cache.peek(w.id, w.rev) !== undefined) continue;
+        this.started++;
         const r = await this.load(w.id, w.rev, stale);
         if (stale()) return;
         if (r.kind === 'missing') this.missing.add(this.key(w));

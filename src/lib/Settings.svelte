@@ -6,21 +6,9 @@
   import { restoreLines, type RestoreView } from './restoreJob';
   import { emptyLine, rootLine, type RelinkView } from './relinkJob';
   import type { ThemeSetting } from './theme';
+  import type { PictureTimingOutcome, Timings } from './pictureBench';
 
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
-  type PictureTiming = {
-    stops: number;
-    timed: number;
-    noPictures: number;
-    timedOut: number;
-    p50Ms: number;
-    p95Ms: number;
-    maxMs: number;
-    mostPictures: number;
-    frames: number;
-    frameP50Ms: number;
-    frameP95Ms: number;
-  };
   type Props = {
     theme: ThemeSetting;
     info: AppInfo | null;
@@ -51,7 +39,7 @@
     bench: BenchResult | null;
     benchRunning: boolean;
     onrunbench: () => void;
-    pictureTiming: PictureTiming | null;
+    pictureTiming: PictureTimingOutcome | null;
     ontimepictures: () => void;
   };
   let { theme = $bindable(), info, online, onsetonline, onlineError, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
@@ -202,6 +190,15 @@
     {/if}
   </section>
 
+  {#snippet timed(label: string, t: Timings)}
+    {#if t.stops > 0}
+      {label}: median {ms(t.p50Ms)}, 95th percentile {ms(t.p95Ms)}, slowest {ms(t.maxMs)}, over
+      {t.stops} stops.
+    {:else}
+      {label}: no stops.
+    {/if}
+  {/snippet}
+
   <section class="card" aria-labelledby="diagnostics">
     <h2 id="diagnostics">Diagnostics</h2>
     <dl>
@@ -224,24 +221,18 @@
       </dd>
       <dt>Map pictures test</dt>
       <dd>
-        {#if pictureTiming}
-          {#if pictureTiming.timed > 0}
-            Pictures back after a stop: median {ms(pictureTiming.p50Ms)}, 95th percentile
-            {ms(pictureTiming.p95Ms)}, slowest {ms(pictureTiming.maxMs)}, over {pictureTiming.timed} of
-            {pictureTiming.stops} stops (up to {pictureTiming.mostPictures} pictures).
-          {:else}
-            No pictures came back in {pictureTiming.stops} stops.
-          {/if}
-          {#if pictureTiming.noPictures > 0}
-            {pictureTiming.noPictures} stops had no pictures to show.
-          {/if}
-          {#if pictureTiming.timedOut > 0}
-            {pictureTiming.timedOut} stops were still missing a picture after 3 seconds.
-          {/if}
-          Moving: {pictureTiming.frames} frames, median {ms(pictureTiming.frameP50Ms)}, 95th percentile
-          {ms(pictureTiming.frameP95Ms)}.
-        {:else}
+        {#if !pictureTiming}
           Not run
+        {:else if !pictureTiming.ok}
+          Stopped with no result. {pictureTiming.reason}
+        {:else}
+          {@render timed('Previews already in memory', pictureTiming.fromMemory)}
+          {@render timed('Previews read during the stop', pictureTiming.loaded)}
+          Over {pictureTiming.stops} stops (up to {pictureTiming.mostPictures} pictures):
+          {pictureTiming.timedOut} not ready within 3 seconds, {pictureTiming.noPictures} with no
+          pictures to show{#if pictureTiming.withMissing > 0}, {pictureTiming.withMissing} timed without a
+            picture that has no preview{/if}. Moving: {pictureTiming.frames} frames, median
+          {ms(pictureTiming.frameP50Ms)}, 95th percentile {ms(pictureTiming.frameP95Ms)}.
         {/if}
       </dd>
     </dl>

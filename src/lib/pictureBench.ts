@@ -1,80 +1,240 @@
-// Times how long the map pictures take to come back after the camera stops. Kept free of Svelte
-// and MapLibre so the sequencing can be tested with fakes. The camera visits a few nearby places
-// in turn; the first round loads the pictures and is not counted, so the numbers are for pictures
-// whose previews are already cached.
+// A diagnostic for the small map pictures: how long after the map reports that the camera stopped
+// until every picture chosen for the new view is on the map with its image decoded, seen on a
+// later animation frame. It does not see when the screen physically shows that frame, and it is not
+// the hover check (pointer to larger cached preview, 150 ms at the 95th percentile), which stays a
+// separate measurement. Kept free of Svelte and MapLibre so the sequencing can be tested with fakes.
 
 import { percentile } from './geo';
 
-/** What the map shows one frame after a stop. */
+/** What the map shows at one look after a stop. */
+export type Snapshot = {
+  moving: boolean;
+  /** The map has finished loading since this stop, so an empty choice is final. */
+  settled: boolean;
+  /** Pictures chosen for this view. */
+  chosen: number;
+  /** Chosen pictures on the map whose image has finished decoding. */
+  ready: number;
+  /** Chosen pictures known to have no preview (or one that cannot be decoded). */
+  missing: number;
+};
+
 export type PictureState = 'shown' | 'none' | 'waiting';
+
+export function pictureState(s: Snapshot): PictureState {
+  if (s.moving) return 'waiting';
+  if (s.chosen === 0) return s.settled ? 'none' : 'waiting';
+  if (s.ready + s.missing < s.chosen) return 'waiting';
+  return s.ready > 0 ? 'shown' : 'none';
+}
+
+/** The run was stopped before it finished; nothing it measured is reported. */
+export class PictureBenchStopped extends Error {
+  constructor(
+    readonly reason: string,
+    readonly byPerson = false,
+  ) {
+    super(reason);
+  }
+}
 
 export type PictureBenchDeps = {
   now: () => number;
-  /** Moves the camera to place `place` (0 to places - 1) and resolves when the move has ended. */
-  move: (place: number) => Promise<void>;
   /**
-   * 'shown' when every picture chosen for this view is drawn, 'none' when the map settled with no
-   * picture chosen, 'waiting' otherwise.
+   * Moves the camera to place `place` (0 to places - 1). Resolves with the time the map reported
+   * the stop, taken before the map starts putting pictures back; rejects if the move fails.
    */
-  state: () => PictureState;
-  /** How many pictures are chosen for the current view. */
-  pictures: () => number;
-  /** Resolves on the next animation frame. */
+  move: (place: number) => Promise<number>;
+  look: () => Snapshot;
+  /** Preview reads started for map pictures so far, a running count. */
+  reads: () => number;
+  /** Resolves on the next animation frame (or soon after, so a hidden page cannot hang the run). */
   nextFrame: () => Promise<void>;
+  /** Why the run must stop, or null to carry on. Checked after every wait. */
+  stopped: () => { reason: string; byPerson: boolean } | null;
 };
+
+export type Timings = { stops: number; p50Ms: number; p95Ms: number; maxMs: number };
 
 export type PictureBenchResult = {
   /** Counted stops (the warm-up round is left out). */
   stops: number;
-  /** Counted stops where every picture came back in time. */
-  timed: number;
-  /** Counted stops where the view had no picture to show. */
+  /** Stops whose pictures were all in memory: no preview read started during the stop. */
+  fromMemory: Timings;
+  /** Stops where at least one preview had to be read during the stop. */
+  loaded: Timings;
+  /** Stops where the view had no picture to show. */
   noPictures: number;
-  /** Counted stops where some picture was still missing after the time limit. */
+  /** Stops still not ready when the time limit passed (also when first seen ready after it). */
   timedOut: number;
-  /** Ms from the end of a move to every picture drawn, over the timed stops; 0 with none. */
-  p50Ms: number;
-  p95Ms: number;
-  maxMs: number;
-  /** The most pictures shown at one stop. */
+  /** Timed stops where some chosen picture had no preview; the others were timed. */
+  withMissing: number;
+  /** The most pictures ready at one stop. */
   mostPictures: number;
 };
+
+/** What the map's timing test gives Settings: a result, or why it stopped with none. */
+export type PictureTimingOutcome =
+  | ({ ok: true; frames: number; frameP50Ms: number; frameP95Ms: number } & PictureBenchResult)
+  | { ok: false; reason: string; byPerson: boolean };
+
+function timings(times: number[]): Timings {
+  return {
+    stops: times.length,
+    p50Ms: percentile(times, 50),
+    p95Ms: percentile(times, 95),
+    maxMs: Math.max(0, ...times),
+  };
+}
 
 export async function runPictureBench(
   deps: PictureBenchDeps,
   { places = 4, rounds = 4, timeoutMs = 3000 } = {},
 ): Promise<PictureBenchResult> {
-  const times: number[] = [];
+  const check = () => {
+    const why = deps.stopped();
+    if (why) throw new PictureBenchStopped(why.reason, why.byPerson);
+  };
+  const fromMemory: number[] = [];
+  const loaded: number[] = [];
   let stops = 0;
   let noPictures = 0;
   let timedOut = 0;
+  let withMissing = 0;
   let mostPictures = 0;
   for (let round = 0; round < rounds; round++) {
     for (let place = 0; place < places; place++) {
-      await deps.move(place);
-      const t0 = deps.now();
-      let state: PictureState = deps.state();
-      while (state === 'waiting' && deps.now() - t0 < timeoutMs) {
+      check();
+      const readsBefore = deps.reads();
+      const stopAt = await deps.move(place);
+      check();
+      // Always look on a later frame, so work done before that frame is never counted as zero.
+      let state: PictureState = 'waiting';
+      let snap: Snapshot | null = null;
+      let at = deps.now();
+      while (at - stopAt <= timeoutMs) {
         await deps.nextFrame();
-        state = deps.state();
+        check();
+        at = deps.now();
+        snap = deps.look();
+        state = pictureState(snap);
+        if (state !== 'waiting') break;
       }
+      // The first round loads the previews it needs; it is not counted.
       if (round === 0) continue;
       stops++;
-      if (state === 'shown') {
-        times.push(deps.now() - t0);
-        mostPictures = Math.max(mostPictures, deps.pictures());
-      } else if (state === 'none') noPictures++;
-      else timedOut++;
+      if (state === 'waiting' || at - stopAt > timeoutMs) timedOut++;
+      else if (state === 'none') noPictures++;
+      else {
+        (deps.reads() === readsBefore ? fromMemory : loaded).push(at - stopAt);
+        if (snap!.missing > 0) withMissing++;
+        mostPictures = Math.max(mostPictures, snap!.ready);
+      }
     }
   }
   return {
     stops,
-    timed: times.length,
+    fromMemory: timings(fromMemory),
+    loaded: timings(loaded),
     noPictures,
     timedOut,
-    p50Ms: percentile(times, 50),
-    p95Ms: percentile(times, 95),
-    maxMs: Math.max(0, ...times),
+    withMissing,
     mostPictures,
   };
+}
+
+/**
+ * What one run owns on the live map: the stop reason, pending frame waits and move, idle seen since
+ * the current stop, and the listeners and timers to remove. `stop` ends every wait at once;
+ * `dispose` removes everything exactly once.
+ */
+export class PictureRun {
+  private why: { reason: string; byPerson: boolean } | null = null;
+  private waits = new Set<() => void>();
+  private failMove: ((e: Error) => void) | null = null;
+  private serial = 0;
+  private stoppedSerial = -1;
+  private idleSerial = -1;
+  private cleanups: (() => void)[] = [];
+  private disposed = false;
+
+  get stopped(): { reason: string; byPerson: boolean } | null {
+    return this.why;
+  }
+
+  /** Stops the run; the first reason wins. Pending waits end and a pending move fails. */
+  stop(reason: string, byPerson = false): void {
+    if (this.why) return;
+    this.why = { reason, byPerson };
+    for (const done of [...this.waits]) done();
+    this.failMove?.(new PictureBenchStopped(reason, byPerson));
+  }
+
+  /** Registers a removal to run once, at `dispose`. */
+  own(cleanup: () => void): void {
+    if (this.disposed) cleanup();
+    else this.cleanups.push(cleanup);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const done of [...this.waits]) done();
+    for (const c of this.cleanups.splice(0).reverse()) c();
+  }
+
+  /**
+   * Waits for something that calls `done` once; `schedule` returns its own cancel. Ends at once
+   * when the run stops.
+   */
+  wait(schedule: (done: () => void) => () => void): Promise<void> {
+    return new Promise((resolve) => {
+      if (this.why || this.disposed) return resolve();
+      let cancel = () => {};
+      const done = () => {
+        if (!this.waits.delete(done)) return;
+        cancel();
+        resolve();
+      };
+      this.waits.add(done);
+      cancel = schedule(done);
+    });
+  }
+
+  /**
+   * One camera move. `start` begins it and calls `ended(stopAt)` or `failed(reason)`; the result
+   * settles once. A stop of the run fails it.
+   */
+  move(start: (ended: (stopAt: number) => void, failed: (reason: string) => void) => void): Promise<number> {
+    this.serial++;
+    return new Promise((resolve, reject) => {
+      if (this.why) return reject(new PictureBenchStopped(this.why.reason, this.why.byPerson));
+      let settled = false;
+      const finish = (f: () => void) => {
+        if (settled) return;
+        settled = true;
+        this.failMove = null;
+        f();
+      };
+      this.failMove = (e) => finish(() => reject(e));
+      start(
+        (stopAt) =>
+          finish(() => {
+            this.stoppedSerial = this.serial;
+            resolve(stopAt);
+          }),
+        (reason) => finish(() => reject(new PictureBenchStopped(reason))),
+      );
+    });
+  }
+
+  /** The map went idle; it counts only once the current move has stopped. */
+  idle(): void {
+    if (this.stoppedSerial === this.serial) this.idleSerial = this.serial;
+  }
+
+  /** True when the map went idle after the current move stopped. */
+  get idleSinceStop(): boolean {
+    return this.idleSerial === this.serial && this.stoppedSerial === this.serial;
+  }
 }
