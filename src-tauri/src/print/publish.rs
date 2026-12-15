@@ -4,17 +4,23 @@
 //! The window sends the set, the areas it showed with their revisions, and the photos and
 //! drawings it showed, as for a single page. [`prepare_publish`] reads the set and the content in
 //! one read transaction and refuses the file if the set's included areas, their order or any of
-//! their settings differ from what the window showed. Saving then uses the same path as a single
-//! page (`job::publish`).
+//! their settings differ from what the window showed. The prepared file stays bound to those
+//! areas and revisions: saving checks them again ([`still_current`]) and refuses a file whose
+//! set changed after it was previewed. Saving otherwise uses the same path as a single page
+//! (`job::publish`).
+//!
+//! Every page uses the sheet margin [`SHEET_MARGIN_PT`], the one a fixed-scale area is sized
+//! with when it is saved, so the stored box is the printed box.
 
 use super::job::{freeze_content, suggested_name, DrawingRef, PhotoRef, Prepared, PAGE_BUDGET};
+use super::pdf::{fit_text, text_width};
 use super::{
-    centre, fixed_extent, render_pages, Extent, Marker, Outline, Page, Paper, Path as ScenePath,
-    Scene, MAX_LAT,
+    render_pages, subtitle_room, Extent, Marker, Outline, Page, Paper, Path as ScenePath, Scene,
+    MAX_LAT, SUBTITLE_PT,
 };
 use crate::cad::Fill;
 use crate::db::{Store, StoreError};
-use crate::print::areas::PrintArea;
+use crate::print::areas::{PrintArea, SHEET_MARGIN_PT};
 use serde::Deserialize;
 
 /// Most sheets one file holds, not counting the key page.
@@ -38,13 +44,20 @@ pub struct PageChoice {
     pub landscape: bool,
 }
 
+/// The set and the included areas, in order and at their revisions, that a prepared file was
+/// made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    pub set_id: i64,
+    pub areas: Vec<AreaRef>,
+}
+
 /// What the window may ask for when publishing a set. Every field is typed.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PublishRequest {
     pub set_id: i64,
     pub title: String,
-    pub margin_pt: f64,
     /// The key page's paper, or `None` for no key page.
     pub key_page: Option<PageChoice>,
     /// The set's included areas in sheet order, as shown.
@@ -55,6 +68,56 @@ pub struct PublishRequest {
 
 fn areas_changed() -> String {
     "The print set's areas changed since it was shown. Refresh and try again.".into()
+}
+
+/// The set's included areas, in order, at their current revisions.
+fn included_now(store: &Store, set_id: i64) -> Result<(Vec<PrintArea>, String), String> {
+    let set = store.print_set(set_id).map_err(|e| match e {
+        StoreError::UnknownId(_) => {
+            "This print set was removed. Refresh and try again.".to_string()
+        }
+        other => other.to_string(),
+    })?;
+    let included = set.areas.into_iter().filter(|a| a.included).collect();
+    Ok((included, set.name))
+}
+
+fn refs(areas: &[PrintArea]) -> Vec<AreaRef> {
+    areas
+        .iter()
+        .map(|a| AreaRef {
+            id: a.id,
+            revision: a.revision,
+        })
+        .collect()
+}
+
+/// Refuses a prepared file whose set changed after it was made: an included area edited,
+/// left out, added, removed or moved, or the set deleted. Other sets do not matter.
+pub fn still_current(store: &Store, binding: &Binding) -> Result<(), String> {
+    let stale = || {
+        "The print set changed after this preview was made. Prepare the pages again, then save."
+            .to_string()
+    };
+    let (included, _) = included_now(store, binding.set_id).map_err(|_| stale())?;
+    if refs(&included) == binding.areas {
+        Ok(())
+    } else {
+        Err(stale())
+    }
+}
+
+/// "Sheet 2 of 5: name, scale", with the name shortened, if it must be, so the scale is never
+/// cut off.
+fn sheet_subtitle(number: usize, count: usize, name: &str, how: &str, page: Page) -> String {
+    let prefix = format!("Sheet {number} of {count}: ");
+    let suffix = format!(", {how}");
+    let room =
+        subtitle_room(page) - text_width(&prefix, SUBTITLE_PT) - text_width(&suffix, SUBTITLE_PT);
+    format!(
+        "{prefix}{}{suffix}",
+        fit_text(name, SUBTITLE_PT, room.max(0.0))
+    )
 }
 
 /// "1\" = 20' (1:240)" for the feet scales, "1:500" and "1:1,000" for the metric ones.
@@ -69,32 +132,67 @@ pub fn scale_label(scale: u32) -> String {
     }
 }
 
-/// The extent a sheet prints: its stored box when fitted, or the box that fills this page at
-/// its scale around the stored centre (the margin may differ from the one it was saved with).
-fn sheet_extent(area: &PrintArea, page: Page) -> Result<Extent, String> {
-    match area.scale {
-        None => Ok(area.extent),
-        Some(scale) => {
-            let (lon, lat) = centre(area.extent);
-            fixed_extent(lon, lat, page, scale).map_err(|e| format!("{}: {e}", area.name))
+/// The shortest run of longitude that covers every sheet, as west and east with west in
+/// [-180, 180): the circle minus its widest gap between sheets. With no gap, the whole world,
+/// centred on the first sheet.
+fn covering_arc(sheets: &[Extent]) -> (f64, f64) {
+    let mut runs: Vec<(f64, f64)> = sheets
+        .iter()
+        .map(|e| {
+            let w = e.west.rem_euclid(360.0);
+            (w, w + (e.east - e.west))
+        })
+        .collect();
+    let whole = || {
+        let c = (sheets[0].west + sheets[0].east) / 2.0;
+        (c - 180.0, c + 180.0)
+    };
+    if runs.iter().any(|(w, e)| e - w >= 360.0) {
+        return whole();
+    }
+    runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for (w, e) in runs {
+        match merged.last_mut() {
+            Some(last) if w <= last.1 => last.1 = last.1.max(e),
+            _ => merged.push((w, e)),
         }
     }
+    let n = merged.len();
+    let (mut gap, mut after) = (f64::NEG_INFINITY, 0);
+    for i in 0..n {
+        let next = if i + 1 < n {
+            merged[i + 1].0
+        } else {
+            merged[0].0 + 360.0
+        };
+        if next - merged[i].1 > gap {
+            gap = next - merged[i].1;
+            after = i;
+        }
+    }
+    if gap <= 0.0 {
+        return whole();
+    }
+    let (west, east) = if after + 1 < n {
+        (merged[after + 1].0, merged[after].1 + 360.0)
+    } else {
+        (merged[0].0, merged[n - 1].1)
+    };
+    let turns = ((west + 180.0) / 360.0).floor() * 360.0;
+    (west - turns, east - turns)
 }
 
-/// One box around every sheet, with a little room on each side. Longitudes are taken on the
-/// copy of the world nearest the first sheet, so sheets either side of the date line stay
-/// together.
+/// One box around every sheet, with a little room on each side, never more than once around
+/// the world. The composer draws each sheet's outline on the copy of the world nearest the
+/// middle of this box, which is the copy inside it.
 fn key_extent(sheets: &[Extent]) -> Extent {
-    let base = (sheets[0].west + sheets[0].east) / 2.0;
-    let (mut west, mut east) = (f64::INFINITY, f64::NEG_INFINITY);
-    let (mut south, mut north) = (f64::INFINITY, f64::NEG_INFINITY);
-    for e in sheets {
-        let shift = ((base - (e.west + e.east) / 2.0) / 360.0).round() * 360.0;
-        west = west.min(e.west + shift);
-        east = east.max(e.east + shift);
-        south = south.min(e.south);
-        north = north.max(e.north);
-    }
+    let (west, east) = covering_arc(sheets);
+    let south = sheets.iter().map(|e| e.south).fold(f64::INFINITY, f64::min);
+    let north = sheets
+        .iter()
+        .map(|e| e.north)
+        .fold(f64::NEG_INFINITY, f64::max);
     let (pad_x, pad_y) = ((east - west) * KEY_PAD, (north - south) * KEY_PAD);
     let (mut west, mut east) = (west - pad_x, east + pad_x);
     if east - west > 360.0 {
@@ -117,11 +215,21 @@ fn overlaps_lon(lo: f64, hi: f64, e: &Extent) -> bool {
     })
 }
 
-/// The photos that could fall on a page with this extent.
+/// A latitude as the map draws it: beyond the map's limit is drawn at the limit.
+fn drawn_lat(lat: f64) -> f64 {
+    lat.clamp(-MAX_LAT, MAX_LAT)
+}
+
+/// The photos that could fall on a page with this extent. Latitudes are compared as the
+/// composer draws them, so a photo beyond the map's limit stays on a sheet that reaches it.
 fn photos_in(photos: &[Marker], e: &Extent) -> Vec<Marker> {
+    let (south, north) = (drawn_lat(e.south), drawn_lat(e.north));
     photos
         .iter()
-        .filter(|p| p.lat >= e.south && p.lat <= e.north && overlaps_lon(p.lon, p.lon, e))
+        .filter(|p| {
+            let lat = drawn_lat(p.lat);
+            lat >= south && lat <= north && overlaps_lon(p.lon, p.lon, e)
+        })
         .copied()
         .collect()
 }
@@ -129,8 +237,9 @@ fn photos_in(photos: &[Marker], e: &Extent) -> Vec<Marker> {
 /// The drawing paths that could put anything on a page with this extent. A filled area is kept
 /// or dropped whole with its holes. The composer clips each page to its map, so keeping a path
 /// that turns out not to show changes nothing on the page; this only saves copying every path
-/// onto every sheet.
+/// onto every sheet. Latitudes are compared as the composer draws them, as for photos.
 fn paths_in(paths: &[ScenePath], e: &Extent) -> Vec<ScenePath> {
+    let (lat_lo, lat_hi) = (drawn_lat(e.south), drawn_lat(e.north));
     let mut out = Vec::new();
     let mut i = 0;
     while i < paths.len() {
@@ -152,10 +261,10 @@ fn paths_in(paths: &[ScenePath], e: &Extent) -> Vec<ScenePath> {
         for p in members.iter().flat_map(|m| &m.points) {
             lo = lo.min(p[0]);
             hi = hi.max(p[0]);
-            south = south.min(p[1]);
-            north = north.max(p[1]);
+            south = south.min(drawn_lat(p[1]));
+            north = north.max(drawn_lat(p[1]));
         }
-        if south <= e.north && north >= e.south && overlaps_lon(lo, hi, e) {
+        if south <= lat_hi && north >= lat_lo && overlaps_lon(lo, hi, e) {
             out.extend_from_slice(members);
         }
         i += group;
@@ -179,21 +288,8 @@ pub fn prepare_publish(store: &Store, request: &PublishRequest) -> Result<Prepar
         .conn()
         .unchecked_transaction()
         .map_err(|e| e.to_string())?;
-    let set = store.print_set(request.set_id).map_err(|e| match e {
-        StoreError::UnknownId(_) => {
-            "This print set was removed. Refresh and try again.".to_string()
-        }
-        other => other.to_string(),
-    })?;
-    let included: Vec<&PrintArea> = set.areas.iter().filter(|a| a.included).collect();
-    let shown: Vec<AreaRef> = included
-        .iter()
-        .map(|a| AreaRef {
-            id: a.id,
-            revision: a.revision,
-        })
-        .collect();
-    if shown != request.areas {
+    let (included, set_name) = included_now(store, request.set_id)?;
+    if refs(&included) != request.areas {
         return Err(areas_changed());
     }
     let (photos, drawings) =
@@ -204,23 +300,19 @@ pub fn prepare_publish(store: &Store, request: &PublishRequest) -> Result<Prepar
         .map(|a| Page {
             paper: a.paper,
             landscape: a.landscape,
-            margin_pt: request.margin_pt,
+            margin_pt: SHEET_MARGIN_PT,
         })
         .collect();
-    let extents = included
-        .iter()
-        .zip(&pages)
-        .map(|(a, &page)| sheet_extent(a, page))
-        .collect::<Result<Vec<_>, _>>()?;
+    let extents: Vec<Extent> = included.iter().map(|a| a.extent).collect();
     let count = included.len();
     let sheet = |i: usize| {
-        let a = included[i];
+        let a = &included[i];
         let how = a
             .scale
             .map_or_else(|| "fit to page".to_string(), scale_label);
         Scene {
             title: request.title.clone(),
-            subtitle: format!("Sheet {} of {count}: {}, {how}", i + 1, a.name),
+            subtitle: sheet_subtitle(i + 1, count, &a.name, &how, pages[i]),
             attribution: Vec::new(),
             page: pages[i],
             extent: extents[i],
@@ -241,7 +333,7 @@ pub fn prepare_publish(store: &Store, request: &PublishRequest) -> Result<Prepar
             page: Page {
                 paper: choice.paper,
                 landscape: choice.landscape,
-                margin_pt: request.margin_pt,
+                margin_pt: SHEET_MARGIN_PT,
             },
             extent,
             photos: photos_in(&photos, &extent),
@@ -261,7 +353,7 @@ pub fn prepare_publish(store: &Store, request: &PublishRequest) -> Result<Prepar
     let scenes = key.into_iter().chain((0..count).map(sheet));
     let (pdf, summaries) = render_pages(scenes).map_err(|e| e.to_string())?;
     let title = if request.title.trim().is_empty() {
-        &set.name
+        &set_name
     } else {
         &request.title
     };
@@ -269,15 +361,20 @@ pub fn prepare_publish(store: &Store, request: &PublishRequest) -> Result<Prepar
         pdf,
         summaries,
         suggested_name: suggested_name(title),
+        binding: Some(Binding {
+            set_id: request.set_id,
+            areas: request.areas.clone(),
+        }),
     })
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::print::areas::AreaInput;
     use crate::print::job::tests::{library, request};
     use crate::print::preview::preview_page;
+    use crate::print::render;
     use crate::test_support::Scratch;
 
     fn input(name: &str, scale: Option<u32>, included: bool) -> AreaInput {
@@ -298,7 +395,7 @@ mod tests {
 
     /// A set with a fitted sheet, a left-out area and a sheet at 1" = 20', and the request
     /// that shows it.
-    fn set_up(dir: &Scratch) -> (Store, PublishRequest) {
+    pub(crate) fn set_up(dir: &Scratch) -> (Store, PublishRequest) {
         let (mut s, ids, drawing) = library(dir);
         let set = s.create_print_set("Site sheets").unwrap().id;
         s.add_print_area(set, &input("North", None, true)).unwrap();
@@ -321,7 +418,6 @@ mod tests {
         let r = PublishRequest {
             set_id: set,
             title: "Site walk".into(),
-            margin_pt: 36.0,
             key_page: Some(PageChoice {
                 paper: Paper::Tabloid,
                 landscape: true,
@@ -335,7 +431,7 @@ mod tests {
 
     #[test]
     fn the_request_is_typed_and_refuses_extra_fields() {
-        let json = r#"{"setId":1,"title":"T","marginPt":36,"keyPage":null,
+        let json = r#"{"setId":1,"title":"T","keyPage":null,
             "areas":[{"id":1,"revision":2}],"photos":[],"drawings":[]}"#;
         let r: PublishRequest = serde_json::from_str(json).unwrap();
         assert_eq!(r.areas, [AreaRef { id: 1, revision: 2 }]);
@@ -442,20 +538,238 @@ mod tests {
         assert!(prepare_publish(&s, &fresh).unwrap_err().contains("removed"));
     }
 
-    #[test]
-    fn the_key_page_keeps_sheets_either_side_of_the_date_line_together() {
-        let e = |west: f64, east: f64| Extent {
+    fn lon(west: f64, east: f64) -> Extent {
+        Extent {
             west,
             south: 0.0,
             east,
             north: 1.0,
-        };
-        let k = key_extent(&[e(179.0, 179.5), e(-179.5, -179.0)]);
-        assert!(k.west < 179.0 && k.west > 178.0, "{k:?}");
-        assert!(k.east > 181.0 && k.east < 182.0, "{k:?}");
+        }
+    }
+
+    /// Whether each sheet, on the copy of the world nearest the key's middle (the copy the
+    /// composer draws), lies inside the key's box.
+    fn all_inside(key: &Extent, sheets: &[Extent]) -> bool {
+        let middle = (key.west + key.east) / 2.0;
+        sheets.iter().all(|e| {
+            let shift = ((middle - (e.west + e.east) / 2.0) / 360.0).round() * 360.0;
+            e.west + shift >= key.west - 1e-9 && e.east + shift <= key.east + 1e-9
+        })
+    }
+
+    #[test]
+    fn the_key_page_covers_its_sheets_on_the_shortest_run_of_longitude() {
+        // Either side of the date line: the two degrees they span, not the whole world.
+        let pair = [lon(179.0, 179.5), lon(-179.5, -179.0)];
+        let k = key_extent(&pair);
+        assert!(k.east - k.west < 2.5 && all_inside(&k, &pair), "{k:?}");
         assert!(k.south < 0.0 && k.north > 1.0);
-        let world = key_extent(&[e(-179.0, 0.0), e(0.0, 179.0)]);
-        assert!(world.east - world.west <= 360.0);
+        // Three sheets that fit in 187 degrees, whichever sheet comes first.
+        let three = [lon(-1.0, 1.0), lon(174.0, 184.0), lon(176.0, 186.0)];
+        for first in 0..3 {
+            let mut order = three.to_vec();
+            order.rotate_left(first);
+            let k = key_extent(&order);
+            assert!(k.east - k.west < 187.0 * 1.11, "{k:?}");
+            assert!(all_inside(&k, &order), "{k:?}");
+            assert!(k.west >= -180.0 && k.west < 180.0);
+        }
+        // Sheets all around the world: the whole world, no wider.
+        let world = [lon(-180.0, -60.0), lon(-70.0, 60.0), lon(50.0, 190.0)];
+        let k = key_extent(&world);
+        assert!((k.east - k.west - 360.0).abs() < 1e-9, "{k:?}");
+    }
+
+    /// The key page's outline rectangles and labels, read back from its content: rectangles
+    /// drawn at the outline width, and text at the outline size.
+    /// A label's x, y and text.
+    type Label = (f64, f64, String);
+
+    fn key_marks(pdf: &[u8]) -> (Vec<[f64; 4]>, Vec<Label>) {
+        let text = String::from_utf8_lossy(pdf);
+        let start = text.find("stream\n").unwrap();
+        let end = text[start..].find("endstream").unwrap() + start;
+        let mut rects = Vec::new();
+        let mut labels = Vec::new();
+        let mut outlining = false;
+        for line in text[start..end].lines() {
+            if line == "1.25 w" {
+                outlining = true;
+            } else if outlining && line.ends_with(" re") {
+                let n: Vec<f64> = line
+                    .split(' ')
+                    .take(4)
+                    .map(|v| v.parse().unwrap())
+                    .collect();
+                rects.push([n[0], n[1], n[2], n[3]]);
+            } else if line.ends_with(" w") {
+                outlining = false;
+            }
+            if let Some(rest) = line.strip_prefix("BT /F1 9 Tf ") {
+                let parts: Vec<&str> = rest.splitn(4, ' ').collect();
+                let label = parts[3].trim_end_matches(" Tj ET");
+                labels.push((
+                    parts[0].parse().unwrap(),
+                    parts[1].parse().unwrap(),
+                    label.trim_matches(|c| c == '(' || c == ')').to_string(),
+                ));
+            }
+        }
+        (rects, labels)
+    }
+
+    fn key_page_for(sheets: &[Extent]) -> (Vec<u8>, [f64; 4]) {
+        let dir = Scratch::new("publish-key");
+        let (mut s, _, _) = library(&dir);
+        let set = s.create_print_set("Key test").unwrap().id;
+        for (i, e) in sheets.iter().enumerate() {
+            let mut a = input(&format!("Area {}", i + 1), None, true);
+            a.extent = *e;
+            s.add_print_area(set, &a).unwrap();
+        }
+        let areas = s
+            .print_set(set)
+            .unwrap()
+            .areas
+            .iter()
+            .map(|a| AreaRef {
+                id: a.id,
+                revision: a.revision,
+            })
+            .collect();
+        let r = PublishRequest {
+            set_id: set,
+            title: "Key".into(),
+            key_page: Some(PageChoice {
+                paper: Paper::Tabloid,
+                landscape: true,
+            }),
+            areas,
+            photos: vec![],
+            drawings: vec![],
+        };
+        let p = prepare_publish(&s, &r).unwrap();
+        (p.pdf, p.summaries[0].map_box)
+    }
+
+    #[test]
+    fn every_outline_and_label_on_the_key_page_is_inside_its_map() {
+        let three = [lon(-1.0, 1.0), lon(174.0, 184.0), lon(176.0, 186.0)];
+        let (pdf, [bx, by, bw, bh]) = key_page_for(&three);
+        let (rects, labels) = key_marks(&pdf);
+        // Each sheet drawn whole inside the map, none cut at its edge.
+        let whole: Vec<&[f64; 4]> = rects
+            .iter()
+            .filter(|r| r[0] >= bx - 0.01 && r[0] + r[2] <= bx + bw + 0.01)
+            .collect();
+        assert_eq!(whole.len(), 3, "{rects:?}");
+        assert!(whole.iter().all(|r| r[2] > 5.0), "{whole:?}");
+        let numbers: Vec<String> = labels
+            .iter()
+            .map(|l| l.2.split(' ').next().unwrap().to_string())
+            .collect();
+        assert_eq!(numbers, ["1", "2", "3"]);
+        for (x, y, _) in &labels {
+            assert!(
+                *x >= bx && *x < bx + bw && *y >= by && *y < by + bh,
+                "{labels:?}"
+            );
+        }
+
+        // All around the world: the sheet across the map's edge shows on both sides, and every
+        // label stays inside the map.
+        let world = [lon(-180.0, -60.0), lon(-70.0, 60.0), lon(50.0, 190.0)];
+        let (pdf, [bx, by, bw, bh]) = key_page_for(&world);
+        let (rects, labels) = key_marks(&pdf);
+        assert!(rects.len() > 3, "{rects:?}");
+        assert_eq!(labels.len(), 3);
+        for (x, y, _) in &labels {
+            assert!(
+                *x >= bx && *x < bx + bw && *y >= by && *y < by + bh,
+                "{labels:?}"
+            );
+        }
+
+        // The pair across the date line stays a small, whole pair.
+        let pair = [lon(179.0, 179.5), lon(-179.5, -179.0)];
+        let (pdf, [bx, _, bw, _]) = key_page_for(&pair);
+        let (rects, labels) = key_marks(&pdf);
+        assert_eq!(rects.len(), 2, "{rects:?}");
+        assert!(rects
+            .iter()
+            .all(|r| r[0] >= bx - 0.01 && r[0] + r[2] <= bx + bw + 0.01 && r[2] > 100.0));
+        assert_eq!(labels.len(), 2);
+    }
+
+    #[test]
+    fn a_sheet_shows_what_the_one_page_print_shows_at_the_latitude_limits() {
+        let photo = |id: i64, lat: f64| Marker { id, lon: 0.5, lat };
+        let photos = [
+            photo(1, 86.0),
+            photo(2, 84.5),
+            photo(3, -86.0),
+            photo(4, -84.5),
+            photo(5, 0.0),
+        ];
+        let line = |lat: f64| ScenePath {
+            points: vec![[0.2, lat], [0.8, lat + 0.5]],
+            closed: false,
+            fill: Fill::None,
+            colour: [0, 0, 0],
+        };
+        let paths = [line(86.0), line(-87.0), line(10.0)];
+        for (south, north) in [(84.0, MAX_LAT), (-MAX_LAT, -84.0)] {
+            let extent = Extent {
+                west: 0.0,
+                south,
+                east: 1.0,
+                north,
+            };
+            let scene = |photos: Vec<Marker>, drawings: Vec<ScenePath>| Scene {
+                title: "Edge".into(),
+                subtitle: String::new(),
+                attribution: vec![],
+                page: Page {
+                    paper: Paper::Letter,
+                    landscape: true,
+                    margin_pt: SHEET_MARGIN_PT,
+                },
+                extent,
+                photos,
+                drawings,
+                outlines: vec![],
+            };
+            let whole = render(&scene(photos.to_vec(), paths.to_vec())).unwrap();
+            let pruned = render(&scene(
+                photos_in(&photos, &extent),
+                paths_in(&paths, &extent),
+            ))
+            .unwrap();
+            assert_eq!(whole.0, pruned.0, "{south} {north}");
+            // The photo and the line beyond the limit are on the sheet, at its edge.
+            assert_eq!(pruned.1.photos, 2, "{south} {north}");
+            assert_eq!(pruned.1.paths, 1, "{south} {north}");
+        }
+    }
+
+    #[test]
+    fn a_long_area_name_is_shortened_so_the_scale_always_prints() {
+        let page = Page {
+            paper: Paper::Letter,
+            landscape: false,
+            margin_pt: SHEET_MARGIN_PT,
+        };
+        let name = "N".repeat(crate::organize::MAX_NAME_CHARS);
+        let label = scale_label(1200);
+        let subtitle = sheet_subtitle(50, 50, &name, &label, page);
+        assert!(subtitle.starts_with("Sheet 50 of 50: NNN"));
+        assert!(subtitle.ends_with(&format!("..., {label}")), "{subtitle}");
+        assert!(text_width(&subtitle, SUBTITLE_PT) <= subtitle_room(page));
+        // A name that fits is kept whole.
+        assert_eq!(
+            sheet_subtitle(1, 2, "North", "fit to page", page),
+            "Sheet 1 of 2: North, fit to page"
+        );
     }
 
     #[test]

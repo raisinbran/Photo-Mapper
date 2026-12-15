@@ -68,6 +68,9 @@ pub struct Prepared {
     pub summaries: Vec<Summary>,
     /// A file name to offer in the save dialog, made from the title.
     pub suggested_name: String,
+    /// For a published set, the areas it was made from; saving refuses it once they change.
+    /// A single page has none: it saves the bytes that were previewed, whatever changed since.
+    pub binding: Option<super::publish::Binding>,
 }
 
 /// Most drawing paths and points one page gathers; the composer's own limits.
@@ -90,6 +93,7 @@ pub fn prepare(store: &Store, request: &PrintRequest) -> Result<Prepared, String
         pdf,
         summaries: vec![summary],
         suggested_name: suggested_name(&request.title),
+        binding: None,
     })
 }
 

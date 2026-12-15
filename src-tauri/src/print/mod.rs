@@ -171,6 +171,8 @@ pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024 * 1024;
 pub const FIXED_SCALES: [u32; 6] = [240, 480, 600, 1200, 500, 1000];
 const OUTLINE_BLUE: [u8; 3] = [30, 80, 170];
 const OUTLINE_SIZE: f64 = 9.0;
+/// Subtitle text size, in points.
+pub(crate) const SUBTITLE_PT: f64 = 10.0;
 
 /// What was drawn, so a caller can compare it with the preview.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -374,6 +376,11 @@ pub fn centre(e: Extent) -> (f64, f64) {
 pub(crate) fn projects_large_enough(e: Extent) -> bool {
     let (lo, hi) = (mercator(e.west, e.south), mercator(e.east, e.north));
     hi[0] - lo[0] >= MIN_PROJECTED_SPAN && hi[1] - lo[1] >= MIN_PROJECTED_SPAN
+}
+
+/// Width the title and subtitle may use on a page, beside the north arrow.
+pub(crate) fn subtitle_room(page: Page) -> f64 {
+    page.size().0 - 2.0 * page.margin_pt - 20.0
 }
 
 /// The box the map may use on a page: inside the margins, below the title and above the footer.
@@ -908,7 +915,7 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
     let top = h - m;
     draw_north_arrow(&mut c, w, top, m);
     c.fill_rgb(TEXT_BLACK);
-    let title_w = w - 2.0 * m - 20.0;
+    let title_w = subtitle_room(scene.page);
     if !scene.title.is_empty() {
         c.text(m, top - 16.0, 16.0, &fit_text(&scene.title, 16.0, title_w));
     }
@@ -916,8 +923,8 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
         c.text(
             m,
             top - 31.0,
-            10.0,
-            &fit_text(&scene.subtitle, 10.0, title_w),
+            SUBTITLE_PT,
+            &fit_text(&scene.subtitle, SUBTITLE_PT, title_w),
         );
     }
     draw_footer(&mut c, &footer, photos, m, w);
@@ -931,34 +938,52 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
     Ok(((w, h), c, summary))
 }
 
-/// Each outline as a blue rectangle with its label inside the top-left corner. An outline is
-/// drawn on the copy of the world nearest the middle of the map and clipped with the map.
+/// Each outline as a blue rectangle with its number, and its name where the name fits, inside
+/// its top-left corner. An outline is drawn on the copy of the world nearest the middle of the
+/// map and on the copies either side, so one that crosses the map's edge on a whole-world key
+/// shows in both parts. The label goes on the widest visible part and is kept inside the map.
 fn draw_outlines(c: &mut Canvas, v: &View, outlines: &[Outline]) {
     if outlines.is_empty() {
         return;
     }
+    let [bx, by, bw, bh] = v.map_box;
     c.stroke_rgb(OUTLINE_BLUE);
     c.line_width(1.25);
-    let mut corners = Vec::with_capacity(outlines.len());
+    let mut labels = Vec::with_capacity(outlines.len());
     for o in outlines {
         let e = o.extent;
-        let shift = v.wrap((e.west + e.east) / 2.0);
-        let lo = v.page(e.west + shift, e.south);
-        let hi = v.page(e.east + shift, e.north);
-        c.rect(lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]);
-        c.stroke();
-        corners.push(([lo[0], hi[1]], hi[0] - lo[0]));
+        let nearest = v.wrap((e.west + e.east) / 2.0);
+        // Visible left, right and top of the widest part drawn.
+        let mut widest: Option<(f64, f64, f64)> = None;
+        for turn in [-360.0, 0.0, 360.0] {
+            let lo = v.page(e.west + nearest + turn, e.south);
+            let hi = v.page(e.east + nearest + turn, e.north);
+            let (left, right) = (lo[0].max(bx), hi[0].min(bx + bw));
+            if right <= left {
+                continue;
+            }
+            c.rect(lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]);
+            c.stroke();
+            if widest.is_none_or(|(l, r, _)| right - left > r - l) {
+                widest = Some((left, right, hi[1].min(by + bh)));
+            }
+        }
+        if let Some(part) = widest {
+            labels.push((o, part));
+        }
     }
     c.fill_rgb(OUTLINE_BLUE);
-    for (o, ([x, top], width)) in outlines.iter().zip(corners) {
-        // The name only where it fits whole; the number always, even past a small outline.
+    for (o, (left, right, top)) in labels {
         let full = format!("{} {}", o.number, o.name);
-        let label = if text_width(&full, OUTLINE_SIZE) <= width - 6.0 {
+        let label = if text_width(&full, OUTLINE_SIZE) <= right - left - 6.0 {
             full
         } else {
             o.number.to_string()
         };
-        c.text(x + 3.0, top - 11.0, OUTLINE_SIZE, &label);
+        let width = text_width(&label, OUTLINE_SIZE);
+        let x = (left + 3.0).min(bx + bw - width - 2.0).max(bx + 2.0);
+        let y = (top - 11.0).max(by + 2.0);
+        c.text(x, y, OUTLINE_SIZE, &label);
     }
 }
 

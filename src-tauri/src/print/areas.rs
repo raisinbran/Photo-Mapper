@@ -13,9 +13,14 @@ use serde::{Deserialize, Serialize};
 
 /// Most areas one set holds.
 pub const MAX_AREAS_PER_SET: usize = 100;
-/// Margin used to size a fixed-scale area when it is saved, the one the print panel uses. A
-/// publish with another margin sizes the area again around the same centre.
-pub const DEFAULT_MARGIN_PT: f64 = 36.0;
+/// The margin of every published sheet and key page, the one the print panel uses. A
+/// fixed-scale area is sized for its page with this margin when it is saved, so the box that is
+/// stored, shown and printed is one box.
+pub const SHEET_MARGIN_PT: f64 = 36.0;
+/// How far, in degrees, a stored fixed-scale box may differ from the box its centre, page and
+/// scale give, and still be that box: about a millimetre, far below anything a page shows,
+/// and far above the rounding of storing and recomputing it.
+pub const SAME_BOX_DEG: f64 = 1e-8;
 /// Smallest width or height of an area, in degrees, about a metre at the equator.
 const MIN_SPAN_DEG: f64 = 1e-5;
 
@@ -92,7 +97,7 @@ pub fn clean_extent(
             let page = Page {
                 paper,
                 landscape,
-                margin_pt: DEFAULT_MARGIN_PT,
+                margin_pt: SHEET_MARGIN_PT,
             };
             fixed_extent(lon, lat, page, s).map_err(|_| {
                 StoreError::InvalidValue("At that scale the area reaches beyond the map's limit.")
@@ -117,6 +122,23 @@ pub fn clean_extent(
         return bad("An area is too small to print.");
     }
     Ok(out)
+}
+
+/// Whether a stored box is the one its scale, page and centre give, within [`SAME_BOX_DEG`].
+fn fits_its_scale(a: &PrintArea) -> bool {
+    let Some(scale) = a.scale else {
+        return true;
+    };
+    clean_extent(a.extent, a.paper, a.landscape, Some(scale)).is_ok_and(|e| {
+        [
+            (e.west, a.extent.west),
+            (e.south, a.extent.south),
+            (e.east, a.extent.east),
+            (e.north, a.extent.north),
+        ]
+        .iter()
+        .all(|(x, y)| (x - y).abs() <= SAME_BOX_DEG)
+    })
 }
 
 fn read_area(r: &Row<'_>) -> rusqlite::Result<(PrintArea, String, String)> {
@@ -144,6 +166,11 @@ fn read_area(r: &Row<'_>) -> rusqlite::Result<(PrintArea, String, String)> {
     ))
 }
 
+/// Every area row in set order with its stored place, for the read check.
+fn read_area_placed(r: &Row<'_>) -> rusqlite::Result<((PrintArea, String, String), i64)> {
+    Ok((read_area(r)?, r.get(13)?))
+}
+
 const AREA_COLUMNS: &str = "id, set_id, name, west, south, east, north, paper, landscape, \
                             scale, included, revision, name_key";
 
@@ -161,7 +188,9 @@ fn copy_name(name: &str, n: usize) -> String {
 
 impl Store {
     /// Every print set with its areas, sets in name order. Fails if a stored value is not one
-    /// the app would write (a restored library is read with this).
+    /// the app would write (a restored library is read with this): a bad name, paper, scale or
+    /// box, a fixed-scale box that is not the one its scale gives, places in a set that are not
+    /// 0, 1, 2 and on, or more areas in a set than it may hold. Nothing is changed or dropped.
     pub fn print_sets(&self) -> Result<Vec<PrintSet>> {
         let conn = self.conn();
         let mut stmt =
@@ -193,25 +222,30 @@ impl Store {
         let index: std::collections::HashMap<i64, usize> =
             sets.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {AREA_COLUMNS} FROM print_area ORDER BY set_id, position, id"
+            "SELECT {AREA_COLUMNS}, position FROM print_area ORDER BY set_id, position, id"
         ))?;
-        let rows = stmt.query_map([], read_area)?;
+        let rows = stmt.query_map([], read_area_placed)?;
+        let bad = || StoreError::InvalidValue("A print area in this library is not valid.");
         for row in rows {
-            let (mut area, key, paper) = row?;
-            let bad = StoreError::InvalidValue("A print area in this library is not valid.");
-            area.paper = Paper::parse(&paper).ok_or(bad)?;
+            let ((mut area, key, paper), position) = row?;
+            area.paper = Paper::parse(&paper).ok_or_else(bad)?;
             let name_ok = matches!(clean_name(&area.name), Ok(c) if c == (area.name.clone(), key));
             let extent_ok = clean_extent(area.extent, area.paper, area.landscape, None)
                 .is_ok_and(|e| e == area.extent);
             let scale_ok = area.scale.is_none_or(|s| FIXED_SCALES.contains(&s));
-            if !name_ok || !extent_ok || !scale_ok {
+            if !name_ok || !extent_ok || !scale_ok || !fits_its_scale(&area) {
+                return Err(bad());
+            }
+            let set = index.get(&area.set_id).ok_or_else(bad)?;
+            let areas = &mut sets[*set].areas;
+            if usize::try_from(position).ok() != Some(areas.len())
+                || areas.len() >= MAX_AREAS_PER_SET
+            {
                 return Err(StoreError::InvalidValue(
-                    "A print area in this library is not valid.",
+                    "A print set in this library has areas out of order or too many areas.",
                 ));
             }
-            if let Some(&i) = index.get(&area.set_id) {
-                sets[i].areas.push(area);
-            }
+            areas.push(area);
         }
         Ok(sets)
     }
@@ -705,7 +739,7 @@ mod tests {
         let page = Page {
             paper: Paper::Letter,
             landscape: true,
-            margin_pt: DEFAULT_MARGIN_PT,
+            margin_pt: SHEET_MARGIN_PT,
         };
         assert_eq!(a.extent, fixed_extent(was_lon, was_lat, page, 240).unwrap());
         // Read back as saved, which a restored library is checked against.
@@ -755,5 +789,70 @@ mod tests {
         assert!(s.add_print_area(set, &area("One more", 0.0)).is_err());
         let first = s.print_set(set).unwrap().areas[0].id;
         assert!(s.duplicate_print_area(first).is_err());
+    }
+
+    #[test]
+    fn a_set_must_hold_its_areas_in_places_0_1_2_and_no_more_than_its_limit() {
+        let dir = Scratch::new("areas-places");
+        let mut s = store(&dir);
+        let set = s.create_print_set("Sheets").unwrap().id;
+        let a = s.add_print_area(set, &area("A", 0.0)).unwrap().id;
+        let b = s.add_print_area(set, &area("B", 1.0)).unwrap().id;
+        let place = |s: &Store, id: i64, at: i64| {
+            s.conn()
+                .execute(
+                    "UPDATE print_area SET position = ?2 WHERE id = ?1",
+                    [id, at],
+                )
+                .unwrap();
+        };
+        for (at_a, at_b) in [(0, 10), (0, 0), (1, 2)] {
+            place(&s, a, at_a);
+            place(&s, b, at_b);
+            assert!(s.print_sets().is_err(), "{at_a} {at_b}");
+        }
+        place(&s, a, 1);
+        place(&s, b, 0);
+        assert_eq!(names(&s, set), ["B", "A"]);
+        // More areas than a set may hold, written past the app.
+        for i in 2..=MAX_AREAS_PER_SET {
+            s.conn()
+                .execute(
+                    "INSERT INTO print_area (set_id, position, name, name_key, west, south, east,
+                     north, paper, landscape) VALUES (?1, ?2, ?3, ?3, 0, 40, 0.01, 40.01,
+                     'letter', 1)",
+                    rusqlite::params![set, i as i64, format!("x{i}")],
+                )
+                .unwrap();
+        }
+        assert!(s.print_sets().is_err());
+    }
+
+    #[test]
+    fn a_stored_fixed_scale_box_must_be_the_one_its_scale_gives() {
+        let dir = Scratch::new("areas-scale-read");
+        let mut s = store(&dir);
+        let set = s.create_print_set("Sheets").unwrap().id;
+        let mut input = area("Scaled", 10.0);
+        input.scale = Some(500);
+        let a = s.add_print_area(set, &input).unwrap();
+        let nudge = |s: &Store, by: f64| {
+            s.conn()
+                .execute(
+                    "UPDATE print_area SET east = ?2 WHERE id = ?1",
+                    rusqlite::params![a.id, a.extent.east + by],
+                )
+                .unwrap();
+        };
+        nudge(&s, SAME_BOX_DEG / 10.0);
+        assert!(s.print_sets().is_ok(), "within the tolerance");
+        nudge(&s, 0.001);
+        assert!(s.print_sets().is_err(), "not the box 1:500 gives");
+        // The same box fitted to the page is fine.
+        nudge(&s, 0.0);
+        s.conn()
+            .execute("UPDATE print_area SET scale = NULL WHERE id = ?1", [a.id])
+            .unwrap();
+        assert!(s.print_sets().is_ok());
     }
 }

@@ -1527,6 +1527,73 @@ mod tests {
     }
 
     #[test]
+    fn print_sets_come_back_from_a_backup_and_out_of_order_ones_are_refused() {
+        use crate::print::areas::AreaInput;
+        use crate::print::{Extent, Paper};
+        let lib = Scratch::new("rs-lib");
+        let bk = Scratch::new("rs-bk");
+        let src = Scratch::new("rs-bk-src");
+        let area = |name: &str, west: f64| AreaInput {
+            name: name.into(),
+            extent: Extent {
+                west,
+                south: 1.0,
+                east: west + 0.1,
+                north: 1.1,
+            },
+            paper: Paper::Letter,
+            landscape: true,
+            scale: None,
+            included: true,
+        };
+        let mut store = Store::open(&src.path().join(LIBRARY)).unwrap();
+        let set = store.create_print_set("Sheets").unwrap().id;
+        let a = store.add_print_area(set, &area("A", 0.0)).unwrap().id;
+        let b = store.add_print_area(set, &area("B", 1.0)).unwrap().id;
+        let expected = store.print_sets().unwrap();
+        let store = Mutex::new(store);
+        let file = bk
+            .path()
+            .join(backup::create(&store, bk.path()).unwrap().file_name);
+
+        // A good backup comes back whole, and its sets take new areas at the end.
+        stage(lib.path(), &file).unwrap();
+        let mut copy = Store::open(&lib.path().join(PENDING)).unwrap();
+        assert_eq!(copy.print_sets().unwrap(), expected);
+        let c = copy.add_print_area(set, &area("C", 2.0)).unwrap().id;
+        copy.reorder_print_areas(set, &[c, a, b]).unwrap();
+        let names: Vec<String> = copy.print_sets().unwrap()[0]
+            .areas
+            .iter()
+            .map(|x| x.name.clone())
+            .collect();
+        assert_eq!(names, ["C", "A", "B"]);
+        drop(copy);
+        discard(lib.path()).unwrap();
+
+        // Places with a gap, or two areas in one place: refused, nothing staged.
+        for (name, sql) in [
+            (
+                "gap.sqlite3",
+                "UPDATE print_area SET position = 10 WHERE id = ?1",
+            ),
+            (
+                "twice.sqlite3",
+                "UPDATE print_area SET position = 0 WHERE id = ?1",
+            ),
+        ] {
+            let broken = bk.path().join(name);
+            std::fs::copy(&file, &broken).unwrap();
+            let conn = Connection::open(&broken).unwrap();
+            conn.execute(sql, [b]).unwrap();
+            drop(conn);
+            let err = stage(lib.path(), &broken).unwrap_err();
+            assert!(err.contains("print sets"), "{name}: {err}");
+            assert!(staged(lib.path()).is_none());
+        }
+    }
+
+    #[test]
     fn projects_and_tags_come_back_from_a_backup_and_broken_ones_are_refused() {
         use crate::organize::GroupKind;
         let lib = Scratch::new("rs-lib");

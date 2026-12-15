@@ -119,17 +119,40 @@ impl PrintSlot {
         }
     }
 
-    /// A copy of the bytes and suggested name of the page named by `token`, if it is still the
-    /// newest one kept. An older preview, or none, is refused, so a save never writes a page
-    /// that was not the one on screen.
-    fn copy(&self, token: u64) -> CmdResult<(Vec<u8>, String)> {
+    /// A copy of what saving needs for the page named by `token`, if it is still the newest one
+    /// kept. An older preview, or none, is refused, so a save never writes a page that was not
+    /// the one on screen.
+    fn copy(&self, token: u64) -> CmdResult<ToSave> {
         match &self.page {
-            Some(p) if p.token == token => {
-                Ok((p.prepared.pdf.clone(), p.prepared.suggested_name.clone()))
-            }
+            Some(p) if p.token == token => Ok(ToSave {
+                pdf: p.prepared.pdf.clone(),
+                suggested_name: p.prepared.suggested_name.clone(),
+                binding: p.prepared.binding.clone(),
+            }),
             _ => {
                 Err("This page is no longer the one being previewed. Prepare it again.".to_string())
             }
+        }
+    }
+}
+
+/// What saving a previewed file needs, copied out of the slot so no lock is held while the
+/// save dialog is open.
+struct ToSave {
+    pdf: Vec<u8>,
+    suggested_name: String,
+    binding: Option<print::publish::Binding>,
+}
+
+impl ToSave {
+    /// Refuses a published set whose areas changed after the preview. Checked before the save
+    /// dialog opens and again, under the library lock, right before the file is written, since
+    /// the window can change the set while the dialog is open. A single page has nothing to
+    /// check.
+    fn still_current(&self, store: &Store) -> CmdResult<()> {
+        match &self.binding {
+            Some(b) => print::publish::still_current(store, b),
+            None => Ok(()),
         }
     }
 }
@@ -827,17 +850,18 @@ async fn save_print(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
-        let (pdf, suggested) = state
+        let saving = state
             .print_page
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .copy(token)?;
+        saving.still_current(&*lock(&state)?)?;
         let Some(picked) = app
             .dialog()
             .file()
             .set_parent(&window)
             .set_title("Save the map as PDF")
-            .set_file_name(&suggested)
+            .set_file_name(&saving.suggested_name)
             .add_filter("PDF", &["pdf"])
             .blocking_save_file()
         else {
@@ -870,7 +894,10 @@ async fn save_print(
                 existing.confirmed()
             }
         };
-        print::job::publish(&pdf, &dest).map(Some)
+        // Held only for the last check and the write, never while a dialog is open.
+        let store = lock(&state)?;
+        saving.still_current(&store)?;
+        print::job::publish(&saving.pdf, &dest).map(Some)
     })
     .await
     .map_err(|e| format!("Saving the page stopped unexpectedly: {e}"))?
@@ -1530,6 +1557,7 @@ mod tests {
                 scale_bar_m: 1.0,
             }],
             suggested_name: "map.pdf".into(),
+            binding: None,
         }
     }
 
@@ -1560,6 +1588,7 @@ mod tests {
             pdf,
             summaries,
             suggested_name: "map.pdf".into(),
+            binding: None,
         });
         assert_eq!(slot.page(token, 1).unwrap().0.width_pt, 612.0);
         assert!(slot.page(token, 2).is_err());
@@ -1573,11 +1602,91 @@ mod tests {
         let first = slot.keep(prepared("page 1"));
         let second = slot.keep(prepared("page 2"));
         assert!(second > first);
+        let kept = slot.copy(second).unwrap();
         assert_eq!(
-            slot.copy(second).unwrap(),
+            (kept.pdf, kept.suggested_name),
             (b"page 2".to_vec(), "map.pdf".to_string())
         );
         assert!(slot.copy(first).is_err());
+    }
+
+    #[test]
+    fn a_published_set_that_changed_after_its_preview_cannot_be_saved() {
+        use print::areas::AreaInput;
+        let dir = Scratch::new("lib-publish-stale");
+        let (mut s, r) = print::publish::tests::set_up(&dir);
+        let other = s.create_print_set("Other job").unwrap().id;
+        let mut slot = PrintSlot::default();
+        let token = slot.keep(print::publish::prepare_publish(&s, &r).unwrap());
+        assert!(slot.copy(token).unwrap().still_current(&s).is_ok());
+
+        // Another set, or a left-out area that stays left out, changes nothing.
+        let input = |name: &str, included: bool| AreaInput {
+            name: name.into(),
+            extent: print::Extent {
+                west: 10.0,
+                south: 10.0,
+                east: 10.1,
+                north: 10.1,
+            },
+            paper: print::Paper::A4,
+            landscape: false,
+            scale: None,
+            included,
+        };
+        s.add_print_area(other, &input("Elsewhere", true)).unwrap();
+        let areas = s.print_set(r.set_id).unwrap().areas;
+        let skipped = areas.iter().find(|a| !a.included).unwrap().id;
+        s.update_print_area(skipped, &input("Still skipped", false))
+            .unwrap();
+        assert!(slot.copy(token).unwrap().still_current(&s).is_ok());
+
+        // An included area edited after the preview: refused, and again on retry.
+        s.update_print_area(areas[0].id, &input("North", true))
+            .unwrap();
+        for _ in 0..2 {
+            let err = slot.copy(token).unwrap().still_current(&s).unwrap_err();
+            assert!(err.contains("Prepare the pages again"), "{err}");
+        }
+        // Prepared again: the new preview saves, the old one is gone.
+        let mut fresh = r.clone();
+        fresh.areas[0].revision += 1;
+        let again = slot.keep(print::publish::prepare_publish(&s, &fresh).unwrap());
+        assert!(slot.copy(again).unwrap().still_current(&s).is_ok());
+        assert!(slot.copy(token).is_err());
+
+        // A left-out area put back in, a new order or the set deleted: refused.
+        let mut put_back = input("Still skipped", true);
+        put_back.name = "Back in".into();
+        s.update_print_area(skipped, &put_back).unwrap();
+        assert!(slot.copy(again).unwrap().still_current(&s).is_err());
+        s.update_print_area(skipped, &input("Out again", false))
+            .unwrap();
+        assert!(slot.copy(again).unwrap().still_current(&s).is_ok());
+        let ids: Vec<i64> = s
+            .print_set(r.set_id)
+            .unwrap()
+            .areas
+            .iter()
+            .rev()
+            .map(|a| a.id)
+            .collect();
+        s.reorder_print_areas(r.set_id, &ids).unwrap();
+        assert!(slot.copy(again).unwrap().still_current(&s).is_err());
+
+        // A single page saves the bytes it previewed, whatever the sets do.
+        let page = print::job::tests::request(&s, &[], r.drawings[0].id);
+        let single = slot.keep(print::job::prepare(&s, &page).unwrap());
+        s.delete_print_set(r.set_id).unwrap();
+        assert!(slot.copy(single).unwrap().still_current(&s).is_ok());
+        assert!(print::publish::still_current(
+            &s,
+            &print::publish::Binding {
+                set_id: r.set_id,
+                areas: fresh.areas.clone(),
+            }
+        )
+        .is_err());
     }
 
     #[test]
