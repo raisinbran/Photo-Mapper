@@ -28,8 +28,8 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, coverage, MISSING_TILE, noImageryNote, parseTileUrl, permits, shownBasemap as shownFor,
-    TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type OnlineScope } from './online';
+  import { basemapChoices, basemapInfo, parseTileUrl, permits, shownBasemap as shownFor, tileTrouble, TILE_SCHEME, tileUrl,
+    type Basemap, type CustomImagery, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
@@ -41,14 +41,7 @@
     if (abort.signal.aborted) throw new DOMException('Tile no longer wanted.', 'AbortError');
     const t = parseTileUrl(params.url);
     if (!t) throw new Error('Unsupported tile address.');
-    try {
-      const data = await api.onlineTile(t.source, t.z, t.x, t.y);
-      coverage.record(t.source, t.z, t.x, t.y, true);
-      return { data };
-    } catch (e) {
-      if (String(e).includes(MISSING_TILE)) coverage.record(t.source, t.z, t.x, t.y, false);
-      throw e;
-    }
+    return { data: await api.onlineTile(t.source, t.z, t.x, t.y) };
   });
 
   type Props = {
@@ -93,7 +86,7 @@
   let failure = $state<string | null>(null);
   /** The online layer could not load tiles; the blank map stays usable underneath. */
   let onlineProblem = $state<string | null>(null);
-  /** A partial-coverage map answered for this whole view with no imagery. */
+  /** A partial-coverage map sent no imagery for some tile of the current view. */
   let noImagery = $state<string | null>(null);
   let linkProblem = $state<string | null>(null);
 
@@ -524,26 +517,18 @@
     m.addControl(new NavigationControl({ showCompass: false }), 'top-left');
     m.on('error', (e: { error?: { message?: string }; sourceId?: string }) => {
       if (e.sourceId === 'online') {
-        // A gap in a service's coverage (aerial photos outside the US) is not a problem to report.
-        const message = e.error?.message ?? 'Online map tiles are unavailable.';
-        if (!message.includes(MISSING_TILE)) onlineProblem = message;
+        // Only for the map on screen now: switching maps removes the old layer and its notes.
+        const trouble = shownBasemap && tileTrouble(shownBasemap, e.error?.message ?? 'Online map tiles are unavailable.');
+        if (trouble?.kind === 'missing') noImagery = trouble.note;
+        else if (trouble) onlineProblem = 'unavailable';
       }
       else if (!loaded) startGuard.error(e.error?.message ?? 'The map failed to load.');
     });
     m.on('sourcedata', (e: { sourceId?: string; isSourceLoaded?: boolean; tile?: unknown }) => {
       if (e.sourceId === 'online' && e.tile) onlineProblem = null;
     });
-    // Once the view has settled, say once if a partial-coverage map had nothing for any of it.
-    m.on('idle', () => {
-      const which = shownBasemap;
-      if (which === null || !basemapInfo(which).gaps) {
-        noImagery = null;
-        return;
-      }
-      const b = m.getBounds();
-      const view = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
-      noImagery = coverage.empty(which, view) ? noImageryNote(which) : null;
-    });
+    // A note about missing tiles describes the view it came from; a new view starts without one.
+    m.on('movestart', () => (noImagery = null));
     m.on('load', () => {
       applyPalette();
       applyOnline(online, shown, custom);

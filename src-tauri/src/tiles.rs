@@ -988,11 +988,11 @@ impl TileClient {
         let io = |e: std::io::Error| TileError::Cache(e.to_string());
         std::fs::create_dir_all(file.parent().unwrap_or(&self.cache)).map_err(io)?;
         // A name no other thread or process shares, so two fetches of one tile cannot interleave.
-        let tmp = file.with_extension(format!(
-            "{}-{}.tmp",
+        let tmp = temp_name(
+            &file,
             std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        );
         let mut f = std::fs::File::create(&tmp).map_err(io)?;
         f.write_all(bytes).map_err(io)?;
         std::fs::rename(&tmp, &file).map_err(io)?;
@@ -1123,8 +1123,8 @@ impl TileClient {
             return Ok(bytes);
         }
         if status == 404 && self.source.has_gaps() {
-            // Possibly a gap in coverage, not a refusal: no pause, and nothing is cached. The
-            // window decides whether a whole view of these means "no imagery here".
+            // Possibly a gap in coverage, possibly a fault: no pause, nothing cached. The window
+            // reports it as "no imagery sent", never as proof the place is outside coverage.
             return Err(TileError::Missing);
         }
         if status != 200 {
@@ -1378,12 +1378,23 @@ fn is_tile_file(name: &str) -> bool {
     let Some((stem, ext)) = name.rsplit_once('.') else {
         return false;
     };
-    // Tiles `<y>.png` or `<y>.img`, their `<y>.exp` metadata, and interrupted writes
-    // `<y>.<pid>-<n>.tmp`.
-    (matches!(ext, "png" | "img" | "exp")
-        && stem.bytes().all(|b| b.is_ascii_digit())
-        && !stem.is_empty())
-        || (ext == "tmp" && stem.contains('.'))
+    // Tiles `<y>.png` or `<y>.img`, their `<y>.exp` metadata, and interrupted writes named by
+    // `temp_name`: `<y>.<pid>-<n>.tmp`, all numbers. Nothing else with a `.tmp` ending counts.
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (matches!(ext, "png" | "img" | "exp") && digits(stem))
+        || (ext == "tmp"
+            && stem.split_once('.').is_some_and(|(y, rest)| {
+                digits(y)
+                    && rest
+                        .split_once('-')
+                        .is_some_and(|(p, n)| digits(p) && digits(n))
+            }))
+}
+
+/// The name of the temporary file a tile is written through before it is renamed into place:
+/// `<y>.<pid>-<n>.tmp` beside the tile. `is_tile_file` accepts exactly this shape.
+fn temp_name(file: &Path, pid: u32, n: u64) -> PathBuf {
+    file.with_extension(format!("{pid}-{n}.tmp"))
 }
 
 /// Deletes cached tiles under `root` and nothing else: only `<zoom>/<x>/<y>.png|.img|.exp|.tmp` files
@@ -2422,6 +2433,95 @@ mod tests {
         ] {
             assert_eq!(parse_custom_name(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn the_cache_recognises_exactly_the_temporary_names_it_writes() {
+        let tile = Path::new("cache/2/1/6.img");
+        let name = |p: &Path| p.file_name().unwrap().to_str().unwrap().to_string();
+        let real = name(&temp_name(tile, 4242, 0));
+        assert_eq!(real, "6.4242-0.tmp");
+        assert!(is_tile_file(&real));
+        for ok in ["6.img", "6.png", "6.exp", "0.img", "17.4242-31.tmp"] {
+            assert!(is_tile_file(ok), "{ok}");
+        }
+        // Dotted or numbered names the cache never writes are somebody else's files.
+        for other in [
+            "notes.backup.tmp",
+            "a.1-2.tmp",
+            "6.x-2.tmp",
+            "6.1-x.tmp",
+            "6.1.tmp",
+            "6.1-2-3.tmp",
+            "6..tmp",
+            "6.-2.tmp",
+            ".1-2.tmp",
+            "1-2.tmp",
+            "6.tmp",
+            "notes.txt",
+            "6.img.bak",
+            "x.img",
+        ] {
+            assert!(!is_tile_file(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn an_interrupted_write_is_swept_from_a_retired_folder_and_an_unrelated_file_is_not() {
+        let dir = Scratch::new("tiles-custom-sweep-tmp");
+        let old = custom_dir_name(&new_config_id());
+        let zone = dir.path().join(&old).join("2/1");
+        std::fs::create_dir_all(&zone).unwrap();
+        std::fs::write(zone.join("6.img"), b"x").unwrap();
+        std::fs::write(zone.join("6.exp"), b"1").unwrap();
+        let interrupted = temp_name(&zone.join("6.img"), 4242, 7);
+        std::fs::write(&interrupted, b"partial").unwrap();
+        std::fs::write(zone.join("notes.backup.tmp"), b"keep").unwrap();
+        sweep_custom_caches(dir.path(), None);
+        assert!(
+            !interrupted.exists(),
+            "the real interrupted write is removed"
+        );
+        assert!(!zone.join("6.img").exists() && !zone.join("6.exp").exists());
+        assert_eq!(
+            std::fs::read(zone.join("notes.backup.tmp")).unwrap(),
+            b"keep"
+        );
+        assert!(
+            dir.path().join(&old).exists(),
+            "a folder holding someone's file stays"
+        );
+        // A real store leaves no temporary file of any shape behind.
+        let live = dir.path().join("live");
+        let c = TileClient::build(
+            Source::Osm,
+            "",
+            &live,
+            false,
+            production_tls(),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let key = TileKey::new(Source::Osm, 2, 1, 1).unwrap();
+        c.store(
+            key,
+            &png(4),
+            &Meta {
+                expires: now() + 60,
+                etag: None,
+                modified: None,
+            },
+            0,
+        )
+        .unwrap();
+        let names: Vec<String> = std::fs::read_dir(live.join("2/1"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_str().unwrap().to_string())
+            .collect();
+        assert!(
+            names.iter().all(|n| is_tile_file(n)) && !names.iter().any(|n| n.ends_with(".tmp")),
+            "{names:?}"
+        );
     }
 
     #[test]

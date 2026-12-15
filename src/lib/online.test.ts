@@ -1,16 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   BASEMAPS,
-  Coverage,
   DEFAULT_BASEMAP,
   basemapChoices,
   basemapInfo,
-  noImageryNote,
   parseTileUrl,
   permits,
   readBasemap,
   readScope,
   shownBasemap,
+  tileTrouble,
   tileUrl,
   usableBasemap,
 } from './online';
@@ -92,51 +91,35 @@ describe('consent scope', () => {
   });
 });
 
-describe('coverage', () => {
-  // A view over four zoom 2 tiles: x 0..1, y 0..1.
-  const view = { west: -179, south: 1, east: -1, north: 84 };
+describe('tile trouble', () => {
+  const missing = 'no map tile here';
 
   it('only the aerial photos have gaps', () => {
     expect(BASEMAPS.filter((b) => b.gaps).map((b) => b.id)).toEqual(['usgs']);
-    expect(noImageryNote('usgs')).toMatch(/covers the US only/);
   });
-  it('calls a view empty only when every answered tile was missing', () => {
-    const c = new Coverage();
-    expect(c.empty('usgs', view)).toBe(false); // nothing answered yet
-    c.record('usgs', 2, 0, 0, false);
-    expect(c.empty('usgs', view)).toBe(true); // others still loading do not count
-    c.record('usgs', 2, 1, 1, false);
-    expect(c.empty('usgs', view)).toBe(true);
-    c.record('usgs', 2, 1, 0, true); // mixed coverage is not empty
-    expect(c.empty('usgs', view)).toBe(false);
+  it('says what happened for a missing aerial tile, without claiming the view is outside coverage', () => {
+    const t = tileTrouble('usgs', `Error: ${missing}`);
+    expect(t?.kind).toBe('missing');
+    if (t?.kind !== 'missing') return;
+    expect(t.note).toMatch(/sent no imagery for part of this view/);
+    expect(t.note).toMatch(/covers the US only/);
+    expect(t.note).not.toMatch(/No aerial photos here/);
   });
-  it('ignores answers outside the view and from other maps', () => {
-    const c = new Coverage();
-    c.record('usgs', 2, 0, 0, false);
-    c.record('usgs', 2, 3, 3, true); // far away
-    c.record('eox2016', 2, 0, 1, true); // another map
-    expect(c.empty('usgs', view)).toBe(true);
-    expect(c.empty('eox2016', view)).toBe(false);
-    expect(c.empty('osm', view)).toBe(false);
+  it('treats every other failure, and a "missing" from a worldwide map, as unavailable', () => {
+    expect(tileTrouble('usgs', 'the map service sent an unusable tile: status 500')).toEqual({ kind: 'unavailable' });
+    expect(tileTrouble('eox2016', 'the map service sent an unusable tile: status 404')).toEqual({ kind: 'unavailable' });
+    expect(tileTrouble('osm', missing)).toEqual({ kind: 'unavailable' });
+    expect(tileTrouble('eox2016', missing)).toEqual({ kind: 'unavailable' });
   });
-  it('judges the zoom last asked for, so a later answer at a new zoom decides', () => {
-    const c = new Coverage();
-    c.record('usgs', 2, 0, 0, false);
-    c.record('usgs', 3, 1, 1, true);
-    expect(c.empty('usgs', view)).toBe(false);
-  });
-  it('forgets everything when full rather than grow without end', () => {
-    const c = new Coverage(2);
-    c.record('usgs', 2, 0, 0, false);
-    c.record('usgs', 2, 0, 1, false);
-    c.record('usgs', 2, 1, 1, true); // full: earlier answers dropped first
-    expect(c.empty('usgs', view)).toBe(false);
-    c.record('usgs', 2, 1, 0, false);
-    expect(c.empty('usgs', view)).toBe(false); // the true answer for 1,1 is still held
+  it('ignores tiles the map stopped wanting', () => {
+    expect(tileTrouble('usgs', 'AbortError: Tile no longer wanted.')).toBeNull();
   });
 });
 
 describe('own imagery source', () => {
+  it('never explains a missing tile from the own source as a coverage gap', () => {
+    expect(tileTrouble('custom', 'Error: no map tile here')).toEqual({ kind: 'unavailable' });
+  });
   const own = { host: 'tiles.example.com', credit: 'Example Imagery Co.', id: 'a'.repeat(32) };
   it('is offered only while one is saved, labelled by host, with the credit the person entered', () => {
     expect(basemapChoices(null).map((b) => b.id)).toEqual(['usgs', 'eox2016', 'osm']);
