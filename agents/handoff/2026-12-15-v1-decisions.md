@@ -31,11 +31,11 @@ Written 2026-12-15 (about 07:30 UTC) from the project chat and the channel's wor
   - The layer's own item page (licenseInfo) could not be read from the cloud environment.
 - **Licence findings for the keyless plan** (2026-12-15; details in `docs/b3-provider-evidence.md` on #174):
   - USGS The National Map, Imagery Only: "There are no restrictions"; public domain, NAIP about 1 m per pixel in the lower 48. USGS asks for a credit line.
-  - EOX Sentinel-2 cloudless **2016**: CC BY 4.0, about 10 m per pixel. Commercial apps may use the free 2016 endpoint "provided traffic is reasonable". 2017 and later are CC BY-NC-SA or paid and are not used.
+  - EOX Sentinel-2 cloudless **2016**: CC BY 4.0, about 10 m per pixel. Commercial apps may use the free 2016 endpoint "provided traffic is reasonable". EOX's FAQ and its year-by-year licence table (https://cloudless.eox.at/license-non-commercial) name 2018 onward as the non-commercial (CC BY-NC-SA 4.0) or paid vintages. The table's required credit for the 2016 layer names Copernicus Sentinel data from both 2016 and 2017. Whether a separate 2017 layer is allowed is unverified. Only the 2016 layer is used.
   - NASA GIBS: keyless and open (CC0) but mostly hundreds of metres per pixel. Not added.
-  - No sharp worldwide imagery is available keyless and free for a shared app.
+  - No eligible higher-resolution worldwide option has been identified under the no-account, no-key, no-paid-service constraints. Not finding one does not prove none exists.
 - **Plan:** #11 issuecomment-7724711636.
-  - **Part A, PR #174** (`feature/satellite-imagery` → `main`): native source list (OSM, USGS, EOX 2016), a picker on the map with US aerial photos as the default, per-source credits and cache folders. A 404 is treated as a coverage gap. CI green at 33f47fc; waiting on independent review. **Unverified:** live USGS and EOX tiles, EOX over HTTPS, and what USGS returns outside the US; all were blocked from the cloud. Run `cargo test live -- --ignored` on a desktop.
+  - **Part A, PR #174** (`feature/satellite-imagery` → `main`): native source list (OSM, USGS, EOX 2016), a picker on the map with US aerial photos as the default, per-source credits and cache folders. A 404 is treated as a coverage gap. CI green at 33f47fc; waiting on independent review at this snapshot. The round 1 review, posted just after, rejected 33f47fc; its consent, cache-clearing, 404 and credit findings are open, not resolved. **Unverified:** live USGS and EOX tiles, EOX over HTTPS, and what USGS returns outside the US; all were blocked from the cloud. Run `cargo test live -- --ignored` on a desktop.
   - **Part B, not started:** "add your own imagery source" (an XYZ template like QGIS, https only, a public host, a credit required, kept in the app's own settings rather than the library, with the window shown the host only). Waits on the owner's OK for a branch.
 
 ## Print areas (V1 required)
@@ -43,7 +43,7 @@ Written 2026-12-15 (about 07:30 UTC) from the project chat and the channel's wor
 - "Basemap would be nice, but custom print areas would be considered almost required. To expand on this, the app should have some kind of capability to print several specified areas at once, similar to how publishing multiple pages on AutoCAD/Civil3D works, into a multipage PDF file." (2026-12-14)
 - Named sets, and "multiple projects, with no relation to or intended interaction with each other, may exist simultaneously in the app". Sets never mix.
 - Fit-to-page and fixed scales (feet and metric), and a key page. Printing a basemap is a nice-to-have.
-- #170 (backend) is merged into `feature/print-areas`. #173 (UI, `feature/print-areas-ui` → `feature/print-areas`) was REJECTED at 433208f. All four findings were fixed at 7d780e3 (answer: #173 issuecomment-7724685231); CI is green and it waits for re-review. After approval: squash-merge into `feature/print-areas` and delete the branch, then open one PR from `feature/print-areas` to `main` (`MapView.svelte` may conflict with #169).
+- #170 (backend) is merged into `feature/print-areas`. #173 (UI, `feature/print-areas-ui` → `feature/print-areas`) was REJECTED at 433208f. The implementer reports all four findings fixed at 7d780e3 (answer: #173 issuecomment-7724685231). That is the implementer's account, not an independent approval; CI is green and it waits for re-review. After approval: squash-merge into `feature/print-areas` and delete the branch, then open one PR from `feature/print-areas` to `main` (`MapView.svelte` may conflict with #169).
 - Reviewer follow-ups (nonblocking): list number versus sheet number when areas are left out. Native checks: credit under the panel, focus, small window, overlapping frames, the date line, and fixed scale at high latitude.
 
 ## Versions and releases
@@ -60,7 +60,7 @@ Written 2026-12-15 (about 07:30 UTC) from the project chat and the channel's wor
 - #145 review: extra search filters (rectangle or radius, more photo details) are not V1 scope unless the owner agrees.
 - #161: the Light-only 960×600 rerun was accepted for A1, with no Dark run (owner decision, 2026-12-14).
 - #172 (export cleanup): never auto-delete partial export files; the app lists look-alike files instead. The last review was REJECTED at f6ff987; the head is 7ce2fcb, round 3 pending. At approval: squash-merge and delete the branch.
-- #171 (macOS native checks report): the checks passed and the owner marked it ready on 2026-12-15. The last review was REJECTED at its head 44dfdbc, and it is behind main.
+- #171 (macOS native checks report): the native Mac checks it reports were recorded as passing by the local run, CI passed at its head 44dfdbc, and the owner marked it ready on 2026-12-15. The independent review still REJECTED 44dfdbc for one reporting correction (the Replace wording), and it is behind main.
 
 ## Open items
 
