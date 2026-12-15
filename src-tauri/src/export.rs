@@ -481,6 +481,170 @@ fn find_stale_temps(dest: &Path, now: std::time::SystemTime) -> Vec<String> {
     found
 }
 
+/// Name of the marker an export keeps in the library folder while it runs.
+const RUNNING: &str = "export-running.json";
+/// A marker larger than this was not written by `Running::begin` and is not read.
+const RUNNING_MAX: u64 = 64 * 1024;
+
+#[derive(Serialize, Deserialize)]
+struct RunningMark {
+    dest: PathBuf,
+    pid: u32,
+    /// Seconds since 1970 when the export started.
+    started: u64,
+}
+
+/// Kept in the library folder while an export runs and removed when it ends, however it ends,
+/// unless the app itself is stopped. It only lets the next start say that an export did not
+/// finish; it is never a reason to delete anything. Best effort: if it cannot be written, or a
+/// file of that name is already there (which is kept as it is), the export still runs and a
+/// forced stop goes unreported.
+pub struct Running(PathBuf);
+
+impl Running {
+    pub fn begin(library: &Path, dest: &Path) -> Option<Running> {
+        let mark = RunningMark {
+            dest: dest.to_path_buf(),
+            pid: std::process::id(),
+            started: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+        };
+        let body = serde_json::to_vec(&mark).ok()?;
+        let path = library.join(RUNNING);
+        // Exclusive creation never follows a link at that name or truncates an existing file.
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .ok()?;
+        let written = file.write_all(&body).and_then(|()| file.sync_all());
+        drop(file);
+        // From here the file is this export's own, so a failed write removes it.
+        let running = Running(path);
+        written.ok()?;
+        Some(running)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// How far the folder of an export the app was stopped in the middle of could be looked at.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Checked {
+    /// Every file in the folder was looked at.
+    Done,
+    /// Some files could not be looked at, so the list may be incomplete.
+    Partly,
+    /// The folder could not be opened (unplugged drive, moved or no permission).
+    FolderUnavailable,
+    /// The marker could not be read, so the folder is not known.
+    MarkerUnreadable,
+}
+
+/// An export the app was stopped in the middle of, found at the next start.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Interrupted {
+    /// The folder it was copying into, or `None` if the marker could not be read.
+    pub folder: Option<String>,
+    pub checked: Checked,
+    /// Files in that folder named like the temporary copies that export would leave, by name.
+    /// A name does not prove the export made a file, so nothing is deleted.
+    pub possible_leftovers: Vec<String>,
+}
+
+/// Run at start, once the library has opened and while this app holds the library lock, so the
+/// app that left a marker has stopped. Reports the export it was running and the files in its
+/// folder that look like that export's unfinished copies. Deletes nothing in the export folder;
+/// removes only the marker, so the report is shown once.
+pub fn recover_interrupted(
+    library: &Path,
+    app_started: std::time::SystemTime,
+) -> Option<Interrupted> {
+    let path = library.join(RUNNING);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        other => other,
+    };
+    let mark = meta
+        .ok()
+        .filter(|m| m.is_file() && m.len() <= RUNNING_MAX)
+        .and_then(|_| std::fs::read(&path).ok())
+        .and_then(|body| serde_json::from_slice::<RunningMark>(&body).ok())
+        .and_then(|mark| {
+            // Two seconds of slack for file systems that store coarse modification times. A start
+            // time that cannot be represented, or is later than this start, is not a real record.
+            let since = std::time::UNIX_EPOCH
+                .checked_add(std::time::Duration::from_secs(
+                    mark.started.saturating_sub(2),
+                ))
+                .filter(|since| *since <= app_started)?;
+            Some((mark, since))
+        });
+    let found = match mark {
+        Some((mark, since)) => {
+            let (checked, possible_leftovers) = look_for_leftovers(&mark, since, app_started);
+            Interrupted {
+                folder: Some(mark.dest.display().to_string()),
+                checked,
+                possible_leftovers,
+            }
+        }
+        None => Interrupted {
+            folder: None,
+            checked: Checked::MarkerUnreadable,
+            possible_leftovers: Vec::new(),
+        },
+    };
+    // Removes a link of that name, never what it points to. A folder of that name stays, and
+    // then no export can write a marker.
+    let _ = std::fs::remove_file(&path);
+    Some(found)
+}
+
+/// Regular files with the generated temporary-name shape and that process id, last written after
+/// that export started and before this start. Only names are collected; nothing is opened.
+fn look_for_leftovers(
+    mark: &RunningMark,
+    since: std::time::SystemTime,
+    app_started: std::time::SystemTime,
+) -> (Checked, Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(&mark.dest) else {
+        return (Checked::FolderUnavailable, Vec::new());
+    };
+    let prefix = format!(".pm-export-{}-", mark.pid);
+    let mut checked = Checked::Done;
+    let mut names = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else {
+            checked = Checked::Partly;
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_temp_name(&name) || !name.starts_with(&prefix) {
+            continue;
+        }
+        let Ok(modified) =
+            std::fs::symlink_metadata(entry.path()).and_then(|m| Ok((m.is_file(), m.modified()?)))
+        else {
+            checked = Checked::Partly;
+            continue;
+        };
+        if modified.0 && modified.1 >= since && modified.1 < app_started {
+            names.push(name);
+        }
+    }
+    names.sort();
+    (checked, names)
+}
+
 /// A temporary file this export created itself. It is removed on drop unless `keep` was called,
 /// and only ever this exact path: a pre-existing file at a colliding name is never touched.
 pub(crate) struct Temp {
@@ -1610,6 +1774,178 @@ mod tests {
                 "keep.part"
             ]
         );
+    }
+
+    /// Writes the marker a stopped export would have left behind, for `pid`, started `ago`.
+    fn stopped_export(library: &Path, dest: &Path, pid: u32, ago: u64) {
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            - ago;
+        let mark = RunningMark {
+            dest: dest.to_path_buf(),
+            pid,
+            started,
+        };
+        std::fs::write(library.join(RUNNING), serde_json::to_vec(&mark).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_running_marker_is_kept_only_while_an_export_runs() {
+        let lib = Scratch::new("exp-lib");
+        let dst = Scratch::new("exp-dst");
+        let running = Running::begin(lib.path(), dst.path()).expect("marker written");
+        assert_eq!(files_in(lib.path()), [RUNNING]);
+        drop(running);
+        assert!(files_in(lib.path()).is_empty());
+        assert_eq!(
+            recover_interrupted(lib.path(), std::time::SystemTime::now()),
+            None
+        );
+    }
+
+    #[test]
+    fn an_existing_file_or_link_at_the_marker_name_is_never_written_through() {
+        let lib = Scratch::new("exp-lib");
+        let dst = Scratch::new("exp-dst");
+        std::fs::write(lib.path().join(RUNNING), b"someone else's").unwrap();
+        assert!(Running::begin(lib.path(), dst.path()).is_none());
+        assert_eq!(
+            std::fs::read(lib.path().join(RUNNING)).unwrap(),
+            b"someone else's"
+        );
+
+        #[cfg(unix)]
+        {
+            let lib = Scratch::new("exp-lib");
+            let outside = dst.path().join("unrelated.txt");
+            std::fs::write(&outside, b"keep me").unwrap();
+            std::os::unix::fs::symlink(&outside, lib.path().join(RUNNING)).unwrap();
+            assert!(Running::begin(lib.path(), dst.path()).is_none());
+            assert_eq!(std::fs::read(&outside).unwrap(), b"keep me");
+            // Read back as unreadable: a link is never followed, and only the link is removed.
+            let found = recover_interrupted(lib.path(), std::time::SystemTime::now()).unwrap();
+            assert_eq!(found.checked, Checked::MarkerUnreadable);
+            assert_eq!(found.folder, None);
+            assert!(files_in(lib.path()).is_empty());
+            assert_eq!(std::fs::read(&outside).unwrap(), b"keep me");
+        }
+    }
+
+    #[test]
+    fn a_stopped_export_is_reported_and_nothing_in_its_folder_is_deleted() {
+        let lib = Scratch::new("exp-lib");
+        let dst = Scratch::new("exp-dst");
+        let now = std::time::SystemTime::now();
+        let before_start = now - std::time::Duration::from_secs(7200);
+        let during = now - std::time::Duration::from_secs(60);
+        let after_start = now + std::time::Duration::from_secs(60);
+        let mk = |name: &str, when: std::time::SystemTime| {
+            let f = std::fs::File::create(dst.path().join(name)).unwrap();
+            f.set_modified(when).unwrap();
+        };
+        stopped_export(lib.path(), dst.path(), 4242, 600);
+        mk(".pm-export-4242-17-0.part", during); // listed
+        mk(".pm-export-4242-17-1.part", during); // listed
+        mk(".pm-export-4242-9-0.part", before_start); // same id, older than that export
+        mk(".pm-export-4242-17-2.part", after_start); // written after this start
+        mk(".pm-export-42420-1-0.part", during); // another process id
+        mk(".pm-export-77-1-0.part", during); // another export
+        mk(".pm-export-4242-x.part", during); // not the generated shape
+        mk("photo.jpg", during);
+        std::fs::create_dir(dst.path().join(".pm-export-4242-1-1.part")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            dst.path().join("photo.jpg"),
+            dst.path().join(".pm-export-4242-3-3.part"),
+        )
+        .unwrap();
+        let before = files_in(dst.path());
+
+        let found = recover_interrupted(lib.path(), now).expect("stopped export found");
+        assert_eq!(found.folder, Some(dst.path().display().to_string()));
+        assert_eq!(found.checked, Checked::Done);
+        assert_eq!(
+            found.possible_leftovers,
+            [".pm-export-4242-17-0.part", ".pm-export-4242-17-1.part"]
+        );
+        assert_eq!(files_in(dst.path()), before, "nothing deleted");
+        assert!(files_in(lib.path()).is_empty(), "marker removed");
+        // Shown once: the next start finds nothing.
+        assert_eq!(recover_interrupted(lib.path(), now), None);
+    }
+
+    #[test]
+    fn a_marker_that_cannot_be_read_still_reports_a_stopped_export() {
+        let now = std::time::SystemTime::now();
+        let lib = Scratch::new("exp-lib");
+        std::fs::write(lib.path().join(RUNNING), b"not json").unwrap();
+        let found = recover_interrupted(lib.path(), now).unwrap();
+        assert_eq!(
+            (found.folder, found.checked),
+            (None, Checked::MarkerUnreadable)
+        );
+        assert!(files_in(lib.path()).is_empty());
+
+        let lib = Scratch::new("exp-lib");
+        std::fs::write(
+            lib.path().join(RUNNING),
+            vec![b' '; RUNNING_MAX as usize + 1],
+        )
+        .unwrap();
+        assert_eq!(
+            recover_interrupted(lib.path(), now).unwrap().checked,
+            Checked::MarkerUnreadable
+        );
+
+        // A folder of that name is reported each start and kept; no export can write a marker.
+        let lib = Scratch::new("exp-lib");
+        std::fs::create_dir(lib.path().join(RUNNING)).unwrap();
+        assert_eq!(
+            recover_interrupted(lib.path(), now).unwrap().checked,
+            Checked::MarkerUnreadable
+        );
+        assert!(lib.path().join(RUNNING).is_dir());
+        assert!(Running::begin(lib.path(), lib.path()).is_none());
+    }
+
+    #[test]
+    fn a_start_time_out_of_range_or_after_this_start_is_an_unreadable_marker() {
+        let dst = Scratch::new("exp-dst");
+        std::fs::write(dst.path().join(".pm-export-7-1-0.part"), b"x").unwrap();
+        let before = files_in(dst.path());
+        let now = std::time::SystemTime::now();
+        let later = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 3600;
+        for started in [u64::MAX, later] {
+            let lib = Scratch::new("exp-lib");
+            let mark = RunningMark {
+                dest: dst.path().to_path_buf(),
+                pid: 7,
+                started,
+            };
+            std::fs::write(lib.path().join(RUNNING), serde_json::to_vec(&mark).unwrap()).unwrap();
+            let found = recover_interrupted(lib.path(), now).expect("still reported");
+            assert_eq!(
+                found.checked,
+                Checked::MarkerUnreadable,
+                "started {started}"
+            );
+            assert_eq!(found.folder, None);
+            assert!(files_in(lib.path()).is_empty());
+        }
+        assert_eq!(files_in(dst.path()), before);
+    }
+
+    #[test]
+    fn a_missing_export_folder_is_reported_as_unavailable() {
+        let lib = Scratch::new("exp-lib");
+        let gone = lib.path().join("unplugged-drive");
+        stopped_export(lib.path(), &gone, 7, 60);
+        let found = recover_interrupted(lib.path(), std::time::SystemTime::now()).unwrap();
+        assert_eq!(found.folder, Some(gone.display().to_string()));
+        assert_eq!(found.checked, Checked::FolderUnavailable);
+        assert!(found.possible_leftovers.is_empty());
     }
 
     #[test]
