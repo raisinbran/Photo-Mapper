@@ -29,11 +29,12 @@ const page: PrintPreview = {
   summary: { photos: 3, paths: 0, mapBox: [0, 0, 1, 1], scaleBarM: 100 },
   suggestedName: 'map.pdf',
   bytes: 2048,
+  pages: 1,
 };
 
-function mountPanel(request: () => PrintRequest | string = () => req, ondismiss = vi.fn()) {
-  mounted = render(PrintPanel, { settings: defaultPrintSettings(), online: false, request, ondismiss });
-  return { ondismiss };
+function mountPanel(request: () => PrintRequest | string = () => req, ondismiss = vi.fn(), onareas = vi.fn()) {
+  mounted = render(PrintPanel, { settings: defaultPrintSettings(), online: false, request, onareas, ondismiss });
+  return { ondismiss, onareas };
 }
 const q = (sel: string) => mounted!.target.querySelector(sel) as HTMLElement | null;
 const button = (label: string) =>
@@ -56,6 +57,12 @@ afterEach(() => {
 });
 
 describe('PrintPanel', () => {
+  it('offers printing several areas from the first step', async () => {
+    const { onareas } = mountPanel();
+    button('Print several areas').click();
+    expect(onareas).toHaveBeenCalledOnce();
+  });
+
   it('shows the reason instead of preparing when there is nothing to print', async () => {
     mountPanel(() => 'Move the map first.');
     button('Preview page').click();

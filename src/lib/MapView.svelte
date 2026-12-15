@@ -28,6 +28,7 @@
   import { createStartGuard } from './mapStart';
   import { ATTRIBUTION, parseTileUrl, TILE_SCHEME, TILE_URL } from './online';
   import type { CameraState } from './printJob';
+  import type { AreaHost } from './printAreas';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
   setWorkerUrl(workerUrl);
@@ -689,6 +690,33 @@
     if (!map) return;
     map.resize();
     map.fitBounds(box, { padding: 48, maxZoom: 15 });
+  }
+
+  /** What the print areas overlay needs from this map; null until the map exists. */
+  export function areaHost(): AreaHost | null {
+    if (!map) return null;
+    const m = map;
+    return {
+      project: (lon, lat) => {
+        const p = m.project([lon, lat]);
+        return { x: p.x, y: p.y };
+      },
+      unproject: (x, y) => {
+        const l = m.unproject([x, y]);
+        return { lon: l.lng, lat: l.lat };
+      },
+      centerLon: () => m.getCenter().lng,
+      level: () => Math.abs(m.getBearing()) < 1e-9 && Math.abs(m.getPitch()) < 1e-9,
+      makeLevel: () => m.easeTo({ bearing: 0, pitch: 0 }),
+      onview: (cb) => {
+        m.on('move', cb);
+        m.on('resize', cb);
+        return () => {
+          m.off('move', cb);
+          m.off('resize', cb);
+        };
+      },
+    };
   }
 
   /** True once the map has stayed settled for two frames (no motion, nothing loading); false on timeout. */
