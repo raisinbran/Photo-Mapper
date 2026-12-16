@@ -1760,32 +1760,48 @@ fn temp_name(file: &Path, pid: u32, n: u64) -> PathBuf {
 /// Deletes cached tiles under `root` and nothing else: only `<zoom>/<x>/<y>.png|.img|.exp|.tmp` files
 /// in numerically named folders, then any of those folders left empty. A missing folder is fine.
 pub fn clear_cache(root: &Path) -> Result<Cleared, TileError> {
-    clear_cache_with(root, |p| std::fs::remove_file(p))
+    clear_cache_with(root, list_dir, |p| std::fs::remove_file(p))
 }
 
 /// `clear_cache` with the file deletion passed in, so a test can make one fail.
+/// A folder's entries, each of which can fail to be read on its own.
+type Listing = std::io::Result<Vec<std::io::Result<std::fs::DirEntry>>>;
+
+fn list_dir(dir: &Path) -> Listing {
+    Ok(std::fs::read_dir(dir)?.collect())
+}
+
+/// As `clear_cache`, with the folder listing and file removal given. An entry that cannot be read
+/// is counted as failed, like a file that cannot be deleted, so a clear that missed anything never
+/// reports itself complete and can be tried again.
 fn clear_cache_with(
     root: &Path,
+    list: impl Fn(&Path) -> Listing,
     remove: impl Fn(&Path) -> std::io::Result<()>,
 ) -> Result<Cleared, TileError> {
     let io = |e: std::io::Error| TileError::Cache(e.to_string());
     let mut out = Cleared::default();
-    let zooms = match std::fs::read_dir(root) {
+    let zooms = match list(root) {
         Ok(z) => z,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
         Err(e) => return Err(io(e)),
     };
-    for z in zooms.flatten() {
+    let readable = |entries: Vec<std::io::Result<std::fs::DirEntry>>, out: &mut Cleared| {
+        let (ok, bad): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| e.is_ok());
+        out.failed += bad.len() as u32;
+        ok.into_iter().flatten().collect::<Vec<_>>()
+    };
+    for z in readable(zooms, &mut out) {
         let (zp, zn) = (z.path(), z.file_name().to_string_lossy().into_owned());
         if !is_zoom_dir(&zn) || !z.file_type().map_err(io)?.is_dir() {
             continue;
         }
-        for x in std::fs::read_dir(&zp).map_err(io)?.flatten() {
+        for x in readable(list(&zp).map_err(io)?, &mut out) {
             let (xp, xn) = (x.path(), x.file_name().to_string_lossy().into_owned());
             if xn.parse::<u32>().is_err() || !x.file_type().map_err(io)?.is_dir() {
                 continue;
             }
-            for f in std::fs::read_dir(&xp).map_err(io)?.flatten() {
+            for f in readable(list(&xp).map_err(io)?, &mut out) {
                 let name = f.file_name().to_string_lossy().into_owned();
                 let meta = f.metadata().map_err(io)?;
                 if !meta.is_file() || !is_tile_file(&name) {
@@ -3528,6 +3544,52 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_that_cannot_be_read_is_reported_and_cleared_on_the_next_try() {
+        // #181 review M8: an entry the folder listing cannot read is not skipped silently.
+        let dir = Scratch::new("tiles-unreadable");
+        let root = dir.path();
+        let tiles = root.join("5").join("1");
+        std::fs::create_dir_all(&tiles).unwrap();
+        std::fs::write(tiles.join("2.png"), [1u8; 10]).unwrap();
+        std::fs::write(tiles.join("3.png"), [1u8; 20]).unwrap();
+        let hidden = tiles.join("3.png");
+        // This time the listing of that folder cannot read one entry.
+        let first = clear_cache_with(
+            root,
+            |p| {
+                let mut v = list_dir(p)?;
+                if p == tiles {
+                    v.retain(|e| e.as_ref().map(|e| e.path() != hidden).unwrap_or(true));
+                    v.push(Err(std::io::Error::other("unreadable entry")));
+                }
+                Ok(v)
+            },
+            |p| std::fs::remove_file(p),
+        )
+        .unwrap();
+        assert_eq!(
+            first,
+            Cleared {
+                files: 1,
+                bytes: 10,
+                failed: 1
+            }
+        );
+        assert!(hidden.exists());
+        // The next try reads it and deletes it.
+        let second = clear_cache(root).unwrap();
+        assert_eq!(
+            second,
+            Cleared {
+                files: 1,
+                bytes: 20,
+                failed: 0
+            }
+        );
+        assert!(!hidden.exists());
+    }
+
+    #[test]
     fn a_tile_that_cannot_be_deleted_is_reported_and_goes_on_the_next_try() {
         let dir = Scratch::new("tiles-locked");
         let root = dir.path();
@@ -3539,7 +3601,7 @@ mod tests {
         std::fs::write(root.join("top.png"), "keep").unwrap();
         let locked = tiles.join("3.png");
         // Held open elsewhere: deleting it fails this time.
-        let first = clear_cache_with(root, |p| {
+        let first = clear_cache_with(root, list_dir, |p| {
             if p == locked {
                 Err(std::io::Error::other("in use"))
             } else {

@@ -282,6 +282,18 @@ export function embedSettle(z: number, floor: number, asked: number | null): { e
   return Math.abs(z - step) > 1e-6 && asked !== step ? { ease: step } : { load: true };
 }
 
+/** The furthest latitude north or south that Google's embedded page is centred on. */
+export const GOOGLE_MAX_LAT = 85;
+
+/**
+ * The latitude Google's page is centred on for a map centred on `lat`. The app's map can be centred
+ * a little nearer the poles (about 85.05°); there the map is moved back to this latitude, so the
+ * page and the photos and drawings over it are placed for the same centre.
+ */
+export function embedLat(lat: number): number {
+  return Math.max(-GOOGLE_MAX_LAT, Math.min(GOOGLE_MAX_LAT, lat));
+}
+
 /**
  * The address of Google's embedded map page centred on `lat`, `lng`, at the app's zoom `zoom`.
  * Google's map pages use 256-pixel steps and the app's map 512-pixel ones, so Google's step is the
@@ -291,7 +303,7 @@ export function embedSettle(z: number, floor: number, asked: number | null): { e
  */
 export function googleEmbedUrl(id: 'google' | 'google-map', lat: number, lng: number, zoom: number): string {
   const finite = (n: number) => (Number.isFinite(n) ? n : 0);
-  const clampedLat = Math.max(-85, Math.min(85, finite(lat)));
+  const clampedLat = embedLat(finite(lat));
   const wrappedLng = ((((finite(lng) + 180) % 360) + 360) % 360) - 180;
   const z = Math.max(1, Math.min(GOOGLE_MAXZOOM + 1, Math.round(finite(zoom)) + 1));
   const t = id === 'google' ? 'k' : 'm';

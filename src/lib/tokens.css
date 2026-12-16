@@ -22,6 +22,11 @@
   --space-card-gap: var(--space-2);
   --space-card-pad: var(--space-4);
   --control-height: 30px;
+  --caret-size: 6px;
+  --caret-image:
+    linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%),
+    linear-gradient(135deg, var(--color-text-muted) 50%, transparent 50%);
+  --caret-position: right calc(var(--space-2) + var(--caret-size)) center, right var(--space-2) center;
   --sidebar-width: 160px;
   --list-width: clamp(240px, 24vw, 320px);
   --list-row-height: 44px;
@@ -120,4 +125,19 @@ select {
 
 h1[tabindex='-1']:focus-visible {
   outline: none;
+}
+
+/* The one dropdown look: no native arrow, the shared caret on the right, and the text cut with an
+   ellipsis before it can run under the caret. The doubled :root keeps this above each component's
+   own select padding. */
+:root:root select {
+  padding-right: calc(var(--space-2) * 2 + 12px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  appearance: none;
+  background-repeat: no-repeat;
+  background-size: var(--caret-size) var(--caret-size);
+  background-position: var(--caret-position);
+  background-image: var(--caret-image);
 }

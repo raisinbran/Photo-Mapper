@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getVersion as maplibreVersion } from 'maplibre-gl';
-  import { COPYRIGHT, versionLine } from './about';
+  import { AUTHOR, COPYRIGHT, versionLine } from './about';
   import type { AppInfo } from './api';
   import type { CustomImagery, KeyedService, MapKeys } from './online';
   import type { BackupState } from './backupJob';
@@ -100,6 +100,54 @@
   }
   const gl = probeWebGl();
 
+  const GROUPS = [
+    { id: 'appearance', label: 'Appearance' },
+    { id: 'online', label: 'Online map' },
+    { id: 'library', label: 'Library' },
+    { id: 'diagnostics', label: 'Diagnostics' },
+    { id: 'about', label: 'About' },
+  ];
+  let active = $state(GROUPS[0].id);
+  let scroller = $state<HTMLElement | null>(null);
+
+  const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+  /** The group a click chose. While set, scrolling does not change the current group: a short last
+   * section clamps the scroll, so the position would otherwise name the last group, not the click. */
+  let pinned: string | null = null;
+  const release = () => (pinned = null);
+  // Only observes the person's own input; the panel is not itself a control.
+  $effect(() => {
+    const el = scroller;
+    if (!el) return;
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    for (const e of events) el.addEventListener(e, release, { passive: true });
+    return () => events.forEach((e) => el.removeEventListener(e, release));
+  });
+
+  function go(id: string) {
+    active = id;
+    pinned = id;
+    document.getElementById(id)?.closest('section')?.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' });
+  }
+
+  /** The active group is the last one whose top has reached the top of the panel; at the very end, the last one. */
+  function spy() {
+    if (!scroller || pinned) return;
+    const { scrollTop, clientHeight, scrollHeight } = scroller;
+    if (scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 1) {
+      active = GROUPS[GROUPS.length - 1].id;
+      return;
+    }
+    const line = scroller.getBoundingClientRect().top + 1;
+    let current = GROUPS[0].id;
+    for (const g of GROUPS) {
+      const top = document.getElementById(g.id)?.closest('section')?.getBoundingClientRect().top;
+      if (top !== undefined && top <= line) current = g.id;
+    }
+    active = current;
+  }
+
   let clearing = $state(false);
   let cleared = $state<string | null>(null);
   async function clearCache() {
@@ -126,8 +174,18 @@
   const ms = (v: number) => `${v.toFixed(1)} ms`;
 </script>
 
-<div class="screen">
-  <h1 tabindex="-1">Settings</h1>
+<div class="split">
+  <nav class="column" aria-label="Settings groups">
+    <h1 tabindex="-1">Settings</h1>
+    <ul>
+      {#each GROUPS as g (g.id)}
+        <li>
+          <button class="row" aria-current={active === g.id ? 'true' : undefined} onclick={() => go(g.id)}>{g.label}</button>
+        </li>
+      {/each}
+    </ul>
+  </nav>
+  <div class="content" bind:this={scroller} onscroll={spy}>
 
   <section class="card" aria-labelledby="appearance">
     <h2 id="appearance">Appearance</h2>
@@ -393,6 +451,9 @@
     <p>{versionLine(info?.appVersion)}</p>
     <p class="note">{COPYRIGHT}.</p>
     <p class="note">
+      Not for distribution or unauthorized use. Authorized only for its owner, {AUTHOR}.
+    </p>
+    <p class="note">
       Your library, photo details and drawings are kept on this computer. The app does not send your
       photos or photo details; it requests map tiles from the chosen online map service when you
       turn on the online map. The Online map card above and Help explain what that shares and its limits.
@@ -402,22 +463,69 @@
       licences are listed in THIRD_PARTY_NOTICES.md with the source code.
     </p>
   </section>
+  </div>
 </div>
 
 <style>
-  .screen {
-    max-width: 880px;
-    padding: var(--space-5) var(--space-6);
+  .split {
+    display: grid;
+    grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);
+    gap: var(--space-card-gap);
+    height: 100%;
+    min-height: 0;
+    padding: var(--space-card-gap);
+    padding-inline-end: 0;
+    background: var(--color-page);
+    --settings-nav-width: clamp(176px, 20vw, 240px);
+  }
+  .column {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--color-card);
+    border-radius: var(--radius);
+    padding: var(--space-card-pad) calc(var(--space-card-pad) - var(--space-3)) var(--space-card-pad);
+    gap: var(--space-2);
+  }
+  .column ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .row {
+    width: 100%;
+    padding: var(--space-2) var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--color-text-muted);
+    text-align: start;
+  }
+  .row:hover {
+    background: var(--color-card-inset);
+  }
+  .row[aria-current='true'] {
+    background: var(--color-page);
+    color: var(--color-text);
+    font-weight: 600;
+  }
+  .content {
     display: flex;
     flex-direction: column;
     gap: var(--space-card-gap);
+    min-width: 0;
+    min-height: 0;
+    padding-inline-end: var(--space-card-gap);
     overflow-y: auto;
-    height: 100%;
   }
   h1 {
     font-size: var(--text-xl);
     font-weight: 600;
-    margin: 0 0 var(--space-3);
+    margin: 0 var(--space-3) var(--space-2);
   }
   h2 {
     font-size: var(--text-md);
@@ -455,7 +563,6 @@
     margin: 0;
     font-size: var(--text-sm);
     color: var(--color-text-muted);
-    max-width: 60ch;
   }
   .field {
     display: flex;
@@ -469,8 +576,21 @@
     padding: 0 var(--space-3);
     border: none;
     border-radius: var(--radius-control);
-    background: var(--color-card-inset);
+    background-color: var(--color-card-inset);
     font-weight: 400;
+  }
+  input:not([type='checkbox']) {
+    height: var(--control-height);
+    width: min(100%, 36rem);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+  }
+  select {
+    border: 1px solid var(--color-border);
+    min-width: 12rem;
   }
   .button:hover:not(:disabled) {
     background: var(--color-surface-hover);
