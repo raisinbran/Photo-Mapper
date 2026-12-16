@@ -19,6 +19,12 @@ const props = () =>
     customError: null,
     customBusy: false,
     onsavecustom: async () => true,
+    // Own-key props from the Google/Esri/MapTiler map PR; unused until that PR is also merged.
+    keys: { esri: false, maptiler: false },
+    keyError: null,
+    keyBusy: false,
+    onsavekey: async () => true,
+    onremovekey: noop,
     onremovecustom: noop,
     onclearcache: async () => ({ files: 0, bytes: 0 }),
     backup: { running: false, note: null },
@@ -96,5 +102,15 @@ describe('Settings layout', () => {
       expect(current()).toEqual([null, null, null, null, 'true']);
       view.destroy();
     });
+  });
+});
+
+describe('Settings About', () => {
+  it('says the app is not for distribution and is authorized only for its owner', () => {
+    const view = render(Settings as never, props());
+    const text = view.target.querySelector('#about')?.parentElement?.textContent ?? '';
+    expect(text).toContain('Not for distribution or unauthorized use');
+    expect(text).toContain('Authorized only for its owner, BJC');
+    view.destroy();
   });
 });
