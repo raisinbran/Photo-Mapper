@@ -12,6 +12,7 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
+  import { COVER, cameraCover, coverShown, pageAtRest } from './embedCover';
   import type { Located } from './geo';
   import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
@@ -28,9 +29,11 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, embedLat, embedSettle, googleEmbedUrl, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
+  import { basemapChoices, basemapInfo, embedLat, embedSettle, embedView, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
     tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
+  import type { AreaHost } from './printAreas';
+  import type { GoogleHost, Shot } from './googleCapture';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
   setWorkerUrl(workerUrl);
@@ -99,31 +102,59 @@
    * Google's embedded map page, shown under the app's transparent map while a Google map is
    * picked. Each page is built for one centre and whole zoom step; while the map moves, the shown
    * page is shifted and scaled to follow, and after the move a new page is loaded for the new view
-   * and swapped in once it has loaded. Google's own credit, inside the page, is never covered or
-   * cropped at rest: the page fills the map exactly and the app's credit moves to the top.
+   * and swapped in once it has loaded. Google's own logo and copyright, along the bottom of the
+   * page, are never covered or cropped at rest: the page ends exactly at the map's bottom edge.
+   * Only a strip along the top is cut off, which hides the page's "Open in Maps" card; the map
+   * panel itself keeps its size.
    */
   type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; ready: boolean };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
   /** Bumped on every camera change, so each page's position is worked out again. */
   let cameraTick = $state(0);
+  /** The map's width, for the patch over Google's layers button. */
+  let mapWidth = $state(0);
   let embedTimer: ReturnType<typeof setTimeout> | undefined;
   /** The whole zoom step last asked for after a move, so an unreachable one is asked for once. */
   let embedEase: number | null = null;
   /** The deepest zoom MapLibre allows by default; restored when Google is no longer shown. */
   const DEFAULT_MAX_ZOOM = 22;
 
-  /** The shift and scale that keep a page's centre under the same place on the moving map. */
-  function pageStyle(page: EmbedPage, _tick: number): string {
-    if (!map) return '';
+  /** Height in px of the strip cut off the top of Google's page; the page's own button card is shorter than this. */
+  const EMBED_TOP_CUT = 56;
+
+  /** The map pixel under the page's centre: the page is taller than the map by the cut strip, so it sits half a strip high. */
+  function embedCentrePx(): [number, number] {
+    return [container.clientWidth / 2, container.clientHeight / 2 - EMBED_TOP_CUT / 2];
+  }
+
+  /** How far a page is shifted and scaled to keep its centre under the same place on the moving map. */
+  function pageShift(page: EmbedPage): { dx: number; dy: number; scale: number } {
     // The copy of the page's centre nearest the camera, so panning across the 180° meridian
     // does not throw the page a whole world away.
-    const lng = page.lng + 360 * Math.round((map.getCenter().lng - page.lng) / 360);
-    const p = map.project([lng, page.lat]);
-    const dx = p.x - container.clientWidth / 2;
-    const dy = p.y - container.clientHeight / 2;
-    const scale = 2 ** (map.getZoom() - page.zoom);
+    const lng = page.lng + 360 * Math.round((map!.getCenter().lng - page.lng) / 360);
+    const p = map!.project([lng, page.lat]);
+    const [cx, cy] = embedCentrePx();
+    return { dx: p.x - cx, dy: p.y - cy, scale: 2 ** (map!.getZoom() - page.zoom) };
+  }
+
+  function pageStyle(page: EmbedPage, _tick: number): string {
+    if (!map) return '';
+    const { dx, dy, scale } = pageShift(page);
     return `transform: translate(${dx}px, ${dy}px) scale(${scale});`;
+  }
+
+  /**
+   * True only while the page on screen sits exactly where it was loaded. The patches over Google's
+   * dead buttons are fixed, so while the page is moved or scaled (a pan, a zoom, or an old page
+   * waiting for its replacement) they are hidden: they could otherwise land on Google's links row.
+   */
+  function embedAtRest(_tick: number): boolean {
+    if (!map) return false;
+    const page = embedPages.find((p) => p.ready);
+    if (!page) return false;
+    const { dx, dy, scale } = pageShift(page);
+    return pageAtRest(dx, dy, scale);
   }
 
   /** After a move while Google is shown: settle on a whole zoom step, then load the page for this view. */
@@ -150,11 +181,22 @@
     embedTimer = setTimeout(loadEmbedPage, 250);
   }
 
+  /**
+   * Google's page for the view the map shows now, and the centre and zoom it was made for. Loading
+   * the page and printing both use this, so a print waits for the very page the map loads.
+   */
+  function embedFor(which: 'google' | 'google-map', m: MapLibreMap) {
+    // The page is centred on the place under its own centre (`embedCentrePx`), not the map's
+    // centre, so its clipped top strip leaves Google's logo and copyright on the panel's bottom
+    // edge. The centre is sent exactly. Near the poles `embedView` clamps the latitude and returns
+    // the centre it really asked for, so the page stays aligned (the patches hide while it is shifted).
+    const c = m.unproject(embedCentrePx()).wrap();
+    return embedView(which, c.lat, c.lng, Math.round(m.getZoom()));
+  }
+
   function loadEmbedPage() {
     if (!map || !embedShown) return;
-    const c = map.getCenter().wrap();
-    const zoom = Math.max(0, Math.round(map.getZoom()));
-    const src = googleEmbedUrl(embedShown, c.lat, c.lng, zoom);
+    const { src, lng, lat, zoom } = embedFor(embedShown, map);
     const current = embedPages.find((p) => p.ready);
     if (current?.src === src) {
       embedPages = [current];
@@ -162,7 +204,7 @@
     }
     if (embedPages.some((p) => !p.ready && p.src === src)) return;
     // Keep the page on screen and at most one loading; a newer view replaces a page still loading.
-    embedPages = [...(current ? [current] : []), { key: ++embedKey, src, lng: c.lng, lat: c.lat, zoom, ready: false }];
+    embedPages = [...(current ? [current] : []), { key: ++embedKey, src, lng, lat, zoom, ready: false }];
   }
 
   /** A loaded page waits a moment for its imagery to draw, then replaces the one on screen. */
@@ -171,6 +213,57 @@
       const page = embedPages.find((p) => p.key === key);
       if (page) embedPages = [{ ...page, ready: true }];
     }, 400);
+  }
+
+  /** Longest wait for Google's page for one view to load, and the pause after for its imagery to draw. */
+  const EMBED_WAIT_MS = 20000;
+  const EMBED_SETTLE_MS = 1500;
+  /** What the window says while Google's map is captured for a print; null when not capturing. */
+  let captureNote = $state<string | null>(null);
+
+  /** Moves the map for one picture and waits for Google's page for that view; false on timeout. */
+  async function showGoogle(shot: Shot): Promise<boolean> {
+    if (!map || !embedShown) return false;
+    map.jumpTo({ center: [shot.lng, shot.lat], zoom: shot.zoom, bearing: 0, pitch: 0 });
+    const want = embedFor(embedShown, map).src;
+    const shown = () => embedPages.some((p) => p.ready && p.src === want);
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const end = performance.now() + EMBED_WAIT_MS;
+    while (performance.now() < end) {
+      if (shown()) {
+        await pause(EMBED_SETTLE_MS);
+        return shown();
+      }
+      await pause(100);
+    }
+    return false;
+  }
+
+  /** What printing over Google's map needs from this map; null unless Google's map is shown. */
+  export function googleHost(): GoogleHost | null {
+    if (!map || !embedShown) return null;
+    const m = map;
+    return {
+      box: () => {
+        const r = container.getBoundingClientRect();
+        return { x: r.left, y: r.top, width: r.width, height: r.height };
+      },
+      viewport: () => [window.innerWidth, window.innerHeight],
+      dpr: () => window.devicePixelRatio || 1,
+      show: showGoogle,
+      unproject: (x, y) => {
+        const l = m.unproject([x, y]);
+        return { lng: l.lng, lat: l.lat };
+      },
+      capturing: (note) => {
+        captureNote = note;
+        document.documentElement.classList.toggle('pm-capturing', note !== null);
+      },
+      keep: () => {
+        const camera = { center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch() };
+        return () => m.jumpTo(camera);
+      },
+    };
   }
 
   /** Which Google map is shown under the app's map, or null. */
@@ -887,6 +980,34 @@
     map.fitBounds(box, { padding: 48, maxZoom: 15 });
   }
 
+  /** What the print areas overlay needs from this map; null until the map exists. */
+  export function areaHost(): AreaHost | null {
+    if (!map) return null;
+    const m = map;
+    return {
+      project: (lon, lat) => {
+        const p = m.project([lon, lat]);
+        return { x: p.x, y: p.y };
+      },
+      unproject: (x, y) => {
+        const l = m.unproject([x, y]);
+        return { lon: l.lng, lat: l.lat };
+      },
+      centerLon: () => m.getCenter().lng,
+      moving: () => m.isMoving(),
+      level: () => Math.abs(m.getBearing()) < 1e-9 && Math.abs(m.getPitch()) < 1e-9,
+      makeLevel: () => m.easeTo({ bearing: 0, pitch: 0 }),
+      onview: (cb) => {
+        m.on('move', cb);
+        m.on('resize', cb);
+        return () => {
+          m.off('move', cb);
+          m.off('resize', cb);
+        };
+      },
+    };
+  }
+
   /** True once the map has stayed settled for two frames (no motion, nothing loading); false on timeout. */
   export async function settled(timeoutMs = 5000): Promise<boolean> {
     if (!map) return false;
@@ -1052,9 +1173,23 @@
         onload={() => embedLoaded(page.key)}
       ></iframe>
     {/each}
+    {#if coverShown(mapWidth) && embedAtRest(cameraTick)}
+      <div
+        class="layers-cover"
+        style="left: {COVER.left}px; bottom: {COVER.bottom}px; width: {COVER.width}px; height: {COVER.height}px;"
+      ></div>
+      {@const cam = cameraCover(mapWidth)}
+      <div
+        class="layers-cover"
+        style="left: {cam.left}px; bottom: {cam.bottom}px; width: {cam.width}px; height: {cam.height}px;"
+      ></div>
+    {/if}
   </div>
 {/if}
-<div class="map" bind:this={container} role="region" aria-label={label}></div>
+<div class="map" bind:this={container} bind:clientWidth={mapWidth} role="region" aria-label={label}></div>
+{#if captureNote}
+  <p class="capture-note" role="status">{captureNote}</p>
+{/if}
 {#if online}
   <select
     class="basemap"
@@ -1176,16 +1311,55 @@
   }
   .embed iframe {
     position: absolute;
-    inset: 0;
+    /* Taller than the map, shifted up: the top strip is clipped by .embed, the bottom edge (with
+       Google's logo and copyright) stays exactly on the map's bottom edge. */
+    top: -56px;
+    right: 0;
+    bottom: 0;
+    left: 0;
     width: 100%;
-    height: 100%;
+    height: calc(100% + 56px);
     border: 0;
     transform-origin: center;
     /* The app's map on top takes every click and gesture; Google's page only shows the imagery. */
     pointer-events: none;
   }
+  /* A plain patch over each dead Google button; the app's map above it still takes the clicks. */
+  .layers-cover {
+    position: absolute;
+    border-radius: var(--radius-control);
+    background: var(--color-card);
+    border: 1px solid var(--color-border);
+    box-sizing: border-box;
+    pointer-events: none;
+  }
   .embed iframe.loading {
     visibility: hidden;
+  }
+  /*
+   * While Google's map is captured for a print, the window shows nothing but Google's map and the
+   * note above it, so the pictures hold no buttons, panels, photos or drawings.
+   */
+  :global(html.pm-capturing body *) {
+    visibility: hidden !important;
+  }
+  :global(html.pm-capturing) .embed,
+  :global(html.pm-capturing) .embed iframe:not(.loading),
+  :global(html.pm-capturing) .capture-note {
+    visibility: visible !important;
+  }
+  .capture-note {
+    position: absolute;
+    top: var(--space-2);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2;
+    margin: 0;
+    max-width: 80%;
+    padding: var(--space-1) var(--space-2);
+    background: var(--color-surface);
+    border-radius: var(--radius-control);
+    font-size: var(--text-xs);
   }
   .basemap {
     position: absolute;

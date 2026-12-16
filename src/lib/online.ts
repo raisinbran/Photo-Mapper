@@ -75,8 +75,8 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     label: 'Google satellite (embedded)',
     // In the app's zoom steps; Google's own steps are one higher (see `googleEmbedUrl`).
     maxzoom: GOOGLE_MAXZOOM,
-    // Google shows its own credit inside its map; the app must not cover or crop it.
-    credit: 'Map imagery and data from Google, credited in the bottom corner of the map.',
+    // Google shows its own logo and copyright inside its map; the app must not cover or crop them.
+    credit: 'Google',
     gaps: false,
     embed: true,
     needsKey: false,
@@ -114,7 +114,7 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     id: 'google-map',
     label: 'Google street map (embedded)',
     maxzoom: GOOGLE_MAXZOOM,
-    credit: 'Map data from Google, credited in the bottom corner of the map.',
+    credit: 'Google',
     gaps: false,
     embed: true,
     needsKey: false,
@@ -200,6 +200,25 @@ export function shownBasemap(scope: OnlineScope, chosen: Basemap): Basemap | nul
 export function tileUrl(id: Basemap, own: CustomImagery | null = null): string {
   const name = id === 'custom' && own ? `custom-${own.id}` : id;
   return `${TILE_SCHEME}://${name}/{z}/{x}/{y}`;
+}
+
+/**
+ * A map a page can be printed over: the name its map layer uses for its tiles, what the print
+ * panel calls it, whether it is MapTiler, whose plans differ on printing, and whether it is
+ * Google's embedded map, which is captured from the window instead of downloaded.
+ */
+export type PrintableMap = { source: string; label: string; maptiler: boolean; google: boolean };
+
+/**
+ * The map shown now as a page can print it, or null when nothing online is shown. Native code
+ * fetches the same tiles for the page; Google's embedded map is captured from the window.
+ */
+export function printableMap(shown: Basemap | null, custom: CustomImagery | null): PrintableMap | null {
+  if (!shown) return null;
+  const info = basemapInfo(shown, custom);
+  if (shown === 'custom' && !custom) return null;
+  const source = shown === 'custom' && custom ? `custom-${custom.id}` : shown;
+  return { source, label: info.label, maptiler: shown === 'maptiler', google: info.embed };
 }
 
 /** What the map's online layer was built from: the map, the own source and the key version. */
@@ -294,18 +313,33 @@ export function embedLat(lat: number): number {
   return Math.max(-GOOGLE_MAX_LAT, Math.min(GOOGLE_MAX_LAT, lat));
 }
 
+/** Google's page for one view: its address, the centre that address names and the app's zoom. */
+export type EmbedView = { src: string; lat: number; lng: number; zoom: number };
+
 /**
- * The address of Google's embedded map page centred on `lat`, `lng`, at the app's zoom `zoom`.
- * Google's map pages use 256-pixel steps and the app's map 512-pixel ones, so Google's step is the
- * app's plus one; the app keeps a whole zoom step while Google is shown, so the two line up.
- * `t=k` is satellite and `t=m` the street map. This is Google's plain embed page, which needs no
- * key; its address format is not documented by Google.
+ * Google's embedded map page centred on `lat`, `lng`, at the app's zoom `zoom`. Google's map pages
+ * use 256-pixel steps and the app's map 512-pixel ones, so Google's step is the app's plus one; the
+ * app keeps a whole zoom step while Google is shown, so the two line up. `t=k` is satellite and
+ * `t=m` the street map. This is Google's plain embed page, which needs no key; its address format
+ * is not documented by Google. The centre returned is the one the address sends, kept within
+ * Google's range and to the six decimals written, so photos, drawings and printed pictures are
+ * placed where Google drew rather than where the map was asked to go.
  */
-export function googleEmbedUrl(id: 'google' | 'google-map', lat: number, lng: number, zoom: number): string {
+export function embedView(id: 'google' | 'google-map', lat: number, lng: number, zoom: number): EmbedView {
   const finite = (n: number) => (Number.isFinite(n) ? n : 0);
-  const clampedLat = embedLat(finite(lat));
-  const wrappedLng = ((((finite(lng) + 180) % 360) + 360) % 360) - 180;
-  const z = Math.max(1, Math.min(GOOGLE_MAXZOOM + 1, Math.round(finite(zoom)) + 1));
+  const la = embedLat(finite(lat)).toFixed(6);
+  const ln = (((((finite(lng) + 180) % 360) + 360) % 360) - 180).toFixed(6);
+  const app = Math.max(0, Math.min(GOOGLE_MAXZOOM, Math.round(finite(zoom))));
   const t = id === 'google' ? 'k' : 'm';
-  return `https://www.google.com/maps?ll=${clampedLat.toFixed(6)},${wrappedLng.toFixed(6)}&z=${z}&t=${t}&output=embed`;
+  return {
+    src: `https://www.google.com/maps?ll=${la},${ln}&z=${Math.max(1, app + 1)}&t=${t}&output=embed`,
+    lat: Number(la),
+    lng: Number(ln),
+    zoom: app,
+  };
+}
+
+/** The address of Google's embedded map page for a view (see `embedView`). */
+export function googleEmbedUrl(id: 'google' | 'google-map', lat: number, lng: number, zoom: number): string {
+  return embedView(id, lat, lng, zoom).src;
 }
