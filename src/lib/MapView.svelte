@@ -12,6 +12,7 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
+  import { COVER, coverShown } from './embedCover';
   import type { Located } from './geo';
   import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
@@ -105,6 +106,8 @@
   let embedKey = 0;
   /** Bumped on every camera change, so each page's position is worked out again. */
   let cameraTick = $state(0);
+  /** The map's width, for the patch over Google's layers button. */
+  let mapWidth = $state(0);
   let embedTimer: ReturnType<typeof setTimeout> | undefined;
   /** The deepest zoom MapLibre allows by default; restored when Google is no longer shown. */
   const DEFAULT_MAX_ZOOM = 22;
@@ -1035,9 +1038,15 @@
         onload={() => embedLoaded(page.key)}
       ></iframe>
     {/each}
+    {#if coverShown(mapWidth)}
+      <div
+        class="layers-cover"
+        style="left: {COVER.left}px; bottom: {COVER.bottom}px; width: {COVER.width}px; height: {COVER.height}px;"
+      ></div>
+    {/if}
   </div>
 {/if}
-<div class="map" bind:this={container} role="region" aria-label={label}></div>
+<div class="map" bind:this={container} bind:clientWidth={mapWidth} role="region" aria-label={label}></div>
 {#if online}
   <select
     class="basemap"
@@ -1170,6 +1179,15 @@
     border: 0;
     transform-origin: center;
     /* The app's map on top takes every click and gesture; Google's page only shows the imagery. */
+    pointer-events: none;
+  }
+  /* A plain patch over Google's dead layers button; the app's map above it still takes the clicks. */
+  .layers-cover {
+    position: absolute;
+    border-radius: var(--radius-control);
+    background: var(--color-card);
+    border: 1px solid var(--color-border);
+    box-sizing: border-box;
     pointer-events: none;
   }
   .embed iframe.loading {

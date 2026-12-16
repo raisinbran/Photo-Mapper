@@ -1,0 +1,49 @@
+// Google's embedded page draws a layers button in its bottom-left corner. The app's own map sits on
+// top of the page and takes every click, so that button looks clickable but does nothing. A small
+// patch is drawn over just that button. Google's logo and copyright must never be covered, so the
+// patch geometry is kept here with the measured geometry of Google's page, and a test checks the gap.
+
+/** A box in px from the map's left edge and bottom edge. */
+export type Box = { left: number; bottom: number; width: number; height: number };
+
+/**
+ * Measured on Google's page (780 x 560 frame, 2026-12-16): the layers button is 42 x 43 px, 10 px in
+ * from the left and 10 px up from the bottom.
+ */
+export const LAYERS_BUTTON: Box = { left: 10, bottom: 10, width: 42, height: 43 };
+
+/** The patch: the button plus 2 px on each side for rounding and shadow. */
+export const COVER: Box = {
+  left: LAYERS_BUTTON.left - 2,
+  bottom: LAYERS_BUTTON.bottom - 2,
+  width: LAYERS_BUTTON.width + 4,
+  height: LAYERS_BUTTON.height + 4,
+};
+
+/** The Google logo is 52 px wide, centred, along the bottom: 37 px tall from 0 px up (measured). */
+export function googleLogo(frameWidth: number): Box {
+  return { left: frameWidth / 2 - 26, bottom: 0, width: 52, height: 37 };
+}
+
+/**
+ * Google's links row ("Keyboard shortcuts", map data copyright, Terms, Report a map error) starts at
+ * 228 px of 780 and is 14 px tall, about 0 to 14 px up from the bottom, leaving the corner free.
+ */
+export function googleLinksRow(frameWidth: number): Box {
+  return { left: Math.round((228 / 780) * frameWidth), bottom: 0, width: frameWidth, height: 14 };
+}
+
+/** Narrower maps do not get the patch: the corner would be too close to Google's own credit. */
+export const MIN_PANEL_WIDTH = 480;
+
+/** The gap in px the patch keeps from the logo and the links row, at least. */
+export const MIN_CLEARANCE = 24;
+
+export function coverShown(panelWidth: number): boolean {
+  return panelWidth >= MIN_PANEL_WIDTH;
+}
+
+/** Horizontal gap between two boxes on the same row; negative when they overlap. */
+export function gapX(a: Box, b: Box): number {
+  return Math.max(b.left - (a.left + a.width), a.left - (b.left + b.width));
+}
