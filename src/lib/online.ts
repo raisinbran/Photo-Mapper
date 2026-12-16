@@ -202,6 +202,21 @@ export function tileUrl(id: Basemap, own: CustomImagery | null = null): string {
   return `${TILE_SCHEME}://${name}/{z}/{x}/{y}`;
 }
 
+/** What the map's online layer was built from: the map, the own source and the key version. */
+export type LayerBuild = { id: Basemap | null; own: CustomImagery | null; keyVersion: number };
+
+/**
+ * Whether the layer on the map still matches what should be shown. A replaced own source, or a
+ * new key for a keyed service, needs a fresh layer: the old one keeps tiles (refused ones too)
+ * that MapLibre would not ask for again.
+ */
+export function layerIsCurrent(shown: LayerBuild, want: LayerBuild): boolean {
+  if (shown.id !== want.id) return false;
+  if (want.id === 'custom' && shown.own !== want.own) return false;
+  if ((want.id === 'esri' || want.id === 'maptiler') && shown.keyVersion !== want.keyVersion) return false;
+  return true;
+}
+
 /** The native refusal for a tile outside a service's coverage; the map just shows nothing there. */
 export const MISSING_TILE = 'no map tile here';
 
@@ -244,6 +259,27 @@ export function tileTrouble(
     };
   }
   return { kind: 'unavailable' };
+}
+
+/**
+ * The whole app zoom step to settle on while Google is shown, from the map's zoom `z` and the
+ * shallowest zoom the map can reach, `floor` (MapLibre keeps the world at least as tall as the
+ * view, so a tall window cannot zoom out to 0). Never a step below `floor`, which the map would
+ * refuse and so never settle.
+ */
+export function embedZoom(z: number, floor: number): number {
+  const step = Math.round(z);
+  return step < floor - 1e-6 ? Math.ceil(floor - 1e-6) : step;
+}
+
+/**
+ * What to do after the map stops while Google is shown: ease to a whole step, or load the page.
+ * `asked` is the step asked for after the last stop; it is asked for once, so a map that cannot
+ * land on it still gets its page (scaled to match) instead of asking again on every stop.
+ */
+export function embedSettle(z: number, floor: number, asked: number | null): { ease: number } | { load: true } {
+  const step = embedZoom(z, floor);
+  return Math.abs(z - step) > 1e-6 && asked !== step ? { ease: step } : { load: true };
 }
 
 /**

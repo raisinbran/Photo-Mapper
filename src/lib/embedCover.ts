@@ -41,15 +41,17 @@ export function googleLogo(frameWidth: number): Box {
 }
 
 /**
- * Google's links row ("Keyboard shortcuts", map data copyright, Terms, Report a map error) starts at
- * 228 px of 780 and is 14 px tall, about 0 to 14 px up from the bottom, leaving the corner free.
+ * Google's links row ("Keyboard shortcuts", map data copyright, Terms, Report a map error) is about
+ * 552 px wide, 14 px tall and right-aligned (measured at 780 px: it starts at 228). On a narrower
+ * frame Google may shorten or wrap it, which was not measured, so no patch is drawn below
+ * `MIN_PANEL_WIDTH`.
  */
 export function googleLinksRow(frameWidth: number): Box {
-  return { left: Math.round((228 / 780) * frameWidth), bottom: 0, width: frameWidth, height: 14 };
+  return { left: frameWidth - 552, bottom: 0, width: 552, height: 14 };
 }
 
-/** Narrower maps do not get the patch: the corner would be too close to Google's own credit. */
-export const MIN_PANEL_WIDTH = 480;
+/** Narrower maps do not get the patches: Google's links row was only measured at this width. */
+export const MIN_PANEL_WIDTH = 780;
 
 /** The gap in px the layers patch keeps from the logo and the links row, at least. */
 export const MIN_CLEARANCE = 24;

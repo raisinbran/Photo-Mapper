@@ -29,7 +29,7 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, googleEmbedUrl, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
+  import { basemapChoices, basemapInfo, embedSettle, googleEmbedUrl, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
     tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
 
@@ -67,12 +67,14 @@
     custom: CustomImagery | null;
     /** Which map services with the person's own key have one saved; the others are not offered. */
     keys: MapKeys;
+    /** Changes each time a key is saved, so a service shown under a replaced key loads again. */
+    keyVersion?: number;
     /** Registered CAD drawings, drawn as lines under the photos. */
     drawings: MapDrawing[];
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, frame, selectedId, onselect, onbounds, onready, scope, basemap, onbasemap, custom, keys, drawings, label }: Props =
+  let { points, frame, selectedId, onselect, onbounds, onready, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label }: Props =
     $props();
   const online = $derived(scope !== 'off');
   /** The map on screen: the pick, or the street map while only that is agreed to. */
@@ -89,6 +91,8 @@
   let failure = $state<string | null>(null);
   /** The online layer could not load tiles; the blank map stays usable underneath. */
   let onlineProblem = $state<string | null>(null);
+  /** The service turned down the key; cleared only when the key or the map changes. */
+  let keyProblem = $state<string | null>(null);
   /** A partial-coverage map sent no imagery for some tile of the current view. */
   let noImagery = $state<string | null>(null);
 
@@ -109,6 +113,8 @@
   /** The map's width, for the patch over Google's layers button. */
   let mapWidth = $state(0);
   let embedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The whole zoom step last asked for after a move, so an unreachable one is asked for once. */
+  let embedEase: number | null = null;
   /** The deepest zoom MapLibre allows by default; restored when Google is no longer shown. */
   const DEFAULT_MAX_ZOOM = 22;
 
@@ -158,19 +164,25 @@
   function embedAfterMove() {
     if (!map || !embedShown) return;
     const z = map.getZoom();
-    if (Math.abs(z - Math.round(z)) > 1e-6) {
-      map.easeTo({ zoom: Math.round(z), duration: 150 });
+    // MapLibre keeps the world at least as tall as the view, so a tall window has a floor above 0.
+    const floor = Math.max(map.getMinZoom(), Math.log2(Math.max(1, container.clientHeight) / 512));
+    const next = embedSettle(z, floor, embedEase);
+    if ('ease' in next) {
+      embedEase = next.ease;
+      map.easeTo({ zoom: next.ease, duration: 150 });
       return;
     }
+    embedEase = null;
     clearTimeout(embedTimer);
     embedTimer = setTimeout(loadEmbedPage, 250);
   }
 
   function loadEmbedPage() {
     if (!map || !embedShown) return;
-    // The page is centred on the place under its own centre, not the map's centre.
+    // The page is centred on the place under its own centre, not the map's centre. The centre is
+    // sent exactly: a rounded centre would push Google's logo and copyright out of the panel.
     const c = embedCentre();
-    const zoom = Math.round(map.getZoom());
+    const zoom = Math.max(0, Math.round(map.getZoom()));
     const src = googleEmbedUrl(embedShown, c.lat, c.lng, zoom);
     const current = embedPages.find((p) => p.ready);
     if (current?.src === src) {
@@ -196,6 +208,7 @@
   function applyEmbed(which: 'google' | 'google-map' | null) {
     if (!map || which === embedShown) return;
     embedShown = which;
+    embedEase = null;
     clearTimeout(embedTimer);
     embedPages = [];
     // The app's own background would hide the page underneath; the map's camera keeps whole
@@ -474,20 +487,24 @@
   let shownBasemap: Basemap | null = null;
   /** The own-source value the current layer was built from; a replaced source reloads the layer. */
   let shownOwn: CustomImagery | null = null;
+  /** The key version the current layer was loaded under. */
+  let shownVersion = 0;
 
-  function applyOnline(on: boolean, which: Basemap, own: CustomImagery | null) {
+  function applyOnline(on: boolean, which: Basemap, own: CustomImagery | null, version: number) {
     if (!map) return;
     const embed = on && basemapInfo(which, own).embed ? (which as 'google' | 'google-map') : null;
     applyEmbed(embed);
     if (on && which === 'maptiler') void showMaptilerLogo();
     const want = on && !embed ? which : null;
-    if (want === shownBasemap && (want !== 'custom' || own === shownOwn)) return;
+    const built = { id: shownBasemap, own: shownOwn, keyVersion: shownVersion };
+    if (layerIsCurrent(built, { id: want, own, keyVersion: version })) return;
     if (shownBasemap !== null) {
       map.removeLayer('online');
       map.removeSource('online');
-      onlineProblem = null;
-      noImagery = null;
     }
+    onlineProblem = null;
+    keyProblem = null;
+    noImagery = null;
     shownBasemap = null;
     if (want !== null) {
       const info = basemapInfo(want, own);
@@ -501,6 +518,7 @@
       map.addLayer({ id: 'online', type: 'raster', source: 'online' }, 'graticule');
       shownBasemap = want;
       shownOwn = own;
+      shownVersion = version;
     }
   }
 
@@ -663,7 +681,9 @@
         // Only for the map on screen now: switching maps removes the old layer and its notes.
         const trouble = shownBasemap && tileTrouble(shownBasemap, e.error?.message ?? 'Online map tiles are unavailable.');
         if (trouble?.kind === 'missing') noImagery = trouble.note;
-        else if (trouble?.kind === 'key') onlineProblem = trouble.note;
+        // A refused key is kept until the key or the map changes: a later pause, or a tile from
+        // the cache, says nothing about whether the key works.
+        else if (trouble?.kind === 'key') keyProblem = trouble.note;
         else if (trouble) onlineProblem = 'Online map tiles unavailable right now. Photos still show.';
       }
       else if (!loaded) startGuard.error(e.error?.message ?? 'The map failed to load.');
@@ -678,7 +698,7 @@
     m.on('movestart', () => (noImagery = null));
     m.on('load', () => {
       applyPalette();
-      applyOnline(online, shown, custom);
+      applyOnline(online, shown, custom, keyVersion);
       syncDrawings(drawings);
       loaded = true;
       startGuard.loaded();
@@ -832,7 +852,8 @@
     const on = online;
     const which = shown;
     const own = custom;
-    if (loaded) applyOnline(on, which, own);
+    const version = keyVersion;
+    if (loaded) applyOnline(on, which, own, version);
   });
 
   // With no located photo there is nothing else to frame, so the drawings are framed when they
@@ -1087,8 +1108,8 @@
     {/each}
   </select>
   <div class="credit" class:top={credit.embed}>
-    {#if onlineProblem}
-      <p role="status">{onlineProblem}</p>
+    {#if keyProblem ?? onlineProblem}
+      <p role="status">{keyProblem ?? onlineProblem}</p>
     {:else if noImagery}
       <p role="status">{noImagery}</p>
     {/if}
