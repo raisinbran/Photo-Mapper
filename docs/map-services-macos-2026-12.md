@@ -11,7 +11,8 @@ PR #181 could not run in the cloud. These are observations from one session, not
   each side of the 180° meridian on Taveuni, Fiji.
 - Online maps turned on in the throwaway library only. The owner entered their own free Esri and
   MapTiler keys in Settings.
-- The map was driven by the zoom buttons, arrow keys and "show on map", not by trackpad.
+- The scripted checks drove the map by the zoom buttons, arrow keys and "show on map". The owner
+  then tried the same test app by hand (see "Owner's hands-on check").
 - Low Power Mode was on for the Google checks and off by the end of the session.
 
 ## Results
@@ -42,7 +43,20 @@ PR #181 could not run in the cloud. These are observations from one session, not
 7. After one jump to a new area, MapTiler's map was still blank at 8 s and had loaded by 40 s. Seen
    once; the cause was not investigated.
 
+## Owner's hands-on check
+
+Asked to drag and pinch the Google satellite map with the trackpad and say how it looked, the owner
+reported that it looks fine. Drag and pinch were not reported on separately. The owner also noted:
+
+- The "Open in Maps" button (top left) and the layer button (bottom left) look like app buttons but
+  do nothing. Covering or removing them would be better if allowed.
+- The app's Google credit sentence is too long and blocks a good part of the map.
+- The dropdowns, including the map picker, look unlike the rest of the app and sit misaligned. This
+  build does not include the dropdown styling in PR #180.
+- The Photos search and filter panel takes much space and is cut off when the window covers about
+  two thirds of the screen. Not a priority before V1.
+
 ## Not covered
 
-Trackpad drag and pinch, the Arc de Triomphe point, refused or exhausted keys, removing a key, and
+The Arc de Triomphe point, refused or exhausted keys, removing a key, and
 everything on Windows.
