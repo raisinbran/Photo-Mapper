@@ -810,6 +810,60 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn key_page_outlines_and_labels_have_a_white_casing_under_them() {
+        // #192: thin blue frames and labels were hard to read over dark imagery.
+        let three = [lon(-1.0, 1.0), lon(174.0, 184.0), lon(176.0, 186.0)];
+        let (pdf, _) = key_page_for(&three);
+        let (blue, labels) = key_marks(&pdf);
+        let text = String::from_utf8_lossy(&pdf);
+        let start = text.find("stream\n").unwrap();
+        let end = text[start..].find("endstream").unwrap() + start;
+        let lines: Vec<&str> = text[start..end].lines().collect();
+        let (mut width, mut white_fill) = ("", false);
+        let (mut casing, mut boxes) = (Vec::new(), Vec::new());
+        let mut first_blue = None;
+        for (i, w) in lines.windows(2).enumerate() {
+            let (line, next) = (w[0], w[1]);
+            if let Some(v) = line.strip_suffix(" w") {
+                width = v;
+                if v == "1.25" && first_blue.is_none() {
+                    first_blue = Some(i);
+                }
+            }
+            if line.ends_with(" rg") {
+                white_fill = line == "1 1 1 rg";
+            }
+            if let Some(r) = line.strip_suffix(" re") {
+                let n: Vec<f64> = r.split(' ').map(|v| v.parse().unwrap()).collect();
+                if width == "3.25" && next == "S" {
+                    casing.push(([n[0], n[1], n[2], n[3]], i));
+                } else if white_fill && next == "f" {
+                    boxes.push(([n[0], n[1], n[2], n[3]], i));
+                }
+            }
+        }
+        let first_blue = first_blue.unwrap();
+        // Every blue frame has a white one of the same size drawn before it.
+        assert_eq!(casing.len(), blue.len(), "{casing:?} {blue:?}");
+        for b in &blue {
+            assert!(casing.iter().any(|(c, _)| c == b), "{b:?} has no casing");
+        }
+        assert!(casing.iter().all(|(_, i)| *i < first_blue));
+        // Every label sits on a white box drawn before the blue lines and text.
+        assert_eq!(boxes.len(), labels.len(), "{boxes:?} {labels:?}");
+        for (x, y, _) in &labels {
+            assert!(
+                boxes.iter().any(|([bx, by, bw, bh], i)| *i < first_blue
+                    && *bx < *x
+                    && *by < *y
+                    && *x < bx + bw
+                    && *y + 6.0 < by + bh),
+                "label at {x},{y} has no box"
+            );
+        }
+    }
+
+    #[test]
     fn every_outline_and_label_on_the_key_page_is_inside_its_map() {
         let three = [lon(-1.0, 1.0), lon(174.0, 184.0), lon(176.0, 186.0)];
         let (pdf, [bx, by, bw, bh]) = key_page_for(&three);

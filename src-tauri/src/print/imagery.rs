@@ -337,13 +337,19 @@ pub fn service_name(source: Source) -> &'static str {
     }
 }
 
+/// The USGS aerial layer's credit: the map service's own credit text, which names USDA (whose
+/// aerial photos it shows), then the acknowledgement USGS's terms ask for. The window shows the same.
+pub const USGS_CREDIT: &str = "USDA, USGS The National Map: Orthoimagery. Map services and data \
+     available from U.S. Geological Survey, National Geospatial Program.";
+
 /// The credit each service asks for on a printed map. The person's own source prints the
 /// credit they entered for it.
 pub fn credit(source: Source) -> &'static str {
     match source {
         // Printed works carry the full address, as OpenStreetMap's copyright page asks.
         Source::Osm => "\u{a9} OpenStreetMap contributors https://www.openstreetmap.org/copyright",
-        Source::UsgsImagery => "USDA, USGS The National Map: Orthoimagery",
+        // The service's own credit, then the acknowledgement USGS asks for (#196).
+        Source::UsgsImagery => USGS_CREDIT,
         Source::Eox2016 => {
             "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified \
              Copernicus Sentinel data 2016 & 2017), CC BY 4.0"
@@ -777,5 +783,15 @@ mod tests {
             assert!(crate::print::pdf::encodable(credit(s)), "{s:?}");
             assert!(credit(s).chars().count() <= crate::print::MAX_TEXT_CHARS);
         }
+    }
+
+    #[test]
+    fn the_usgs_layer_prints_its_service_credit_and_the_acknowledgement_usgs_asks_for() {
+        // #196. The window's credit (online.ts) is the same string; its test checks that side.
+        assert_eq!(
+            credit(Source::UsgsImagery),
+            "USDA, USGS The National Map: Orthoimagery. Map services and data available from \
+             U.S. Geological Survey, National Geospatial Program."
+        );
     }
 }
