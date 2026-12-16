@@ -1,10 +1,25 @@
-//! A minimal single-page PDF 1.4 writer: vector paths and Helvetica text, nothing else. It embeds
-//! no fonts, files, scripts, links or metadata, and its output depends only on its input.
+//! A minimal PDF 1.4 writer: vector paths, Helvetica text and JPEG images, nothing else. It
+//! embeds no fonts, files, scripts, links or metadata, and its output depends only on its input.
+
+/// A baseline JPEG in RGB, placed on a page as an image (the map imagery under a printed map).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Jpeg {
+    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
 
 /// Builds one page's content stream in PDF points (72 per inch, origin at the bottom left).
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Canvas {
     ops: String,
+    /// The page's images, named `/Im0`, `/Im1`... in this order.
+    images: Vec<Jpeg>,
+}
+
+#[cfg(test)]
+pub(crate) fn num_for_test(v: f64) -> String {
+    num(v)
 }
 
 /// Formats a coordinate or width with at most two decimals and no negative zero.
@@ -18,6 +33,29 @@ fn num(v: f64) -> String {
 }
 
 impl Canvas {
+    /// Size of the content stream so far, in bytes.
+    pub(crate) fn byte_len(&self) -> usize {
+        self.ops.len() + self.images.iter().map(|i| i.bytes.len()).sum::<usize>()
+    }
+    /// Draws `image` stretched over the box at `x`, `y` (bottom left), `w` by `h` points.
+    pub(crate) fn image(&mut self, image: Jpeg, x: f64, y: f64, w: f64, h: f64) {
+        let name = self.images.len();
+        self.images.push(image);
+        self.save();
+        self.op(&format!(
+            "{} 0 0 {} {} {} cm",
+            num(w),
+            num(h),
+            num(x),
+            num(y)
+        ));
+        self.op(&format!("/Im{name} Do"));
+        self.restore();
+    }
+    #[cfg(test)]
+    pub(crate) fn op_for_test(&mut self, s: &str) {
+        self.op(s);
+    }
     fn op(&mut self, s: &str) {
         self.ops.push_str(s);
         self.ops.push('\n');
@@ -189,28 +227,82 @@ pub(crate) fn wrap(s: &str, size: f64, max: f64) -> Option<Vec<String>> {
     Some(lines)
 }
 
-/// The finished file: catalog, page tree, one page, the Helvetica resource and the content.
+/// The finished one-page file.
+#[cfg(test)]
 pub(crate) fn document(width: f64, height: f64, canvas: &Canvas) -> Vec<u8> {
-    let content = canvas.ops.as_bytes();
-    let objects: Vec<Vec<u8>> = vec![
+    document_pages(&[((width, height), canvas.clone())])
+}
+
+/// The finished file: catalog, page tree, the Helvetica resource, then each page followed by its
+/// content and its images, in order. Pages keep their own sizes.
+pub(crate) fn document_pages(pages: &[((f64, f64), Canvas)]) -> Vec<u8> {
+    // Objects: 1 catalog, 2 page tree, 3 font, then for each page the page, its content and its
+    // images. Page ids are worked out first, for the page tree.
+    let mut page_ids = Vec::with_capacity(pages.len());
+    let mut next = 4;
+    for (_, canvas) in pages {
+        page_ids.push(next);
+        next += 2 + canvas.images.len();
+    }
+    let kids: Vec<String> = page_ids.iter().map(|id| format!("{id} 0 R")).collect();
+    let mut objects: Vec<Vec<u8>> = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] \
-             /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-            num(width),
-            num(height)
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            pages.len()
         )
         .into_bytes(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
             .to_vec(),
-        [
-            format!("<< /Length {} >>\nstream\n", content.len()).as_bytes(),
-            content,
-            b"endstream",
-        ]
-        .concat(),
     ];
+    for (((width, height), canvas), id) in pages.iter().zip(&page_ids) {
+        let content = canvas.ops.as_bytes();
+        let xobjects: Vec<String> = (0..canvas.images.len())
+            .map(|i| format!("/Im{i} {} 0 R", id + 2 + i))
+            .collect();
+        let xobjects = if xobjects.is_empty() {
+            String::new()
+        } else {
+            format!(" /XObject << {} >>", xobjects.join(" "))
+        };
+        objects.push(
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] \
+                 /Resources << /Font << /F1 3 0 R >>{xobjects} >> /Contents {} 0 R >>",
+                num(*width),
+                num(*height),
+                id + 1
+            )
+            .into_bytes(),
+        );
+        objects.push(
+            [
+                format!("<< /Length {} >>\nstream\n", content.len()).as_bytes(),
+                content,
+                b"endstream",
+            ]
+            .concat(),
+        );
+        for image in &canvas.images {
+            objects.push(
+                [
+                    format!(
+                        "<< /Type /XObject /Subtype /Image /Width {} /Height {} \
+                         /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode \
+                         /Length {} >>\nstream\n",
+                        image.width,
+                        image.height,
+                        image.bytes.len()
+                    )
+                    .as_bytes(),
+                    &image.bytes,
+                    b"\nendstream",
+                ]
+                .concat(),
+            );
+        }
+    }
     let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::new();
     for (i, body) in objects.iter().enumerate() {
@@ -309,5 +401,47 @@ mod tests {
         assert!(text.contains("/MediaBox [0 0 612 792]"));
         assert!(!text.contains("/Info"));
         assert!(pdf[pdf.len() - 6..].starts_with(b"%%EOF"));
+    }
+
+    #[test]
+    fn several_pages_share_the_font_and_keep_their_own_sizes() {
+        let mut a = Canvas::default();
+        a.text(1.0, 1.0, 10.0, "A");
+        let mut b = Canvas::default();
+        b.text(1.0, 1.0, 10.0, "B");
+        let pdf = document_pages(&[((612.0, 792.0), a), ((842.0, 595.0), b)]);
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Kids [4 0 R 6 0 R] /Count 2"));
+        assert_eq!(text.matches("/BaseFont /Helvetica").count(), 1);
+        assert!(text.find("[0 0 612 792]").unwrap() < text.find("[0 0 842 595]").unwrap());
+        assert!(text.contains("xref\n0 8\n"));
+    }
+
+    #[test]
+    fn images_follow_their_page_and_are_named_in_its_resources() {
+        let jpeg = |b: u8| Jpeg {
+            bytes: vec![0xff, 0xd8, b, 0xff, 0xd9],
+            width: 3,
+            height: 2,
+        };
+        let mut a = Canvas::default();
+        a.image(jpeg(1), 10.0, 20.0, 300.0, 200.0);
+        a.image(jpeg(2), 0.0, 0.0, 1.0, 1.0);
+        let mut b = Canvas::default();
+        b.text(1.0, 1.0, 10.0, "B");
+        assert_eq!(a.byte_len(), a.ops.len() + 10);
+        let pdf = document_pages(&[((612.0, 792.0), a), ((612.0, 792.0), b)]);
+        let text = String::from_utf8_lossy(&pdf);
+        // Page 4, content 5, images 6 and 7, then page 8 and its content 9.
+        assert!(text.contains("/Kids [4 0 R 8 0 R] /Count 2"));
+        assert!(text.contains("/XObject << /Im0 6 0 R /Im1 7 0 R >>"));
+        assert!(text.contains("q\n300 0 0 200 10 20 cm\n/Im0 Do\nQ\n"));
+        assert!(text.contains(
+            "6 0 obj\n<< /Type /XObject /Subtype /Image /Width 3 /Height 2 /ColorSpace /DeviceRGB \
+             /BitsPerComponent 8 /Filter /DCTDecode /Length 5 >>\nstream\n"
+        ));
+        assert!(text.contains("/Contents 9 0 R"));
+        assert_eq!(text.matches("/XObject <<").count(), 1);
+        assert!(text.contains("xref\n0 10\n"));
     }
 }

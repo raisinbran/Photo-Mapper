@@ -39,6 +39,22 @@ caseless = "=0.2.2"
 # Already in the dependency tree through Tauri; no new package.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+# Takes the picture of the window that prints Google's map (`snapshot.rs`). Both are already in
+# the dependency tree through Tauri, at these versions.
+webview2-com = "=0.39.1"
+windows = { version = "=0.62.2", features = ["Win32_System_Com", "Win32_UI_Shell"] }
+
+# macOS only: the window picture for Google's map. Already in the tree through Tauri.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "=0.6.2"
+objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKSnapshotConfiguration"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSImage", "NSImageRep", "NSBitmapImageRep"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSString"] }
+
+# Linux only: the window picture for Google's map. Already in the tree through Tauri.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "=3.1.0", default-features = false }
+cairo-rs = { version = "=0.22.11", default-features = false }
 [profile.release]
 opt-level = "s"
 lto = true

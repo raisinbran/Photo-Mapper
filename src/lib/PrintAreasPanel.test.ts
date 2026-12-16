@@ -1,0 +1,400 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render } from '../test/dom';
+import PrintAreasPanel from './PrintAreasPanel.svelte';
+import { api, type PrintArea, type PrintPreview, type PrintSet } from './api';
+import type { CameraState } from './printJob';
+
+vi.mock('./api', () => ({
+  api: {
+    listPrintSets: vi.fn(),
+    createPrintSet: vi.fn(),
+    renamePrintSet: vi.fn(),
+    deletePrintSet: vi.fn(),
+    addPrintArea: vi.fn(),
+    updatePrintArea: vi.fn(),
+    deletePrintArea: vi.fn(),
+    duplicatePrintArea: vi.fn(),
+    reorderPrintAreas: vi.fn(),
+    preparePublish: vi.fn(),
+    printPagePreview: vi.fn(),
+    savePrint: vi.fn(),
+  },
+}));
+const m = vi.mocked(api);
+
+const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
+  id,
+  setId: 1,
+  name: `Area ${id}`,
+  extent: { west: 0, south: 0, east: 1, north: 1 },
+  paper: 'letter',
+  landscape: true,
+  scale: null,
+  included: true,
+  revision: id * 10,
+  ...over,
+});
+const site: PrintSet = { id: 1, name: 'Site', areas: [area(1), area(2, { included: false }), area(3)] };
+const file: PrintPreview = {
+  token: 9,
+  svg: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+  widthPt: 792,
+  heightPt: 612,
+  summary: { photos: 1, paths: 0, mapBox: [0, 0, 1, 1], scaleBarM: 10 },
+  suggestedName: 'Site.pdf',
+  bytes: 4096,
+  pages: 3,
+  checkPages: [],
+};
+const still: CameraState = { moving: false, bearing: 0, pitch: 0, bounds: { west: 10, south: 20, east: 11, north: 21 } };
+
+let mounted: ReturnType<typeof render> | undefined;
+async function mountPanel(camera: CameraState | null = still) {
+  const calls = { onshow: vi.fn(), ondismiss: vi.fn() };
+  mounted = render(PrintAreasPanel, {
+    host: null,
+    camera: () => camera,
+    content: () => ({ photos: [{ id: 5, lon: 0.5, lat: 0.5 }], drawings: [], imagery: { source: 'usgs', planPrints: false } }),
+    map: { source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false },
+    imagery: true,
+    planPrints: false,
+    ...calls,
+  });
+  await mounted.settle();
+  return calls;
+}
+const text = () => mounted!.target.textContent ?? '';
+const button = (label: string) =>
+  [...mounted!.target.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith(label)) as HTMLButtonElement;
+const imageLoads = (kind: 'load' | 'error' = 'load') => mounted!.target.querySelector('img')!.dispatchEvent(new Event(kind));
+const labelled = (label: string) => mounted!.target.querySelector(`[aria-label="${label}"]`) as HTMLElement;
+
+beforeEach(() => {
+  let made = 0;
+  URL.createObjectURL = vi.fn(() => `blob:page-${++made}`);
+  URL.revokeObjectURL = vi.fn();
+  m.listPrintSets.mockResolvedValue([site]);
+});
+afterEach(() => {
+  mounted?.destroy();
+  mounted = undefined;
+  vi.clearAllMocks();
+});
+
+describe('PrintAreasPanel', () => {
+  it('lists the first set’s areas in sheet order and counts the pages to publish', async () => {
+    await mountPanel();
+    const rows = [...mounted!.target.querySelectorAll('.areas li')].map((li) => li.textContent);
+    expect(rows[0]).toContain('1. Area 1');
+    expect(rows[2]).toContain('3. Area 3');
+    // Two included areas and the key page.
+    expect(button('Preview 3 pages')).toBeTruthy();
+    expect((mounted!.target.querySelector('input[type=text]') as HTMLInputElement).value).toBe('Site');
+  });
+
+  it('adds the map’s current view with the page settings of the area chosen last', async () => {
+    m.addPrintArea.mockResolvedValue(area(4));
+    await mountPanel();
+    (mounted!.target.querySelectorAll('.areas .name')[0] as HTMLElement).click();
+    await mounted!.settle();
+    button('Add current view').click();
+    await mounted!.settle();
+    expect(m.addPrintArea).toHaveBeenCalledWith(1, {
+      name: 'Area 4',
+      extent: { west: 10, south: 20, east: 11, north: 21 },
+      paper: 'letter',
+      landscape: true,
+      scale: null,
+      included: true,
+    });
+    expect(m.listPrintSets).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses the current view while the map is moving', async () => {
+    await mountPanel({ ...still, moving: true });
+    button('Add current view').click();
+    await mounted!.settle();
+    expect(m.addPrintArea).not.toHaveBeenCalled();
+    expect(text()).toContain('The map is still moving. Try again once it stops.');
+  });
+
+  it('asks before deleting a set, and keeps it on Keep', async () => {
+    await mountPanel();
+    button('Delete set').click();
+    await mounted!.settle();
+    expect(text()).toContain('Delete “Site” and its 3 areas?');
+    button('Keep').click();
+    await mounted!.settle();
+    expect(m.deletePrintSet).not.toHaveBeenCalled();
+    button('Delete set').click();
+    await mounted!.settle();
+    ([...mounted!.target.querySelectorAll('.confirm button')].find((b) => b.textContent === 'Delete') as HTMLElement).click();
+    await mounted!.settle();
+    expect(m.deletePrintSet).toHaveBeenCalledWith(1);
+  });
+
+  it('reorders, leaves out and changes the scale of an area', async () => {
+    m.updatePrintArea.mockImplementation(async (id, a) => ({ ...area(id), ...a }));
+    await mountPanel();
+    labelled('Move Area 1 down').click();
+    await mounted!.settle();
+    expect(m.reorderPrintAreas).toHaveBeenCalledWith(1, [2, 1, 3]);
+    (labelled('Print Area 3') as HTMLInputElement).click();
+    await mounted!.settle();
+    expect(m.updatePrintArea).toHaveBeenLastCalledWith(3, expect.objectContaining({ included: false }));
+    (mounted!.target.querySelectorAll('.areas .name')[0] as HTMLElement).click();
+    await mounted!.settle();
+    const scale = [...mounted!.target.querySelectorAll('select')].find((s) => s.querySelector('option[value=fit]'))!;
+    scale.value = '480';
+    scale.dispatchEvent(new Event('change', { bubbles: true }));
+    await mounted!.settle();
+    expect(m.updatePrintArea).toHaveBeenLastCalledWith(1, expect.objectContaining({ scale: 480 }));
+  });
+
+  it('publishes the included areas, pages through the file and saves the file it showed', async () => {
+    m.preparePublish.mockResolvedValue(file);
+    m.printPagePreview.mockResolvedValue({ svg: '<svg/>', widthPt: 612, heightPt: 792, summary: file.summary });
+    m.savePrint.mockResolvedValue({ fileName: 'Site.pdf', bytes: 4096, replaced: false, tempLeft: null });
+    await mountPanel();
+    button('Preview 3 pages').click();
+    await mounted!.settle();
+    expect(m.preparePublish).toHaveBeenCalledWith({
+      setId: 1,
+      title: 'Site',
+      keyPage: { paper: 'letter', landscape: true },
+      areas: [
+        { id: 1, revision: 10 },
+        { id: 3, revision: 30 },
+      ],
+      photos: [{ id: 5, lon: 0.5, lat: 0.5 }],
+      drawings: [],
+      imagery: { source: 'usgs', planPrints: false },
+    });
+    expect(text()).toContain('Page 1 of 3: Key page');
+    expect(text()).toContain('You have looked at 0 of 3 pages.');
+    expect(button('Save PDF').disabled).toBe(true);
+    // Moving on before the first page is drawn counts nothing.
+    button('Next').click();
+    await mounted!.settle();
+    expect(m.printPagePreview).toHaveBeenCalledWith(9, 1);
+    expect(text()).toContain('Page 2 of 3: Sheet 1: Area 1');
+    expect(text()).toContain('You have looked at 0 of 3 pages.');
+    imageLoads();
+    await mounted!.settle();
+    expect(text()).toContain('You have looked at 1 of 3 pages.');
+    button('Save PDF').click();
+    await mounted!.settle();
+    expect(m.savePrint).toHaveBeenCalledWith(9);
+    expect(text()).toContain('Saved Site.pdf.');
+  });
+
+  it('says so when the sets cannot be read again after a refused publish', async () => {
+    m.preparePublish.mockRejectedValue('The print set changed.');
+    m.listPrintSets.mockResolvedValueOnce([site]).mockRejectedValueOnce('locked');
+    await mountPanel();
+    button('Preview 3 pages').click();
+    await mounted!.settle();
+    expect(text()).toContain('The print set changed.');
+    expect(text()).toContain('could not be read (locked)');
+    expect(button('Preview 3 pages').disabled).toBe(true);
+  });
+
+  it('shows why a publish was refused and reads the sets again', async () => {
+    m.preparePublish.mockRejectedValue("The print set's areas changed since it was shown. Refresh and try again.");
+    await mountPanel();
+    button('Preview 3 pages').click();
+    await mounted!.settle();
+    expect(text()).toContain('changed since it was shown');
+    expect(m.listPrintSets).toHaveBeenCalledTimes(2);
+    expect(button('Preview 3 pages')).toBeTruthy();
+  });
+
+  it('shows the stored name again when a new name is refused', async () => {
+    m.renamePrintSet.mockRejectedValue('A print set already has that name.');
+    await mountPanel();
+    const name = mounted!.target.querySelector('input[type=text]') as HTMLInputElement;
+    name.value = 'Other';
+    name.dispatchEvent(new Event('change', { bubbles: true }));
+    await mounted!.settle();
+    expect(m.renamePrintSet).toHaveBeenCalledWith(1, 'Other');
+    expect(text()).toContain('A print set already has that name.');
+    expect((mounted!.target.querySelector('input[type=text]') as HTMLInputElement).value).toBe('Site');
+  });
+
+  it('counts a page only once its image is drawn, and keeps Save off on a page that failed', async () => {
+    m.preparePublish.mockResolvedValue(file);
+    m.printPagePreview.mockResolvedValue({ svg: '<svg/>', widthPt: 612, heightPt: 792, summary: file.summary });
+    await mountPanel();
+    button('Preview 3 pages').click();
+    await mounted!.settle();
+    imageLoads('error');
+    await mounted!.settle();
+    expect(text()).toContain('This page could not be shown');
+    expect(text()).toContain('You have looked at 0 of 3 pages.');
+    expect(button('Save PDF').disabled).toBe(true);
+    button('Try this page again').click();
+    await mounted!.settle();
+    expect(m.printPagePreview).toHaveBeenLastCalledWith(9, 0);
+    imageLoads();
+    await mounted!.settle();
+    expect(button('Save PDF').disabled).toBe(false);
+    button('Next').click();
+    await mounted!.settle();
+    // A new page starts not shown, whatever the last one did.
+    expect(button('Save PDF').disabled).toBe(true);
+    imageLoads('error');
+    await mounted!.settle();
+    expect(button('Save PDF').disabled).toBe(true);
+    const stale = mounted!.target.querySelector('img')!;
+    button('Previous').click();
+    await mounted!.settle();
+    // The image of the page just left finishing late changes nothing.
+    stale.dispatchEvent(new Event('load'));
+    await mounted!.settle();
+    expect(button('Save PDF').disabled).toBe(true);
+    imageLoads();
+    await mounted!.settle();
+    expect(text()).toContain('You have looked at 1 of 3 pages.');
+    expect(button('Save PDF').disabled).toBe(false);
+  });
+
+  it('never deletes a set other than the one the question named', async () => {
+    const other: PrintSet = { id: 2, name: 'Yard', areas: [area(8, { setId: 2 })] };
+    m.listPrintSets.mockResolvedValue([site, other]);
+    await mountPanel();
+    button('Delete set').click();
+    await mounted!.settle();
+    expect(text()).toContain('Delete “Site” and its 3 areas?');
+    const picker = mounted!.target.querySelector('select') as HTMLSelectElement;
+    picker.value = '2';
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+    await mounted!.settle();
+    expect(text()).not.toContain('Delete “');
+    expect(mounted!.target.querySelector('.confirm')).toBeNull();
+    picker.value = '1';
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+    await mounted!.settle();
+    // Coming back does not bring the old question back.
+    expect(mounted!.target.querySelector('.confirm')).toBeNull();
+    expect(m.deletePrintSet).not.toHaveBeenCalled();
+  });
+
+  it('keeps editing off after a change is saved but the list could not be read, until a reload works', async () => {
+    m.updatePrintArea.mockResolvedValue(area(1, { paper: 'a3' }));
+    m.listPrintSets.mockResolvedValueOnce([site]).mockRejectedValueOnce('disk busy');
+    await mountPanel();
+    (labelled('Print Area 1') as HTMLInputElement).click();
+    await mounted!.settle();
+    expect(text()).toContain('Your change was saved, but the print sets could not be read again (disk busy).');
+    expect((labelled('Print Area 3') as HTMLInputElement).disabled).toBe(true);
+    expect(button('Add current view').disabled).toBe(true);
+    expect(button('Preview 3 pages').disabled).toBe(true);
+    (labelled('Print Area 3') as HTMLInputElement).click();
+    await mounted!.settle();
+    expect(m.updatePrintArea).toHaveBeenCalledOnce();
+    button('Reload print sets').click();
+    await mounted!.settle();
+    expect(button('Add current view').disabled).toBe(false);
+    expect(mounted!.target.querySelector('[class="error"]')).toBeNull();
+  });
+
+  it('offers a reload when the sets cannot be read at first', async () => {
+    m.listPrintSets.mockRejectedValueOnce('locked');
+    await mountPanel();
+    expect(text()).toContain('The print sets could not be read (locked).');
+    expect(button('Add current view').disabled).toBe(true);
+    button('Reload print sets').click();
+    await mounted!.settle();
+    expect(text()).toContain('1. Area 1');
+    expect(button('Add current view').disabled).toBe(false);
+  });
+
+  it('drops a pending delete question when its own set changes, so the text never goes stale', async () => {
+    const one: PrintSet = { id: 1, name: 'Site', areas: [area(1)] };
+    const two: PrintSet = { id: 1, name: 'Site', areas: [area(1), area(4)] };
+    m.listPrintSets.mockResolvedValueOnce([one]).mockResolvedValue([two]);
+    m.addPrintArea.mockResolvedValue(area(4));
+    await mountPanel();
+    button('Delete set').click();
+    await mounted!.settle();
+    expect(text()).toContain('Delete “Site” and its 1 area?');
+    button('Add current view').click();
+    await mounted!.settle();
+    expect(m.addPrintArea).toHaveBeenCalled();
+    expect(text()).not.toContain('Delete “Site”');
+    expect(mounted!.target.querySelector('.confirm')).toBeNull();
+    expect(m.deletePrintSet).not.toHaveBeenCalled();
+    // Asked again, the question counts what is stored now.
+    button('Delete set').click();
+    await mounted!.settle();
+    expect(text()).toContain('Delete “Site” and its 2 areas?');
+  });
+
+  it('drops a pending delete question when the set is renamed or the pages are made', async () => {
+    m.renamePrintSet.mockResolvedValue(undefined as never);
+    m.preparePublish.mockResolvedValue(file);
+    m.printPagePreview.mockResolvedValue({ svg: '<svg/>', widthPt: 792, heightPt: 612 } as never);
+    await mountPanel();
+    button('Delete set').click();
+    await mounted!.settle();
+    const name = mounted!.target.querySelector('input[type=text]') as HTMLInputElement;
+    name.value = 'Renamed';
+    name.dispatchEvent(new Event('change', { bubbles: true }));
+    await mounted!.settle();
+    expect(m.renamePrintSet).toHaveBeenCalledWith(1, 'Renamed');
+    expect(mounted!.target.querySelector('.confirm')).toBeNull();
+    button('Delete set').click();
+    await mounted!.settle();
+    button('Preview 3 pages').click();
+    await mounted!.settle();
+    button('Back to areas').click();
+    await mounted!.settle();
+    expect(mounted!.target.querySelector('.confirm')).toBeNull();
+    expect(m.deletePrintSet).not.toHaveBeenCalled();
+  });
+
+  it('keeps Close off while a two-step add and its re-read are under way', async () => {
+    let created!: (s: PrintSet) => void;
+    let added!: (a: PrintArea) => void;
+    m.listPrintSets.mockResolvedValueOnce([]);
+    m.createPrintSet.mockReturnValue(new Promise((r) => (created = r)));
+    m.addPrintArea.mockReturnValue(new Promise((r) => (added = r)));
+    let reread!: (e: unknown) => void;
+    m.listPrintSets.mockReturnValueOnce(new Promise((_, no) => (reread = no)));
+    const calls = await mountPanel();
+    expect(button('Close').disabled).toBe(false);
+    button('Add current view').click();
+    await mounted!.settle();
+    expect(button('Close').disabled).toBe(true);
+    created({ id: 7, name: 'Print set 1', areas: [] });
+    await mounted!.settle();
+    expect(button('Close').disabled).toBe(true);
+    added(area(1, { setId: 7 }));
+    await mounted!.settle();
+    expect(m.listPrintSets).toHaveBeenCalledTimes(2);
+    expect(button('Close').disabled).toBe(true);
+    button('Close').click();
+    expect(calls.ondismiss).not.toHaveBeenCalled();
+    // A failed re-read ends the work: Close and the reload come back.
+    reread('locked');
+    await mounted!.settle();
+    expect(button('Close').disabled).toBe(false);
+    expect(text()).toContain('Your change was saved, but the print sets could not be read again (locked).');
+    expect(button('Reload print sets')).toBeTruthy();
+    button('Close').click();
+    expect(calls.ondismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts a set with the first area when there is none yet', async () => {
+    m.listPrintSets.mockResolvedValue([]);
+    m.createPrintSet.mockResolvedValue({ id: 7, name: 'Print set 1', areas: [] });
+    m.addPrintArea.mockResolvedValue(area(1, { setId: 7 }));
+    await mountPanel();
+    expect(text()).toContain('No sets yet');
+    button('Add current view').click();
+    await mounted!.settle();
+    expect(m.createPrintSet).toHaveBeenCalledWith('Print set 1');
+    expect(m.addPrintArea).toHaveBeenCalledWith(7, expect.objectContaining({ name: 'Area 1' }));
+  });
+});

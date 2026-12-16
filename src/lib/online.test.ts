@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  printableMap,
   BASEMAPS,
   DEFAULT_BASEMAP,
   basemapChoices,
@@ -8,6 +9,7 @@ import {
   embedZoom,
   layerIsCurrent,
   embedLat,
+  embedView,
   googleEmbedUrl,
   KEY_REFUSED,
   NO_KEYS,
@@ -222,6 +224,25 @@ describe('Google embed', () => {
   });
 });
 
+describe('printableMap', () => {
+  const own = { host: 'tiles.example.org', credit: 'Example', id: 'a'.repeat(32) };
+  it('names the shown tile map the way its layer fetches tiles', () => {
+    expect(printableMap('usgs', null)).toEqual({ source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false });
+    expect(printableMap('esri', null)?.source).toBe('esri');
+    expect(printableMap('maptiler', null)?.maptiler).toBe(true);
+    expect(printableMap('custom', own)).toEqual({ source: `custom-${own.id}`, label: 'Own source (tiles.example.org)', maptiler: false, google: false });
+  });
+  it("marks Google's embedded maps, which are captured from the window", () => {
+    expect(printableMap('google', null)).toMatchObject({ source: 'google', maptiler: false, google: true });
+    expect(printableMap('google-map', null)?.google).toBe(true);
+    expect(printableMap('usgs', null)?.google).toBe(false);
+  });
+  it('offers nothing when no map is shown, or for an own source that is gone', () => {
+    expect(printableMap(null, null)).toBeNull();
+    expect(printableMap('custom', null)).toBeNull();
+  });
+});
+
 describe('Google page zoom', () => {
   it('settles a tall window at the world limit on a reachable step, and asks only once', () => {
     // A 600 px tall view cannot zoom out past log2(600 / 512), about 0.229.
@@ -269,3 +290,14 @@ describe('embedLat', () => {
     expect(googleEmbedUrl('google', embedLat(-85.02), 10, 19)).toContain('ll=-85.000000,10.000000');
   });
 });
+
+describe('embedView', () => {
+  it("gives the centre Google's address sends, within Google's range and to the digit written (review G6)", () => {
+    const v = embedView('google', 85.02, 190.123456789, 19.2);
+    expect(v.src).toBe('https://www.google.com/maps?ll=85.000000,-169.876543&z=20&t=k&output=embed');
+    expect(v).toMatchObject({ lat: 85, lng: -169.876543, zoom: 19 });
+    expect(embedView('google-map', -86, 0, 3).lat).toBe(-85);
+    expect(embedView('google', 47.12345678, 8.1, 12).lat).toBe(47.123457);
+  });
+});
+

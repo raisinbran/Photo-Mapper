@@ -16,6 +16,7 @@ mod profile;
 mod relink;
 mod remove;
 mod restore;
+mod snapshot;
 #[cfg(test)]
 mod test_support;
 mod thumbs;
@@ -69,11 +70,18 @@ struct AppState {
     /// True while a page is being made or saved. Only one of either runs at a time (see
     /// `print_admit`).
     print_busy: AtomicBool,
+    /// The pages of a print over Google's map and the window pictures taken for them so far,
+    /// from `plan_google_print` until `prepare_print` or `prepare_publish` uses them.
+    google_print: Mutex<Option<print::google::Session>>,
+    /// The number of the last print over Google's map that was started.
+    google_sessions: std::sync::atomic::AtomicU64,
 }
 
 struct PrintPending {
     token: u64,
     prepared: print::job::Prepared,
+    /// Pages (from 1) whose Google imagery may not have drawn; saving asks first.
+    check: Vec<usize>,
 }
 
 /// The newest composed page and the number the next one gets. Both change together, under one
@@ -86,27 +94,101 @@ struct PrintSlot {
 
 impl PrintSlot {
     /// Keeps `prepared` as the newest page, replacing any older one, and returns its number.
+    #[cfg(test)]
     fn keep(&mut self, prepared: print::job::Prepared) -> u64 {
+        self.keep_checked(prepared, Vec::new())
+    }
+
+    /// As `keep`, with the pages (from 1) to check before saving.
+    fn keep_checked(&mut self, prepared: print::job::Prepared, check: Vec<usize>) -> u64 {
         self.last += 1;
         self.page = Some(PrintPending {
             token: self.last,
             prepared,
+            check,
         });
         self.last
     }
 
-    /// A copy of the bytes and suggested name of the page named by `token`, if it is still the
-    /// newest one kept. An older preview, or none, is refused, so a save never writes a page
-    /// that was not the one on screen.
-    fn copy(&self, token: u64) -> CmdResult<(Vec<u8>, String)> {
+    /// Draws page `index` (from 0) of the file named by `token`, if it is still the newest one
+    /// kept, with that page's summary.
+    fn page(
+        &self,
+        token: u64,
+        index: usize,
+    ) -> CmdResult<(print::preview::Preview, print::Summary)> {
         match &self.page {
             Some(p) if p.token == token => {
-                Ok((p.prepared.pdf.clone(), p.prepared.suggested_name.clone()))
+                let summary = p
+                    .prepared
+                    .summaries
+                    .get(index)
+                    .cloned()
+                    .ok_or_else(|| "That page is not in this file.".to_string())?;
+                Ok((
+                    print::preview::preview_page(&p.prepared.pdf, index)?,
+                    summary,
+                ))
             }
             _ => {
                 Err("This page is no longer the one being previewed. Prepare it again.".to_string())
             }
         }
+    }
+
+    /// A copy of what saving needs for the page named by `token`, if it is still the newest one
+    /// kept. An older preview, or none, is refused, so a save never writes a page that was not
+    /// the one on screen.
+    fn copy(&self, token: u64) -> CmdResult<ToSave> {
+        match &self.page {
+            Some(p) if p.token == token => Ok(ToSave {
+                pdf: p.prepared.pdf.clone(),
+                suggested_name: p.prepared.suggested_name.clone(),
+                binding: p.prepared.binding.clone(),
+                check: p.check.clone(),
+            }),
+            _ => {
+                Err("This page is no longer the one being previewed. Prepare it again.".to_string())
+            }
+        }
+    }
+}
+
+/// What saving a previewed file needs, copied out of the slot so no lock is held while the
+/// save dialog is open.
+struct ToSave {
+    pdf: Vec<u8>,
+    suggested_name: String,
+    binding: Option<print::publish::Binding>,
+    check: Vec<usize>,
+}
+
+impl ToSave {
+    /// Refuses a published set whose areas changed after the preview. A single page has nothing
+    /// to check.
+    fn still_current(&self, store: &Store) -> CmdResult<()> {
+        match &self.binding {
+            Some(b) => print::publish::still_current(store, b),
+            None => Ok(()),
+        }
+    }
+
+    /// For a published set: takes the library lock, checks the set is unchanged and returns the
+    /// lock, which the caller keeps until the file is written so the set cannot change between
+    /// the check and the write. A single page has nothing to check and never touches the lock,
+    /// so a slow destination cannot hold up the rest of the app.
+    fn hold_if_bound<'a>(
+        &self,
+        store: &'a Mutex<Store>,
+    ) -> CmdResult<Option<std::sync::MutexGuard<'a, Store>>> {
+        if self.binding.is_none() {
+            return Ok(None);
+        }
+        let guard = store
+            .lock()
+            .map_err(|_| "library lock poisoned".to_string())?;
+        self.still_current(&guard)?;
+        Ok(Some(guard))
     }
 }
 
@@ -791,6 +873,354 @@ struct PrintPreview {
     summary: print::Summary,
     suggested_name: String,
     bytes: usize,
+    /// Pages in the file; the preview shows the first.
+    pages: usize,
+    /// Pages (from 1) where Google's map may not have drawn (a picture was nearly one colour).
+    check_pages: Vec<usize>,
+}
+
+/// Keeps a composed file for saving and returns the preview of its first page. `check` names the
+/// pages (from 0) whose Google imagery may not have drawn, for the person to check.
+fn keep_print(
+    state: &AppState,
+    prepared: print::job::Prepared,
+    check: Vec<usize>,
+) -> CmdResult<PrintPreview> {
+    let view = print::preview::preview(&prepared.pdf)?;
+    let summary = prepared
+        .summaries
+        .first()
+        .cloned()
+        .ok_or_else(|| "The file has no pages.".to_string())?;
+    let suggested_name = prepared.suggested_name.clone();
+    let bytes = prepared.pdf.len();
+    let pages = prepared.summaries.len();
+    let check: Vec<usize> = check.into_iter().map(|p| p + 1).collect();
+    let token = state
+        .print_page
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .keep_checked(prepared, check.clone());
+    Ok(PrintPreview {
+        token,
+        svg: view.svg,
+        width_pt: view.width_pt,
+        height_pt: view.height_pt,
+        summary,
+        suggested_name,
+        bytes,
+        pages,
+        check_pages: check,
+    })
+}
+
+/// The map's own tile client as the printer uses it: every tile under the consent the request
+/// began with, so switching online maps off stops a print that is still downloading.
+struct PrintTiles<'a> {
+    client: std::sync::Arc<tiles::TileClient>,
+    source: tiles::Source,
+    consent: &'a tiles::Consent,
+    epoch: u64,
+}
+
+impl print::imagery::TileSource for PrintTiles<'_> {
+    fn max_zoom(&self) -> u32 {
+        self.source.max_zoom()
+    }
+    fn fetch(&self, z: u32, x: u32, y: u32) -> Result<print::imagery::Fetched, String> {
+        let key = tiles::TileKey::new(self.source, z, x, y).map_err(|e| e.to_string())?;
+        let allowed = || self.consent.allows(self.source, self.epoch);
+        match self.client.tile_if(key, &allowed) {
+            Ok(bytes) => Ok(print::imagery::Fetched::Image(bytes)),
+            Err(tiles::TileError::Missing) => Ok(print::imagery::Fetched::Missing),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    fn forget(&self, z: u32, x: u32, y: u32) {
+        if let Ok(key) = tiles::TileKey::new(self.source, z, x, y) {
+            self.client.forget(key);
+        }
+    }
+}
+
+/// The map a print asked for and the online-maps consent it was asked under. Taken when the
+/// command arrives, before it waits for the library or another print, so turning online maps off
+/// (even if they are turned on again) while it waits stops it: every tile checks this grant.
+enum PrintGrant {
+    Tiles {
+        source: tiles::Source,
+        custom_id: Option<String>,
+        epoch: u64,
+    },
+    /// Google's embedded map, which needs every online map allowed.
+    Google { epoch: u64 },
+}
+
+fn print_grant(
+    consent: &tiles::Consent,
+    choice: &print::imagery::ImageryChoice,
+) -> CmdResult<PrintGrant> {
+    if matches!(choice.source.as_str(), "google" | "google-map") {
+        let epoch = consent
+            .begin_all()
+            .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
+        return Ok(PrintGrant::Google { epoch });
+    }
+    let (source, custom_id) = match tiles::parse_custom_name(&choice.source) {
+        Some(id) => (tiles::Source::Custom, Some(id.to_string())),
+        None => (
+            tiles::Source::parse(&choice.source).ok_or("Unknown map source.")?,
+            None,
+        ),
+    };
+    let epoch = consent
+        .begin(source)
+        .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
+    Ok(PrintGrant::Tiles {
+        source,
+        custom_id,
+        epoch,
+    })
+}
+
+/// Puts the chosen online map's imagery under every page, with its credit. The window names the
+/// map the way its map layer does; the address, any key and the credit come from native state.
+/// Returns the pages (from 0) to check before saving: Google pictures that may not show the map.
+fn add_imagery(
+    state: &AppState,
+    draft: &mut print::job::Draft,
+    choice: &print::imagery::ImageryChoice,
+    grant: PrintGrant,
+) -> CmdResult<Vec<usize>> {
+    use print::imagery;
+    let (source, custom_id, epoch) = match grant {
+        PrintGrant::Google { epoch } => return add_google(state, draft, choice, epoch),
+        PrintGrant::Tiles {
+            source,
+            custom_id,
+            epoch,
+        } => (source, custom_id, epoch),
+    };
+    let dpi = imagery::PRINT_DPI;
+    if source == tiles::Source::MapTiler {
+        imagery::maptiler_allows(&draft.scenes, choice.plan_prints, dpi)?;
+    }
+    if !state.consent.allows(source, epoch) {
+        return Err(tiles::TileError::NotPermitted.to_string());
+    }
+    let (client, credit) = match custom_id.as_deref() {
+        Some(id) => {
+            let info = state
+                .tiles
+                .custom_info()
+                .filter(|c| c.id == id)
+                .ok_or_else(|| tiles::TileError::StaleSource.to_string())?;
+            (state.tiles.get_custom(id), info.credit)
+        }
+        None => (state.tiles.get(source), imagery::credit(source).to_string()),
+    };
+    let tiles = PrintTiles {
+        client: client.map_err(|e| e.to_string())?,
+        source,
+        consent: &state.consent,
+        epoch,
+    };
+    imagery::underlay(
+        &mut draft.scenes,
+        &tiles,
+        dpi,
+        imagery::service_name(source),
+        &credit,
+        imagery::file_tiles(source),
+    )?;
+    Ok(Vec::new())
+}
+
+/// Google's map under the pages, from the window pictures taken for exactly this print: the
+/// session the window captured for (`choice.capture`), for the same Google map, under the same
+/// consent as when it started, with nothing turned off since.
+fn add_google(
+    state: &AppState,
+    draft: &mut print::job::Draft,
+    choice: &print::imagery::ImageryChoice,
+    epoch: u64,
+) -> CmdResult<Vec<usize>> {
+    let session = state
+        .google_print
+        .lock()
+        .map_err(|_| "Google's map could not be used.".to_string())?
+        .take()
+        .ok_or("Google's map was not captured for these pages. Make the pages again.")?;
+    google_session_fits(&state.consent, &session, choice, epoch)?;
+    session.finish(
+        &mut draft.scenes,
+        print::imagery::PRINT_DPI,
+        print::imagery::MAX_SIDE_PX,
+    )
+}
+
+/// The pages a print over Google's map needs captured. The window asks for the same print it
+/// will prepare (one page, or a print set) and says where Google's map sits in the window now.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GooglePrintFor {
+    print: Option<print::job::PrintRequest>,
+    publish: Option<print::publish::PublishRequest>,
+    frame: print::google::Frame,
+}
+
+/// A print over Google's map, started: its number, which the pictures and the print name, the
+/// area and size of each page, and the part of the map pictures keep (left, top, width, height,
+/// in CSS pixels from the map's top left).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GooglePrintStarted {
+    session: u64,
+    pages: Vec<print::google::PagePlan>,
+    usable: [f64; 4],
+}
+
+/// Starts a print over Google's map: says which area each page shows and at what size, and
+/// forgets any pictures taken for an earlier print. Refused unless the print is over Google's map
+/// and every online map is allowed; turning online maps off later ends it.
+#[tauri::command]
+async fn plan_google_print(
+    app: tauri::AppHandle,
+    request: GooglePrintFor,
+) -> CmdResult<GooglePrintStarted> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        request.frame.check()?;
+        let (choice, draft) = match (&request.print, &request.publish) {
+            (Some(r), None) => (&r.imagery, print::job::draft(&*lock(&state)?, r)?),
+            (None, Some(r)) => (
+                &r.imagery,
+                print::publish::draft_publish(&*lock(&state)?, r)?,
+            ),
+            _ => return Err("Name one print.".to_string()),
+        };
+        let source = choice
+            .as_ref()
+            .map(|c| c.source.as_str())
+            .filter(|s| matches!(*s, "google" | "google-map"))
+            .ok_or("This print is not over Google's map.")?;
+        let epoch = state
+            .consent
+            .begin_all()
+            .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
+        let plans = print::google::plans(
+            &draft.scenes,
+            print::imagery::PRINT_DPI,
+            print::imagery::MAX_SIDE_PX,
+        );
+        let session = state
+            .google_sessions
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let [ux, uy, uw, uh] = request.frame.usable();
+        let [mx, my, _, _] = request.frame.map;
+        *state
+            .google_print
+            .lock()
+            .map_err(|_| "Google's map could not be used.".to_string())? = Some(
+            print::google::Session::new(session, source, epoch, request.frame, plans.clone()),
+        );
+        Ok(GooglePrintStarted {
+            session,
+            pages: plans,
+            usable: [ux - mx, uy - my, uw, uh],
+        })
+    })
+    .await
+    .map_err(|e| format!("Preparing the pages stopped unexpectedly: {e}"))?
+}
+
+/// One picture for a print over Google's map: the print it is for, the page, where Google's map
+/// sits in the window now, and the area the map's usable part shows. Which parts of the window
+/// are kept is native code's choice, made when the print started.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GoogleCapture {
+    session: u64,
+    page: usize,
+    frame: print::google::Frame,
+    bounds: print::google::Bounds,
+}
+
+/// Whether the captured `session` is for the print that asks for it (`choice`, whose grant is
+/// `epoch`): the same capture and Google map, under the consent it started with, unchanged since.
+fn google_session_fits(
+    consent: &tiles::Consent,
+    session: &print::google::Session,
+    choice: &print::imagery::ImageryChoice,
+    epoch: u64,
+) -> CmdResult<()> {
+    if Some(session.id()) != choice.capture || session.source() != choice.source {
+        return Err(
+            "Google's map was captured for another print. Make the pages again.".to_string(),
+        );
+    }
+    if session.epoch() != epoch || !consent.allows_all(epoch) {
+        return Err(tiles::TileError::NotPermitted.to_string());
+    }
+    Ok(())
+}
+
+/// Whether `session` is the print over Google's map that `capture` is for, still allowed and with
+/// the map where it was when it started.
+fn google_session_current(
+    consent: &tiles::Consent,
+    session: Option<&print::google::Session>,
+    capture: &GoogleCapture,
+) -> CmdResult<()> {
+    let session = session
+        .filter(|s| s.id() == capture.session)
+        .ok_or("This picture is not for the print being made. Make the pages again.")?;
+    if !consent.allows_all(session.epoch()) {
+        return Err(tiles::TileError::NotPermitted.to_string());
+    }
+    if !session.frame().same(&capture.frame) {
+        return Err(print::google::FRAME_CHANGED.to_string());
+    }
+    Ok(())
+}
+
+/// Takes a picture of the window and keeps the map's part of it, and Google's credit line, for one
+/// page of the print that `plan_google_print` started. The picture itself never leaves native
+/// code. Checked again once the picture is taken, so a print started, ended or turned off
+/// meanwhile never gets it.
+#[tauri::command]
+async fn capture_google_view(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    capture: GoogleCapture,
+) -> CmdResult<()> {
+    {
+        let state = app.state::<AppState>();
+        let slot = state
+            .google_print
+            .lock()
+            .map_err(|_| "Google's map could not be used.".to_string())?;
+        google_session_current(&state.consent, slot.as_ref(), &capture)?;
+    }
+    let shot = snapshot::take(&webview).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut slot = state
+            .google_print
+            .lock()
+            .map_err(|_| "Google's map could not be used.".to_string())?;
+        google_session_current(&state.consent, slot.as_ref(), &capture)?;
+        let session = slot
+            .as_mut()
+            .ok_or("No print over Google's map is being made.")?;
+        let frame = *session.frame();
+        let (part, _) = print::google::crop(&shot, frame.viewport, frame.usable())?;
+        let credit = print::google::crop(&shot, frame.viewport, frame.credit())?;
+        session.add(capture.page, &part, capture.bounds, credit)
+    })
+    .await
+    .map_err(|e| format!("Capturing the map stopped unexpectedly: {e}"))?
 }
 
 /// Composes the page from the library as it is now (refusing it if anything differs from what
@@ -801,40 +1231,128 @@ async fn prepare_print(
     app: tauri::AppHandle,
     request: print::job::PrintRequest,
 ) -> CmdResult<PrintPreview> {
+    let grant = {
+        let state = app.state::<AppState>();
+        let consent = &state.consent;
+        request
+            .imagery
+            .as_ref()
+            .map(|c| print_grant(consent, c))
+            .transpose()?
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
-        // The library lock covers reading and composing only.
-        let prepared = print::job::prepare(&*lock(&state)?, &request)?;
-        let view = print::preview::preview(&prepared.pdf)?;
-        let summary = prepared.summary.clone();
-        let suggested_name = prepared.suggested_name.clone();
-        let bytes = prepared.pdf.len();
-        let token = state
+        // The library lock covers reading only; map imagery downloads without it.
+        let mut draft = print::job::draft(&*lock(&state)?, &request)?;
+        let check = match (&request.imagery, grant) {
+            (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant)?,
+            _ => Vec::new(),
+        };
+        keep_print(&state, draft.render()?, check)
+    })
+    .await
+    .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
+}
+
+/// Composes every included area of a print set into one file, as `prepare_print` does for one
+/// page, and keeps it for saving. Saving uses `save_print`.
+#[tauri::command]
+async fn prepare_publish(
+    app: tauri::AppHandle,
+    request: print::publish::PublishRequest,
+) -> CmdResult<PrintPreview> {
+    let grant = {
+        let state = app.state::<AppState>();
+        let consent = &state.consent;
+        request
+            .imagery
+            .as_ref()
+            .map(|c| print_grant(consent, c))
+            .transpose()?
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _admitted = print_admit(&state.print_busy)?;
+        let mut draft = print::publish::draft_publish(&*lock(&state)?, &request)?;
+        let check = match (&request.imagery, grant) {
+            (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant)?,
+            _ => Vec::new(),
+        };
+        keep_print(&state, draft.render()?, check)
+    })
+    .await
+    .map_err(|e| format!("Preparing the pages stopped unexpectedly: {e}"))?
+}
+
+/// One page of the file being previewed, drawn from the bytes that saving writes.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrintPagePreview {
+    svg: String,
+    width_pt: f64,
+    height_pt: f64,
+    summary: print::Summary,
+}
+
+#[tauri::command]
+async fn print_page_preview(
+    app: tauri::AppHandle,
+    token: u64,
+    page: usize,
+) -> CmdResult<PrintPagePreview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _admitted = print_admit(&state.print_busy)?;
+        let (view, summary) = state
             .print_page
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .keep(prepared);
-        Ok(PrintPreview {
-            token,
+            .page(token, page)?;
+        Ok(PrintPagePreview {
             svg: view.svg,
             width_pt: view.width_pt,
             height_pt: view.height_pt,
             summary,
-            suggested_name,
-            bytes,
         })
     })
     .await
-    .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
+    .map_err(|e| format!("Drawing the page stopped unexpectedly: {e}"))?
+}
+
+/// What saving asks when Google's map may not have drawn on some pages (from 1); `None` when
+/// there are none.
+fn check_question(pages: &[usize]) -> Option<String> {
+    let list = match pages {
+        [] => return None,
+        [one] => format!("page {one}"),
+        [rest @ .., last] => format!(
+            "pages {} and {last}",
+            rest.iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    Some(format!(
+        "Google's map looked blank in part of {list}: it may not have finished drawing, or it \
+         may be open water or empty land there. Check {} in the preview before saving. Save \
+         anyway?",
+        if pages.len() == 1 {
+            "that page"
+        } else {
+            "those pages"
+        }
+    ))
 }
 
 /// Saves the previewed page named by `token`. Opens the native save dialog; if a file is at the
 /// chosen name, asks in a dialog of the app's own whether to replace that file, and replaces it
 /// only if it is still the file that was found. The window never sends a path. Returns `None`
 /// when the person closes the save dialog or chooses not to replace. While it runs, no page can
-/// be made or saved, so the bytes copied at the start are the ones written; the library lock is
-/// not held at any point, including while a dialog is open.
+/// be made or saved, so the bytes copied at the start are the ones written. A single page never
+/// takes the library lock. A published set takes it briefly to check the set before the dialog,
+/// and again for the last check and the write; it is never held while a dialog is open.
 #[tauri::command]
 async fn save_print(
     app: tauri::AppHandle,
@@ -844,17 +1362,37 @@ async fn save_print(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
-        let (pdf, suggested) = state
+        let saving = state
             .print_page
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .copy(token)?;
+        // Checked now so a stale set is refused before the person picks a file; the lock is
+        // dropped at the end of this statement.
+        drop(saving.hold_if_bound(&state.store)?);
+        // Asked here, by native code, so a file with pages to check is never saved unasked.
+        if let Some(question) = check_question(&saving.check) {
+            let save = app
+                .dialog()
+                .message(question)
+                .title("Check Google's map first")
+                .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
+                .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
+                    "Save anyway".into(),
+                    "Cancel".into(),
+                ))
+                .parent(&window)
+                .blocking_show();
+            if !save {
+                return Ok(None);
+            }
+        }
         let Some(picked) = app
             .dialog()
             .file()
             .set_parent(&window)
             .set_title("Save the map as PDF")
-            .set_file_name(&suggested)
+            .set_file_name(&saving.suggested_name)
             .add_filter("PDF", &["pdf"])
             .blocking_save_file()
         else {
@@ -887,7 +1425,9 @@ async fn save_print(
                 existing.confirmed()
             }
         };
-        print::job::publish(&pdf, &dest).map(Some)
+        // For a published set, held through the write; for a single page, no lock at all.
+        let _held = saving.hold_if_bound(&state.store)?;
+        print::job::publish(&saving.pdf, &dest).map(Some)
     })
     .await
     .map_err(|e| format!("Saving the page stopped unexpectedly: {e}"))?
@@ -1195,6 +1735,89 @@ fn delete_group(
         .map_err(|e| e.to_string())
 }
 
+/// Every print set with its areas in sheet order.
+#[tauri::command]
+fn list_print_sets(state: tauri::State<'_, AppState>) -> CmdResult<Vec<print::areas::PrintSet>> {
+    lock(&state)?.print_sets().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_print_set(
+    state: tauri::State<'_, AppState>,
+    name: String,
+) -> CmdResult<print::areas::PrintSet> {
+    lock(&state)?
+        .create_print_set(&name)
+        .map_err(|e| e.to_string())
+}
+
+/// Returns the name as stored.
+#[tauri::command]
+fn rename_print_set(state: tauri::State<'_, AppState>, id: i64, name: String) -> CmdResult<String> {
+    lock(&state)?
+        .rename_print_set(id, &name)
+        .map_err(|e| e.to_string())
+}
+
+/// Removes the set and its areas; nothing else changes.
+#[tauri::command]
+fn delete_print_set(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
+    lock(&state)?
+        .delete_print_set(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_print_area(
+    state: tauri::State<'_, AppState>,
+    set_id: i64,
+    area: print::areas::AreaInput,
+) -> CmdResult<print::areas::PrintArea> {
+    lock(&state)?
+        .add_print_area(set_id, &area)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_print_area(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    area: print::areas::AreaInput,
+) -> CmdResult<print::areas::PrintArea> {
+    lock(&state)?
+        .update_print_area(id, &area)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_print_area(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
+    lock(&state)?
+        .delete_print_area(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn duplicate_print_area(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+) -> CmdResult<print::areas::PrintArea> {
+    lock(&state)?
+        .duplicate_print_area(id)
+        .map_err(|e| e.to_string())
+}
+
+/// Puts a set's areas in the given order, which must list each of them once.
+#[tauri::command]
+fn reorder_print_areas(
+    state: tauri::State<'_, AppState>,
+    set_id: i64,
+    ids: Vec<i64>,
+) -> CmdResult<()> {
+    lock(&state)?
+        .reorder_print_areas(set_id, &ids)
+        .map_err(|e| e.to_string())
+}
+
 /// Adds or removes the listed photos, all or nothing. Returns how many links changed.
 #[tauri::command]
 fn set_group_members(
@@ -1348,6 +1971,8 @@ pub fn run() {
                 export_pending: Mutex::new(None),
                 print_page: Mutex::new(PrintSlot::default()),
                 print_busy: AtomicBool::new(false),
+                google_print: Mutex::new(None),
+                google_sessions: std::sync::atomic::AtomicU64::new(0),
                 _lock: library_lock,
                 dir: dir.clone(),
                 restored,
@@ -1435,7 +2060,20 @@ pub fn run() {
             clear_drawing_registration,
             drawing_map_geometry,
             prepare_print,
-            save_print
+            save_print,
+            list_print_sets,
+            create_print_set,
+            rename_print_set,
+            delete_print_set,
+            add_print_area,
+            update_print_area,
+            delete_print_area,
+            duplicate_print_area,
+            reorder_print_areas,
+            prepare_publish,
+            print_page_preview,
+            plan_google_print,
+            capture_google_view,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");
@@ -1446,6 +2084,162 @@ mod tests {
     use super::*;
     use crate::catalog::{Gps, NewPhoto};
     use crate::test_support::Scratch;
+
+    #[test]
+    fn a_print_waiting_while_maps_go_off_and_on_again_sends_nothing() {
+        use print::imagery::TileSource;
+        let dir = Scratch::new("print-grant");
+        let consent = tiles::Consent::new(tiles::Scope::All);
+        let choice = print::imagery::ImageryChoice {
+            source: "osm".into(),
+            plan_prints: false,
+            capture: None,
+        };
+        // Taken when the command arrives, before it waits for the library or another print.
+        let grant = print_grant(&consent, &choice).unwrap();
+        // While it waits, the person turns online maps off and on again.
+        consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
+        consent.set(tiles::Scope::All, || Ok::<(), ()>(())).unwrap();
+        assert!(
+            consent.begin(tiles::Source::Osm).is_some(),
+            "a new print may start"
+        );
+        let PrintGrant::Tiles { source, epoch, .. } = grant else {
+            panic!("a tile grant");
+        };
+        let clients = tiles::Clients::new(dir.path());
+        let old = PrintTiles {
+            client: clients.get(source).unwrap(),
+            source,
+            consent: &consent,
+            epoch,
+        };
+        // Refused before any request: tile_if checks the grant before the cache and the network.
+        for (z, x, y) in [(3, 1, 2), (10, 163, 395), (16, 10_485, 25_340)] {
+            assert_eq!(
+                old.fetch(z, x, y),
+                Err(tiles::TileError::NotPermitted.to_string())
+            );
+        }
+        // With maps off, the print is refused when it arrives.
+        consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
+        assert!(print_grant(&consent, &choice).is_err());
+    }
+
+    fn google_session(id: u64, epoch: u64) -> print::google::Session {
+        let frame = print::google::Frame {
+            map: [0.0, 0.0, 476.0, 348.0],
+            viewport: [800.0, 600.0],
+        };
+        print::google::Session::new(id, "google", epoch, frame, Vec::new())
+    }
+
+    fn google_capture(session: u64, map: [f64; 4]) -> GoogleCapture {
+        GoogleCapture {
+            session,
+            page: 0,
+            frame: print::google::Frame {
+                map,
+                viewport: [800.0, 600.0],
+            },
+            bounds: print::google::Bounds {
+                west: 0.0,
+                south: 0.0,
+                east: 1.0,
+                north: 0.5,
+            },
+        }
+    }
+
+    #[test]
+    fn a_google_picture_reaches_only_the_print_it_was_taken_for() {
+        // #186 G3: a picture taken while another print started, while maps were turned off and
+        // on, or after the window changed never reaches the print being made.
+        let consent = tiles::Consent::new(tiles::Scope::All);
+        let epoch = consent.begin_all().unwrap();
+        let map = [0.0, 0.0, 476.0, 348.0];
+        let current = google_session(2, epoch);
+        assert!(google_session_current(&consent, Some(&current), &google_capture(2, map)).is_ok());
+        // Print 1's picture arrives after print 2 replaced it.
+        let err =
+            google_session_current(&consent, Some(&current), &google_capture(1, map)).unwrap_err();
+        assert!(err.contains("not for the print being made"), "{err}");
+        assert!(google_session_current(&consent, None, &google_capture(2, map)).is_err());
+        // The window was made wider.
+        let wider = [0.0, 0.0, 676.0, 348.0];
+        let err = google_session_current(&consent, Some(&current), &google_capture(2, wider))
+            .unwrap_err();
+        assert!(err.contains("changed size"), "{err}");
+        // Maps turned off and on again.
+        consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
+        consent.set(tiles::Scope::All, || Ok::<(), ()>(())).unwrap();
+        assert!(google_session_current(&consent, Some(&current), &google_capture(2, map)).is_err());
+        // Street maps only: Google's map is not allowed at all.
+        consent
+            .set(tiles::Scope::Street, || Ok::<(), ()>(()))
+            .unwrap();
+        assert!(consent.begin_all().is_none());
+    }
+
+    #[test]
+    fn a_print_uses_only_its_own_google_capture_under_unchanged_consent() {
+        let consent = tiles::Consent::new(tiles::Scope::All);
+        let epoch = consent.begin_all().unwrap();
+        let session = google_session(5, epoch);
+        let choice = |source: &str, capture| print::imagery::ImageryChoice {
+            source: source.into(),
+            plan_prints: false,
+            capture,
+        };
+        let grant = match print_grant(&consent, &choice("google", Some(5))).unwrap() {
+            PrintGrant::Google { epoch } => epoch,
+            PrintGrant::Tiles { .. } => panic!("a Google grant"),
+        };
+        assert!(google_session_fits(&consent, &session, &choice("google", Some(5)), grant).is_ok());
+        // Another capture, none at all, or the street map captured for the satellite one.
+        for wrong in [
+            choice("google", Some(4)),
+            choice("google", None),
+            choice("google-map", Some(5)),
+        ] {
+            let err = google_session_fits(&consent, &session, &wrong, grant).unwrap_err();
+            assert!(err.contains("another print"), "{err}");
+        }
+        // Maps turned off and on between the capture and the print.
+        consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
+        consent.set(tiles::Scope::All, || Ok::<(), ()>(())).unwrap();
+        let later = consent.begin_all().unwrap();
+        assert!(
+            google_session_fits(&consent, &session, &choice("google", Some(5)), later).is_err()
+        );
+        assert!(
+            google_session_fits(&consent, &session, &choice("google", Some(5)), grant).is_err()
+        );
+    }
+
+    #[test]
+    fn saving_asks_about_each_page_to_check() {
+        assert_eq!(check_question(&[]), None);
+        assert!(check_question(&[2]).unwrap().contains("part of page 2:"));
+        let q = check_question(&[1, 4, 7]).unwrap();
+        assert!(
+            q.contains("pages 1, 4 and 7") && q.contains("those pages"),
+            "{q}"
+        );
+    }
+
+    #[test]
+    fn a_kept_print_carries_its_pages_to_check_to_saving() {
+        let mut slot = PrintSlot::default();
+        let prepared = print::job::Prepared {
+            pdf: vec![1],
+            summaries: Vec::new(),
+            suggested_name: "x.pdf".into(),
+            binding: None,
+        };
+        let token = slot.keep_checked(prepared, vec![2]);
+        assert_eq!(slot.copy(token).unwrap().check, vec![2]);
+    }
 
     fn photo(rel: &str, hash: &str, gps: Gps) -> NewPhoto {
         NewPhoto {
@@ -1466,14 +2260,50 @@ mod tests {
     fn prepared(text: &str) -> print::job::Prepared {
         print::job::Prepared {
             pdf: text.as_bytes().to_vec(),
-            summary: print::Summary {
+            summaries: vec![print::Summary {
                 photos: 0,
                 paths: 0,
                 map_box: [0.0; 4],
                 scale_bar_m: 1.0,
-            },
+            }],
             suggested_name: "map.pdf".into(),
+            binding: None,
         }
+    }
+
+    #[test]
+    fn each_page_of_the_newest_file_can_be_previewed() {
+        let page = print::Scene {
+            title: "T".into(),
+            subtitle: String::new(),
+            attribution: vec![],
+            page: print::Page {
+                paper: print::Paper::Letter,
+                landscape: false,
+                margin_pt: 36.0,
+            },
+            extent: print::Extent {
+                west: 0.0,
+                south: 0.0,
+                east: 1.0,
+                north: 1.0,
+            },
+            photos: vec![],
+            drawings: vec![],
+            backdrop: None,
+            outlines: vec![],
+        };
+        let (pdf, summaries) = print::render_pages([&page, &page]).unwrap();
+        let mut slot = PrintSlot::default();
+        let token = slot.keep(print::job::Prepared {
+            pdf,
+            summaries,
+            suggested_name: "map.pdf".into(),
+            binding: None,
+        });
+        assert_eq!(slot.page(token, 1).unwrap().0.width_pt, 612.0);
+        assert!(slot.page(token, 2).is_err());
+        assert!(slot.page(token + 1, 0).is_err());
     }
 
     #[test]
@@ -1483,11 +2313,118 @@ mod tests {
         let first = slot.keep(prepared("page 1"));
         let second = slot.keep(prepared("page 2"));
         assert!(second > first);
+        let kept = slot.copy(second).unwrap();
         assert_eq!(
-            slot.copy(second).unwrap(),
+            (kept.pdf, kept.suggested_name),
             (b"page 2".to_vec(), "map.pdf".to_string())
         );
         assert!(slot.copy(first).is_err());
+    }
+
+    #[test]
+    fn saving_a_single_page_never_takes_the_library_lock() {
+        let dir = Scratch::new("lib-save-lock");
+        let (s, r) = print::publish::tests::set_up(&dir);
+        let bound = print::publish::prepare_publish(&s, &r).unwrap();
+        let store = Mutex::new(s);
+        // A poisoned lock fails whoever takes it, so it shows whether a save tried to.
+        let _ = std::thread::scope(|t| {
+            t.spawn(|| {
+                let _g = store.lock().unwrap();
+                panic!("poison the library lock");
+            })
+            .join()
+        });
+        assert!(store.is_poisoned());
+        let mut slot = PrintSlot::default();
+        let token = slot.keep(prepared("one page"));
+        assert!(slot
+            .copy(token)
+            .unwrap()
+            .hold_if_bound(&store)
+            .unwrap()
+            .is_none());
+        let token = slot.keep(bound);
+        assert!(slot.copy(token).unwrap().hold_if_bound(&store).is_err());
+    }
+
+    #[test]
+    fn a_published_set_that_changed_after_its_preview_cannot_be_saved() {
+        use print::areas::AreaInput;
+        let dir = Scratch::new("lib-publish-stale");
+        let (mut s, r) = print::publish::tests::set_up(&dir);
+        let other = s.create_print_set("Other job").unwrap().id;
+        let mut slot = PrintSlot::default();
+        let token = slot.keep(print::publish::prepare_publish(&s, &r).unwrap());
+        assert!(slot.copy(token).unwrap().still_current(&s).is_ok());
+
+        // Another set, or a left-out area that stays left out, changes nothing.
+        let input = |name: &str, included: bool| AreaInput {
+            name: name.into(),
+            extent: print::Extent {
+                west: 10.0,
+                south: 10.0,
+                east: 10.1,
+                north: 10.1,
+            },
+            paper: print::Paper::A4,
+            landscape: false,
+            scale: None,
+            included,
+        };
+        s.add_print_area(other, &input("Elsewhere", true)).unwrap();
+        let areas = s.print_set(r.set_id).unwrap().areas;
+        let skipped = areas.iter().find(|a| !a.included).unwrap().id;
+        s.update_print_area(skipped, &input("Still skipped", false))
+            .unwrap();
+        assert!(slot.copy(token).unwrap().still_current(&s).is_ok());
+
+        // An included area edited after the preview: refused, and again on retry.
+        s.update_print_area(areas[0].id, &input("North", true))
+            .unwrap();
+        for _ in 0..2 {
+            let err = slot.copy(token).unwrap().still_current(&s).unwrap_err();
+            assert!(err.contains("Prepare the pages again"), "{err}");
+        }
+        // Prepared again: the new preview saves, the old one is gone.
+        let mut fresh = r.clone();
+        fresh.areas[0].revision += 1;
+        let again = slot.keep(print::publish::prepare_publish(&s, &fresh).unwrap());
+        assert!(slot.copy(again).unwrap().still_current(&s).is_ok());
+        assert!(slot.copy(token).is_err());
+
+        // A left-out area put back in, a new order or the set deleted: refused.
+        let mut put_back = input("Still skipped", true);
+        put_back.name = "Back in".into();
+        s.update_print_area(skipped, &put_back).unwrap();
+        assert!(slot.copy(again).unwrap().still_current(&s).is_err());
+        s.update_print_area(skipped, &input("Out again", false))
+            .unwrap();
+        assert!(slot.copy(again).unwrap().still_current(&s).is_ok());
+        let ids: Vec<i64> = s
+            .print_set(r.set_id)
+            .unwrap()
+            .areas
+            .iter()
+            .rev()
+            .map(|a| a.id)
+            .collect();
+        s.reorder_print_areas(r.set_id, &ids).unwrap();
+        assert!(slot.copy(again).unwrap().still_current(&s).is_err());
+
+        // A single page saves the bytes it previewed, whatever the sets do.
+        let page = print::job::tests::request(&s, &[], r.drawings[0].id);
+        let single = slot.keep(print::job::prepare(&s, &page).unwrap());
+        s.delete_print_set(r.set_id).unwrap();
+        assert!(slot.copy(single).unwrap().still_current(&s).is_ok());
+        assert!(print::publish::still_current(
+            &s,
+            &print::publish::Binding {
+                set_id: r.set_id,
+                areas: fresh.areas.clone(),
+            }
+        )
+        .is_err());
     }
 
     #[test]
