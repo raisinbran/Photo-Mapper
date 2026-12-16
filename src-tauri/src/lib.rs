@@ -73,11 +73,15 @@ struct AppState {
     /// The pages of a print over Google's map and the window pictures taken for them so far,
     /// from `plan_google_print` until `prepare_print` or `prepare_publish` uses them.
     google_print: Mutex<Option<print::google::Session>>,
+    /// The number of the last print over Google's map that was started.
+    google_sessions: std::sync::atomic::AtomicU64,
 }
 
 struct PrintPending {
     token: u64,
     prepared: print::job::Prepared,
+    /// Pages (from 1) whose Google imagery may not have drawn; saving asks first.
+    check: Vec<usize>,
 }
 
 /// The newest composed page and the number the next one gets. Both change together, under one
@@ -90,11 +94,18 @@ struct PrintSlot {
 
 impl PrintSlot {
     /// Keeps `prepared` as the newest page, replacing any older one, and returns its number.
+    #[cfg(test)]
     fn keep(&mut self, prepared: print::job::Prepared) -> u64 {
+        self.keep_checked(prepared, Vec::new())
+    }
+
+    /// As `keep`, with the pages (from 1) to check before saving.
+    fn keep_checked(&mut self, prepared: print::job::Prepared, check: Vec<usize>) -> u64 {
         self.last += 1;
         self.page = Some(PrintPending {
             token: self.last,
             prepared,
+            check,
         });
         self.last
     }
@@ -134,6 +145,7 @@ impl PrintSlot {
                 pdf: p.prepared.pdf.clone(),
                 suggested_name: p.prepared.suggested_name.clone(),
                 binding: p.prepared.binding.clone(),
+                check: p.check.clone(),
             }),
             _ => {
                 Err("This page is no longer the one being previewed. Prepare it again.".to_string())
@@ -148,6 +160,7 @@ struct ToSave {
     pdf: Vec<u8>,
     suggested_name: String,
     binding: Option<print::publish::Binding>,
+    check: Vec<usize>,
 }
 
 impl ToSave {
@@ -851,10 +864,17 @@ struct PrintPreview {
     bytes: usize,
     /// Pages in the file; the preview shows the first.
     pages: usize,
+    /// Pages (from 1) where Google's map may not have drawn (a picture was nearly one colour).
+    check_pages: Vec<usize>,
 }
 
-/// Keeps a composed file for saving and returns the preview of its first page.
-fn keep_print(state: &AppState, prepared: print::job::Prepared) -> CmdResult<PrintPreview> {
+/// Keeps a composed file for saving and returns the preview of its first page. `check` names the
+/// pages (from 0) whose Google imagery may not have drawn, for the person to check.
+fn keep_print(
+    state: &AppState,
+    prepared: print::job::Prepared,
+    check: Vec<usize>,
+) -> CmdResult<PrintPreview> {
     let view = print::preview::preview(&prepared.pdf)?;
     let summary = prepared
         .summaries
@@ -864,11 +884,12 @@ fn keep_print(state: &AppState, prepared: print::job::Prepared) -> CmdResult<Pri
     let suggested_name = prepared.suggested_name.clone();
     let bytes = prepared.pdf.len();
     let pages = prepared.summaries.len();
+    let check: Vec<usize> = check.into_iter().map(|p| p + 1).collect();
     let token = state
         .print_page
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .keep(prepared);
+        .keep_checked(prepared, check.clone());
     Ok(PrintPreview {
         token,
         svg: view.svg,
@@ -878,6 +899,7 @@ fn keep_print(state: &AppState, prepared: print::job::Prepared) -> CmdResult<Pri
         suggested_name,
         bytes,
         pages,
+        check_pages: check,
     })
 }
 
@@ -919,8 +941,8 @@ enum PrintGrant {
         custom_id: Option<String>,
         epoch: u64,
     },
-    /// Google's embedded map, captured from the window beforehand.
-    Google,
+    /// Google's embedded map, which needs every online map allowed.
+    Google { epoch: u64 },
 }
 
 fn print_grant(
@@ -928,7 +950,10 @@ fn print_grant(
     choice: &print::imagery::ImageryChoice,
 ) -> CmdResult<PrintGrant> {
     if matches!(choice.source.as_str(), "google" | "google-map") {
-        return Ok(PrintGrant::Google);
+        let epoch = consent
+            .begin_all()
+            .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
+        return Ok(PrintGrant::Google { epoch });
     }
     let (source, custom_id) = match tiles::parse_custom_name(&choice.source) {
         Some(id) => (tiles::Source::Custom, Some(id.to_string())),
@@ -949,15 +974,16 @@ fn print_grant(
 
 /// Puts the chosen online map's imagery under every page, with its credit. The window names the
 /// map the way its map layer does; the address, any key and the credit come from native state.
+/// Returns the pages (from 0) to check before saving: Google pictures that may not show the map.
 fn add_imagery(
     state: &AppState,
     draft: &mut print::job::Draft,
     choice: &print::imagery::ImageryChoice,
     grant: PrintGrant,
-) -> CmdResult<()> {
+) -> CmdResult<Vec<usize>> {
     use print::imagery;
     let (source, custom_id, epoch) = match grant {
-        PrintGrant::Google => return add_google(state, draft),
+        PrintGrant::Google { epoch } => return add_google(state, draft, choice, epoch),
         PrintGrant::Tiles {
             source,
             custom_id,
@@ -995,20 +1021,26 @@ fn add_imagery(
         imagery::service_name(source),
         &credit,
         imagery::file_tiles(source),
-    )
+    )?;
+    Ok(Vec::new())
 }
 
-/// Google's map under the pages, from the window pictures taken for exactly these pages.
-fn add_google(state: &AppState, draft: &mut print::job::Draft) -> CmdResult<()> {
-    if !state.consent.all() {
-        return Err(tiles::TileError::NotPermitted.to_string());
-    }
+/// Google's map under the pages, from the window pictures taken for exactly this print: the
+/// session the window captured for (`choice.capture`), for the same Google map, under the same
+/// consent as when it started, with nothing turned off since.
+fn add_google(
+    state: &AppState,
+    draft: &mut print::job::Draft,
+    choice: &print::imagery::ImageryChoice,
+    epoch: u64,
+) -> CmdResult<Vec<usize>> {
     let session = state
         .google_print
         .lock()
         .map_err(|_| "Google's map could not be used.".to_string())?
         .take()
         .ok_or("Google's map was not captured for these pages. Make the pages again.")?;
+    google_session_fits(&state.consent, &session, choice, epoch)?;
     session.finish(
         &mut draft.scenes,
         print::imagery::PRINT_DPI,
@@ -1017,62 +1049,135 @@ fn add_google(state: &AppState, draft: &mut print::job::Draft) -> CmdResult<()> 
 }
 
 /// The pages a print over Google's map needs captured. The window asks for the same print it
-/// will prepare: one page, or a print set.
+/// will prepare (one page, or a print set) and says where Google's map sits in the window now.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GooglePrintFor {
     print: Option<print::job::PrintRequest>,
     publish: Option<print::publish::PublishRequest>,
+    frame: print::google::Frame,
+}
+
+/// A print over Google's map, started: its number, which the pictures and the print name, the
+/// area and size of each page, and the part of the map pictures keep (left, top, width, height,
+/// in CSS pixels from the map's top left).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GooglePrintStarted {
+    session: u64,
+    pages: Vec<print::google::PagePlan>,
+    usable: [f64; 4],
 }
 
 /// Starts a print over Google's map: says which area each page shows and at what size, and
-/// forgets any pictures taken for an earlier print.
+/// forgets any pictures taken for an earlier print. Refused unless the print is over Google's map
+/// and every online map is allowed; turning online maps off later ends it.
 #[tauri::command]
 async fn plan_google_print(
     app: tauri::AppHandle,
     request: GooglePrintFor,
-) -> CmdResult<Vec<print::google::PagePlan>> {
+) -> CmdResult<GooglePrintStarted> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        if !state.consent.all() {
-            return Err(tiles::TileError::NotPermitted.to_string());
-        }
-        let draft = match (&request.print, &request.publish) {
-            (Some(r), None) => print::job::draft(&*lock(&state)?, r)?,
-            (None, Some(r)) => print::publish::draft_publish(&*lock(&state)?, r)?,
+        request.frame.check()?;
+        let (choice, draft) = match (&request.print, &request.publish) {
+            (Some(r), None) => (&r.imagery, print::job::draft(&*lock(&state)?, r)?),
+            (None, Some(r)) => (
+                &r.imagery,
+                print::publish::draft_publish(&*lock(&state)?, r)?,
+            ),
             _ => return Err("Name one print.".to_string()),
         };
+        let source = choice
+            .as_ref()
+            .map(|c| c.source.as_str())
+            .filter(|s| matches!(*s, "google" | "google-map"))
+            .ok_or("This print is not over Google's map.")?;
+        let epoch = state
+            .consent
+            .begin_all()
+            .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
         let plans = print::google::plans(
             &draft.scenes,
             print::imagery::PRINT_DPI,
             print::imagery::MAX_SIDE_PX,
         );
+        let session = state
+            .google_sessions
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let [ux, uy, uw, uh] = request.frame.usable();
+        let [mx, my, _, _] = request.frame.map;
         *state
             .google_print
             .lock()
-            .map_err(|_| "Google's map could not be used.".to_string())? =
-            Some(print::google::Session::new(plans.clone()));
-        Ok(plans)
+            .map_err(|_| "Google's map could not be used.".to_string())? = Some(
+            print::google::Session::new(session, source, epoch, request.frame, plans.clone()),
+        );
+        Ok(GooglePrintStarted {
+            session,
+            pages: plans,
+            usable: [ux - mx, uy - my, uw, uh],
+        })
     })
     .await
     .map_err(|e| format!("Preparing the pages stopped unexpectedly: {e}"))?
 }
 
-/// One picture for a print over Google's map: where the map's usable part sits in the window
-/// (CSS pixels), the window's size, the area that part shows, and optionally where Google's
-/// credit line sits.
+/// One picture for a print over Google's map: the print it is for, the page, where Google's map
+/// sits in the window now, and the area the map's usable part shows. Which parts of the window
+/// are kept is native code's choice, made when the print started.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GoogleCapture {
+    session: u64,
     page: usize,
-    rect: [f64; 4],
-    viewport: [f64; 2],
+    frame: print::google::Frame,
     bounds: print::google::Bounds,
-    credit: Option<[f64; 4]>,
 }
 
-/// Takes a picture of the window and keeps the map's part of it for one page of the print that
-/// `plan_google_print` started. The picture itself never leaves native code.
+/// Whether the captured `session` is for the print that asks for it (`choice`, whose grant is
+/// `epoch`): the same capture and Google map, under the consent it started with, unchanged since.
+fn google_session_fits(
+    consent: &tiles::Consent,
+    session: &print::google::Session,
+    choice: &print::imagery::ImageryChoice,
+    epoch: u64,
+) -> CmdResult<()> {
+    if Some(session.id()) != choice.capture || session.source() != choice.source {
+        return Err(
+            "Google's map was captured for another print. Make the pages again.".to_string(),
+        );
+    }
+    if session.epoch() != epoch || !consent.allows_all(epoch) {
+        return Err(tiles::TileError::NotPermitted.to_string());
+    }
+    Ok(())
+}
+
+/// Whether `session` is the print over Google's map that `capture` is for, still allowed and with
+/// the map where it was when it started.
+fn google_session_current(
+    consent: &tiles::Consent,
+    session: Option<&print::google::Session>,
+    capture: &GoogleCapture,
+) -> CmdResult<()> {
+    let session = session
+        .filter(|s| s.id() == capture.session)
+        .ok_or("This picture is not for the print being made. Make the pages again.")?;
+    if !consent.allows_all(session.epoch()) {
+        return Err(tiles::TileError::NotPermitted.to_string());
+    }
+    if !session.frame().same(&capture.frame) {
+        return Err(print::google::FRAME_CHANGED.to_string());
+    }
+    Ok(())
+}
+
+/// Takes a picture of the window and keeps the map's part of it, and Google's credit line, for one
+/// page of the print that `plan_google_print` started. The picture itself never leaves native
+/// code. Checked again once the picture is taken, so a print started, ended or turned off
+/// meanwhile never gets it.
 #[tauri::command]
 async fn capture_google_view(
     app: tauri::AppHandle,
@@ -1081,30 +1186,26 @@ async fn capture_google_view(
 ) -> CmdResult<()> {
     {
         let state = app.state::<AppState>();
-        let started = state
+        let slot = state
             .google_print
             .lock()
-            .map_err(|_| "Google's map could not be used.".to_string())?
-            .is_some();
-        if !started || !state.consent.all() {
-            return Err("No print over Google's map is being made.".into());
-        }
+            .map_err(|_| "Google's map could not be used.".to_string())?;
+        google_session_current(&state.consent, slot.as_ref(), &capture)?;
     }
     let shot = snapshot::take(&webview).await?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let (part, _) = print::google::crop(&shot, capture.viewport, capture.rect)?;
-        let credit = match capture.credit {
-            Some(r) => Some(print::google::crop(&shot, capture.viewport, r)?),
-            None => None,
-        };
         let mut slot = state
             .google_print
             .lock()
             .map_err(|_| "Google's map could not be used.".to_string())?;
+        google_session_current(&state.consent, slot.as_ref(), &capture)?;
         let session = slot
             .as_mut()
             .ok_or("No print over Google's map is being made.")?;
+        let frame = *session.frame();
+        let (part, _) = print::google::crop(&shot, frame.viewport, frame.usable())?;
+        let credit = print::google::crop(&shot, frame.viewport, frame.credit())?;
         session.add(capture.page, &part, capture.bounds, credit)
     })
     .await
@@ -1133,10 +1234,11 @@ async fn prepare_print(
         let _admitted = print_admit(&state.print_busy)?;
         // The library lock covers reading only; map imagery downloads without it.
         let mut draft = print::job::draft(&*lock(&state)?, &request)?;
-        if let (Some(choice), Some(grant)) = (&request.imagery, grant) {
-            add_imagery(&state, &mut draft, choice, grant)?;
-        }
-        keep_print(&state, draft.render()?)
+        let check = match (&request.imagery, grant) {
+            (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant)?,
+            _ => Vec::new(),
+        };
+        keep_print(&state, draft.render()?, check)
     })
     .await
     .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
@@ -1162,10 +1264,11 @@ async fn prepare_publish(
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
         let mut draft = print::publish::draft_publish(&*lock(&state)?, &request)?;
-        if let (Some(choice), Some(grant)) = (&request.imagery, grant) {
-            add_imagery(&state, &mut draft, choice, grant)?;
-        }
-        keep_print(&state, draft.render()?)
+        let check = match (&request.imagery, grant) {
+            (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant)?,
+            _ => Vec::new(),
+        };
+        keep_print(&state, draft.render()?, check)
     })
     .await
     .map_err(|e| format!("Preparing the pages stopped unexpectedly: {e}"))?
@@ -1206,6 +1309,32 @@ async fn print_page_preview(
     .map_err(|e| format!("Drawing the page stopped unexpectedly: {e}"))?
 }
 
+/// What saving asks when Google's map may not have drawn on some pages (from 1); `None` when
+/// there are none.
+fn check_question(pages: &[usize]) -> Option<String> {
+    let list = match pages {
+        [] => return None,
+        [one] => format!("page {one}"),
+        [rest @ .., last] => format!(
+            "pages {} and {last}",
+            rest.iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    Some(format!(
+        "Google's map looked blank in part of {list}: it may not have finished drawing, or it \
+         may be open water or empty land there. Check {} in the preview before saving. Save \
+         anyway?",
+        if pages.len() == 1 {
+            "that page"
+        } else {
+            "those pages"
+        }
+    ))
+}
+
 /// Saves the previewed page named by `token`. Opens the native save dialog; if a file is at the
 /// chosen name, asks in a dialog of the app's own whether to replace that file, and replaces it
 /// only if it is still the file that was found. The window never sends a path. Returns `None`
@@ -1230,6 +1359,23 @@ async fn save_print(
         // Checked now so a stale set is refused before the person picks a file; the lock is
         // dropped at the end of this statement.
         drop(saving.hold_if_bound(&state.store)?);
+        // Asked here, by native code, so a file with pages to check is never saved unasked.
+        if let Some(question) = check_question(&saving.check) {
+            let save = app
+                .dialog()
+                .message(question)
+                .title("Check Google's map first")
+                .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
+                .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
+                    "Save anyway".into(),
+                    "Cancel".into(),
+                ))
+                .parent(&window)
+                .blocking_show();
+            if !save {
+                return Ok(None);
+            }
+        }
         let Some(picked) = app
             .dialog()
             .file()
@@ -1815,6 +1961,7 @@ pub fn run() {
                 print_page: Mutex::new(PrintSlot::default()),
                 print_busy: AtomicBool::new(false),
                 google_print: Mutex::new(None),
+                google_sessions: std::sync::atomic::AtomicU64::new(0),
                 _lock: library_lock,
                 dir: dir.clone(),
                 restored,
@@ -1934,6 +2081,7 @@ mod tests {
         let choice = print::imagery::ImageryChoice {
             source: "osm".into(),
             plan_prints: false,
+            capture: None,
         };
         // Taken when the command arrives, before it waits for the library or another print.
         let grant = print_grant(&consent, &choice).unwrap();
@@ -1964,6 +2112,121 @@ mod tests {
         // With maps off, the print is refused when it arrives.
         consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
         assert!(print_grant(&consent, &choice).is_err());
+    }
+
+    fn google_session(id: u64, epoch: u64) -> print::google::Session {
+        let frame = print::google::Frame {
+            map: [0.0, 0.0, 476.0, 348.0],
+            viewport: [800.0, 600.0],
+        };
+        print::google::Session::new(id, "google", epoch, frame, Vec::new())
+    }
+
+    fn google_capture(session: u64, map: [f64; 4]) -> GoogleCapture {
+        GoogleCapture {
+            session,
+            page: 0,
+            frame: print::google::Frame {
+                map,
+                viewport: [800.0, 600.0],
+            },
+            bounds: print::google::Bounds {
+                west: 0.0,
+                south: 0.0,
+                east: 1.0,
+                north: 0.5,
+            },
+        }
+    }
+
+    #[test]
+    fn a_google_picture_reaches_only_the_print_it_was_taken_for() {
+        // #186 G3: a picture taken while another print started, while maps were turned off and
+        // on, or after the window changed never reaches the print being made.
+        let consent = tiles::Consent::new(tiles::Scope::All);
+        let epoch = consent.begin_all().unwrap();
+        let map = [0.0, 0.0, 476.0, 348.0];
+        let current = google_session(2, epoch);
+        assert!(google_session_current(&consent, Some(&current), &google_capture(2, map)).is_ok());
+        // Print 1's picture arrives after print 2 replaced it.
+        let err =
+            google_session_current(&consent, Some(&current), &google_capture(1, map)).unwrap_err();
+        assert!(err.contains("not for the print being made"), "{err}");
+        assert!(google_session_current(&consent, None, &google_capture(2, map)).is_err());
+        // The window was made wider.
+        let wider = [0.0, 0.0, 676.0, 348.0];
+        let err = google_session_current(&consent, Some(&current), &google_capture(2, wider))
+            .unwrap_err();
+        assert!(err.contains("changed size"), "{err}");
+        // Maps turned off and on again.
+        consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
+        consent.set(tiles::Scope::All, || Ok::<(), ()>(())).unwrap();
+        assert!(google_session_current(&consent, Some(&current), &google_capture(2, map)).is_err());
+        // Street maps only: Google's map is not allowed at all.
+        consent
+            .set(tiles::Scope::Street, || Ok::<(), ()>(()))
+            .unwrap();
+        assert!(consent.begin_all().is_none());
+    }
+
+    #[test]
+    fn a_print_uses_only_its_own_google_capture_under_unchanged_consent() {
+        let consent = tiles::Consent::new(tiles::Scope::All);
+        let epoch = consent.begin_all().unwrap();
+        let session = google_session(5, epoch);
+        let choice = |source: &str, capture| print::imagery::ImageryChoice {
+            source: source.into(),
+            plan_prints: false,
+            capture,
+        };
+        let grant = match print_grant(&consent, &choice("google", Some(5))).unwrap() {
+            PrintGrant::Google { epoch } => epoch,
+            PrintGrant::Tiles { .. } => panic!("a Google grant"),
+        };
+        assert!(google_session_fits(&consent, &session, &choice("google", Some(5)), grant).is_ok());
+        // Another capture, none at all, or the street map captured for the satellite one.
+        for wrong in [
+            choice("google", Some(4)),
+            choice("google", None),
+            choice("google-map", Some(5)),
+        ] {
+            let err = google_session_fits(&consent, &session, &wrong, grant).unwrap_err();
+            assert!(err.contains("another print"), "{err}");
+        }
+        // Maps turned off and on between the capture and the print.
+        consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
+        consent.set(tiles::Scope::All, || Ok::<(), ()>(())).unwrap();
+        let later = consent.begin_all().unwrap();
+        assert!(
+            google_session_fits(&consent, &session, &choice("google", Some(5)), later).is_err()
+        );
+        assert!(
+            google_session_fits(&consent, &session, &choice("google", Some(5)), grant).is_err()
+        );
+    }
+
+    #[test]
+    fn saving_asks_about_each_page_to_check() {
+        assert_eq!(check_question(&[]), None);
+        assert!(check_question(&[2]).unwrap().contains("part of page 2:"));
+        let q = check_question(&[1, 4, 7]).unwrap();
+        assert!(
+            q.contains("pages 1, 4 and 7") && q.contains("those pages"),
+            "{q}"
+        );
+    }
+
+    #[test]
+    fn a_kept_print_carries_its_pages_to_check_to_saving() {
+        let mut slot = PrintSlot::default();
+        let prepared = print::job::Prepared {
+            pdf: vec![1],
+            summaries: Vec::new(),
+            suggested_name: "x.pdf".into(),
+            binding: None,
+        };
+        let token = slot.keep_checked(prepared, vec![2]);
+        assert_eq!(slot.copy(token).unwrap().check, vec![2]);
     }
 
     fn photo(rel: &str, hash: &str, gps: Gps) -> NewPhoto {

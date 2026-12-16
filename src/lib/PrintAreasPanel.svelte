@@ -19,7 +19,7 @@
     type AreaHost,
     type PageSettings,
   } from './printAreas';
-  import { canSavePreview, PAPERS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
+  import { canSavePreview, checkPagesLine, PAPERS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
   import type { PrintableMap } from './online';
@@ -553,6 +553,9 @@
       </p>
       <button class="btn" onclick={() => showPage(pageIndex + 1)} disabled={working || pageIndex >= preview.pages - 1}>Next</button>
     </div>
+    {#if checkPagesLine(preview.checkPages)}
+      <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
+    {/if}
     {#if image === 'failed'}
       <p class="error" role="alert">
         This page could not be shown, so the file cannot be saved from here.

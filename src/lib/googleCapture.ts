@@ -2,26 +2,21 @@
  * Printing over Google's map. Google offers no tiles the app may fetch, so the map is captured
  * from the app's own window: for each page, the map is moved over the page's area at a whole zoom
  * step, Google's embedded map is left to load, and native code takes a picture of the window and
- * keeps the map's part for that page. Pictures are taken away from Google's own buttons and boxes
- * at the map's edges; Google's credit line is captured once per page from the foot of its map,
- * and printed at the foot of the page's map.
+ * keeps the map's part for that page. Native code chooses that part, away from Google's own
+ * buttons and boxes at the map's edges, and keeps Google's credit line from the foot of every
+ * picture; it prints each different line at the foot of the page's map.
  */
-import { api, type GooglePagePlan, type ImageryChoice, type PrintRequest, type PublishRequest } from './api';
+import { api, type GoogleFrame, type GooglePagePlan, type ImageryChoice, type PrintRequest, type PublishRequest } from './api';
 import { GOOGLE_MAXZOOM } from './online';
 
-/**
- * Edges of the map, in CSS pixels, that Google's own buttons, boxes and credit may cover; they are
- * never used as imagery. Google's "View larger map" box sits top left, its zoom buttons bottom
- * right and its logo and credit along the foot.
- */
-export const CAPTURE_MARGIN = { top: 100, right: 64, bottom: 48, left: 12 } as const;
-/** Height of Google's credit line along the foot of its map, in CSS pixels. */
-export const CREDIT_HEIGHT = 30;
 /** Most pictures for one page, and for one file (as native code allows). */
 export const PAGE_SHOTS = 36;
 export const FILE_SHOTS = 600;
-/** Smallest usable part of the map, in CSS pixels; a smaller window is refused. */
-export const MIN_USABLE = { width: 240, height: 160 } as const;
+/**
+ * CSS pixels by which neighbouring pictures overlap, so rounding never leaves a gap between them
+ * (native code refuses a page that is not wholly covered).
+ */
+export const OVERLAP = 4;
 /** The map's world at zoom 0, in CSS pixels (MapLibre's tile size). */
 const WORLD = 512;
 
@@ -67,8 +62,8 @@ export function planShots(
   let zoom = Math.max(0, Math.min(maxZoom, Math.ceil(Number.isFinite(want) ? want : 0)));
   for (;;) {
     const world = WORLD * 2 ** zoom;
-    const cellX = usable.width / world;
-    const cellY = usable.height / world;
+    const cellX = Math.max(1, usable.width - OVERLAP) / world;
+    const cellY = Math.max(1, usable.height - OVERLAP) / world;
     const nx = Math.ceil(spanX / cellX - 1e-9);
     const ny = Math.ceil(spanY / cellY - 1e-9);
     if (nx * ny <= Math.max(1, budget) || zoom === 0) {
@@ -107,25 +102,37 @@ export interface GoogleHost {
   keep(): () => void;
 }
 
+/** Where the host's map sits in the window now. */
+function frameOf(host: GoogleHost): GoogleFrame {
+  const b = host.box();
+  return { map: [b.x, b.y, b.width, b.height], viewport: host.viewport() };
+}
+
+function sameFrame(a: GoogleFrame, b: GoogleFrame): boolean {
+  const x = [...a.map, ...a.viewport];
+  const y = [...b.map, ...b.viewport];
+  return x.every((v, i) => Math.abs(v - y[i]) <= 0.5);
+}
+
+export const FRAME_CHANGED =
+  'The window changed size while Google\'s map was being captured. Keep the window as it is until the capture is done, then try again.';
+
 /**
- * Captures Google's map under every page of the print `target` names, before it is prepared.
- * Throws a message the person can act on.
+ * Captures Google's map under every page of the print `target` names, before it is prepared, and
+ * names the capture in the print's imagery choice so the print uses these pictures and no others.
+ * Stops if the window changes size or the map cannot be moved where a picture needs it. Throws a
+ * message the person can act on.
  */
 export async function captureGoogle(
   host: GoogleHost,
   target: { print: PrintRequest } | { publish: PublishRequest },
 ): Promise<void> {
-  const box = host.box();
-  const m = CAPTURE_MARGIN;
-  const usable = { width: box.width - m.left - m.right, height: box.height - m.top - m.bottom };
-  if (usable.width < MIN_USABLE.width || usable.height < MIN_USABLE.height) {
-    throw "The map is too small to capture Google's map from. Make the window larger, then try again.";
-  }
-  const pages = await api.planGooglePrint(target);
-  const offset = {
-    x: m.left + usable.width / 2 - box.width / 2,
-    y: m.top + usable.height / 2 - box.height / 2,
-  };
+  const frame = frameOf(host);
+  const started = await api.planGooglePrint({ ...target, frame });
+  const { session, pages } = started;
+  const [left, top, width, height] = started.usable;
+  const usable = { width, height };
+  const offset = { x: left + width / 2 - frame.map[2] / 2, y: top + height / 2 - frame.map[3] / 2 };
   const budget = Math.max(1, Math.min(PAGE_SHOTS, Math.floor(FILE_SHOTS / Math.max(1, pages.length))));
   const restore = host.keep();
   try {
@@ -137,19 +144,31 @@ export async function captureGoogle(
         if (!(await host.show(shot))) {
           throw "Google's map did not finish loading. Check the connection, or untick \"Print the map imagery\" and make the page again.";
         }
-        const b = host.box();
-        const nw = host.unproject(m.left, m.top);
-        const se = host.unproject(m.left + usable.width, m.top + usable.height);
+        const now = frameOf(host);
+        if (!sameFrame(frame, now)) throw FRAME_CHANGED;
+        const nw = host.unproject(left, top);
+        const se = host.unproject(left + width, top + height);
+        const centre = host.unproject(frame.map[2] / 2, frame.map[3] / 2);
+        // Near the map's edge the map cannot be moved all the way; that part would be left out.
+        const world = WORLD * 2 ** shot.zoom;
+        const off = Math.max(
+          Math.abs(mercX(centre.lng) - mercX(shot.lng)) * world,
+          Math.abs(mercY(centre.lat) - mercY(shot.lat)) * world,
+        );
+        if (off > 1) {
+          throw `Google's map could not be moved over all of page ${index + 1}, which reaches too near the top or foot of the map. Print an area nearer the equator.`;
+        }
         const east = se.lng < nw.lng ? se.lng + 360 : se.lng;
         await api.captureGoogleView({
+          session,
           page: index,
-          rect: [b.x + m.left, b.y + m.top, usable.width, usable.height],
-          viewport: host.viewport(),
+          frame: now,
           bounds: { west: nw.lng, south: se.lat, east, north: nw.lat },
-          credit: k === 0 ? [b.x, b.y + b.height - CREDIT_HEIGHT, b.width, CREDIT_HEIGHT] : null,
         });
       }
     }
+    const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
+    if (choice) choice.capture = session;
   } finally {
     host.capturing(null);
     restore();

@@ -42,6 +42,9 @@ pub struct ImageryChoice {
     pub source: String,
     #[serde(default)]
     pub plan_prints: bool,
+    /// For Google's map, the number of the capture made for this print (`plan_google_print`).
+    #[serde(default)]
+    pub capture: Option<u64>,
 }
 
 /// What one tile request came back with.

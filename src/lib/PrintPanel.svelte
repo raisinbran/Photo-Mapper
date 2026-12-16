@@ -2,6 +2,7 @@
   import { api, type PrintPreview, type PrintRequest, type PrintSaved } from './api';
   import {
     canSavePreview,
+    checkPagesLine,
     PAPERS,
     PREVIEW_FAILED,
     PRINT_TEXT_MAX,
@@ -164,6 +165,9 @@
       />
     {/if}
     <p>{previewLine(preview)} <span class="muted">{formatBytes(preview.bytes)} PDF.</span></p>
+    {#if checkPagesLine(preview.checkPages)}
+      <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
+    {/if}
     {#if image === 'failed'}
       <p class="error" role="alert">{PREVIEW_FAILED}</p>
     {/if}

@@ -151,8 +151,11 @@
       requests the visible tiles from the chosen service's public servers, which can see the map
       area you look at and your network address. No photos or photo details are sent. The Google
       maps are Google's own embedded map page shown under your photos: Google sees the map area
-      and your network address and may set its own cookies, the map moves in whole zoom steps, and
-      Google's imagery never goes into the app's PDFs. The map stays blank when this is off, and nothing is requested at
+      and your network address and may set its own cookies, and the map moves in whole zoom steps.
+      Printing over an online map is on by default whenever one is shown ("Print the map imagery"
+      in the print panel): for Google's maps the app captures Google's map from this window, page by
+      page, and puts those pictures and Google's credit in the PDF; untick it for pages on white.
+      The map stays blank when this is off, and nothing is requested at
       launch or import. The services are best effort and may pause or refuse requests; tiles are
       cached on this computer.
     </p>

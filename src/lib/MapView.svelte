@@ -134,11 +134,19 @@
     embedTimer = setTimeout(loadEmbedPage, 250);
   }
 
+  /**
+   * Google's page for the view the map shows now, and the centre and zoom it was made for. Loading
+   * the page and printing both use this, so a print waits for the very page the map loads.
+   */
+  function embedFor(which: 'google' | 'google-map', m: MapLibreMap) {
+    const c = m.getCenter().wrap();
+    const zoom = Math.round(m.getZoom());
+    return { src: googleEmbedUrl(which, c.lat, c.lng, zoom), lng: c.lng, lat: c.lat, zoom };
+  }
+
   function loadEmbedPage() {
     if (!map || !embedShown) return;
-    const c = map.getCenter().wrap();
-    const zoom = Math.round(map.getZoom());
-    const src = googleEmbedUrl(embedShown, c.lat, c.lng, zoom);
+    const { src, lng, lat, zoom } = embedFor(embedShown, map);
     const current = embedPages.find((p) => p.ready);
     if (current?.src === src) {
       embedPages = [current];
@@ -146,7 +154,7 @@
     }
     if (embedPages.some((p) => !p.ready && p.src === src)) return;
     // Keep the page on screen and at most one loading; a newer view replaces a page still loading.
-    embedPages = [...(current ? [current] : []), { key: ++embedKey, src, lng: c.lng, lat: c.lat, zoom, ready: false }];
+    embedPages = [...(current ? [current] : []), { key: ++embedKey, src, lng, lat, zoom, ready: false }];
   }
 
   /** A loaded page waits a moment for its imagery to draw, then replaces the one on screen. */
@@ -167,8 +175,7 @@
   async function showGoogle(shot: Shot): Promise<boolean> {
     if (!map || !embedShown) return false;
     map.jumpTo({ center: [shot.lng, shot.lat], zoom: shot.zoom, bearing: 0, pitch: 0 });
-    const c = map.getCenter().wrap();
-    const want = googleEmbedUrl(embedShown, c.lat, c.lng, Math.round(map.getZoom()));
+    const want = embedFor(embedShown, map).src;
     const shown = () => embedPages.some((p) => p.ready && p.src === want);
     const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const end = performance.now() + EMBED_WAIT_MS;
