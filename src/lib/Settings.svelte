@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getVersion as maplibreVersion } from 'maplibre-gl';
-  import { COPYRIGHT, versionLine } from './about';
+  import { AUTHOR, COPYRIGHT, versionLine } from './about';
   import type { AppInfo } from './api';
   import type { CustomImagery } from './online';
   import type { BackupState } from './backupJob';
@@ -370,6 +370,9 @@
     <h2 id="about">About</h2>
     <p>{versionLine(info?.appVersion)}</p>
     <p class="note">{COPYRIGHT}.</p>
+    <p class="note">
+      Not for distribution or unauthorized use. Authorized only for its owner, {AUTHOR}.
+    </p>
     <p class="note">
       Your library, photo details and drawings are kept on this computer. The app does not send your
       photos or photo details; it requests map tiles from the chosen online map service when you

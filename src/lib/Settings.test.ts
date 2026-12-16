@@ -64,3 +64,13 @@ describe('Settings layout', () => {
     view.destroy();
   });
 });
+
+describe('Settings About', () => {
+  it('says the app is not for distribution and is authorized only for its owner', () => {
+    const view = render(Settings as never, props());
+    const text = view.target.querySelector('#about')?.parentElement?.textContent ?? '';
+    expect(text).toContain('Not for distribution or unauthorized use');
+    expect(text).toContain('Authorized only for its owner, BJC');
+    view.destroy();
+  });
+});
