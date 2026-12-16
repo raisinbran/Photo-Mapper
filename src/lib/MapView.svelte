@@ -188,7 +188,10 @@
     if (!map || !embedShown) return;
     // The page is centred on the place under its own centre, not the map's centre. The centre is
     // sent exactly: a rounded centre would push Google's logo and copyright out of the panel.
-    const c = embedCentre();
+    const centre = embedCentre();
+    // Google's page is never centred nearer the poles than GOOGLE_MAX_LAT; the page records the
+    // centre it was really asked for, so it stays aligned (the patches are hidden if it is shifted).
+    const c = { lng: centre.lng, lat: embedLat(centre.lat) };
     const zoom = Math.max(0, Math.round(map.getZoom()));
     const src = googleEmbedUrl(embedShown, c.lat, c.lng, zoom);
     const current = embedPages.find((p) => p.ready);
