@@ -349,13 +349,14 @@ fn text_mask(strip: &RgbImage) -> Vec<bool> {
 }
 
 /// The data credit ("Map data © … Imagery © …") out of Google's credit bar, without the links
-/// beside it. The bar's items are told apart by their text, as the gaps between their boxes vanish
+/// beside it. Taken only when the line is drawn: lines are compared as whole bars, whose right
+/// edge does not move with the imagery as this cut can. The bar's items are told apart by their text, as the gaps between their boxes vanish
 /// over pale imagery. The bar reads: keyboard shortcuts, data credit, terms, report. The credit is
 /// taken only when the widest item is also third from the right; otherwise the whole bar is kept,
 /// so that a link is never printed in its place.
-fn data_credit(bar: RgbImage) -> RgbImage {
+fn data_credit(bar: &RgbImage) -> RgbImage {
     let (w, h) = bar.dimensions();
-    let mask = text_mask(&bar);
+    let mask = text_mask(bar);
     // Word spaces are narrower than this; the padding between two items is wider.
     let max_space = h / 2;
     let mut items: Vec<(u32, u32)> = Vec::new();
@@ -379,9 +380,9 @@ fn data_credit(bar: RgbImage) -> RgbImage {
             let pad = h * 5 / 14;
             let left = items[i].0.saturating_sub(pad);
             let right = (items[i].1 + pad + 1).min(w);
-            image::imageops::crop_imm(&bar, left, 0, right - left, h).to_image()
+            image::imageops::crop_imm(bar, left, 0, right - left, h).to_image()
         }
-        _ => bar,
+        _ => bar.clone(),
     }
 }
 
@@ -406,7 +407,7 @@ fn credit_bar(strip: &RgbImage) -> RgbImage {
     if w - left < h * 4 {
         return strip.clone();
     }
-    data_credit(image::imageops::crop_imm(strip, left, 0, w - left, h).to_image())
+    image::imageops::crop_imm(strip, left, 0, w - left, h).to_image()
 }
 
 /// Whether two credit lines say the same thing: their text is in the same places from the right.
@@ -629,7 +630,8 @@ impl Session {
             }
             let mut above = 0.0;
             for ((strip, css), _) in &credits {
-                above += paint_credit(&mut canvas, self.plans[page].ppi, strip, *css, above);
+                let line = data_credit(strip);
+                above += paint_credit(&mut canvas, self.plans[page].ppi, &line, *css, above);
             }
             self.done[page] = Some(super::imagery::encode(&canvas)?);
         }
@@ -1125,7 +1127,7 @@ mod tests {
                     whole.put_pixel(x, y, image::Rgb([top; 3]));
                 }
             }
-            let kept = credit_bar(&whole);
+            let kept = data_credit(&whole);
             assert_eq!(
                 kept,
                 image::imageops::crop_imm(&whole, 91, 0, kept.width(), 14).to_image()
@@ -1143,8 +1145,27 @@ mod tests {
             &[(301, 8)][..],
         ] {
             let whole = bar(items, [50, 60, 40]);
-            assert_eq!(credit_bar(&whole), whole, "{items:?}");
+            assert_eq!(data_credit(&whole), whole, "{items:?}");
         }
+    }
+
+    #[test]
+    fn a_line_whose_cut_would_move_is_still_printed_once() {
+        // Seen live: imagery through the bar fades the credit's last letter in one picture, which
+        // moves the cut, but not the bar.
+        let whole = bar(&[(90, 2), (301, 8), (41, 1), (101, 4)], [50, 60, 40]);
+        let mut faded = whole.clone();
+        for x in [384, 382] {
+            for y in 4..10 {
+                faded.put_pixel(x, y, image::Rgb([150, 150, 150]));
+            }
+        }
+        assert_ne!(data_credit(&whole).width(), data_credit(&faded).width());
+        let mut s = session(plans(&[scene(strip_area())], 96.0, 4000));
+        let [west, east] = halves();
+        s.add(0, &textured(1), west, (whole, 1.0)).unwrap();
+        s.add(0, &textured(2), east, (faded, 1.0)).unwrap();
+        assert_eq!(s.current.as_ref().unwrap().credits.len(), 1);
     }
 
     #[test]
