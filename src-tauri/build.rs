@@ -64,6 +64,8 @@ const COMMANDS: &[&str] = &[
     "reorder_print_areas",
     "prepare_publish",
     "print_page_preview",
+    "plan_google_print",
+    "capture_google_view",
     "list_groups",
     "create_group",
     "rename_group",

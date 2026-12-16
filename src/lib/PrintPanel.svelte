@@ -2,6 +2,7 @@
   import { api, type PrintPreview, type PrintRequest, type PrintSaved } from './api';
   import {
     canSavePreview,
+    checkPagesLine,
     PAPERS,
     PREVIEW_FAILED,
     PRINT_TEXT_MAX,
@@ -22,6 +23,7 @@
     imagery = $bindable(),
     planPrints = $bindable(),
     request,
+    before,
     onareas,
     ondismiss,
   }: {
@@ -36,6 +38,8 @@
     planPrints: boolean;
     /** The request for the map's view right now, or why there is nothing to print. */
     request: () => PrintRequest | string;
+    /** Work done before the page is made, such as capturing Google's map; throws why it failed. */
+    before?: (r: PrintRequest) => Promise<void>;
     /** Switches to printing several saved areas into one file. */
     onareas: () => void;
     ondismiss: () => void;
@@ -69,6 +73,7 @@
     }
     stage = 'preparing';
     try {
+      if (before) await before(r);
       preview = await api.preparePrint(r);
       stage = 'preview';
     } catch (e) {
@@ -160,6 +165,9 @@
       />
     {/if}
     <p>{previewLine(preview)} <span class="muted">{formatBytes(preview.bytes)} PDF.</span></p>
+    {#if checkPagesLine(preview.checkPages)}
+      <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
+    {/if}
     {#if image === 'failed'}
       <p class="error" role="alert">{PREVIEW_FAILED}</p>
     {/if}

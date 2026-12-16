@@ -4,6 +4,7 @@ import { toLines, type MapDrawing } from './drawings';
 import {
   buildPrintRequest,
   canSavePreview,
+  checkPagesLine,
   defaultPrintSettings,
   previewLine,
   printArea,
@@ -89,21 +90,24 @@ describe('printArea', () => {
 describe('printNotes', () => {
   it('says before the page is made what it leaves out and how it differs from the map', () => {
     const on = printNotes(true).join(' ');
-    expect(on).toMatch(/Google's embedded map is not printed/);
+    expect(on).toMatch(/on white/);
     expect(on).toMatch(/Each photo is its own dot/);
     expect(on).toMatch(/whatever their opacity/);
     expect(on).toMatch(/half-inch margins/);
     expect(printNotes(false).join(' ')).not.toMatch(/online/);
     expect(printNotes(false).join(' ')).toMatch(/no background map/);
-    const usgs = { source: 'usgs', label: 'Aerial photos (US)', maptiler: false };
+    const usgs = { source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false };
     expect(printNotes(true, usgs, true)[0]).toMatch(/over the map shown now, Aerial photos \(US\), with its credit/);
     expect(printNotes(true, usgs, false)[0]).toMatch(/on white, without the map/);
+    const google = { source: 'google', label: 'Google satellite', maptiler: false, google: true };
+    expect(printNotes(true, google, true)[0]).toMatch(/captured from this window with Google's credit/);
+    expect(printNotes(true, google, true)[0]).toMatch(/non-commercial or personal use/);
   });
 });
 
 describe('imageryChoice', () => {
-  const usgs = { source: 'usgs', label: 'Aerial photos (US)', maptiler: false };
-  const maptiler = { source: 'maptiler', label: 'MapTiler satellite (your key)', maptiler: true };
+  const usgs = { source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false };
+  const maptiler = { source: 'maptiler', label: 'MapTiler satellite (your key)', maptiler: true, google: false };
   it('asks for the shown map only while the person keeps it ticked', () => {
     expect(imageryChoice(usgs, true, true)).toEqual({ source: 'usgs', planPrints: false });
     expect(imageryChoice(usgs, false, true)).toBeNull();
@@ -163,6 +167,7 @@ describe('print text', () => {
     suggestedName: 'Photo map.pdf',
     bytes: 2048,
     pages: 1,
+    checkPages: [],
   });
   it('says what the page holds', () => {
     expect(previewLine(preview(1, 0))).toBe('The page shows 1 photo.');
@@ -174,5 +179,13 @@ describe('print text', () => {
     const r = savedLines({ fileName: 'a.pdf', bytes: 1, replaced: true, tempLeft: '.a.pdf.tmp' });
     expect(r.text).toBe('Replaced a.pdf with the new page.');
     expect(r.left).toContain('.a.pdf.tmp');
+  });
+});
+
+describe('checkPagesLine', () => {
+  it("names the pages where Google's map may not have drawn, and nothing when there are none", () => {
+    expect(checkPagesLine([])).toBeNull();
+    expect(checkPagesLine([3])).toMatch(/part of page 3\. .*Check that page before saving/);
+    expect(checkPagesLine([1, 2, 5])).toMatch(/pages 1, 2 and 5\. .*Check those pages/);
   });
 });

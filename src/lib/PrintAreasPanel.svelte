@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type Extent, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet } from './api';
+  import { api, type Extent, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type PublishRequest } from './api';
   import AreaOverlay from './AreaOverlay.svelte';
   import {
     buildPublishRequest,
@@ -19,7 +19,7 @@
     type AreaHost,
     type PageSettings,
   } from './printAreas';
-  import { canSavePreview, PAPERS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
+  import { canSavePreview, checkPagesLine, PAPERS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
   import type { PrintableMap } from './online';
@@ -31,6 +31,7 @@
     map,
     imagery = $bindable(),
     planPrints = $bindable(),
+    before,
     onshow,
     ondismiss,
   }: {
@@ -45,6 +46,8 @@
     imagery: boolean;
     /** The person's word that their MapTiler plan includes printing. */
     planPrints: boolean;
+    /** Work done before the pages are made, such as capturing Google's map; throws why it failed. */
+    before?: (r: PublishRequest) => Promise<void>;
     /** Frames the map on an area. */
     onshow: (e: Extent) => void;
     ondismiss: () => void;
@@ -260,6 +263,7 @@
     const key = keyPage ? { paper: keyPaper, landscape: keyLandscape } : null;
     const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery);
     try {
+      if (before) await before(request);
       const p = await api.preparePublish(request);
       preview = p;
       previewAreas = includedAreas(set);
@@ -549,6 +553,9 @@
       </p>
       <button class="btn" onclick={() => showPage(pageIndex + 1)} disabled={working || pageIndex >= preview.pages - 1}>Next</button>
     </div>
+    {#if checkPagesLine(preview.checkPages)}
+      <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
+    {/if}
     {#if image === 'failed'}
       <p class="error" role="alert">
         This page could not be shown, so the file cannot be saved from here.

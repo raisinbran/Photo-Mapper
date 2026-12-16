@@ -83,11 +83,13 @@ export function imageryChoice(map: PrintableMap | null, wanted: boolean, planPri
  */
 export function printNotes(online: boolean, map: PrintableMap | null = null, wanted = false): string[] {
   const under = map && wanted
-    ? `The page shows the photos and drawings over the map shown now, ${map.label}, with its credit. Downloading it can take a minute for a large area.`
+    ? map.google
+      ? `The page shows the photos and drawings over the map shown now, ${map.label}, captured from this window with Google's credit. While it is captured, the window shows only the map; many pages can take several minutes. Google allows printing its maps for non-commercial or personal use.`
+      : `The page shows the photos and drawings over the map shown now, ${map.label}, with its credit. Downloading it can take a minute for a large area.`
     : map
       ? 'The page shows the photos and drawings on white, without the map.'
       : online
-        ? "Google's embedded map is not printed. The page shows the photos and drawings on white."
+        ? 'The page shows the photos and drawings on white.'
         : 'The page shows the photos and drawings on white, with no background map.';
   return [
     under,
@@ -99,6 +101,18 @@ export function printNotes(online: boolean, map: PrintableMap | null = null, wan
 
 /** Where the preview image stands: Save is offered only for a page the person has seen. */
 export type PreviewImage = 'loading' | 'shown' | 'failed';
+
+/**
+ * What the preview says when Google's map may not have drawn on some pages (a picture was nearly
+ * one colour); null when there are none. Saving asks again in a window of its own.
+ */
+export function checkPagesLine(pages: number[]): string | null {
+  if (pages.length === 0) return null;
+  const list =
+    pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.slice(0, -1).join(', ')} and ${pages[pages.length - 1]}`;
+  const which = pages.length === 1 ? 'that page' : 'those pages';
+  return `Google's map looked blank in part of ${list}. It may not have finished drawing, or it may be open water or empty land there. Check ${which} before saving.`;
+}
 
 export function canSavePreview(image: PreviewImage): boolean {
   return image === 'shown';

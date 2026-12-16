@@ -8,6 +8,7 @@
 //! outside the printed area.
 
 pub mod areas;
+pub mod google;
 pub mod imagery;
 pub mod job;
 mod pdf;

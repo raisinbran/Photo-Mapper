@@ -290,7 +290,12 @@ export type PrintRequest = {
  * The online map to print under a page, named the way its map layer is (`usgs`, `custom-<id>`...).
  * `planPrints` is the person's word that their MapTiler plan includes printing.
  */
-export type ImageryChoice = { source: string; planPrints: boolean };
+export type ImageryChoice = {
+  source: string;
+  planPrints: boolean;
+  /** For Google's map, the number of the capture made for this print (`planGooglePrint`). */
+  capture?: number;
+};
 export type PrintSummary = { photos: number; paths: number; mapBox: [number, number, number, number]; scaleBarM: number };
 /** A composed page: an SVG drawn from the PDF that saving writes, and the number that names it. */
 export type PrintPreview = {
@@ -303,6 +308,8 @@ export type PrintPreview = {
   bytes: number;
   /** Pages in the file; the preview shows the first. */
   pages: number;
+  /** Pages (from 1) where Google's map may not have drawn; saving asks about them first. */
+  checkPages: number[];
 };
 /** Another page of a prepared file, drawn from the same bytes. */
 export type PrintPagePreview = { svg: string; widthPt: number; heightPt: number; summary: PrintSummary };
@@ -335,6 +342,24 @@ export type PublishRequest = {
   photos: PrintRequest['photos'];
   drawings: PrintRequest['drawings'];
   imagery: ImageryChoice | null;
+};
+/** The area one page's map shows (degrees; east may pass 180) and its imagery's size in pixels. */
+export type GooglePagePlan = { west: number; south: number; east: number; north: number; width: number; height: number };
+/** Where Google's map sits in the window, in CSS pixels: its box (x, y, width, height) and the window's size. */
+export type GoogleFrame = { map: [number, number, number, number]; viewport: [number, number] };
+/**
+ * A print over Google's map, started: the number its pictures and the print name, each page's area
+ * and size, and the part of the map that pictures keep (left, top, width, height from the map's top left).
+ */
+export type GooglePrintStarted = { session: number; pages: GooglePagePlan[]; usable: [number, number, number, number] };
+/** One window picture for a print over Google's map. Native code chooses which parts of the window are kept. */
+export type GoogleCapture = {
+  session: number;
+  page: number;
+  /** Where the map is now; a window that changed since the print started is refused. */
+  frame: GoogleFrame;
+  /** The area the map's usable part shows, in degrees. */
+  bounds: { west: number; south: number; east: number; north: number };
 };
 export type PrintSaved = { fileName: string; bytes: number; replaced: boolean; tempLeft: string | null };
 
@@ -456,6 +481,11 @@ export const api = {
   reorderPrintAreas: (setId: number, ids: number[]) => invoke<void>('reorder_print_areas', { setId, ids }),
   /** Composes the set's file from the library; refused if the set or the content changed. */
   preparePublish: (request: PublishRequest) => invoke<PrintPreview>('prepare_publish', { request }),
+  /** Starts a print over Google's map: the area and size each page needs captured. */
+  planGooglePrint: (target: ({ print: PrintRequest } | { publish: PublishRequest }) & { frame: GoogleFrame }) =>
+    invoke<GooglePrintStarted>('plan_google_print', { request: target }),
+  /** Takes a picture of the window and keeps the map's part for one page of that print. */
+  captureGoogleView: (capture: GoogleCapture) => invoke<void>('capture_google_view', { capture }),
   /** Page `page` (from 0) of the file `token` names. */
   printPagePreview: (token: number, page: number) =>
     invoke<PrintPagePreview>('print_page_preview', { token, page }),

@@ -45,6 +45,7 @@ const file: PrintPreview = {
   suggestedName: 'Site.pdf',
   bytes: 4096,
   pages: 3,
+  checkPages: [],
 };
 const still: CameraState = { moving: false, bearing: 0, pitch: 0, bounds: { west: 10, south: 20, east: 11, north: 21 } };
 
@@ -55,7 +56,7 @@ async function mountPanel(camera: CameraState | null = still) {
     host: null,
     camera: () => camera,
     content: () => ({ photos: [{ id: 5, lon: 0.5, lat: 0.5 }], drawings: [], imagery: { source: 'usgs', planPrints: false } }),
-    map: { source: 'usgs', label: 'Aerial photos (US)', maptiler: false },
+    map: { source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false },
     imagery: true,
     planPrints: false,
     ...calls,
