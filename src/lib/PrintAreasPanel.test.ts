@@ -54,7 +54,10 @@ async function mountPanel(camera: CameraState | null = still) {
   mounted = render(PrintAreasPanel, {
     host: null,
     camera: () => camera,
-    content: () => ({ photos: [{ id: 5, lon: 0.5, lat: 0.5 }], drawings: [] }),
+    content: () => ({ photos: [{ id: 5, lon: 0.5, lat: 0.5 }], drawings: [], imagery: { source: 'usgs', planPrints: false } }),
+    map: { source: 'usgs', label: 'Aerial photos (US)', maptiler: false },
+    imagery: true,
+    planPrints: false,
     ...calls,
   });
   await mounted.settle();
@@ -165,6 +168,7 @@ describe('PrintAreasPanel', () => {
       ],
       photos: [{ id: 5, lon: 0.5, lat: 0.5 }],
       drawings: [],
+      imagery: { source: 'usgs', planPrints: false },
     });
     expect(text()).toContain('Page 1 of 3: Key page');
     expect(text()).toContain('You have looked at 0 of 3 pages.');

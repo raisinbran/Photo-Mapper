@@ -50,7 +50,7 @@
   import ExportPanel from './lib/ExportPanel.svelte';
   import PrintPanel from './lib/PrintPanel.svelte';
   import PrintAreasPanel from './lib/PrintAreasPanel.svelte';
-  import { buildPrintRequest, defaultPrintSettings, printArea, printBlocked } from './lib/printJob';
+  import { buildPrintRequest, defaultPrintSettings, imageryChoice, printArea, printBlocked } from './lib/printJob';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
   import { createPlacementGuards, drawingFrame, holdsMap, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
@@ -63,9 +63,11 @@
   import { tooltip } from './lib/tooltip';
   import {
     NO_KEYS,
+    printableMap,
     readBasemap,
     readKeys,
     readScope,
+    shownBasemap,
     usableBasemap,
     type Basemap,
     type CustomImagery,
@@ -94,6 +96,9 @@
   let groupNote = $state<string | null>(null);
   let onlineScope = $state<OnlineScope>('off');
   const online = $derived(onlineScope !== 'off');
+  /** Whether to print the shown map under a page, and the person's word on their MapTiler plan. */
+  let printImagery = $state(true);
+  let maptilerPrints = $state(localStorage.getItem('pm.maptilerPrints') === 'yes');
   let onlineError = $state<string | null>(null);
   /** The person's own imagery source (host and credit only), once known. */
   let custom = $state<CustomImagery | null>(null);
@@ -108,6 +113,14 @@
   let customBusy = $state(false);
   let showMissing = $state(localStorage.getItem('pm.showMissing') !== 'false');
   let basemap = $state<Basemap>(readBasemap(localStorage.getItem('pm.basemap')));
+  /** What the map may load: nothing online until the choice it needs (own source, key) is read. */
+  const mapScope = $derived<OnlineScope>(
+    (customLoaded || basemap !== 'custom') && (keysLoaded || (basemap !== 'esri' && basemap !== 'maptiler'))
+      ? onlineScope
+      : 'off',
+  );
+  /** The map shown now, as a page can print it under the photos and drawings. */
+  const printMap = $derived(printableMap(shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys)), custom));
   let readyMs = $state<number | null>(null);
   let error = $state<string | null>(null);
   let mapView = $state<MapView>();
@@ -197,6 +210,7 @@
   $effect(() => localStorage.setItem('pm.sort', sort));
   $effect(() => localStorage.setItem('pm.showMissing', String(showMissing)));
   $effect(() => localStorage.setItem('pm.basemap', basemap));
+  $effect(() => localStorage.setItem('pm.maptilerPrints', maptilerPrints ? 'yes' : 'no'));
   // A photo hidden by the toggle or a filter can't stay selected: its header and preview would linger.
   $effect(() => {
     if (selectedId !== null && !shown.some((p) => p.id === selectedId)) selectedId = null;
@@ -478,7 +492,7 @@
     if (why) return why;
     const area = printArea(mapView?.camera() ?? null);
     if (typeof area === 'string') return area;
-    return buildPrintRequest(printSettings, area, plottable, mapLayers);
+    return buildPrintRequest(printSettings, area, plottable, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints));
   }
 
   /** What the map draws now, for publishing a print set; each sheet keeps what is inside its area. */
@@ -488,6 +502,7 @@
     return {
       photos: plottable.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
       drawings: mapLayers.map((d) => ({ id: d.id, display: d.display })),
+      imagery: imageryChoice(printMap, printImagery, maptilerPrints),
     };
   }
 
@@ -781,9 +796,7 @@
               bind:this={mapView}
               points={plottable}
               frame={framed}
-              scope={(customLoaded || basemap !== 'custom') && (keysLoaded || (basemap !== 'esri' && basemap !== 'maptiler'))
-                ? onlineScope
-                : 'off'}
+              scope={mapScope}
               basemap={usableBasemap(basemap, custom, mapKeys)}
               onbasemap={(b) => (basemap = b)}
               {custom}
@@ -835,6 +848,9 @@
             <PrintPanel
               bind:settings={printSettings}
               {online}
+              map={printMap}
+              bind:imagery={printImagery}
+              bind:planPrints={maptilerPrints}
               request={printRequest}
               onareas={() => (printMode = 'areas')}
               ondismiss={closePrint}
@@ -844,6 +860,9 @@
               host={mapView?.areaHost() ?? null}
               camera={() => mapView?.camera() ?? null}
               content={printContent}
+              map={printMap}
+              bind:imagery={printImagery}
+              bind:planPrints={maptilerPrints}
               onshow={(e) => mapView?.frameBox([[e.west, e.south], [e.east, e.north]])}
               ondismiss={closePrint}
             />

@@ -8,12 +8,14 @@
 //! outside the printed area.
 
 pub mod areas;
+pub mod imagery;
 pub mod job;
 mod pdf;
 pub mod preview;
 pub mod publish;
 
 use crate::cad::Fill;
+pub use pdf::Jpeg;
 use pdf::{encodable, fit_text, text_width, wrap, Canvas};
 use serde::{Deserialize, Serialize};
 
@@ -160,6 +162,9 @@ pub struct Scene {
     pub photos: Vec<Marker>,
     pub drawings: Vec<Path>,
     pub outlines: Vec<Outline>,
+    /// Map imagery stretched over the whole map box, under everything else (`imagery`). Its
+    /// credit is one of the `attribution` lines.
+    pub backdrop: Option<Jpeg>,
 }
 
 /// Most pages one file takes.
@@ -376,6 +381,18 @@ pub fn centre(e: Extent) -> (f64, f64) {
 pub(crate) fn projects_large_enough(e: Extent) -> bool {
     let (lo, hi) = (mercator(e.west, e.south), mercator(e.east, e.north));
     hi[0] - lo[0] >= MIN_PROJECTED_SPAN && hi[1] - lo[1] >= MIN_PROJECTED_SPAN
+}
+
+/// The box the map fills on the scene's page, in points (x, y, width, height), and the extent's
+/// corners on the unit-sphere Web Mercator (south-west, north-east), as the composer draws them.
+pub(crate) fn map_placement(scene: &Scene) -> ([f64; 4], [f64; 2], [f64; 2]) {
+    let e = scene.extent;
+    let v = View::new(map_frame(scene.page), e);
+    (
+        v.map_box,
+        mercator(e.west, e.south),
+        mercator(e.east, e.north),
+    )
 }
 
 /// Width the title and subtitle may use on a page, beside the north arrow.
@@ -884,6 +901,21 @@ where
 }
 
 /// One page's size, drawing and summary.
+/// Runs the checks `compose` makes before it draws anything: the text, the scale and the footer
+/// layout with every credit. Lets a caller refuse a page before it downloads imagery for it.
+pub fn check_layout(scene: &Scene) -> Result<(), PrintError> {
+    validate(scene)?;
+    let (w, _) = scene.page.size();
+    let v = View::new(map_frame(scene.page), scene.extent);
+    if !finite(&v.map_box) || !v.k.is_finite() || v.k <= 0.0 {
+        return Err(invalid("the area cannot be scaled onto this page"));
+    }
+    if v.map_box[2] < 1.0 || v.map_box[3] < 1.0 {
+        return Err(invalid("the area is too narrow to show on this page"));
+    }
+    footer(scene, &v, w).map(|_| ())
+}
+
 fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
     validate(scene)?;
     let (w, h) = scene.page.size();
@@ -903,6 +935,9 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
     c.save();
     c.rect(bx, by, bw, bh);
     c.clip();
+    if let Some(image) = &scene.backdrop {
+        c.image(image.clone(), bx, by, bw, bh);
+    }
     let paths = draw_drawings(&mut c, &v, &scene.drawings);
     let photos = draw_markers(&mut c, &v, &scene.photos);
     draw_outlines(&mut c, &v, &scene.outlines);
@@ -1011,6 +1046,7 @@ mod tests {
             },
             photos: vec![],
             drawings: vec![],
+            backdrop: None,
             outlines: vec![],
         }
     }
@@ -1065,6 +1101,45 @@ mod tests {
             assert!(x >= frame[0] && y >= frame[1]);
             assert!(x + bw <= frame[0] + frame[2] + 1e-9 && y + bh <= frame[1] + frame[3] + 1e-9);
         }
+    }
+
+    #[test]
+    fn map_imagery_fills_the_map_box_under_everything_else() {
+        let mut s = scene();
+        s.photos = vec![Marker {
+            id: 1,
+            lon: 0.0,
+            lat: 0.0,
+        }];
+        s.drawings = vec![line(&[[-0.5, -0.5], [0.5, 0.5]])];
+        s.backdrop = Some(Jpeg {
+            bytes: vec![0xff, 0xd8, 0xff, 0xd9],
+            width: 4,
+            height: 3,
+        });
+        let (pdf, summary) = render(&s).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let [x, y, w, h] = summary.map_box;
+        let place = format!(
+            "{} 0 0 {} {} {} cm\n/Im0 Do",
+            pdf::num_for_test(w),
+            pdf::num_for_test(h),
+            pdf::num_for_test(x),
+            pdf::num_for_test(y)
+        );
+        let at = text
+            .find(&place)
+            .expect("the image is placed on the map box");
+        // After the map's clip, and before the drawing's line and the photo's marker.
+        assert!(text.find("W n").unwrap() < at);
+        assert!(at < text.find(" l\n").unwrap());
+        assert!(at < text.find(" c\n").unwrap());
+        assert_eq!((summary.photos, summary.paths), (1, 1));
+        let svg = preview::preview(&pdf).unwrap().svg;
+        assert!(svg.contains("<image ") && svg.contains("data:image/jpeg;base64,"));
+        // Without imagery the page holds no image at all.
+        let (plain, _) = render(&scene()).unwrap();
+        assert!(!String::from_utf8_lossy(&plain).contains("/XObject"));
     }
 
     #[test]

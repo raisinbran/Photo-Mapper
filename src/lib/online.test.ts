@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  printableMap,
   BASEMAPS,
   DEFAULT_BASEMAP,
   basemapChoices,
@@ -215,5 +216,21 @@ describe('Google embed', () => {
     expect(googleEmbedUrl('google', Number.NaN, Infinity, -3)).toBe(
       'https://www.google.com/maps?ll=0.000000,0.000000&z=1&t=k&output=embed',
     );
+  });
+});
+
+describe('printableMap', () => {
+  const own = { host: 'tiles.example.org', credit: 'Example', id: 'a'.repeat(32) };
+  it('names the shown tile map the way its layer fetches tiles', () => {
+    expect(printableMap('usgs', null)).toEqual({ source: 'usgs', label: 'Aerial photos (US)', maptiler: false });
+    expect(printableMap('esri', null)?.source).toBe('esri');
+    expect(printableMap('maptiler', null)?.maptiler).toBe(true);
+    expect(printableMap('custom', own)).toEqual({ source: `custom-${own.id}`, label: 'Own source (tiles.example.org)', maptiler: false });
+  });
+  it("offers nothing when no map is shown, for Google's embedded pages, or for an own source that is gone", () => {
+    expect(printableMap(null, null)).toBeNull();
+    expect(printableMap('google', null)).toBeNull();
+    expect(printableMap('google-map', null)).toBeNull();
+    expect(printableMap('custom', null)).toBeNull();
   });
 });

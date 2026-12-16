@@ -877,6 +877,113 @@ fn keep_print(state: &AppState, prepared: print::job::Prepared) -> CmdResult<Pri
     })
 }
 
+/// The map's own tile client as the printer uses it: every tile under the consent the request
+/// began with, so switching online maps off stops a print that is still downloading.
+struct PrintTiles<'a> {
+    client: std::sync::Arc<tiles::TileClient>,
+    source: tiles::Source,
+    consent: &'a tiles::Consent,
+    epoch: u64,
+}
+
+impl print::imagery::TileSource for PrintTiles<'_> {
+    fn max_zoom(&self) -> u32 {
+        self.source.max_zoom()
+    }
+    fn fetch(&self, z: u32, x: u32, y: u32) -> Result<print::imagery::Fetched, String> {
+        let key = tiles::TileKey::new(self.source, z, x, y).map_err(|e| e.to_string())?;
+        let allowed = || self.consent.allows(self.source, self.epoch);
+        match self.client.tile_if(key, &allowed) {
+            Ok(bytes) => Ok(print::imagery::Fetched::Image(bytes)),
+            Err(tiles::TileError::Missing) => Ok(print::imagery::Fetched::Missing),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    fn forget(&self, z: u32, x: u32, y: u32) {
+        if let Ok(key) = tiles::TileKey::new(self.source, z, x, y) {
+            self.client.forget(key);
+        }
+    }
+}
+
+/// Puts the chosen online map's imagery under every page, with its credit. The window names the
+/// map the way its map layer does; the address, any key and the credit come from native state.
+/// The map a print asked for and the online-maps consent it was asked under. Taken when the
+/// command arrives, before it waits for the library or another print, so turning online maps off
+/// (even if they are turned on again) while it waits stops it: every tile checks this grant.
+struct PrintGrant {
+    source: tiles::Source,
+    custom_id: Option<String>,
+    epoch: u64,
+}
+
+fn print_grant(
+    consent: &tiles::Consent,
+    choice: &print::imagery::ImageryChoice,
+) -> CmdResult<PrintGrant> {
+    let (source, custom_id) = match tiles::parse_custom_name(&choice.source) {
+        Some(id) => (tiles::Source::Custom, Some(id.to_string())),
+        None => (
+            tiles::Source::parse(&choice.source).ok_or("Unknown map source.")?,
+            None,
+        ),
+    };
+    let epoch = consent
+        .begin(source)
+        .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
+    Ok(PrintGrant {
+        source,
+        custom_id,
+        epoch,
+    })
+}
+
+fn add_imagery(
+    state: &AppState,
+    draft: &mut print::job::Draft,
+    choice: &print::imagery::ImageryChoice,
+    grant: PrintGrant,
+) -> CmdResult<()> {
+    use print::imagery;
+    let PrintGrant {
+        source,
+        custom_id,
+        epoch,
+    } = grant;
+    let dpi = imagery::PRINT_DPI;
+    if source == tiles::Source::MapTiler {
+        imagery::maptiler_allows(&draft.scenes, choice.plan_prints, dpi)?;
+    }
+    if !state.consent.allows(source, epoch) {
+        return Err(tiles::TileError::NotPermitted.to_string());
+    }
+    let (client, credit) = match custom_id.as_deref() {
+        Some(id) => {
+            let info = state
+                .tiles
+                .custom_info()
+                .filter(|c| c.id == id)
+                .ok_or_else(|| tiles::TileError::StaleSource.to_string())?;
+            (state.tiles.get_custom(id), info.credit)
+        }
+        None => (state.tiles.get(source), imagery::credit(source).to_string()),
+    };
+    let tiles = PrintTiles {
+        client: client.map_err(|e| e.to_string())?,
+        source,
+        consent: &state.consent,
+        epoch,
+    };
+    imagery::underlay(
+        &mut draft.scenes,
+        &tiles,
+        dpi,
+        imagery::service_name(source),
+        &credit,
+        imagery::file_tiles(source),
+    )
+}
+
 /// Composes the page from the library as it is now (refusing it if anything differs from what
 /// the window showed) and keeps the PDF for saving. A newer page replaces an older one. Refused
 /// while another page is being made or saved.
@@ -885,12 +992,24 @@ async fn prepare_print(
     app: tauri::AppHandle,
     request: print::job::PrintRequest,
 ) -> CmdResult<PrintPreview> {
+    let grant = {
+        let state = app.state::<AppState>();
+        let consent = &state.consent;
+        request
+            .imagery
+            .as_ref()
+            .map(|c| print_grant(consent, c))
+            .transpose()?
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
-        // The library lock covers reading and composing only.
-        let prepared = print::job::prepare(&*lock(&state)?, &request)?;
-        keep_print(&state, prepared)
+        // The library lock covers reading only; map imagery downloads without it.
+        let mut draft = print::job::draft(&*lock(&state)?, &request)?;
+        if let (Some(choice), Some(grant)) = (&request.imagery, grant) {
+            add_imagery(&state, &mut draft, choice, grant)?;
+        }
+        keep_print(&state, draft.render()?)
     })
     .await
     .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
@@ -903,11 +1022,23 @@ async fn prepare_publish(
     app: tauri::AppHandle,
     request: print::publish::PublishRequest,
 ) -> CmdResult<PrintPreview> {
+    let grant = {
+        let state = app.state::<AppState>();
+        let consent = &state.consent;
+        request
+            .imagery
+            .as_ref()
+            .map(|c| print_grant(consent, c))
+            .transpose()?
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
-        let prepared = print::publish::prepare_publish(&*lock(&state)?, &request)?;
-        keep_print(&state, prepared)
+        let mut draft = print::publish::draft_publish(&*lock(&state)?, &request)?;
+        if let (Some(choice), Some(grant)) = (&request.imagery, grant) {
+            add_imagery(&state, &mut draft, choice, grant)?;
+        }
+        keep_print(&state, draft.render()?)
     })
     .await
     .map_err(|e| format!("Preparing the pages stopped unexpectedly: {e}"))?
@@ -1665,6 +1796,43 @@ mod tests {
     use crate::catalog::{Gps, NewPhoto};
     use crate::test_support::Scratch;
 
+    #[test]
+    fn a_print_waiting_while_maps_go_off_and_on_again_sends_nothing() {
+        use print::imagery::TileSource;
+        let dir = Scratch::new("print-grant");
+        let consent = tiles::Consent::new(tiles::Scope::All);
+        let choice = print::imagery::ImageryChoice {
+            source: "osm".into(),
+            plan_prints: false,
+        };
+        // Taken when the command arrives, before it waits for the library or another print.
+        let grant = print_grant(&consent, &choice).unwrap();
+        // While it waits, the person turns online maps off and on again.
+        consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
+        consent.set(tiles::Scope::All, || Ok::<(), ()>(())).unwrap();
+        assert!(
+            consent.begin(tiles::Source::Osm).is_some(),
+            "a new print may start"
+        );
+        let clients = tiles::Clients::new(dir.path());
+        let old = PrintTiles {
+            client: clients.get(grant.source).unwrap(),
+            source: grant.source,
+            consent: &consent,
+            epoch: grant.epoch,
+        };
+        // Refused before any request: tile_if checks the grant before the cache and the network.
+        for (z, x, y) in [(3, 1, 2), (10, 163, 395), (16, 10_485, 25_340)] {
+            assert_eq!(
+                old.fetch(z, x, y),
+                Err(tiles::TileError::NotPermitted.to_string())
+            );
+        }
+        // With maps off, the print is refused when it arrives.
+        consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
+        assert!(print_grant(&consent, &choice).is_err());
+    }
+
     fn photo(rel: &str, hash: &str, gps: Gps) -> NewPhoto {
         NewPhoto {
             rel_path: rel.into(),
@@ -1714,6 +1882,7 @@ mod tests {
             },
             photos: vec![],
             drawings: vec![],
+            backdrop: None,
             outlines: vec![],
         };
         let (pdf, summaries) = print::render_pages([&page, &page]).unwrap();

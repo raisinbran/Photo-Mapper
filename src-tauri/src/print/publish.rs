@@ -12,11 +12,14 @@
 //! Every page uses the sheet margin [`SHEET_MARGIN_PT`], the one a fixed-scale area is sized
 //! with when it is saved, so the stored box is the printed box.
 
-use super::job::{freeze_content, suggested_name, DrawingRef, PhotoRef, Prepared, PAGE_BUDGET};
+use super::imagery::ImageryChoice;
+use super::job::{
+    freeze_content, suggested_name, Draft, DrawingRef, PhotoRef, Prepared, PAGE_BUDGET,
+};
 use super::pdf::{fit_text, text_width};
 use super::{
-    render_pages, subtitle_room, Extent, Marker, Outline, Page, Paper, Path as ScenePath, Scene,
-    MAX_LAT, SUBTITLE_PT,
+    subtitle_room, Extent, Marker, Outline, Page, Paper, Path as ScenePath, Scene, MAX_LAT,
+    SUBTITLE_PT,
 };
 use crate::cad::Fill;
 use crate::db::{Store, StoreError};
@@ -64,6 +67,9 @@ pub struct PublishRequest {
     pub areas: Vec<AreaRef>,
     pub photos: Vec<PhotoRef>,
     pub drawings: Vec<DrawingRef>,
+    /// The online map to print under every page, or `None` for pages on white.
+    #[serde(default)]
+    pub imagery: Option<ImageryChoice>,
 }
 
 fn areas_changed() -> String {
@@ -279,9 +285,30 @@ fn paths_in(paths: &[ScenePath], e: &Extent) -> Vec<ScenePath> {
     out
 }
 
+/// The photos and drawings of a published set, read once and shared by every page: each page
+/// takes the ones it may show only while it is drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Content {
+    photos: Vec<Marker>,
+    drawings: Vec<ScenePath>,
+}
+
+impl Content {
+    /// Puts on `scene` the photos and paths that could show within its extent.
+    pub(super) fn fill(&self, scene: &mut Scene) {
+        scene.photos = photos_in(&self.photos, &scene.extent);
+        scene.drawings = paths_in(&self.drawings, &scene.extent);
+    }
+}
+
 /// Reads the set and the shown content, and composes one file: the key page if asked for, then
-/// a sheet per included area in the set's order.
+/// a sheet per included area in the set's order. No map imagery.
 pub fn prepare_publish(store: &Store, request: &PublishRequest) -> Result<Prepared, String> {
+    draft_publish(store, request)?.render()
+}
+
+/// Reads the set and the shown content into the pages to draw, as `prepare_publish` composes them.
+pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, String> {
     if request.areas.is_empty() {
         return Err("Include at least one area in the set to publish it.".into());
     }
@@ -323,8 +350,9 @@ pub fn prepare_publish(store: &Store, request: &PublishRequest) -> Result<Prepar
             attribution: Vec::new(),
             page: pages[i],
             extent: extents[i],
-            photos: photos_in(&photos, &extents[i]),
-            drawings: paths_in(&drawings, &extents[i]),
+            photos: Vec::new(),
+            drawings: Vec::new(),
+            backdrop: None,
             outlines: Vec::new(),
         }
     };
@@ -343,8 +371,9 @@ pub fn prepare_publish(store: &Store, request: &PublishRequest) -> Result<Prepar
                 margin_pt: SHEET_MARGIN_PT,
             },
             extent,
-            photos: photos_in(&photos, &extent),
-            drawings: paths_in(&drawings, &extent),
+            photos: Vec::new(),
+            drawings: Vec::new(),
+            backdrop: None,
             outlines: included
                 .iter()
                 .zip(&extents)
@@ -357,16 +386,15 @@ pub fn prepare_publish(store: &Store, request: &PublishRequest) -> Result<Prepar
                 .collect(),
         }
     });
-    let scenes = key.into_iter().chain((0..count).map(sheet));
-    let (pdf, summaries) = render_pages(scenes).map_err(|e| e.to_string())?;
+    let scenes = key.into_iter().chain((0..count).map(sheet)).collect();
     let title = if request.title.trim().is_empty() {
         &set_name
     } else {
         &request.title
     };
-    Ok(Prepared {
-        pdf,
-        summaries,
+    Ok(Draft {
+        scenes,
+        content: Some(Content { photos, drawings }),
         suggested_name: suggested_name(title),
         binding: Some(Binding {
             set_id: request.set_id,
@@ -431,9 +459,54 @@ pub(crate) mod tests {
             }),
             areas,
             photos: single.photos,
+            imagery: None,
             drawings: single.drawings,
         };
         (s, r)
+    }
+
+    #[test]
+    fn overlapping_sheets_share_one_copy_of_the_drawings_until_each_is_drawn() {
+        let dir = Scratch::new("publish-shared");
+        let (mut s, mut r) = set_up(&dir);
+        // Fill the set to the sheet limit with areas over the same ground as the first.
+        while r.areas.len() < MAX_SHEETS {
+            let a = s
+                .add_print_area(
+                    r.set_id,
+                    &input(&format!("North {}", r.areas.len()), None, true),
+                )
+                .unwrap();
+            r.areas.push(AreaRef {
+                id: a.id,
+                revision: a.revision,
+            });
+        }
+        let draft = draft_publish(&s, &r).unwrap();
+        assert_eq!(
+            draft.scenes.len(),
+            MAX_SHEETS + 1,
+            "key page and every sheet"
+        );
+        // Nothing is copied onto a page before it is drawn: the frozen content is held once.
+        assert!(draft
+            .scenes
+            .iter()
+            .all(|sc| sc.drawings.is_empty() && sc.photos.is_empty()));
+        let content = draft.content.clone().unwrap();
+        assert!(!content.drawings.is_empty());
+        let mut first = draft.scenes[1].clone();
+        content.fill(&mut first);
+        assert!(
+            !first.drawings.is_empty(),
+            "the sheet takes its paths when drawn"
+        );
+        let p = draft.render().unwrap();
+        assert_eq!(p.summaries.len(), MAX_SHEETS + 1);
+        // The overlapping sheets show the same paths as the first one.
+        let north = p.summaries[1].paths;
+        assert!(north > 0);
+        assert!(p.summaries[3..].iter().all(|sum| sum.paths == north));
     }
 
     #[test]
@@ -729,6 +802,7 @@ pub(crate) mod tests {
             }),
             areas,
             photos: vec![],
+            imagery: None,
             drawings: vec![],
         };
         let p = prepare_publish(&s, &r).unwrap();
@@ -836,6 +910,7 @@ pub(crate) mod tests {
                 extent,
                 photos,
                 drawings,
+                backdrop: None,
                 outlines: vec![],
             };
             let whole = render(&scene(photos.to_vec(), paths.to_vec())).unwrap();

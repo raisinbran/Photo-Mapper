@@ -9,6 +9,7 @@ import {
   printArea,
   printBlocked,
   printExtent,
+  imageryChoice,
   printNotes,
   PRINT_MARGIN_PT,
   savedLines,
@@ -88,12 +89,29 @@ describe('printArea', () => {
 describe('printNotes', () => {
   it('says before the page is made what it leaves out and how it differs from the map', () => {
     const on = printNotes(true).join(' ');
-    expect(on).toMatch(/online map is not printed/);
+    expect(on).toMatch(/Google's embedded map is not printed/);
     expect(on).toMatch(/Each photo is its own dot/);
     expect(on).toMatch(/whatever their opacity/);
     expect(on).toMatch(/half-inch margins/);
     expect(printNotes(false).join(' ')).not.toMatch(/online/);
     expect(printNotes(false).join(' ')).toMatch(/no background map/);
+    const usgs = { source: 'usgs', label: 'Aerial photos (US)', maptiler: false };
+    expect(printNotes(true, usgs, true)[0]).toMatch(/over the map shown now, Aerial photos \(US\), with its credit/);
+    expect(printNotes(true, usgs, false)[0]).toMatch(/on white, without the map/);
+  });
+});
+
+describe('imageryChoice', () => {
+  const usgs = { source: 'usgs', label: 'Aerial photos (US)', maptiler: false };
+  const maptiler = { source: 'maptiler', label: 'MapTiler satellite (your key)', maptiler: true };
+  it('asks for the shown map only while the person keeps it ticked', () => {
+    expect(imageryChoice(usgs, true, true)).toEqual({ source: 'usgs', planPrints: false });
+    expect(imageryChoice(usgs, false, true)).toBeNull();
+    expect(imageryChoice(null, true, true)).toBeNull();
+  });
+  it("sends the person's word on their MapTiler plan only for MapTiler", () => {
+    expect(imageryChoice(maptiler, true, true)).toEqual({ source: 'maptiler', planPrints: true });
+    expect(imageryChoice(maptiler, true, false)).toEqual({ source: 'maptiler', planPrints: false });
   });
 });
 
@@ -125,6 +143,7 @@ describe('buildPrintRequest', () => {
         { id: 9, lon: -1, lat: -2 },
       ],
       drawings: [{ id: 4, display: 'shown-4' }],
+      imagery: null,
     });
     // Nothing else about a photo (its label, camera or file) goes into the request.
     expect(JSON.stringify(r)).not.toContain('p3');
