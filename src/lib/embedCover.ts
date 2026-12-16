@@ -20,6 +20,21 @@ export const COVER: Box = {
   height: LAYERS_BUTTON.height + 4,
 };
 
+/**
+ * The "Map camera controls" button, bottom-right, is dead for the same reason. Measured in the same
+ * 780 x 560 frame: 40 x 40 px, 10 px in from the right and 24 px up from the bottom. It is only
+ * 10 px above Google's links row, so a patch sized to it keeps just 8 px from that row.
+ */
+export function cameraButton(frameWidth: number): Box {
+  return { left: frameWidth - 10 - 40, bottom: 24, width: 40, height: 40 };
+}
+
+/** The patch for the camera button: the button plus 2 px on each side. */
+export function cameraCover(frameWidth: number): Box {
+  const b = cameraButton(frameWidth);
+  return { left: b.left - 2, bottom: b.bottom - 2, width: b.width + 4, height: b.height + 4 };
+}
+
 /** The Google logo is 52 px wide, centred, along the bottom: 37 px tall from 0 px up (measured). */
 export function googleLogo(frameWidth: number): Box {
   return { left: frameWidth / 2 - 26, bottom: 0, width: 52, height: 37 };
@@ -36,11 +51,19 @@ export function googleLinksRow(frameWidth: number): Box {
 /** Narrower maps do not get the patch: the corner would be too close to Google's own credit. */
 export const MIN_PANEL_WIDTH = 480;
 
-/** The gap in px the patch keeps from the logo and the links row, at least. */
+/** The gap in px the layers patch keeps from the logo and the links row, at least. */
 export const MIN_CLEARANCE = 24;
+
+/** The camera patch can only keep this much above the links row (see `cameraButton`). */
+export const MIN_CAMERA_CLEARANCE = 8;
 
 export function coverShown(panelWidth: number): boolean {
   return panelWidth >= MIN_PANEL_WIDTH;
+}
+
+/** Vertical gap between two boxes; negative when they overlap. */
+export function gapY(a: Box, b: Box): number {
+  return Math.max(b.bottom - (a.bottom + a.height), a.bottom - (b.bottom + b.height));
 }
 
 /** Horizontal gap between two boxes on the same row; negative when they overlap. */

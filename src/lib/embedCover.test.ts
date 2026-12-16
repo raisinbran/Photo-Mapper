@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COVER, LAYERS_BUTTON, MIN_CLEARANCE, MIN_PANEL_WIDTH, coverShown, gapX, googleLinksRow, googleLogo } from './embedCover';
+import { COVER, MIN_CAMERA_CLEARANCE, cameraButton, cameraCover, gapY, LAYERS_BUTTON, MIN_CLEARANCE, MIN_PANEL_WIDTH, coverShown, gapX, googleLinksRow, googleLogo } from './embedCover';
 
 describe('patch over Google\'s layers button', () => {
   it('covers the whole button', () => {
@@ -19,5 +19,18 @@ describe('patch over Google\'s layers button', () => {
 
   it('is not shown on a panel too narrow to keep that gap', () => {
     expect(coverShown(MIN_PANEL_WIDTH - 1)).toBe(false);
+  });
+
+  it('covers the camera button, keeping clear of the logo and the links row', () => {
+    for (let w = MIN_PANEL_WIDTH; w <= 4000; w += 7) {
+      const b = cameraButton(w);
+      const c = cameraCover(w);
+      expect(c.left).toBeLessThanOrEqual(b.left);
+      expect(c.bottom).toBeLessThanOrEqual(b.bottom);
+      expect(c.left + c.width).toBeGreaterThanOrEqual(b.left + b.width);
+      expect(c.bottom + c.height).toBeGreaterThanOrEqual(b.bottom + b.height);
+      expect(gapY(c, googleLinksRow(w))).toBeGreaterThanOrEqual(MIN_CAMERA_CLEARANCE);
+      expect(gapX(c, googleLogo(w))).toBeGreaterThanOrEqual(MIN_CLEARANCE);
+    }
   });
 });

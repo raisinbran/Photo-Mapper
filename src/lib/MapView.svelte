@@ -12,7 +12,7 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
-  import { COVER, coverShown } from './embedCover';
+  import { COVER, cameraCover, coverShown } from './embedCover';
   import type { Located } from './geo';
   import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
@@ -1043,6 +1043,11 @@
         class="layers-cover"
         style="left: {COVER.left}px; bottom: {COVER.bottom}px; width: {COVER.width}px; height: {COVER.height}px;"
       ></div>
+      {@const cam = cameraCover(mapWidth)}
+      <div
+        class="layers-cover"
+        style="left: {cam.left}px; bottom: {cam.bottom}px; width: {cam.width}px; height: {cam.height}px;"
+      ></div>
     {/if}
   </div>
 {/if}
@@ -1181,7 +1186,7 @@
     /* The app's map on top takes every click and gesture; Google's page only shows the imagery. */
     pointer-events: none;
   }
-  /* A plain patch over Google's dead layers button; the app's map above it still takes the clicks. */
+  /* A plain patch over each dead Google button; the app's map above it still takes the clicks. */
   .layers-cover {
     position: absolute;
     border-radius: var(--radius-control);
