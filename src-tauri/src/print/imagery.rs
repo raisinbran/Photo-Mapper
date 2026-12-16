@@ -56,6 +56,8 @@ pub enum Fetched {
 pub trait TileSource: Sync {
     fn max_zoom(&self) -> u32;
     fn fetch(&self, z: u32, x: u32, y: u32) -> Result<Fetched, String>;
+    /// Drops a kept copy of a tile that turned out not to decode, so a later try fetches it again.
+    fn forget(&self, _z: u32, _x: u32, _y: u32) {}
 }
 
 /// How one page's imagery is made: the zoom its tiles come from, the image's size in pixels, and
@@ -187,7 +189,10 @@ fn fetch_all(
                     return;
                 };
                 let result = match source.fetch(plan.z, x, y) {
-                    Ok(Fetched::Image(bytes)) => decode(&bytes).map(Some),
+                    Ok(Fetched::Image(bytes)) => decode(&bytes).map(Some).inspect_err(|_| {
+                        // A damaged tile (cut short, say) must not be served again on a retry.
+                        source.forget(plan.z, x, y);
+                    }),
                     Ok(Fetched::Missing) => Ok(None),
                     Err(e) => Err(e),
                 };
@@ -290,6 +295,18 @@ pub fn underlay(
     credit: &str,
     file_tiles: usize,
 ) -> Result<(), String> {
+    // Every page must be able to print the credit before anything is downloaded.
+    for (i, scene) in scenes.iter_mut().enumerate() {
+        scene.attribution.push(credit.to_string());
+        let checked = super::check_layout(scene);
+        scene.attribution.pop();
+        checked.map_err(|e| {
+            format!(
+                "Page {} cannot print the {name} credit: {e}. No imagery was downloaded.",
+                i + 1
+            )
+        })?;
+    }
     let budget = page_budget(scenes.len(), file_tiles);
     for scene in scenes.iter_mut() {
         let plan = plan(scene, source.max_zoom(), dpi, budget);
@@ -337,8 +354,8 @@ pub fn credit(source: Source) -> &'static str {
 }
 
 /// MapTiler's print allowance (Cloud terms 5.3): only on a plan that includes printing, which the
-/// person says theirs does, and at most A4 at 300 DPI. Letter counts as within A4: it is smaller
-/// in area and 6 mm wider, the nearest paper a US printer takes.
+/// person says theirs does, and at most A4 at 300 DPI. Letter is refused: it is 6 mm wider than
+/// A4, so not within "a maximum size of A4".
 pub fn maptiler_allows(scenes: &[Scene], plan_prints: bool, dpi: f64) -> Result<(), String> {
     if !plan_prints {
         return Err(
@@ -351,13 +368,10 @@ pub fn maptiler_allows(scenes: &[Scene], plan_prints: bool, dpi: f64) -> Result<
     if dpi > MAPTILER_MAX_DPI {
         return Err("MapTiler allows printing at up to 300 DPI.".into());
     }
-    if scenes
-        .iter()
-        .any(|s| !matches!(s.page.paper, Paper::A4 | Paper::Letter))
-    {
+    if scenes.iter().any(|s| !matches!(s.page.paper, Paper::A4)) {
         return Err(
-            "MapTiler allows printed maps up to A4 size. Choose A4 or Letter paper, or pick \
-             another map to print over."
+            "MapTiler allows printed maps up to A4 size (Letter is slightly wider). Choose A4 \
+             paper, or pick another map to print over."
                 .into(),
         );
     }
@@ -535,6 +549,126 @@ mod tests {
         assert!(fake.seen.lock().unwrap().iter().all(|&(z, _, _)| z <= 14));
     }
 
+    /// A service behind a cache, as the app's tile client is: the first answer for one tile is cut
+    /// short (it still starts like a PNG), and every answer is kept until forgotten.
+    struct Cached {
+        inner: Fake,
+        bad: (u32, u32),
+        served_bad: AtomicUsize,
+        kept: Mutex<HashMap<(u32, u32, u32), Vec<u8>>>,
+        forgot: Mutex<Vec<(u32, u32, u32)>>,
+    }
+
+    impl TileSource for Cached {
+        fn max_zoom(&self) -> u32 {
+            self.inner.max
+        }
+        fn fetch(&self, z: u32, x: u32, y: u32) -> Result<Fetched, String> {
+            if let Some(b) = self.kept.lock().unwrap().get(&(z, x, y)) {
+                return Ok(Fetched::Image(b.clone()));
+            }
+            let Fetched::Image(mut bytes) = self.inner.fetch(z, x, y)? else {
+                return Ok(Fetched::Missing);
+            };
+            if (x, y) == self.bad && self.served_bad.fetch_add(1, Ordering::Relaxed) == 0 {
+                bytes.truncate(bytes.len() / 2);
+            }
+            self.kept.lock().unwrap().insert((z, x, y), bytes.clone());
+            Ok(Fetched::Image(bytes))
+        }
+        fn forget(&self, z: u32, x: u32, y: u32) {
+            self.forgot.lock().unwrap().push((z, x, y));
+            self.kept.lock().unwrap().remove(&(z, x, y));
+        }
+    }
+
+    #[test]
+    fn a_damaged_tile_is_not_served_again_and_the_others_stay_kept() {
+        let s = scene(town(), Paper::Letter);
+        let p = plan(&s, 16, PRINT_DPI, MAX_PAGE_TILES);
+        let all = p.tiles();
+        assert!(all.len() > 1);
+        let src = Cached {
+            inner: Fake::new(16),
+            bad: all[0],
+            served_bad: AtomicUsize::new(0),
+            kept: Mutex::new(HashMap::new()),
+            forgot: Mutex::new(Vec::new()),
+        };
+        let mut scenes = vec![s.clone()];
+        let e = underlay(
+            &mut scenes,
+            &src,
+            PRINT_DPI,
+            "Esri",
+            "Credit",
+            MAX_FILE_TILES,
+        );
+        assert!(e.is_err() && scenes[0].backdrop.is_none());
+        assert_eq!(*src.forgot.lock().unwrap(), vec![(p.z, all[0].0, all[0].1)]);
+        let kept_before = src.kept.lock().unwrap().len();
+        // The service recovered: the retry fetches only the damaged tile again and prints.
+        let calls_before = src.inner.calls.load(Ordering::Relaxed);
+        underlay(
+            &mut scenes,
+            &src,
+            PRINT_DPI,
+            "Esri",
+            "Credit",
+            MAX_FILE_TILES,
+        )
+        .unwrap();
+        assert!(scenes[0].backdrop.is_some());
+        let refetched = src.inner.calls.load(Ordering::Relaxed) - calls_before;
+        assert_eq!(refetched, all.len() - kept_before);
+        assert!(src.inner.seen.lock().unwrap()[calls_before..]
+            .iter()
+            .any(|&(_, x, y)| (x, y) == all[0]));
+    }
+
+    #[test]
+    fn an_unprintable_credit_is_refused_before_any_download() {
+        // Characters this PDF cannot print yet, on any sheet.
+        let fake = Fake::new(16);
+        let mut scenes = vec![scene(town(), Paper::Letter), scene(town(), Paper::A4)];
+        let e = underlay(
+            &mut scenes,
+            &fake,
+            PRINT_DPI,
+            "own source's",
+            "\u{5730}\u{56f3} credit",
+            MAX_FILE_TILES,
+        )
+        .unwrap_err();
+        assert!(
+            e.contains("Page 1") && e.contains("No imagery was downloaded"),
+            "{e}"
+        );
+        assert_eq!(fake.calls.load(Ordering::Relaxed), 0);
+        assert!(scenes
+            .iter()
+            .all(|s| s.attribution.is_empty() && s.backdrop.is_none()));
+        // A credit that fits the first sheet but not a later one is refused the same way.
+        let mut scenes = vec![scene(town(), Paper::Letter), scene(town(), Paper::Letter)];
+        let room = super::super::MAX_ATTRIBUTION_LINES;
+        scenes[1].attribution = vec!["Drawing: survey".into(); room];
+        let e = underlay(
+            &mut scenes,
+            &fake,
+            PRINT_DPI,
+            "Esri",
+            "Credit",
+            MAX_FILE_TILES,
+        )
+        .unwrap_err();
+        assert!(
+            e.contains("Page 2") && e.contains("No imagery was downloaded"),
+            "{e}"
+        );
+        assert_eq!(fake.calls.load(Ordering::Relaxed), 0);
+        assert_eq!(scenes[1].attribution.len(), room);
+    }
+
     #[test]
     fn a_page_shows_white_where_the_service_has_no_imagery() {
         let s = scene(town(), Paper::Letter);
@@ -600,12 +734,17 @@ mod tests {
 
     #[test]
     fn maptiler_prints_only_on_a_plan_that_allows_it_up_to_a4() {
-        let a4 = [scene(town(), Paper::A4), scene(town(), Paper::Letter)];
+        let a4 = [scene(town(), Paper::A4), scene(town(), Paper::A4)];
         assert!(maptiler_allows(&a4, false, PRINT_DPI)
             .unwrap_err()
             .contains("Free plan"));
         assert!(maptiler_allows(&a4, true, PRINT_DPI).is_ok());
         assert!(maptiler_allows(&a4, true, 301.0).is_err());
+        // Letter is 6 mm wider than A4, so it is not within "a maximum size of A4".
+        let letter = [scene(town(), Paper::A4), scene(town(), Paper::Letter)];
+        assert!(maptiler_allows(&letter, true, PRINT_DPI)
+            .unwrap_err()
+            .contains("Letter is slightly wider"));
         let big = [scene(town(), Paper::A4), scene(town(), Paper::Tabloid)];
         assert!(maptiler_allows(&big, true, PRINT_DPI)
             .unwrap_err()

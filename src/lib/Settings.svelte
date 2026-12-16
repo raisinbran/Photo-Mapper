@@ -180,8 +180,9 @@
       service simply stops sending imagery when the free allowance runs out. A key is saved in
       this app's own settings file on this computer, the same way as your own source below (not in
       the library, so backups and exports never carry it), and the window never sees it again
-      after it is saved. Removing a key also deletes that service's cached tiles. Neither
-      service's imagery goes into the app's PDFs.
+      after it is saved. Removing a key also deletes that service's cached tiles. Esri's imagery
+      can be printed under a PDF page for your own use. MapTiler's can be printed only if your
+      MapTiler plan includes map printing (Flex or Custom; the Free plan does not), on A4 paper.
     </p>
     {#each KEYED as k (k.id)}
       <label class="field">

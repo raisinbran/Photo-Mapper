@@ -68,7 +68,11 @@ pub struct PrintRequest {
 /// to them without holding the library lock while it downloads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Draft {
+    /// The pages. For a published set their photos and drawings are left empty here and taken
+    /// from `content` one page at a time while drawing, so a large drawing is held once, not once
+    /// per sheet.
     pub scenes: Vec<Scene>,
+    pub(super) content: Option<super::publish::Content>,
     pub(super) suggested_name: String,
     pub(super) binding: Option<super::publish::Binding>,
 }
@@ -76,7 +80,14 @@ pub struct Draft {
 impl Draft {
     /// Draws every page into one file.
     pub fn render(self) -> Result<Prepared, String> {
-        let (pdf, summaries) = render_pages(&self.scenes).map_err(|e| e.to_string())?;
+        let content = self.content;
+        let pages = self.scenes.into_iter().map(|mut scene| {
+            if let Some(c) = &content {
+                c.fill(&mut scene);
+            }
+            scene
+        });
+        let (pdf, summaries) = render_pages(pages).map_err(|e| e.to_string())?;
         Ok(Prepared {
             pdf,
             summaries,
@@ -120,6 +131,7 @@ pub fn prepare(store: &Store, request: &PrintRequest) -> Result<Prepared, String
 /// Reads the requested photos and drawings from the library into the page to draw.
 pub fn draft(store: &Store, request: &PrintRequest) -> Result<Draft, String> {
     Ok(Draft {
+        content: None,
         scenes: vec![freeze(store, request, PAGE_BUDGET)?],
         suggested_name: suggested_name(&request.title),
         binding: None,
