@@ -16,6 +16,8 @@
     type PhotoGroup,
     type Point,
     type PointSource,
+    type PrintRequest,
+    type PublishRequest,
   } from './lib/api';
   import FilterBar from './lib/FilterBar.svelte';
   import { applyFilters, areaFromCamera, cameras, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
@@ -49,12 +51,14 @@
   import { idleRelink, refreshRoots, relinkRoot } from './lib/relinkJob';
   import ExportPanel from './lib/ExportPanel.svelte';
   import PrintPanel from './lib/PrintPanel.svelte';
-  import { buildPrintRequest, defaultPrintSettings, printArea, printBlocked } from './lib/printJob';
+  import PrintAreasPanel from './lib/PrintAreasPanel.svelte';
+  import { buildPrintRequest, defaultPrintSettings, imageryChoice, printArea, printBlocked } from './lib/printJob';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
   import { createPlacementGuards, drawingFrame, holdsMap, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
+  import { captureGoogle, needsCapture } from './lib/googleCapture';
   import PhotoPreview from './lib/PhotoPreview.svelte';
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
@@ -62,9 +66,11 @@
   import { tooltip } from './lib/tooltip';
   import {
     NO_KEYS,
+    printableMap,
     readBasemap,
     readKeys,
     readScope,
+    shownBasemap,
     usableBasemap,
     type Basemap,
     type CustomImagery,
@@ -93,6 +99,9 @@
   let groupNote = $state<string | null>(null);
   let onlineScope = $state<OnlineScope>('off');
   const online = $derived(onlineScope !== 'off');
+  /** Whether to print the shown map under a page, and the person's word on their MapTiler plan. */
+  let printImagery = $state(true);
+  let maptilerPrints = $state(localStorage.getItem('pm.maptilerPrints') === 'yes');
   let onlineError = $state<string | null>(null);
   /** The person's own imagery source (host and credit only), once known. */
   let custom = $state<CustomImagery | null>(null);
@@ -111,6 +120,14 @@
   let customBusy = $state(false);
   let showMissing = $state(localStorage.getItem('pm.showMissing') !== 'false');
   let basemap = $state<Basemap>(readBasemap(localStorage.getItem('pm.basemap')));
+  /** What the map may load: nothing online until the choice it needs (own source, key) is read. */
+  const mapScope = $derived<OnlineScope>(
+    (customLoaded || basemap !== 'custom') && (keysLoaded || (basemap !== 'esri' && basemap !== 'maptiler'))
+      ? onlineScope
+      : 'off',
+  );
+  /** The map shown now, as a page can print it under the photos and drawings. */
+  const printMap = $derived(printableMap(shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys)), custom));
   let readyMs = $state<number | null>(null);
   let error = $state<string | null>(null);
   let mapView = $state<MapView>();
@@ -152,6 +169,8 @@
   let exportSnapshot = $state<ExportSnapshot>({ items: [], missing: 0 });
   let exportCancelling = $state(false);
   let printOpen = $state(false);
+  // The print window prints the current view, or several saved areas into one file.
+  let printMode = $state<'view' | 'areas'>('view');
   let removing = $state(false);
   let removeNote = $state<{ text: string; error: boolean } | null>(null);
   // True from the moment a removal commits until a newer list load applies its rows: the list may
@@ -198,6 +217,7 @@
   $effect(() => localStorage.setItem('pm.sort', sort));
   $effect(() => localStorage.setItem('pm.showMissing', String(showMissing)));
   $effect(() => localStorage.setItem('pm.basemap', basemap));
+  $effect(() => localStorage.setItem('pm.maptilerPrints', maptilerPrints ? 'yes' : 'no'));
   // A photo hidden by the toggle or a filter can't stay selected: its header and preview would linger.
   $effect(() => {
     if (selectedId !== null && !shown.some((p) => p.id === selectedId)) selectedId = null;
@@ -479,7 +499,32 @@
     if (why) return why;
     const area = printArea(mapView?.camera() ?? null);
     if (typeof area === 'string') return area;
-    return buildPrintRequest(printSettings, area, plottable, mapLayers);
+    return buildPrintRequest(printSettings, area, plottable, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints));
+  }
+
+  /** What the map draws now, for publishing a print set; each sheet keeps what is inside its area. */
+  function printContent() {
+    const why = printBlocked(fixtures, mapMounted);
+    if (why) return why;
+    return {
+      photos: plottable.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
+      drawings: mapLayers.map((d) => ({ id: d.id, display: d.display })),
+      imagery: imageryChoice(printMap, printImagery, maptilerPrints),
+    };
+  }
+
+  /** Captures Google's map for the pages first, when Google's map is what they print over. */
+  async function beforePrint(target: { print: PrintRequest } | { publish: PublishRequest }) {
+    const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
+    if (!needsCapture(choice)) return;
+    const host = mapView?.googleHost();
+    if (!host) throw "Google's map is not shown on the map now. Show it, or untick \"Print the map imagery\".";
+    await captureGoogle(host, target);
+  }
+
+  function closePrint() {
+    printOpen = false;
+    printMode = 'view';
   }
 
   /** Step 1: pick the folder and preview which names already exist there. Nothing is written. */
@@ -792,9 +837,7 @@
               bind:this={mapView}
               points={plottable}
               frame={framed}
-              scope={(customLoaded || basemap !== 'custom') && (keysLoaded || (basemap !== 'esri' && basemap !== 'maptiler'))
-                ? onlineScope
-                : 'off'}
+              scope={mapScope}
               basemap={usableBasemap(basemap, custom, mapKeys)}
               onbasemap={(b) => (basemap = b)}
               {custom}
@@ -843,7 +886,31 @@
           />
         {/if}
         {#if printOpen}
-          <PrintPanel bind:settings={printSettings} {online} request={printRequest} ondismiss={() => (printOpen = false)} />
+          {#if printMode === 'view'}
+            <PrintPanel
+              bind:settings={printSettings}
+              {online}
+              map={printMap}
+              bind:imagery={printImagery}
+              bind:planPrints={maptilerPrints}
+              request={printRequest}
+              before={(r) => beforePrint({ print: r })}
+              onareas={() => (printMode = 'areas')}
+              ondismiss={closePrint}
+            />
+          {:else}
+            <PrintAreasPanel
+              host={mapView?.areaHost() ?? null}
+              camera={() => mapView?.camera() ?? null}
+              content={printContent}
+              map={printMap}
+              bind:imagery={printImagery}
+              bind:planPrints={maptilerPrints}
+              before={(r) => beforePrint({ publish: r })}
+              onshow={(e) => mapView?.frameBox([[e.west, e.south], [e.east, e.north]])}
+              ondismiss={closePrint}
+            />
+          {/if}
         {/if}
         {#if error}
           <div class="error" role="alert">{error}</div>

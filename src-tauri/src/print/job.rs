@@ -9,7 +9,8 @@
 //! dialog: under an owned temporary name first, read back, and only then given the chosen name, so
 //! the name never holds a partial file and nothing is replaced without the person's confirmation.
 
-use super::{render, Extent, Marker, Page, Paper, Path as ScenePath, Scene, Summary};
+use super::imagery::ImageryChoice;
+use super::{render_pages, Extent, Marker, Page, Paper, Path as ScenePath, Scene, Summary};
 use crate::cad::{Feature, Fill};
 use crate::db::Store;
 use crate::export::{
@@ -58,41 +59,86 @@ pub struct PrintRequest {
     pub extent: Extent,
     pub photos: Vec<PhotoRef>,
     pub drawings: Vec<DrawingRef>,
+    /// The online map to print under the page, or `None` for a page on white.
+    #[serde(default)]
+    pub imagery: Option<ImageryChoice>,
 }
 
-/// A composed page, ready to show and to save.
+/// The pages of a file, frozen from the library but not yet drawn, so map imagery can be added
+/// to them without holding the library lock while it downloads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Draft {
+    /// The pages. For a published set their photos and drawings are left empty here and taken
+    /// from `content` one page at a time while drawing, so a large drawing is held once, not once
+    /// per sheet.
+    pub scenes: Vec<Scene>,
+    pub(super) content: Option<super::publish::Content>,
+    pub(super) suggested_name: String,
+    pub(super) binding: Option<super::publish::Binding>,
+}
+
+impl Draft {
+    /// Draws every page into one file.
+    pub fn render(self) -> Result<Prepared, String> {
+        let content = self.content;
+        let pages = self.scenes.into_iter().map(|mut scene| {
+            if let Some(c) = &content {
+                c.fill(&mut scene);
+            }
+            scene
+        });
+        let (pdf, summaries) = render_pages(pages).map_err(|e| e.to_string())?;
+        Ok(Prepared {
+            pdf,
+            summaries,
+            suggested_name: self.suggested_name,
+            binding: self.binding,
+        })
+    }
+}
+
+/// A composed file, ready to show and to save.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Prepared {
     pub pdf: Vec<u8>,
-    pub summary: Summary,
+    /// One summary per page, in page order.
+    pub summaries: Vec<Summary>,
     /// A file name to offer in the save dialog, made from the title.
     pub suggested_name: String,
+    /// For a published set, the areas it was made from; saving refuses it once they change.
+    /// A single page has none: it saves the bytes that were previewed, whatever changed since.
+    pub binding: Option<super::publish::Binding>,
 }
 
 /// Most drawing paths and points one page gathers; the composer's own limits.
 #[derive(Debug, Clone, Copy)]
-struct Budget {
-    paths: usize,
-    points: usize,
+pub(super) struct Budget {
+    pub(super) paths: usize,
+    pub(super) points: usize,
 }
 
-const PAGE_BUDGET: Budget = Budget {
+pub(super) const PAGE_BUDGET: Budget = Budget {
     paths: super::MAX_PATHS,
     points: super::MAX_POINTS,
 };
 
-/// Reads the requested photos and drawings from the library and composes the page.
+/// Reads the requested photos and drawings from the library and composes the page, with no map
+/// imagery.
 pub fn prepare(store: &Store, request: &PrintRequest) -> Result<Prepared, String> {
-    let scene = freeze(store, request, PAGE_BUDGET)?;
-    let (pdf, summary) = render(&scene).map_err(|e| e.to_string())?;
-    Ok(Prepared {
-        pdf,
-        summary,
+    draft(store, request)?.render()
+}
+
+/// Reads the requested photos and drawings from the library into the page to draw.
+pub fn draft(store: &Store, request: &PrintRequest) -> Result<Draft, String> {
+    Ok(Draft {
+        content: None,
+        scenes: vec![freeze(store, request, PAGE_BUDGET)?],
         suggested_name: suggested_name(&request.title),
+        binding: None,
     })
 }
 
-fn suggested_name(title: &str) -> String {
+pub(super) fn suggested_name(title: &str) -> String {
     let base = safe_name(title.trim());
     if base.is_empty() || base == "_" {
         "photo-map.pdf".into()
@@ -104,25 +150,51 @@ fn suggested_name(title: &str) -> String {
 /// Builds the scene from the library as it is now, refusing anything that differs from what the
 /// renderer showed. All reads share one read transaction, so they see one state of the library.
 fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene, String> {
-    if request.photos.len() > super::MAX_PHOTOS {
+    let _read = store
+        .conn()
+        .unchecked_transaction()
+        .map_err(|e| e.to_string())?;
+    let (photos, drawings) = freeze_content(store, &request.photos, &request.drawings, budget)?;
+    Ok(Scene {
+        title: request.title.clone(),
+        subtitle: request.subtitle.clone(),
+        attribution: Vec::new(),
+        page: Page {
+            paper: request.paper,
+            landscape: request.landscape,
+            margin_pt: request.margin_pt,
+        },
+        extent: request.extent,
+        photos,
+        drawings,
+        backdrop: None,
+        outlines: Vec::new(),
+    })
+}
+
+/// The requested photos and drawings as the library holds them now. Call it inside a read
+/// transaction, so every read sees one state of the library.
+pub(super) fn freeze_content(
+    store: &Store,
+    wanted_photos: &[PhotoRef],
+    wanted_drawings: &[DrawingRef],
+    budget: Budget,
+) -> Result<(Vec<Marker>, Vec<ScenePath>), String> {
+    if wanted_photos.len() > super::MAX_PHOTOS {
         return Err(format!(
             "A page can show at most {} photos.",
             super::MAX_PHOTOS
         ));
     }
-    if request.drawings.len() > budget.paths {
+    if wanted_drawings.len() > budget.paths {
         return Err("Too many drawings were chosen for one page.".into());
     }
-    let _read = store
-        .conn()
-        .unchecked_transaction()
-        .map_err(|e| e.to_string())?;
-    let photos = freeze_photos(store, &request.photos)?;
+    let photos = freeze_photos(store, wanted_photos)?;
     let listed = store.drawings().map_err(|e| e.to_string())?;
     let mut drawings = Vec::new();
     let mut points = 0usize;
     let mut seen = HashSet::new();
-    for wanted in &request.drawings {
+    for wanted in wanted_drawings {
         let current = match listed.iter().find(|d| d.id == wanted.id) {
             Some(d) if d.display == wanted.display && d.visible => d,
             _ => return Err(changed()),
@@ -153,19 +225,7 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         }
         drawings.extend(kept);
     }
-    Ok(Scene {
-        title: request.title.clone(),
-        subtitle: request.subtitle.clone(),
-        attribution: Vec::new(),
-        page: Page {
-            paper: request.paper,
-            landscape: request.landscape,
-            margin_pt: request.margin_pt,
-        },
-        extent: request.extent,
-        photos,
-        drawings,
-    })
+    Ok((photos, drawings))
 }
 
 fn changed() -> String {
@@ -510,7 +570,7 @@ fn write_and_place(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::cad::register::Control;
     use crate::cad::{Drawing, Layer, Units};
@@ -550,7 +610,7 @@ mod tests {
 
     /// A library with three located photos, one without a location, and one registered drawing
     /// with a filled area (outer and hole) on SITE and a line on NOTES, which is hidden.
-    fn library(dir: &Scratch) -> (Store, Vec<i64>, i64) {
+    pub(crate) fn library(dir: &Scratch) -> (Store, Vec<i64>, i64) {
         let mut s = store(dir);
         let root = s.add_root("Site", "/fabricated/site").unwrap();
         let located = |lat, lon| Gps::Located { lat, lon };
@@ -652,7 +712,7 @@ mod tests {
             .collect()
     }
 
-    fn request(s: &Store, photos: &[i64], drawing: i64) -> PrintRequest {
+    pub(crate) fn request(s: &Store, photos: &[i64], drawing: i64) -> PrintRequest {
         PrintRequest {
             title: "Site walk".into(),
             subtitle: String::new(),
@@ -666,6 +726,7 @@ mod tests {
                 north: 40.71,
             },
             photos: shown(s, photos),
+            imagery: None,
             drawings: vec![DrawingRef {
                 id: drawing,
                 display: display(s, drawing),
@@ -697,9 +758,9 @@ mod tests {
         let (s, ids, drawing) = library(&dir);
         let prepared = prepare(&s, &request(&s, &ids[..3], drawing)).unwrap();
         assert!(prepared.pdf.starts_with(b"%PDF-1.4"));
-        assert_eq!(prepared.summary.photos, 3);
+        assert_eq!(prepared.summaries[0].photos, 3);
         // The filled area's two rings show; the line on the hidden layer does not.
-        assert_eq!(prepared.summary.paths, 2);
+        assert_eq!(prepared.summaries[0].paths, 2);
         assert_eq!(prepared.suggested_name, "Site walk.pdf");
     }
 
@@ -743,7 +804,7 @@ mod tests {
         assert_eq!(
             prepare(&s, &request(&s, &ids[..3], drawing))
                 .unwrap()
-                .summary
+                .summaries[0]
                 .photos,
             3
         );
@@ -774,7 +835,7 @@ mod tests {
         let (s, ids, drawing) = library(&dir);
         let mut r = request(&s, &ids[..1], drawing);
         r.photos[0].lat = f64::from_bits(r.photos[0].lat.to_bits() + 1);
-        assert_eq!(prepare(&s, &r).unwrap().summary.photos, 1);
+        assert_eq!(prepare(&s, &r).unwrap().summaries[0].photos, 1);
     }
 
     #[test]
@@ -823,7 +884,7 @@ mod tests {
         assert!(prepare(&s, &before).is_err());
         let after = request(&s, &ids[..1], drawing);
         // The line on NOTES now shows too.
-        assert_eq!(prepare(&s, &after).unwrap().summary.paths, 3);
+        assert_eq!(prepare(&s, &after).unwrap().summaries[0].paths, 3);
 
         // Opacity does not change the page, so it does not refuse it.
         s.set_drawing_opacity(drawing, 0.4).unwrap();
@@ -932,18 +993,19 @@ mod tests {
                 north: 10.005,
             },
             photos: vec![],
+            imagery: None,
             drawings: vec![DrawingRef {
                 id,
                 display: display(&s, id),
             }],
         };
         let prepared = prepare(&s, &r).unwrap();
-        assert_eq!(prepared.summary.paths, 3);
+        assert_eq!(prepared.summaries[0].paths, 3);
         // The same page seen from the other side of the line, with the area unwrapped westward.
         let mut west = r.clone();
         west.extent.west -= 360.0;
         west.extent.east -= 360.0;
-        assert_eq!(prepare(&s, &west).unwrap().summary.paths, 3);
+        assert_eq!(prepare(&s, &west).unwrap().summaries[0].paths, 3);
     }
 
     #[test]

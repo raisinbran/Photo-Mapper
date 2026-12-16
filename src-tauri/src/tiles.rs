@@ -804,6 +804,19 @@ impl Consent {
         state.0.permits(source).then_some(state.1)
     }
 
+    /// Binds a new use of every service (Google's embedded map) to the current epoch; `None`
+    /// unless every service is allowed.
+    pub fn begin_all(&self) -> Option<u64> {
+        let state = self.lock();
+        (state.0 == Scope::All).then_some(state.1)
+    }
+
+    /// Whether a use of every service bound to `epoch` may still go on.
+    pub fn allows_all(&self, epoch: u64) -> bool {
+        let state = self.lock();
+        state.0 == Scope::All && state.1 == epoch
+    }
+
     /// Whether a request for `source` bound to `epoch` may still start.
     pub fn allows(&self, source: Source, epoch: u64) -> bool {
         let state = self.lock();
@@ -1053,6 +1066,13 @@ impl TileClient {
         let meta = Meta::decode(&std::fs::read_to_string(self.meta_file(key)).ok()?)?;
         let bytes = std::fs::read(&file).ok()?;
         self.source.accepts(None, &bytes).then_some((bytes, meta))
+    }
+
+    /// Deletes the cached copy of one tile (and what is known about it), leaving every other tile.
+    /// For a tile that arrived looking like an image but would not decode.
+    pub fn forget(&self, key: TileKey) {
+        let _ = std::fs::remove_file(self.meta_file(key));
+        let _ = std::fs::remove_file(self.file(key));
     }
 
     fn write_meta(&self, key: TileKey, meta: &Meta) -> Result<(), TileError> {
@@ -3343,6 +3363,34 @@ mod tests {
         // Now fresh for an hour: served without a request.
         assert_eq!(c.tile(key).unwrap(), body);
         assert_eq!(hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn forgetting_a_damaged_tile_fetches_it_again_and_keeps_the_others() {
+        let dir = Scratch::new("tiles-forget");
+        let (base, hits, _) = serve(|path, _| {
+            response(
+                "200 OK",
+                "Content-Type: image/png\r\nCache-Control: max-age=3600\r\n",
+                &png(if path == "/2/1/1.png" { 1 } else { 9 }),
+            )
+        });
+        let c = client(&base, &dir);
+        let damaged = TileKey::new(Source::Osm, 2, 1, 1).unwrap();
+        let other = TileKey::new(Source::Osm, 2, 0, 0).unwrap();
+        c.tile(damaged).unwrap();
+        c.tile(other).unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        c.forget(damaged);
+        assert!(!c.file(damaged).exists() && !c.meta_file(damaged).exists());
+        assert!(c.file(other).exists() && c.meta_file(other).exists());
+        c.tile(damaged).unwrap();
+        c.tile(other).unwrap();
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            3,
+            "only the forgotten tile is asked for again"
+        );
     }
 
     #[test]

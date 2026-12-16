@@ -2,6 +2,7 @@
   import { api, type PrintPreview, type PrintRequest, type PrintSaved } from './api';
   import {
     canSavePreview,
+    checkPagesLine,
     PAPERS,
     PREVIEW_FAILED,
     PRINT_TEXT_MAX,
@@ -12,18 +13,35 @@
     type PrintSettings,
   } from './printJob';
   import { formatBytes } from './exportJob';
+  import ImageryOption from './ImageryOption.svelte';
+  import type { PrintableMap } from './online';
 
   let {
     settings = $bindable(),
     online,
+    map,
+    imagery = $bindable(),
+    planPrints = $bindable(),
     request,
+    before,
+    onareas,
     ondismiss,
   }: {
     settings: PrintSettings;
-    /** Whether the online map is on, so the panel can say it is not printed. */
+    /** Whether the online map is on, so the panel can say what is printed under the page. */
     online: boolean;
+    /** The map shown now as a page can print it, or null. */
+    map: PrintableMap | null;
+    /** Whether to print that map under the page. */
+    imagery: boolean;
+    /** The person's word that their MapTiler plan includes printing. */
+    planPrints: boolean;
     /** The request for the map's view right now, or why there is nothing to print. */
     request: () => PrintRequest | string;
+    /** Work done before the page is made, such as capturing Google's map; throws why it failed. */
+    before?: (r: PrintRequest) => Promise<void>;
+    /** Switches to printing several saved areas into one file. */
+    onareas: () => void;
     ondismiss: () => void;
   } = $props();
 
@@ -55,6 +73,7 @@
     }
     stage = 'preparing';
     try {
+      if (before) await before(r);
       preview = await api.preparePrint(r);
       stage = 'preview';
     } catch (e) {
@@ -94,12 +113,16 @@
 
 <div class="panel" role="dialog" aria-label="Print map to PDF">
   {#if stage === 'setup' || stage === 'preparing'}
-    <p>Make a PDF page of the map's current area, with the photos and drawings it shows.</p>
+    <div class="row">
+      <p class="grow">Make a PDF page of the map's current area, with the photos and drawings it shows.</p>
+      <button class="btn" onclick={onareas} disabled={busy}>Print several areas…</button>
+    </div>
     <ul class="notes">
-      {#each printNotes(online) as note}
+      {#each printNotes(online, map, imagery) as note}
         <li>{note}</li>
       {/each}
     </ul>
+    <ImageryOption {map} bind:use={imagery} bind:planPrints disabled={busy} />
     <label class="field">
       <span>Title</span>
       <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={settings.title} disabled={busy} />
@@ -142,6 +165,9 @@
       />
     {/if}
     <p>{previewLine(preview)} <span class="muted">{formatBytes(preview.bytes)} PDF.</span></p>
+    {#if checkPagesLine(preview.checkPages)}
+      <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
+    {/if}
     {#if image === 'failed'}
       <p class="error" role="alert">{PREVIEW_FAILED}</p>
     {/if}
