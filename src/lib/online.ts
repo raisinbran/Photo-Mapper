@@ -220,6 +220,21 @@ export function printableMap(shown: Basemap | null, custom: CustomImagery | null
   return { source, label: info.label, maptiler: shown === 'maptiler' };
 }
 
+/** What the map's online layer was built from: the map, the own source and the key version. */
+export type LayerBuild = { id: Basemap | null; own: CustomImagery | null; keyVersion: number };
+
+/**
+ * Whether the layer on the map still matches what should be shown. A replaced own source, or a
+ * new key for a keyed service, needs a fresh layer: the old one keeps tiles (refused ones too)
+ * that MapLibre would not ask for again.
+ */
+export function layerIsCurrent(shown: LayerBuild, want: LayerBuild): boolean {
+  if (shown.id !== want.id) return false;
+  if (want.id === 'custom' && shown.own !== want.own) return false;
+  if ((want.id === 'esri' || want.id === 'maptiler') && shown.keyVersion !== want.keyVersion) return false;
+  return true;
+}
+
 /** The native refusal for a tile outside a service's coverage; the map just shows nothing there. */
 export const MISSING_TILE = 'no map tile here';
 
@@ -265,6 +280,39 @@ export function tileTrouble(
 }
 
 /**
+ * The whole app zoom step to settle on while Google is shown, from the map's zoom `z` and the
+ * shallowest zoom the map can reach, `floor` (MapLibre keeps the world at least as tall as the
+ * view, so a tall window cannot zoom out to 0). Never a step below `floor`, which the map would
+ * refuse and so never settle.
+ */
+export function embedZoom(z: number, floor: number): number {
+  const step = Math.round(z);
+  return step < floor - 1e-6 ? Math.ceil(floor - 1e-6) : step;
+}
+
+/**
+ * What to do after the map stops while Google is shown: ease to a whole step, or load the page.
+ * `asked` is the step asked for after the last stop; it is asked for once, so a map that cannot
+ * land on it still gets its page (scaled to match) instead of asking again on every stop.
+ */
+export function embedSettle(z: number, floor: number, asked: number | null): { ease: number } | { load: true } {
+  const step = embedZoom(z, floor);
+  return Math.abs(z - step) > 1e-6 && asked !== step ? { ease: step } : { load: true };
+}
+
+/** The furthest latitude north or south that Google's embedded page is centred on. */
+export const GOOGLE_MAX_LAT = 85;
+
+/**
+ * The latitude Google's page is centred on for a map centred on `lat`. The app's map can be centred
+ * a little nearer the poles (about 85.05°); there the map is moved back to this latitude, so the
+ * page and the photos and drawings over it are placed for the same centre.
+ */
+export function embedLat(lat: number): number {
+  return Math.max(-GOOGLE_MAX_LAT, Math.min(GOOGLE_MAX_LAT, lat));
+}
+
+/**
  * The address of Google's embedded map page centred on `lat`, `lng`, at the app's zoom `zoom`.
  * Google's map pages use 256-pixel steps and the app's map 512-pixel ones, so Google's step is the
  * app's plus one; the app keeps a whole zoom step while Google is shown, so the two line up.
@@ -273,7 +321,7 @@ export function tileTrouble(
  */
 export function googleEmbedUrl(id: 'google' | 'google-map', lat: number, lng: number, zoom: number): string {
   const finite = (n: number) => (Number.isFinite(n) ? n : 0);
-  const clampedLat = Math.max(-85, Math.min(85, finite(lat)));
+  const clampedLat = embedLat(finite(lat));
   const wrappedLng = ((((finite(lng) + 180) % 360) + 360) % 360) - 180;
   const z = Math.max(1, Math.min(GOOGLE_MAXZOOM + 1, Math.round(finite(zoom)) + 1));
   const t = id === 'google' ? 'k' : 'm';

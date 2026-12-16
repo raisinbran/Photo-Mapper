@@ -105,6 +105,10 @@
   let customLoaded = $state(false);
   /** Which map services with the person's own key have one saved (never the keys). */
   let mapKeys = $state<MapKeys>(NO_KEYS);
+  /** Bumped when a key is saved, so the map reloads a service shown under the old key. */
+  let keyVersion = $state(0);
+  /** A removed key whose cached tiles could not all be deleted, or null. */
+  let keyLeftover = $state<KeyedService | null>(null);
   let keysLoaded = $state(false);
   let keyBusy = $state(false);
   let keyError = $state<string | null>(null);
@@ -628,8 +632,11 @@
     if (keyBusy) return false;
     keyBusy = true;
     keyError = null;
+    // A new key ends any retry offered for an earlier removal.
+    keyLeftover = null;
     try {
       mapKeys = readKeys(await api.setMapKey(service, key));
+      keyVersion++;
       basemap = service;
       return true;
     } catch (e) {
@@ -644,11 +651,33 @@
     if (keyBusy) return;
     keyBusy = true;
     keyError = null;
+    keyLeftover = null;
     try {
       mapKeys = readKeys(await api.removeMapKey(service));
       if (basemap === service) basemap = readBasemap(null);
     } catch (e) {
       keyError = await keyFailure(e);
+      // The key is gone but some of its cached tiles are not: offer to delete them again.
+      if (!mapKeys[service]) {
+        keyLeftover = service;
+        if (basemap === service) basemap = readBasemap(null);
+      }
+    } finally {
+      keyBusy = false;
+    }
+  }
+
+  /** Deletes the tiles a key removal left behind. Native code refuses while a key is saved. */
+  async function clearLeftover(service: KeyedService) {
+    if (keyBusy) return;
+    keyBusy = true;
+    keyError = null;
+    try {
+      mapKeys = readKeys(await api.clearMapKeyTiles(service));
+      keyLeftover = null;
+    } catch (e) {
+      keyError = await keyFailure(e);
+      if (mapKeys[service]) keyLeftover = null;
     } finally {
       keyBusy = false;
     }
@@ -801,6 +830,7 @@
               onbasemap={(b) => (basemap = b)}
               {custom}
               keys={mapKeys}
+              {keyVersion}
               drawings={mapLayers}
               label={`Map of ${listName.toLowerCase()}`}
             {selectedId}
@@ -1044,9 +1074,11 @@
         onremovecustom={removeCustom}
         keys={mapKeys}
         {keyError}
+        {keyLeftover}
         {keyBusy}
         onsavekey={saveKey}
         onremovekey={removeKey}
+        onclearleftover={clearLeftover}
         onclearcache={() => api.clearTileCache()}
         {backup}
         {restore}
@@ -1193,7 +1225,7 @@
     padding: 0 var(--space-2);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-control);
-    background: var(--color-card-inset);
+    background-color: var(--color-card-inset);
     color: var(--color-text);
     font: inherit;
     max-width: 100%;
