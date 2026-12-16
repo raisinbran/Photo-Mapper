@@ -902,6 +902,21 @@ where
 }
 
 /// One page's size, drawing and summary.
+/// Runs the checks `compose` makes before it draws anything: the text, the scale and the footer
+/// layout with every credit. Lets a caller refuse a page before it downloads imagery for it.
+pub fn check_layout(scene: &Scene) -> Result<(), PrintError> {
+    validate(scene)?;
+    let (w, _) = scene.page.size();
+    let v = View::new(map_frame(scene.page), scene.extent);
+    if !finite(&v.map_box) || !v.k.is_finite() || v.k <= 0.0 {
+        return Err(invalid("the area cannot be scaled onto this page"));
+    }
+    if v.map_box[2] < 1.0 || v.map_box[3] < 1.0 {
+        return Err(invalid("the area is too narrow to show on this page"));
+    }
+    footer(scene, &v, w).map(|_| ())
+}
+
 fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
     validate(scene)?;
     let (w, h) = scene.page.size();

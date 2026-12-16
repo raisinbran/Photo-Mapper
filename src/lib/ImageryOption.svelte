@@ -24,7 +24,7 @@
       <input type="checkbox" bind:checked={planPrints} {disabled} />
       My MapTiler plan includes map printing (Flex or Custom; the Free plan does not)
     </label>
-    <p class="muted">MapTiler allows printed maps up to A4 (or Letter) for your own use, and counts each print against the plan's monthly allowance.</p>
+    <p class="muted">MapTiler allows printed maps up to A4 for your own use (Letter is slightly wider, so choose A4), and counts each print against the plan's monthly allowance.</p>
   {/if}
   {#if use && map.google}
     <p class="muted">Google's map is captured from this window, which shows only the map until it is done. Google allows printing its maps for non-commercial or personal use, with its credit, which is printed at the foot of the map.</p>
