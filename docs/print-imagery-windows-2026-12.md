@@ -17,6 +17,11 @@ The #149 workflow ([record](native-workflow-149-windows.md)) and the macOS check
    frame: `Object.isFrozen(Object.prototype)` was true, and a local build with `freezePrototype`
    false (not committed) showed both maps. Whether to change the setting, or stop offering Google on
    Windows, is an owner decision: it is a security setting.
+
+   **Fixed after this check** in the same pull request: the freeze now applies to the app's page
+   only ([security review](freeze-prototype-review.md)). With the fix, the Google street map drew
+   and the app's page stayed frozen. The tables below describe the build before the fix; printing
+   over Google was not repeated on the fixed build.
 2. **#191 reproduces** (diagnostic build only, see below). A page made of four pictures carried four
    stacked credit strips with map content and Google's map-type thumbnail, on street and satellite.
    At the default 1280x800 window a single Letter page was refused: "Google credits more than 4
