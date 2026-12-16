@@ -222,9 +222,13 @@ cannot cover failed or cancelled checks or missing substantive evidence; those
 require `REJECTED` or a withheld verdict. A review is not complete until its comment is
 posted on the PR: a verdict given only in chat, a report, a file or a summary is not a review
 and authorizes nothing. The reviewer posts it before ending the session, and if posting fails,
-reports that the review is unposted rather than stating a verdict. Post a formal PR review when available;
-otherwise post the same complete verdict as a PR conversation comment. Use
-the comment review event when needed to preserve the required verdict wording.
+reports that the review is unposted rather than stating a verdict. Submit it as a PR review with the
+`COMMENT` event (or, failing that, a PR conversation comment). That comment, led by the status
+and head SHA, is the formal review for this repository. GitHub's own Approve and Request changes
+events are not required and are not merge conditions. The reviewer's GitHub account is normally
+the PR author's account, and GitHub refuses those events on one's own PR ("Cannot approve your
+own pull request"). Never skip or withhold the statused comment because such an event was
+refused, and never wait for a second account to submit one.
 Supply the reviewed SHA as the review's commit ID when the API supports it.
 Follow publication controls for the exact submitted text. After a successful
 write, read it back and compare it with that text. A mismatch is an unverified
