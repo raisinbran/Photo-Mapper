@@ -91,14 +91,28 @@
 
   const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
+  /** The group a click chose. While set, scrolling does not change the current group: a short last
+   * section clamps the scroll, so the position would otherwise name the last group, not the click. */
+  let pinned: string | null = null;
+  const release = () => (pinned = null);
+  // Only observes the person's own input; the panel is not itself a control.
+  $effect(() => {
+    const el = scroller;
+    if (!el) return;
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    for (const e of events) el.addEventListener(e, release, { passive: true });
+    return () => events.forEach((e) => el.removeEventListener(e, release));
+  });
+
   function go(id: string) {
     active = id;
+    pinned = id;
     document.getElementById(id)?.closest('section')?.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' });
   }
 
   /** The active group is the last one whose top has reached the top of the panel; at the very end, the last one. */
   function spy() {
-    if (!scroller) return;
+    if (!scroller || pinned) return;
     const { scrollTop, clientHeight, scrollHeight } = scroller;
     if (scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 1) {
       active = GROUPS[GROUPS.length - 1].id;
