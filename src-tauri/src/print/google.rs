@@ -21,8 +21,12 @@ const WHITE: [u8; 3] = [255, 255, 255];
 /// boxes and credit may cover; they are never printed as imagery. Google's "View larger map" box
 /// sits top left, its zoom buttons bottom right and its logo and credit along the foot.
 pub const MARGIN: [f64; 4] = [100.0, 64.0, 48.0, 12.0];
-/// Height of Google's credit line along the foot of its map, in CSS pixels.
-pub const CREDIT_HEIGHT: f64 = 30.0;
+/// Height of Google's credit bar along the foot of its map, in CSS pixels. Anything taller takes in
+/// imagery and Google's buttons, which differ in every picture.
+pub const CREDIT_HEIGHT: f64 = 14.0;
+/// Most CSS pixels a window picture may run on below the page. macOS takes the whole web view,
+/// whose foot the title bar's height leaves blank.
+const ROWS_BELOW: f64 = 64.0;
 /// Smallest usable part of the map, in CSS pixels; a smaller map is refused.
 pub const MIN_USABLE: [f64; 2] = [240.0, 160.0];
 /// Most different credit lines one page prints; Google can name other providers in each view.
@@ -80,6 +84,26 @@ impl Frame {
     pub fn credit(&self) -> [f64; 4] {
         let [x, y, w, h] = self.map;
         [x, y + h - CREDIT_HEIGHT, w, CREDIT_HEIGHT]
+    }
+
+    /// The map's usable part and Google's credit bar from one window picture. With `rows_below`
+    /// (macOS), up to `ROWS_BELOW` rows under the page are dropped first; any other difference in
+    /// shape still means the window changed.
+    pub fn parts(&self, shot: &RgbImage, rows_below: bool) -> Result<(RgbImage, Credit), String> {
+        let [vw, vh] = self.viewport;
+        let page = f64::from(shot.width()) / vw;
+        let extra = f64::from(shot.height()) / page - vh;
+        let trimmed;
+        let shot = if rows_below && extra > 0.0 && extra <= ROWS_BELOW {
+            let height = (vh * page).round() as u32;
+            trimmed = image::imageops::crop_imm(shot, 0, 0, shot.width(), height).to_image();
+            &trimmed
+        } else {
+            shot
+        };
+        let (part, _) = crop(shot, self.viewport, self.usable())?;
+        let (strip, css) = crop(shot, self.viewport, self.credit())?;
+        Ok((part, (credit_bar(&strip), css)))
     }
 
     /// Whether the map and window are where they were, to half a CSS pixel.
@@ -297,15 +321,18 @@ fn apart(a: &Bounds, b: &Bounds) -> bool {
 }
 
 /// The dark, sharp-edged pixels of a credit line: its text. Imagery shows through Google's credit
-/// box, so the box's own shade varies from picture to picture; text is found by its contrast.
+/// box, so the box's own shade varies from picture to picture; text is found by its contrast. The
+/// outermost CSS pixel is left out: a bar drawn a pixel off lets the dark map edge into it.
 fn text_mask(strip: &RgbImage) -> Vec<bool> {
     let (w, h) = strip.dimensions();
     let lum = |x: u32, y: u32| {
         let [r, g, b] = strip.get_pixel(x, y).0.map(u32::from);
         (r * 299 + g * 587 + b * 114) / 1000
     };
+    let edge = (h / 14).max(1);
     let mut mask = Vec::with_capacity((w * h) as usize);
     for y in 0..h {
+        let inside = y >= edge && y + edge < h;
         for x in 0..w {
             let l = lum(x, y);
             let lightest = (y.saturating_sub(1)..(y + 2).min(h))
@@ -313,20 +340,61 @@ fn text_mask(strip: &RgbImage) -> Vec<bool> {
                 .map(|(nx, ny)| lum(nx, ny))
                 .max()
                 .unwrap_or(l);
-            mask.push(l < 128 && lightest >= l + 70);
+            mask.push(inside && l < 128 && lightest >= l + 70);
         }
     }
     mask
 }
 
-/// Whether two credit lines say the same thing: their text is in the same places, give or take a
-/// few pixels of imagery seen through the box. Lines that differ more are both printed.
+/// Google's credit bar alone: the pale box at the right of the strip, without the imagery beside
+/// it. It is followed leftwards along a row above its text, over the narrow gaps between its
+/// parts. A strip with no such box is kept whole.
+fn credit_bar(strip: &RgbImage) -> RgbImage {
+    let (w, h) = strip.dimensions();
+    let max_gap = h / 4;
+    let (mut left, mut gap) = (w, 0);
+    for x in (0..w).rev() {
+        let [r, g, b] = strip.get_pixel(x, h / 8).0.map(u32::from);
+        if (r * 299 + g * 587 + b * 114) / 1000 >= 140 {
+            (left, gap) = (x, 0);
+        } else {
+            gap += 1;
+            if gap > max_gap {
+                break;
+            }
+        }
+    }
+    if w - left < h * 4 {
+        return strip.clone();
+    }
+    image::imageops::crop_imm(strip, left, 0, w - left, h).to_image()
+}
+
+/// Whether two credit lines say the same thing: their text is in the same places from the right.
+/// Google redraws its bar a pixel off, and imagery seen through it moves the edges of letters, so
+/// a text pixel counts as different only with none beside it in the other line. A bar found a
+/// little wider (pale imagery beside it) holds no more text; other providers make other text.
 fn same_credit(a: &(RgbImage, Vec<bool>), b: &(RgbImage, Vec<bool>)) -> bool {
-    if a.0.dimensions() != b.0.dimensions() {
+    let h = a.0.height() as usize;
+    if h != b.0.height() as usize {
         return false;
     }
-    let differ = a.1.iter().zip(&b.1).filter(|(x, y)| x != y).count();
-    let text = a.1.iter().zip(&b.1).filter(|(x, y)| **x || **y).count();
+    let (aw, bw) = (a.0.width() as usize, b.0.width() as usize);
+    let at = |m: &[bool], w: usize, r: usize, y: usize| {
+        (1..=w).contains(&r) && y < h && m[y * w + w - r]
+    };
+    let near = |m: &[bool], w: usize, r: usize, y: usize| {
+        (r.saturating_sub(1)..=r + 1).any(|r| (y.saturating_sub(1)..=y + 1).any(|y| at(m, w, r, y)))
+    };
+    let (mut differ, mut text) = (0, 0);
+    for y in 0..h {
+        for r in 1..=aw.max(bw) {
+            let (p, q) = (at(&a.1, aw, r, y), at(&b.1, bw, r, y));
+            text += usize::from(p || q);
+            differ += usize::from(p && !near(&b.1, bw, r, y));
+            differ += usize::from(q && !near(&a.1, aw, r, y));
+        }
+    }
     differ <= (text / 100).max(3)
 }
 
@@ -876,6 +944,26 @@ mod tests {
     }
 
     #[test]
+    fn a_credit_line_redrawn_a_pixel_off_is_the_same_line() {
+        let line = |dy: u32, words: &[u32]| {
+            let (strip, _) = credit(words);
+            let mut moved = RgbImage::from_pixel(120, 10, image::Rgb(WHITE));
+            image::imageops::replace(&mut moved, &strip, 0, i64::from(dy));
+            let mask = text_mask(&moved);
+            (moved, mask)
+        };
+        assert!(same_credit(&line(0, &[20, 60]), &line(1, &[20, 60])));
+        assert!(!same_credit(&line(0, &[20, 60]), &line(1, &[20, 74])));
+        // A pixel up, the bar lets the dark row under the map into the strip.
+        let (mut edged, _) = credit(&[20, 60]);
+        for x in 0..120 {
+            edged.put_pixel(x, 9, image::Rgb([40, 40, 40]));
+        }
+        let mask = text_mask(&edged);
+        assert!(same_credit(&line(0, &[20, 60]), &(edged, mask)));
+    }
+
+    #[test]
     fn missing_or_changed_pages_and_bad_input_are_refused() {
         let mut scenes = vec![scene(strip_area()), scene(strip_area())];
         let plans2 = plans(&scenes, 50.0, 4000);
@@ -908,7 +996,7 @@ mod tests {
         // and a map that moved or a window that changed size is refused.
         let f = frame();
         assert_eq!(f.usable(), [12.0, 100.0, 400.0, 200.0]);
-        assert_eq!(f.credit(), [0.0, 318.0, 476.0, 30.0]);
+        assert_eq!(f.credit(), [0.0, 334.0, 476.0, 14.0]);
         assert!(f.check().is_ok());
         let mut moved = f;
         moved.map[2] += 200.0;
@@ -926,6 +1014,34 @@ mod tests {
             viewport: [800.0, 600.0],
         };
         assert!(outside.check().is_err());
+    }
+
+    #[test]
+    fn blank_rows_below_the_page_are_dropped_only_where_the_system_adds_them() {
+        // macOS returns the whole web view: the 800 by 600 page at two picture pixels per CSS
+        // pixel, then 32 CSS pixels more.
+        let f = frame();
+        let tall = RgbImage::new(1600, 1264);
+        let (part, (strip, css)) = f.parts(&tall, true).unwrap();
+        assert_eq!(part.dimensions(), (800, 400));
+        assert_eq!((strip.height(), css), (28, 2.0));
+        assert!(f.parts(&tall, false).is_err());
+        // More than a title bar, or a picture shorter than the page, means the window changed.
+        assert!(f.parts(&RgbImage::new(1600, 1500), true).is_err());
+        assert!(f.parts(&RgbImage::new(1600, 1000), true).is_err());
+    }
+
+    #[test]
+    fn the_credit_bar_is_kept_without_the_imagery_beside_it() {
+        // Dark imagery, then Google's pale bar from x = 300, with a gap between two of its parts.
+        let strip = RgbImage::from_fn(476, 14, |x, _| {
+            let pale = x >= 300 && !(400..402).contains(&x);
+            image::Rgb(if pale { [200, 200, 200] } else { [60, 80, 40] })
+        });
+        assert_eq!(credit_bar(&strip).dimensions(), (176, 14));
+        // No bar found: nothing is cut away.
+        let dark = RgbImage::from_pixel(476, 14, image::Rgb([60, 80, 40]));
+        assert_eq!(credit_bar(&dark).dimensions(), (476, 14));
     }
 
     #[test]
