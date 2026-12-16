@@ -877,6 +877,80 @@ fn keep_print(state: &AppState, prepared: print::job::Prepared) -> CmdResult<Pri
     })
 }
 
+/// The map's own tile client as the printer uses it: every tile under the consent the request
+/// began with, so switching online maps off stops a print that is still downloading.
+struct PrintTiles<'a> {
+    client: std::sync::Arc<tiles::TileClient>,
+    source: tiles::Source,
+    consent: &'a tiles::Consent,
+    epoch: u64,
+}
+
+impl print::imagery::TileSource for PrintTiles<'_> {
+    fn max_zoom(&self) -> u32 {
+        self.source.max_zoom()
+    }
+    fn fetch(&self, z: u32, x: u32, y: u32) -> Result<print::imagery::Fetched, String> {
+        let key = tiles::TileKey::new(self.source, z, x, y).map_err(|e| e.to_string())?;
+        let allowed = || self.consent.allows(self.source, self.epoch);
+        match self.client.tile_if(key, &allowed) {
+            Ok(bytes) => Ok(print::imagery::Fetched::Image(bytes)),
+            Err(tiles::TileError::Missing) => Ok(print::imagery::Fetched::Missing),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+/// Puts the chosen online map's imagery under every page, with its credit. The window names the
+/// map the way its map layer does; the address, any key and the credit come from native state.
+fn add_imagery(
+    state: &AppState,
+    draft: &mut print::job::Draft,
+    choice: &print::imagery::ImageryChoice,
+) -> CmdResult<()> {
+    use print::imagery;
+    let (source, custom_id) = match tiles::parse_custom_name(&choice.source) {
+        Some(id) => (tiles::Source::Custom, Some(id.to_string())),
+        None => (
+            tiles::Source::parse(&choice.source).ok_or("Unknown map source.")?,
+            None,
+        ),
+    };
+    let dpi = imagery::PRINT_DPI;
+    if source == tiles::Source::MapTiler {
+        imagery::maptiler_allows(&draft.scenes, choice.plan_prints, dpi)?;
+    }
+    let epoch = state
+        .consent
+        .begin(source)
+        .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
+    let (client, credit) = match custom_id.as_deref() {
+        Some(id) => {
+            let info = state
+                .tiles
+                .custom_info()
+                .filter(|c| c.id == id)
+                .ok_or_else(|| tiles::TileError::StaleSource.to_string())?;
+            (state.tiles.get_custom(id), info.credit)
+        }
+        None => (state.tiles.get(source), imagery::credit(source).to_string()),
+    };
+    let tiles = PrintTiles {
+        client: client.map_err(|e| e.to_string())?,
+        source,
+        consent: &state.consent,
+        epoch,
+    };
+    imagery::underlay(
+        &mut draft.scenes,
+        &tiles,
+        dpi,
+        imagery::service_name(source),
+        &credit,
+        imagery::file_tiles(source),
+    )
+}
+
 /// Composes the page from the library as it is now (refusing it if anything differs from what
 /// the window showed) and keeps the PDF for saving. A newer page replaces an older one. Refused
 /// while another page is being made or saved.
@@ -888,9 +962,12 @@ async fn prepare_print(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
-        // The library lock covers reading and composing only.
-        let prepared = print::job::prepare(&*lock(&state)?, &request)?;
-        keep_print(&state, prepared)
+        // The library lock covers reading only; map imagery downloads without it.
+        let mut draft = print::job::draft(&*lock(&state)?, &request)?;
+        if let Some(choice) = &request.imagery {
+            add_imagery(&state, &mut draft, choice)?;
+        }
+        keep_print(&state, draft.render()?)
     })
     .await
     .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
@@ -906,8 +983,11 @@ async fn prepare_publish(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
-        let prepared = print::publish::prepare_publish(&*lock(&state)?, &request)?;
-        keep_print(&state, prepared)
+        let mut draft = print::publish::draft_publish(&*lock(&state)?, &request)?;
+        if let Some(choice) = &request.imagery {
+            add_imagery(&state, &mut draft, choice)?;
+        }
+        keep_print(&state, draft.render()?)
     })
     .await
     .map_err(|e| format!("Preparing the pages stopped unexpectedly: {e}"))?
@@ -1714,6 +1794,7 @@ mod tests {
             },
             photos: vec![],
             drawings: vec![],
+            backdrop: None,
             outlines: vec![],
         };
         let (pdf, summaries) = print::render_pages([&page, &page]).unwrap();

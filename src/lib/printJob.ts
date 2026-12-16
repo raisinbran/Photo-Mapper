@@ -1,6 +1,7 @@
-import type { Paper, Point, PrintPreview, PrintRequest, PrintSaved } from './api';
+import type { ImageryChoice, Paper, Point, PrintPreview, PrintRequest, PrintSaved } from './api';
 import type { MapDrawing } from './drawings';
 import type { Bounds } from './geo';
+import type { PrintableMap } from './online';
 
 /** What the person sets in the print panel. Everything else comes from what the map shows. */
 export type PrintSettings = { title: string; subtitle: string; paper: Paper; landscape: boolean };
@@ -67,14 +68,29 @@ export function printArea(camera: CameraState | null): Bounds | string {
 }
 
 /**
- * What the page leaves out or draws differently from the map, said before it is made. The page is
- * a vector drawing of the photos and drawings only.
+ * The map to print under the page: the one shown, when the person keeps "Print the map imagery"
+ * ticked. MapTiler goes with the person's word on their plan; native code refuses it without.
  */
-export function printNotes(online: boolean): string[] {
+export function imageryChoice(map: PrintableMap | null, wanted: boolean, planPrints: boolean): ImageryChoice | null {
+  if (!map || !wanted) return null;
+  return { source: map.source, planPrints: map.maptiler && planPrints };
+}
+
+/**
+ * What the page leaves out or draws differently from the map, said before it is made. The
+ * photos and drawings are vector drawings; the map under them is the shown map's imagery, or
+ * white.
+ */
+export function printNotes(online: boolean, map: PrintableMap | null = null, wanted = false): string[] {
+  const under = map && wanted
+    ? `The page shows the photos and drawings over the map shown now, ${map.label}, with its credit. Downloading it can take a minute for a large area.`
+    : map
+      ? 'The page shows the photos and drawings on white, without the map.'
+      : online
+        ? "Google's embedded map is not printed. The page shows the photos and drawings on white."
+        : 'The page shows the photos and drawings on white, with no background map.';
   return [
-    online
-      ? 'The online map is not printed. The page shows the photos and drawings on white.'
-      : 'The page shows the photos and drawings on white, with no background map.',
+    under,
     'Each photo is its own dot. Groups that the map shows as a number are printed as their dots.',
     'Drawings are printed in orange, with light orange fills, whatever their opacity on the map.',
     'The page has half-inch margins, a title, a scale bar and a legend.',
@@ -101,6 +117,7 @@ export function buildPrintRequest(
   bounds: Bounds,
   photos: (Point & { lon: number; lat: number })[],
   drawings: MapDrawing[],
+  imagery: ImageryChoice | null = null,
 ): PrintRequest {
   return {
     title: settings.title.trim(),
@@ -111,6 +128,7 @@ export function buildPrintRequest(
     extent: printExtent(bounds),
     photos: photos.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
     drawings: drawings.map((d) => ({ id: d.id, display: d.display })),
+    imagery,
   };
 }
 

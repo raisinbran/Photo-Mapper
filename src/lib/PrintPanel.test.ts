@@ -4,6 +4,7 @@ import { render } from '../test/dom';
 import PrintPanel from './PrintPanel.svelte';
 import { api, type PrintPreview, type PrintRequest } from './api';
 import { defaultPrintSettings } from './printJob';
+import type { PrintableMap } from './online';
 
 vi.mock('./api', () => ({ api: { preparePrint: vi.fn(), savePrint: vi.fn() } }));
 
@@ -20,6 +21,7 @@ const req: PrintRequest = {
   extent: { west: 0, south: 0, east: 1, north: 1 },
   photos: [],
   drawings: [],
+  imagery: null,
 };
 const page: PrintPreview = {
   token: 7,
@@ -32,8 +34,22 @@ const page: PrintPreview = {
   pages: 1,
 };
 
-function mountPanel(request: () => PrintRequest | string = () => req, ondismiss = vi.fn(), onareas = vi.fn()) {
-  mounted = render(PrintPanel, { settings: defaultPrintSettings(), online: false, request, onareas, ondismiss });
+function mountPanel(
+  request: () => PrintRequest | string = () => req,
+  ondismiss = vi.fn(),
+  onareas = vi.fn(),
+  map: PrintableMap | null = null,
+) {
+  mounted = render(PrintPanel, {
+    settings: defaultPrintSettings(),
+    online: map !== null,
+    map,
+    imagery: true,
+    planPrints: false,
+    request,
+    onareas,
+    ondismiss,
+  });
   return { ondismiss, onareas };
 }
 const q = (sel: string) => mounted!.target.querySelector(sel) as HTMLElement | null;
@@ -57,6 +73,21 @@ afterEach(() => {
 });
 
 describe('PrintPanel', () => {
+  it('offers the shown map under the page, and asks about MapTiler plans only for MapTiler', async () => {
+    mountPanel(undefined, undefined, undefined, { source: 'esri', label: 'Esri World Imagery (your key)', maptiler: false });
+    const text = () => mounted!.target.textContent ?? '';
+    expect(text()).toContain('Print the map imagery under the photos and drawings');
+    expect(text()).toContain('over the map shown now, Esri World Imagery (your key), with its credit');
+    expect(text()).not.toContain('MapTiler plan');
+    mounted!.destroy();
+    mountPanel(undefined, undefined, undefined, { source: 'maptiler', label: 'MapTiler satellite (your key)', maptiler: true });
+    expect(text()).toContain('My MapTiler plan includes map printing');
+    mounted!.destroy();
+    mountPanel();
+    expect(text()).not.toContain('Print the map imagery');
+    expect(text()).toContain('with no background map');
+  });
+
   it('offers printing several areas from the first step', async () => {
     const { onareas } = mountPanel();
     button('Print several areas').click();

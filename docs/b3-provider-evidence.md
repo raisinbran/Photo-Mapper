@@ -52,6 +52,18 @@ The owner decided (2026-12-15) that use is personal and non-commercial, that Esr
 - **MapTiler satellite (own key).** MapTiler's terms: 1.2, the Free plan is "limited to non-commercial use"; 5.7 allows a temporary single-user cache; 5.3 and 6.2 give print and export rights only on paid plans. The Free plan needs the MapTiler logo linking to maptiler.com and "© MapTiler © OpenStreetMap contributors".
 - **Checked and not used:** Bing Maps (its pages now point to Azure Maps, which needs a subscription), Apple MapKit JS (needs a paid developer account), Esri's Map Viewer embed (needs an ArcGIS account) and Google Earth (terms bar embedding). OpenStreetMap is already served as tiles. So only Google needs the frame exception.
 
+## Printing map imagery (2026-12-16)
+
+The owner asked (2026-12-15) for every map to go into the app's PDFs where the terms allow. Terms read on 2026-12-15 and 2026-12-16:
+
+- **USGS:** public domain, "no restrictions". Printed, with its credit.
+- **EOX 2016:** CC BY 4.0. Printed, with its credit.
+- **OpenStreetMap tiles:** the copyright page asks for credit "depending on whether you have created a browsable map, a printed map or a static image" and, "In media where links are not possible (e.g. printed works), please include the full URL on the page", so the printed credit carries `https://www.openstreetmap.org/copyright`. The tile policy does not mention printing. It defines bulk downloading as "any pre-emptive fetching of tiles other than those a user is actively viewing" and bars "Automated scans across wide bounding boxes, especially at high zoom (z≥14)". A print is fetched when the person asks for it, for the area they set up, so it is not pre-emptive; to stay clear of a wide scan, a file asks OpenStreetMap for at most 250 tiles and a large area prints at a coarser zoom.
+- **Esri World Imagery (own key):** the Location Platform agreement allows static output such as PDF "in an unalterable final form" for the customer. Printed, with "Powered by Esri" and the imagery credit.
+- **MapTiler (own key):** Cloud terms 1.2, "Usage of the Free Plan is limited to non-commercial use and research & development for commercial products applications"; 5.3 Limited Prints, "To produce printed maps for an internal purpose (e.g. company flyers) with a maximum size of A4 at 300 DPI" "with a maximum print circulation as defined by the limits of the selected Subscription"; 6.2, "Unless otherwise agreed in writing with MapTiler, it is prohibited to export map content for usage outside the Service." The pricing page leaves "Map printing" empty for Free and gives "10 prints per month" for Flex and "Custom prints" for Custom. So the Free plan clearly has no print allowance: the print window asks the person to say their plan includes printing, native code refuses MapTiler without that and above A4 (Letter is taken as within A4: smaller in area, 6 mm wider), and prints at 200 DPI. The monthly count is the person's to keep.
+- **Own source:** printed with the credit the person entered; the person said they have the right to use it.
+- **Google embedded maps:** not printed by this change.
+
 ## Not eligible
 
 Google Map Tiles and Azure Maps stay excluded: both need a billing account or subscription.

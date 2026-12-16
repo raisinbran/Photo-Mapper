@@ -21,11 +21,16 @@
   } from './printAreas';
   import { canSavePreview, PAPERS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
   import { formatBytes } from './exportJob';
+  import ImageryOption from './ImageryOption.svelte';
+  import type { PrintableMap } from './online';
 
   let {
     host,
     camera,
     content,
+    map,
+    imagery = $bindable(),
+    planPrints = $bindable(),
     onshow,
     ondismiss,
   }: {
@@ -33,7 +38,13 @@
     /** The map's camera now, for "Add current view". */
     camera: () => CameraState | null;
     /** What the map draws now, as the page needs it, or why there is nothing to print. */
-    content: () => Pick<PrintRequest, 'photos' | 'drawings'> | string;
+    content: () => Pick<PrintRequest, 'photos' | 'drawings' | 'imagery'> | string;
+    /** The map shown now as a page can print it, or null. */
+    map: PrintableMap | null;
+    /** Whether to print that map under every page. */
+    imagery: boolean;
+    /** The person's word that their MapTiler plan includes printing. */
+    planPrints: boolean;
     /** Frames the map on an area. */
     onshow: (e: Extent) => void;
     ondismiss: () => void;
@@ -247,7 +258,7 @@
     confirming = null;
     stage = 'preparing';
     const key = keyPage ? { paper: keyPaper, landscape: keyLandscape } : null;
-    const request = buildPublishRequest(set, title, key, c.photos, c.drawings);
+    const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery);
     try {
       const p = await api.preparePublish(request);
       preview = p;
@@ -506,6 +517,7 @@
             </label>
           </div>
         {/if}
+        <ImageryOption {map} bind:use={imagery} bind:planPrints />
         <button class="btn primary" onclick={publish} disabled={locked || why !== null}>
           Preview {sheets + (keyPage && sheets > 0 ? 1 : 0)} {sheets + (keyPage && sheets > 0 ? 1 : 0) === 1 ? 'page' : 'pages'}
         </button>

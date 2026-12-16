@@ -170,6 +170,7 @@ export function buildPublishRequest(
   keyPage: { paper: Paper; landscape: boolean } | null,
   photos: PrintRequest['photos'],
   drawings: PrintRequest['drawings'],
+  imagery: PublishRequest['imagery'] = null,
 ): PublishRequest {
   return {
     setId: set.id,
@@ -178,6 +179,7 @@ export function buildPublishRequest(
     areas: includedAreas(set).map((a) => ({ id: a.id, revision: a.revision })),
     photos,
     drawings,
+    imagery,
   };
 }
 

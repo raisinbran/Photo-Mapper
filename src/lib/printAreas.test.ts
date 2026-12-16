@@ -135,7 +135,10 @@ describe('publishing a set', () => {
       ],
       photos: [{ id: 1, lon: 0, lat: 0 }],
       drawings: [],
+      imagery: null,
     });
+    const esri = { source: 'esri', planPrints: false };
+    expect(buildPublishRequest(s, '', null, [], [], esri).imagery).toEqual(esri);
   });
 
   it('names each page of the file, the key page first when there is one', () => {

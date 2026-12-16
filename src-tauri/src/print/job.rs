@@ -9,7 +9,8 @@
 //! dialog: under an owned temporary name first, read back, and only then given the chosen name, so
 //! the name never holds a partial file and nothing is replaced without the person's confirmation.
 
-use super::{render, Extent, Marker, Page, Paper, Path as ScenePath, Scene, Summary};
+use super::imagery::ImageryChoice;
+use super::{render_pages, Extent, Marker, Page, Paper, Path as ScenePath, Scene, Summary};
 use crate::cad::{Feature, Fill};
 use crate::db::Store;
 use crate::export::{
@@ -58,6 +59,31 @@ pub struct PrintRequest {
     pub extent: Extent,
     pub photos: Vec<PhotoRef>,
     pub drawings: Vec<DrawingRef>,
+    /// The online map to print under the page, or `None` for a page on white.
+    #[serde(default)]
+    pub imagery: Option<ImageryChoice>,
+}
+
+/// The pages of a file, frozen from the library but not yet drawn, so map imagery can be added
+/// to them without holding the library lock while it downloads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Draft {
+    pub scenes: Vec<Scene>,
+    pub(super) suggested_name: String,
+    pub(super) binding: Option<super::publish::Binding>,
+}
+
+impl Draft {
+    /// Draws every page into one file.
+    pub fn render(self) -> Result<Prepared, String> {
+        let (pdf, summaries) = render_pages(&self.scenes).map_err(|e| e.to_string())?;
+        Ok(Prepared {
+            pdf,
+            summaries,
+            suggested_name: self.suggested_name,
+            binding: self.binding,
+        })
+    }
 }
 
 /// A composed file, ready to show and to save.
@@ -85,13 +111,16 @@ pub(super) const PAGE_BUDGET: Budget = Budget {
     points: super::MAX_POINTS,
 };
 
-/// Reads the requested photos and drawings from the library and composes the page.
+/// Reads the requested photos and drawings from the library and composes the page, with no map
+/// imagery.
 pub fn prepare(store: &Store, request: &PrintRequest) -> Result<Prepared, String> {
-    let scene = freeze(store, request, PAGE_BUDGET)?;
-    let (pdf, summary) = render(&scene).map_err(|e| e.to_string())?;
-    Ok(Prepared {
-        pdf,
-        summaries: vec![summary],
+    draft(store, request)?.render()
+}
+
+/// Reads the requested photos and drawings from the library into the page to draw.
+pub fn draft(store: &Store, request: &PrintRequest) -> Result<Draft, String> {
+    Ok(Draft {
+        scenes: vec![freeze(store, request, PAGE_BUDGET)?],
         suggested_name: suggested_name(&request.title),
         binding: None,
     })
@@ -126,6 +155,7 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         extent: request.extent,
         photos,
         drawings,
+        backdrop: None,
         outlines: Vec::new(),
     })
 }
@@ -684,6 +714,7 @@ pub(crate) mod tests {
                 north: 40.71,
             },
             photos: shown(s, photos),
+            imagery: None,
             drawings: vec![DrawingRef {
                 id: drawing,
                 display: display(s, drawing),
@@ -950,6 +981,7 @@ pub(crate) mod tests {
                 north: 10.005,
             },
             photos: vec![],
+            imagery: None,
             drawings: vec![DrawingRef {
                 id,
                 display: display(&s, id),

@@ -283,7 +283,14 @@ export type PrintRequest = {
   photos: { id: number; lon: number; lat: number }[];
   /** Each drawing with its `display` key as the map showed it. */
   drawings: { id: number; display: string }[];
+  /** The online map to print under the page, or null for a page on white. */
+  imagery: ImageryChoice | null;
 };
+/**
+ * The online map to print under a page, named the way its map layer is (`usgs`, `custom-<id>`...).
+ * `planPrints` is the person's word that their MapTiler plan includes printing.
+ */
+export type ImageryChoice = { source: string; planPrints: boolean };
 export type PrintSummary = { photos: number; paths: number; mapBox: [number, number, number, number]; scaleBarM: number };
 /** A composed page: an SVG drawn from the PDF that saving writes, and the number that names it. */
 export type PrintPreview = {
@@ -327,6 +334,7 @@ export type PublishRequest = {
   areas: { id: number; revision: number }[];
   photos: PrintRequest['photos'];
   drawings: PrintRequest['drawings'];
+  imagery: ImageryChoice | null;
 };
 export type PrintSaved = { fileName: string; bytes: number; replaced: boolean; tempLeft: string | null };
 

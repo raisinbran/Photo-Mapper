@@ -202,6 +202,24 @@ export function tileUrl(id: Basemap, own: CustomImagery | null = null): string {
   return `${TILE_SCHEME}://${name}/{z}/{x}/{y}`;
 }
 
+/**
+ * A map a page can be printed over: the name its map layer uses for its tiles, what the print
+ * panel calls it, and whether it is MapTiler, whose plans differ on printing.
+ */
+export type PrintableMap = { source: string; label: string; maptiler: boolean };
+
+/**
+ * The map shown now as a page can print it, or null when nothing online is shown. Native code
+ * fetches the same tiles for the page; Google's embedded pages have no tiles to fetch.
+ */
+export function printableMap(shown: Basemap | null, custom: CustomImagery | null): PrintableMap | null {
+  if (!shown) return null;
+  const info = basemapInfo(shown, custom);
+  if (info.embed || (shown === 'custom' && !custom)) return null;
+  const source = shown === 'custom' && custom ? `custom-${custom.id}` : shown;
+  return { source, label: info.label, maptiler: shown === 'maptiler' };
+}
+
 /** The native refusal for a tile outside a service's coverage; the map just shows nothing there. */
 export const MISSING_TILE = 'no map tile here';
 
