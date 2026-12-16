@@ -8,6 +8,7 @@
   import { emptyLine, rootLine, type RelinkView } from './relinkJob';
   import type { ThemeSetting } from './theme';
   import type { PictureTimingOutcome, Timings } from './pictureBench';
+  import { hoverTiming, summarize, type HoverTimes } from './hoverTiming.svelte';
 
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
   type Props = {
@@ -393,6 +394,15 @@
     {/if}
   </section>
 
+  {#snippet hovered(label: string, t: HoverTimes | null)}
+    {#if t}
+      {label}: median {ms(t.p50Ms)}, 95th percentile {ms(t.p95Ms)}, slowest {ms(t.maxMs)}, over
+      {t.count} cards.
+    {:else}
+      {label}: no cards.
+    {/if}
+  {/snippet}
+
   {#snippet timed(label: string, t: Timings)}
     {#if t.stops > 0}
       {label}: median {ms(t.p50Ms)}, 95th percentile {ms(t.p95Ms)}, slowest {ms(t.maxMs)}, over
@@ -439,6 +449,20 @@
           {ms(pictureTiming.frameP95Ms)}.
         {/if}
       </dd>
+      <dt>Hover card test</dt>
+      <dd>
+        {#if hoverTiming.recording}
+          Recording. Point at photos on the Map page, then come back here.
+        {/if}
+        {#if hoverTiming.recording || hoverTiming.cached.length + hoverTiming.loaded.length + hoverTiming.leftEarly + hoverTiming.noPicture > 0}
+          {@render hovered('Picture already in memory', summarize(hoverTiming.cached))}
+          {@render hovered('Picture read when the card opened', summarize(hoverTiming.loaded))}
+          {hoverTiming.leftEarly} closed before the picture showed, {hoverTiming.noPicture} with no
+          picture to time.
+        {:else}
+          Not run
+        {/if}
+      </dd>
     </dl>
     <div class="actions">
       <button class="button" onclick={onrunbench} disabled={benchRunning || readyMs === null}>
@@ -447,6 +471,11 @@
       <button class="button" onclick={ontimepictures} disabled={benchRunning || readyMs === null}>
         Time pictures here
       </button>
+      {#if hoverTiming.recording}
+        <button class="button" onclick={() => hoverTiming.stop()}>Stop timing hover cards</button>
+      {:else}
+        <button class="button" onclick={() => hoverTiming.start()}>Time hover cards</button>
+      {/if}
     </div>
   </section>
 

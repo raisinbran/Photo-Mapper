@@ -51,4 +51,29 @@ describe('HoverPreview', () => {
     expect(cache.foregroundActive).toBe(false);
     expect(idle).toHaveBeenCalledTimes(1);
   });
+
+  it('reports to the hover timer when the picture is ready, and when there is no picture', async () => {
+    const cache = new ThumbCache(async () => new ArrayBuffer(2));
+    const onshown = vi.fn();
+    const onnone = vi.fn();
+    mounted = render(HoverPreview, { ...props(cache), onshown, onnone });
+    await mounted.settle();
+    mounted.target.querySelector('img')!.dispatchEvent(new Event('load'));
+    await vi.waitFor(() => expect(onshown).toHaveBeenCalledWith(1, false, expect.any(Number)));
+    mounted.destroy();
+    // The same picture again comes from memory.
+    mounted = render(HoverPreview, { ...props(cache), onshown, onnone });
+    await mounted.settle();
+    mounted.target.querySelector('img')!.dispatchEvent(new Event('load'));
+    await vi.waitFor(() => expect(onshown).toHaveBeenLastCalledWith(1, true, expect.any(Number)));
+    mounted.destroy();
+    mounted = render(HoverPreview, { ...props(cache), shared: 3, onshown, onnone });
+    await mounted.settle();
+    expect(onnone).toHaveBeenCalledWith(1);
+    mounted.destroy();
+    mounted = render(HoverPreview, { ...props(new ThumbCache(async () => Promise.reject('gone'))), id: 2, onshown, onnone });
+    await mounted.settle();
+    expect(onnone).toHaveBeenLastCalledWith(2);
+    expect(onshown).toHaveBeenCalledTimes(2);
+  });
 });

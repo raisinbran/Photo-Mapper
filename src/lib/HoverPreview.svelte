@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { loadPreview, type ThumbCache } from './thumbCache';
 
   type Props = {
@@ -11,12 +12,20 @@
     x: number;
     y: number;
     below: boolean;
+    /** The picture is on screen as of the frame starting at `at` (for the hover timer). */
+    onshown?: (id: number, cached: boolean, at: number) => void;
+    /** The card shows no picture, so there is nothing to time. */
+    onnone?: (id: number) => void;
   };
-  let { cache, id, rev, label, shared, x, y, below }: Props = $props();
+  let { cache, id, rev, label, shared, x, y, below, onshown, onnone }: Props = $props();
 
   let url = $state<string | null>(null);
   let failed = $state(false);
   let late = $state(false);
+  /** The picture was already in memory when the card first asked for it. */
+  let fromCache = false;
+  /** The photo the card was last opened for; a rerun for the same photo keeps `fromCache`. */
+  let openedFor: string | null = null;
 
   // While this card shows, automatic picture loading steps aside so its reads are not displaced.
   $effect(() => cache.acquireForeground());
@@ -24,21 +33,44 @@
   $effect(() => {
     const wanted = id;
     const r = rev;
-    url = shared > 1 ? null : (cache.peek(wanted, r) ?? null);
+    const peeked = shared > 1 ? null : (cache.peek(wanted, r) ?? null);
+    url = peeked;
+    if (openedFor !== `${wanted}:${r}`) {
+      openedFor = `${wanted}:${r}`;
+      fromCache = peeked !== null;
+    }
     failed = false;
     late = false;
-    if (shared > 1 || url) return;
+    if (shared > 1) untrack(() => onnone?.(wanted));
+    if (shared > 1 || peeked) return;
     let stale = false;
     loadPreview(cache, wanted, r, () => stale).then((res) => {
       if (stale) return;
       if (res.kind === 'ok') url = res.url;
       else if (res.kind === 'missing') failed = true;
       else late = true;
+      if (res.kind !== 'ok') onnone?.(wanted);
     });
     return () => {
       stale = true;
     };
   });
+
+  /** Reports the first frame after the picture has loaded and decoded. */
+  function loadedPicture(img: HTMLImageElement) {
+    if (!onshown) return;
+    const shownId = id;
+    const cached = fromCache;
+    const src = img.src;
+    const decoded = typeof img.decode === 'function' ? img.decode() : Promise.resolve();
+    decoded
+      .catch(() => {})
+      .then(() =>
+        requestAnimationFrame((at) => {
+          if (img.isConnected && img.src === src) onshown(shownId, cached, at);
+        }),
+      );
+  }
 </script>
 
 <!-- Decorative help only: it never takes focus or pointer events, and the list and the click
@@ -48,7 +80,7 @@
     <p>{shared} photos at this spot</p>
   {:else}
     {#if url}
-      <img src={url} alt="" />
+      <img src={url} alt="" onload={(e) => loadedPicture(e.currentTarget as HTMLImageElement)} />
     {:else if failed}
       <p>No preview</p>
     {:else if late}
