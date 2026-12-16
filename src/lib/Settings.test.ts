@@ -19,6 +19,12 @@ const props = () =>
     customError: null,
     customBusy: false,
     onsavecustom: async () => true,
+    // Own-key props from the Google/Esri/MapTiler map PR; unused until that PR is also merged.
+    keys: { esri: false, maptiler: false },
+    keyError: null,
+    keyBusy: false,
+    onsavekey: async () => true,
+    onremovekey: noop,
     onremovecustom: noop,
     onclearcache: async () => ({ files: 0, bytes: 0 }),
     backup: { running: false, note: null },
