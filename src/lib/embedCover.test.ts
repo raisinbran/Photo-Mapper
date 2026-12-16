@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COVER, MIN_CAMERA_CLEARANCE, cameraButton, cameraCover, gapY, LAYERS_BUTTON, MIN_CLEARANCE, MIN_PANEL_WIDTH, coverShown, gapX, googleLinksRow, googleLogo } from './embedCover';
+import { COVER, pageAtRest, MIN_CAMERA_CLEARANCE, cameraButton, cameraCover, gapY, LAYERS_BUTTON, MIN_CLEARANCE, MIN_PANEL_WIDTH, coverShown, gapX, googleLinksRow, googleLogo } from './embedCover';
 
 describe('patch over Google\'s layers button', () => {
   it('covers the whole button', () => {
@@ -32,5 +32,20 @@ describe('patch over Google\'s layers button', () => {
       expect(gapY(c, googleLinksRow(w))).toBeGreaterThanOrEqual(MIN_CAMERA_CLEARANCE);
       expect(gapX(c, googleLogo(w))).toBeGreaterThanOrEqual(MIN_CLEARANCE);
     }
+  });
+});
+
+describe('patches only while the page is at rest', () => {
+  it('draws them for a page in place', () => {
+    expect(pageAtRest(0, 0, 1)).toBe(true);
+    expect(pageAtRest(0.2, -0.3, 1 + 1e-6)).toBe(true);
+  });
+
+  it('hides them while the page is panned, or zoomed, or an old page is displaced', () => {
+    // The review's case: a 200 px pan moves the links row start from x=228 to x=28, under the patch.
+    expect(pageAtRest(-200, 0, 1)).toBe(false);
+    expect(pageAtRest(0, 12, 1)).toBe(false);
+    expect(pageAtRest(0, 0, 1.2)).toBe(false);
+    expect(pageAtRest(0, 0, 0.5)).toBe(false);
   });
 });

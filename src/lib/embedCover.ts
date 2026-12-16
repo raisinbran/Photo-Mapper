@@ -70,3 +70,11 @@ export function gapY(a: Box, b: Box): number {
 export function gapX(a: Box, b: Box): number {
   return Math.max(b.left - (a.left + a.width), a.left - (b.left + b.width));
 }
+
+/**
+ * The patches are fixed on the map, but Google's page is shifted and scaled while the map moves or an
+ * old page waits for its replacement. They are drawn only when the page is where it was loaded.
+ */
+export function pageAtRest(dx: number, dy: number, scale: number): boolean {
+  return Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(scale - 1) < 1e-4;
+}

@@ -12,7 +12,7 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
-  import { COVER, cameraCover, coverShown } from './embedCover';
+  import { COVER, cameraCover, coverShown, pageAtRest } from './embedCover';
   import type { Located } from './geo';
   import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
@@ -120,16 +120,38 @@
     return [container.clientWidth / 2, container.clientHeight / 2 - EMBED_TOP_CUT / 2];
   }
 
-  /** The shift and scale that keep a page's centre under the same place on the moving map. */
-  function pageStyle(page: EmbedPage, _tick: number): string {
-    if (!map) return '';
+  /** Where Google's page is centred: the place under `embedCentrePx`, on the nearest world copy. */
+  function embedCentre() {
+    return map!.unproject(embedCentrePx()).wrap();
+  }
+
+  /** How far a page is shifted and scaled to keep its centre under the same place on the moving map. */
+  function pageShift(page: EmbedPage): { dx: number; dy: number; scale: number } {
     // The copy of the page's centre nearest the camera, so panning across the 180° meridian
     // does not throw the page a whole world away.
-    const lng = page.lng + 360 * Math.round((map.getCenter().lng - page.lng) / 360);
-    const p = map.project([lng, page.lat]);
+    const lng = page.lng + 360 * Math.round((map!.getCenter().lng - page.lng) / 360);
+    const p = map!.project([lng, page.lat]);
     const [cx, cy] = embedCentrePx();
-    const scale = 2 ** (map.getZoom() - page.zoom);
-    return `transform: translate(${p.x - cx}px, ${p.y - cy}px) scale(${scale});`;
+    return { dx: p.x - cx, dy: p.y - cy, scale: 2 ** (map!.getZoom() - page.zoom) };
+  }
+
+  function pageStyle(page: EmbedPage, _tick: number): string {
+    if (!map) return '';
+    const { dx, dy, scale } = pageShift(page);
+    return `transform: translate(${dx}px, ${dy}px) scale(${scale});`;
+  }
+
+  /**
+   * True only while the page on screen sits exactly where it was loaded. The patches over Google's
+   * dead buttons are fixed, so while the page is moved or scaled (a pan, a zoom, or an old page
+   * waiting for its replacement) they are hidden: they could otherwise land on Google's links row.
+   */
+  function embedAtRest(_tick: number): boolean {
+    if (!map) return false;
+    const page = embedPages.find((p) => p.ready);
+    if (!page) return false;
+    const { dx, dy, scale } = pageShift(page);
+    return pageAtRest(dx, dy, scale);
   }
 
   /** After a move while Google is shown: settle on a whole zoom step, then load the page for this view. */
@@ -147,7 +169,7 @@
   function loadEmbedPage() {
     if (!map || !embedShown) return;
     // The page is centred on the place under its own centre, not the map's centre.
-    const c = map.unproject(embedCentrePx()).wrap();
+    const c = embedCentre();
     const zoom = Math.round(map.getZoom());
     const src = googleEmbedUrl(embedShown, c.lat, c.lng, zoom);
     const current = embedPages.find((p) => p.ready);
@@ -1038,7 +1060,7 @@
         onload={() => embedLoaded(page.key)}
       ></iframe>
     {/each}
-    {#if coverShown(mapWidth)}
+    {#if coverShown(mapWidth) && embedAtRest(cameraTick)}
       <div
         class="layers-cover"
         style="left: {COVER.left}px; bottom: {COVER.bottom}px; width: {COVER.width}px; height: {COVER.height}px;"
