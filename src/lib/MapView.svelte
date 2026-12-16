@@ -95,8 +95,10 @@
    * Google's embedded map page, shown under the app's transparent map while a Google map is
    * picked. Each page is built for one centre and whole zoom step; while the map moves, the shown
    * page is shifted and scaled to follow, and after the move a new page is loaded for the new view
-   * and swapped in once it has loaded. Google's own credit, inside the page, is never covered or
-   * cropped at rest: the page fills the map exactly and the app's credit moves to the top.
+   * and swapped in once it has loaded. Google's own logo and copyright, along the bottom of the
+   * page, are never covered or cropped at rest: the page ends exactly at the map's bottom edge.
+   * Only a strip along the top is cut off, which hides the page's "Open in Maps" card; the map
+   * panel itself keeps its size.
    */
   type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; ready: boolean };
   let embedPages = $state<EmbedPage[]>([]);
@@ -107,6 +109,14 @@
   /** The deepest zoom MapLibre allows by default; restored when Google is no longer shown. */
   const DEFAULT_MAX_ZOOM = 22;
 
+  /** Height in px of the strip cut off the top of Google's page; the page's own button card is shorter than this. */
+  const EMBED_TOP_CUT = 56;
+
+  /** The map pixel under the page's centre: the page is taller than the map by the cut strip, so it sits half a strip high. */
+  function embedCentrePx(): [number, number] {
+    return [container.clientWidth / 2, container.clientHeight / 2 - EMBED_TOP_CUT / 2];
+  }
+
   /** The shift and scale that keep a page's centre under the same place on the moving map. */
   function pageStyle(page: EmbedPage, _tick: number): string {
     if (!map) return '';
@@ -114,10 +124,9 @@
     // does not throw the page a whole world away.
     const lng = page.lng + 360 * Math.round((map.getCenter().lng - page.lng) / 360);
     const p = map.project([lng, page.lat]);
-    const dx = p.x - container.clientWidth / 2;
-    const dy = p.y - container.clientHeight / 2;
+    const [cx, cy] = embedCentrePx();
     const scale = 2 ** (map.getZoom() - page.zoom);
-    return `transform: translate(${dx}px, ${dy}px) scale(${scale});`;
+    return `transform: translate(${p.x - cx}px, ${p.y - cy}px) scale(${scale});`;
   }
 
   /** After a move while Google is shown: settle on a whole zoom step, then load the page for this view. */
@@ -134,7 +143,8 @@
 
   function loadEmbedPage() {
     if (!map || !embedShown) return;
-    const c = map.getCenter().wrap();
+    // The page is centred on the place under its own centre, not the map's centre.
+    const c = map.unproject(embedCentrePx()).wrap();
     const zoom = Math.round(map.getZoom());
     const src = googleEmbedUrl(embedShown, c.lat, c.lng, zoom);
     const current = embedPages.find((p) => p.ready);
@@ -1149,9 +1159,14 @@
   }
   .embed iframe {
     position: absolute;
-    inset: 0;
+    /* Taller than the map, shifted up: the top strip is clipped by .embed, the bottom edge (with
+       Google's logo and copyright) stays exactly on the map's bottom edge. */
+    top: -56px;
+    right: 0;
+    bottom: 0;
+    left: 0;
     width: 100%;
-    height: 100%;
+    height: calc(100% + 56px);
     border: 0;
     transform-origin: center;
     /* The app's map on top takes every click and gesture; Google's page only shows the imagery. */
