@@ -1215,8 +1215,7 @@ async fn capture_google_view(
             .as_mut()
             .ok_or("No print over Google's map is being made.")?;
         let frame = *session.frame();
-        let (part, _) = print::google::crop(&shot, frame.viewport, frame.usable())?;
-        let credit = print::google::crop(&shot, frame.viewport, frame.credit())?;
+        let (part, credit) = frame.parts(&shot, cfg!(target_os = "macos"))?;
         session.add(capture.page, &part, capture.bounds, credit)
     })
     .await
@@ -1992,7 +1991,8 @@ pub fn run() {
                 .first()
                 .ok_or("no window configured")?
                 .clone();
-            let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .initialization_script(include_str!("../freeze-main-frame.js"));
             if isolated {
                 window = window.data_directory(dir.join("webview"));
                 // WKWebView has no data directory: a per-profile data store keeps an isolated run's

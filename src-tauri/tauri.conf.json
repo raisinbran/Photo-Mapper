@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "freezePrototype": true,
+      "freezePrototype": false,
       "capabilities": ["default"],
       "csp": {
         "default-src": "'self'",
