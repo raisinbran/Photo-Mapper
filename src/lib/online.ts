@@ -75,8 +75,8 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     label: 'Google satellite (embedded)',
     // In the app's zoom steps; Google's own steps are one higher (see `googleEmbedUrl`).
     maxzoom: GOOGLE_MAXZOOM,
-    // Google shows its own credit inside its map; the app must not cover or crop it.
-    credit: 'Map imagery and data from Google, credited in the bottom corner of the map.',
+    // Google shows its own logo and copyright inside its map; the app must not cover or crop them.
+    credit: 'Google',
     gaps: false,
     embed: true,
     needsKey: false,
@@ -114,7 +114,7 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     id: 'google-map',
     label: 'Google street map (embedded)',
     maxzoom: GOOGLE_MAXZOOM,
-    credit: 'Map data from Google, credited in the bottom corner of the map.',
+    credit: 'Google',
     gaps: false,
     embed: true,
     needsKey: false,
