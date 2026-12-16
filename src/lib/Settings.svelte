@@ -1,8 +1,8 @@
 <script lang="ts">
   import { getVersion as maplibreVersion } from 'maplibre-gl';
-  import { COPYRIGHT, versionLine } from './about';
+  import { AUTHOR, COPYRIGHT, versionLine } from './about';
   import type { AppInfo } from './api';
-  import type { CustomImagery } from './online';
+  import type { CustomImagery, KeyedService, MapKeys } from './online';
   import type { BackupState } from './backupJob';
   import { restoreLines, type RestoreView } from './restoreJob';
   import { emptyLine, rootLine, type RelinkView } from './relinkJob';
@@ -27,8 +27,19 @@
     /** Saves the source after native checks; resolves true when it was accepted. */
     onsavecustom: (template: string, credit: string) => Promise<boolean>;
     onremovecustom: () => void;
+    /** Which map services with the person's own key have one saved (never the keys). */
+    keys: MapKeys;
+    keyError: string | null;
+    /** A removed key whose cached tiles could not all be deleted, or null. */
+    keyLeftover?: KeyedService | null;
+    keyBusy: boolean;
+    /** Saves a key; true once saved, so the field can be cleared. */
+    onsavekey: (service: KeyedService, key: string) => Promise<boolean>;
+    onremovekey: (service: KeyedService) => void;
+    /** Deletes tiles a key removal left behind; never removes a key. */
+    onclearleftover?: (service: KeyedService) => void;
     /** Deletes cached map tiles; resolves to what was removed. */
-    onclearcache: () => Promise<{ files: number; bytes: number }>;
+    onclearcache: () => Promise<{ files: number; bytes: number; failed?: number }>;
     /** The backup's state, owned by the app so it survives leaving this screen. */
     backup: BackupState;
     onbackup: () => void;
@@ -53,7 +64,7 @@
     pictureTiming: PictureTimingOutcome | null;
     ontimepictures: () => void;
   };
-  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
+  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, keys, keyError, keyLeftover = null, keyBusy, onsavekey, onremovekey, onclearleftover = () => {}, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
     $props();
 
   const EXAMPLE = 'https://tiles.example.com/{z}/{x}/{y}.jpg';
@@ -70,6 +81,16 @@
     }
   }
 
+  /** Typed keys, cleared as soon as one is saved; nothing else in the window keeps them. */
+  let keyText = $state<Record<KeyedService, string>>({ esri: '', maptiler: '' });
+  const KEYED: { id: KeyedService; name: string; account: string }[] = [
+    { id: 'esri', name: 'Esri World Imagery', account: 'a free ArcGIS Location Platform account (an API key with basemap access)' },
+    { id: 'maptiler', name: 'MapTiler satellite', account: 'a free MapTiler Cloud account (the Free plan, non-commercial use only)' },
+  ];
+  async function saveKey(id: KeyedService) {
+    if (await onsavekey(id, keyText[id])) keyText[id] = '';
+  }
+
   function probeWebGl() {
     const gl = document.createElement('canvas').getContext('webgl2');
     if (!gl) return { webgl2: false, renderer: 'not available' };
@@ -79,6 +100,54 @@
   }
   const gl = probeWebGl();
 
+  const GROUPS = [
+    { id: 'appearance', label: 'Appearance' },
+    { id: 'online', label: 'Online map' },
+    { id: 'library', label: 'Library' },
+    { id: 'diagnostics', label: 'Diagnostics' },
+    { id: 'about', label: 'About' },
+  ];
+  let active = $state(GROUPS[0].id);
+  let scroller = $state<HTMLElement | null>(null);
+
+  const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+  /** The group a click chose. While set, scrolling does not change the current group: a short last
+   * section clamps the scroll, so the position would otherwise name the last group, not the click. */
+  let pinned: string | null = null;
+  const release = () => (pinned = null);
+  // Only observes the person's own input; the panel is not itself a control.
+  $effect(() => {
+    const el = scroller;
+    if (!el) return;
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    for (const e of events) el.addEventListener(e, release, { passive: true });
+    return () => events.forEach((e) => el.removeEventListener(e, release));
+  });
+
+  function go(id: string) {
+    active = id;
+    pinned = id;
+    document.getElementById(id)?.closest('section')?.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' });
+  }
+
+  /** The active group is the last one whose top has reached the top of the panel; at the very end, the last one. */
+  function spy() {
+    if (!scroller || pinned) return;
+    const { scrollTop, clientHeight, scrollHeight } = scroller;
+    if (scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 1) {
+      active = GROUPS[GROUPS.length - 1].id;
+      return;
+    }
+    const line = scroller.getBoundingClientRect().top + 1;
+    let current = GROUPS[0].id;
+    for (const g of GROUPS) {
+      const top = document.getElementById(g.id)?.closest('section')?.getBoundingClientRect().top;
+      if (top !== undefined && top <= line) current = g.id;
+    }
+    active = current;
+  }
+
   let clearing = $state(false);
   let cleared = $state<string | null>(null);
   async function clearCache() {
@@ -86,11 +155,15 @@
     cleared = null;
     try {
       const r = await onclearcache();
+      const left = r.failed ?? 0;
       cleared =
-        r.files === 0
+        (r.files === 0 && left === 0
           ? 'No cached map tiles to delete.'
           : `Deleted ${r.files} cached map tile${r.files === 1 ? '' : 's'} (${(r.bytes / 1048576).toFixed(1)} MiB).` +
-            (online ? ' The map in view caches tiles again as it loads them.' : '');
+            (online ? ' The map in view caches tiles again as it loads them.' : '')) +
+        (left > 0
+          ? ` ${left} cache file${left === 1 ? '' : 's'} could not be deleted; close anything that may be using them and delete again.`
+          : '');
     } catch (e) {
       cleared = `The cache could not be cleared: ${e}`;
     } finally {
@@ -101,8 +174,18 @@
   const ms = (v: number) => `${v.toFixed(1)} ms`;
 </script>
 
-<div class="screen">
-  <h1 tabindex="-1">Settings</h1>
+<div class="split">
+  <nav class="column" aria-label="Settings groups">
+    <h1 tabindex="-1">Settings</h1>
+    <ul>
+      {#each GROUPS as g (g.id)}
+        <li>
+          <button class="row" aria-current={active === g.id ? 'true' : undefined} onclick={() => go(g.id)}>{g.label}</button>
+        </li>
+      {/each}
+    </ul>
+  </nav>
+  <div class="content" bind:this={scroller} onscroll={spy}>
 
   <section class="card" aria-labelledby="appearance">
     <h2 id="appearance">Appearance</h2>
@@ -129,18 +212,23 @@
     <p class="note">
       Off by default and set per library. Pick the map in the corner of the map: US aerial photos
       from the U.S. Geological Survey (USGS), a worldwide 2016 satellite map from EOX (about 10 m
-      per pixel, so too soft for site detail), or the OpenStreetMap street map. None needs an
-      account or key. While on, each map view requests the visible tiles from the chosen service's
-      public servers, which can see the map area you look at and your network address. No photos
-      or photo details are sent. The map stays blank when this is off, and nothing is requested at
+      per pixel, so too soft for site detail), Google's satellite or street map, or the
+      OpenStreetMap street map. None of these needs an account or key. While on, each map view
+      requests the visible tiles from the chosen service's public servers, which can see the map
+      area you look at and your network address. No photos or photo details are sent, but the view
+      is: Show on map centres the view on a photo, so the service can work out where that photo is. The Google
+      maps are Google's own embedded map page shown under your photos: Google sees the map area
+      and your network address and may set its own cookies, and is sent the exact centre of the
+      view (after Show on map, that photo's own position), the map moves in whole zoom steps, and
+      Google's imagery never goes into the app's PDFs. The map stays blank when this is off, and nothing is requested at
       launch or import. The services are best effort and may pause or refuse requests; tiles are
       cached on this computer.
     </p>
     {#if streetOnly}
       <p class="note" role="status">
         This library turned the online map on when it offered only the OpenStreetMap street map, so
-        only that map is used. The aerial photos (USGS), satellite map (EOX) and any source of your
-        own are not contacted until you allow them.
+        only that map is used. The aerial photos (USGS), satellite map (EOX), Google, the services
+        with your own key and any source of your own are not contacted until you allow them.
       </p>
       <button class="button" onclick={() => onsetonline(true)}>Allow aerial photos and satellite</button>
     {/if}
@@ -148,9 +236,45 @@
       Credits: USDA, USGS The National Map: Orthoimagery; EOxCloudless
       <span class="mono">https://cloudless.eox.at</span> by EOX IT Services GmbH (Contains modified
       Copernicus Sentinel data 2016 &amp; 2017), licence CC BY 4.0; map data © OpenStreetMap contributors
-      (<span class="mono">https://www.openstreetmap.org/copyright</span>). Cached tiles stay on
+      (<span class="mono">https://www.openstreetmap.org/copyright</span>). Google, Esri and MapTiler
+      show their own credits on the map while they are shown. Cached tiles stay on
       this computer when the map is turned off but are not shown until it is turned on again.
     </p>
+    <h3 class="sub">Map services with your own key (optional)</h3>
+    <p class="note">
+      Two more imagery services appear in the map picker once you save your own key for them. You
+      never need them: every other map works without one. Each needs its own free account, which
+      asks for no card. Never turn on pay-as-you-go or add a payment method: without one, the
+      service simply stops sending imagery when the free allowance runs out. A key is saved in
+      this app's own settings file on this computer, the same way as your own source below (not in
+      the library, so backups and exports never carry it), and the window never sees it again
+      after it is saved. Removing a key also deletes that service's cached tiles, and says so if any
+      could not be deleted. Neither
+      service's imagery goes into the app's PDFs.
+    </p>
+    {#each KEYED as k (k.id)}
+      <label class="field">
+        {k.name} key ({k.account})
+        <input type="password" bind:value={keyText[k.id]} autocomplete="off" spellcheck="false" />
+      </label>
+      <div class="key-row">
+        <button class="button" onclick={() => saveKey(k.id)} disabled={keyBusy || keyText[k.id].trim() === ''}>
+          {keys[k.id] ? `Replace ${k.name} key` : `Save ${k.name} key`}
+        </button>
+        {#if keys[k.id]}
+          <span class="note" role="status">Saved.</span>
+          <button class="button" onclick={() => onremovekey(k.id)} disabled={keyBusy}>Remove key</button>
+        {/if}
+      </div>
+    {/each}
+    {#if keyError}
+      <p class="note" role="alert">{keyError}</p>
+    {/if}
+    {#if keyLeftover && !keys[keyLeftover]}
+      <button class="button" onclick={() => keyLeftover && onclearleftover(keyLeftover)} disabled={keyBusy}>
+        Delete the leftover {keyLeftover === 'esri' ? 'Esri' : 'MapTiler'} tiles
+      </button>
+    {/if}
     <h3 class="sub">Your own imagery source</h3>
     <p class="note">
       Add an imagery service your organisation already has the right to use, as an XYZ tile address
@@ -327,6 +451,9 @@
     <p>{versionLine(info?.appVersion)}</p>
     <p class="note">{COPYRIGHT}.</p>
     <p class="note">
+      Not for distribution or unauthorized use. Authorized only for its owner, {AUTHOR}.
+    </p>
+    <p class="note">
       Your library, photo details and drawings are kept on this computer. The app does not send your
       photos or photo details; it requests map tiles from the chosen online map service when you
       turn on the online map. The Online map card above and Help explain what that shares and its limits.
@@ -336,22 +463,69 @@
       licences are listed in THIRD_PARTY_NOTICES.md with the source code.
     </p>
   </section>
+  </div>
 </div>
 
 <style>
-  .screen {
-    max-width: 880px;
-    padding: var(--space-5) var(--space-6);
+  .split {
+    display: grid;
+    grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);
+    gap: var(--space-card-gap);
+    height: 100%;
+    min-height: 0;
+    padding: var(--space-card-gap);
+    padding-inline-end: 0;
+    background: var(--color-page);
+    --settings-nav-width: clamp(176px, 20vw, 240px);
+  }
+  .column {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--color-card);
+    border-radius: var(--radius);
+    padding: var(--space-card-pad) calc(var(--space-card-pad) - var(--space-3)) var(--space-card-pad);
+    gap: var(--space-2);
+  }
+  .column ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .row {
+    width: 100%;
+    padding: var(--space-2) var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--color-text-muted);
+    text-align: start;
+  }
+  .row:hover {
+    background: var(--color-card-inset);
+  }
+  .row[aria-current='true'] {
+    background: var(--color-page);
+    color: var(--color-text);
+    font-weight: 600;
+  }
+  .content {
     display: flex;
     flex-direction: column;
     gap: var(--space-card-gap);
+    min-width: 0;
+    min-height: 0;
+    padding-inline-end: var(--space-card-gap);
     overflow-y: auto;
-    height: 100%;
   }
   h1 {
     font-size: var(--text-xl);
     font-weight: 600;
-    margin: 0 0 var(--space-3);
+    margin: 0 var(--space-3) var(--space-2);
   }
   h2 {
     font-size: var(--text-md);
@@ -372,6 +546,12 @@
     align-items: center;
     gap: var(--space-2);
   }
+  .key-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
   .sub {
     margin: var(--space-3) 0 var(--space-2);
     font-size: 1rem;
@@ -383,7 +563,6 @@
     margin: 0;
     font-size: var(--text-sm);
     color: var(--color-text-muted);
-    max-width: 60ch;
   }
   .field {
     display: flex;
@@ -397,8 +576,21 @@
     padding: 0 var(--space-3);
     border: none;
     border-radius: var(--radius-control);
-    background: var(--color-card-inset);
+    background-color: var(--color-card-inset);
     font-weight: 400;
+  }
+  input:not([type='checkbox']) {
+    height: var(--control-height);
+    width: min(100%, 36rem);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+  }
+  select {
+    border: 1px solid var(--color-border);
+    min-width: 12rem;
   }
   .button:hover:not(:disabled) {
     background: var(--color-surface-hover);

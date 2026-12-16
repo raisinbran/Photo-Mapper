@@ -1,6 +1,7 @@
 //! The only route for map tiles to leave the app. It fetches tiles for a validated z/x/y from one
 //! of a fixed list of keyless services (OpenStreetMap streets, USGS aerial photos, EOX satellite
-//! 2016), each from its own fixed host over HTTPS, with no redirects, a bounded response, a
+//! 2016), from two optional services that work only with the person's own key (Esri World Imagery,
+//! MapTiler Satellite), or from the person's own source, each from its own fixed host over HTTPS, with no redirects, a bounded response, a
 //! conservative two requests at once per service, a pause after a service refuses us, and a disk
 //! cache per service that honours `Cache-Control` and revalidates stale tiles with
 //! `ETag`/`Last-Modified`. Callers pass a source name and numbers only; no URL, path or
@@ -28,6 +29,25 @@ const CACHE_BUDGET: u64 = 256 * 1024 * 1024;
 /// After a refusal (429, 403, 5xx) or a network failure, no request leaves for this long.
 const COOLDOWN: Duration = Duration::from_secs(5 * 60);
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+/// Largest logo accepted (MapTiler's is a few kilobytes).
+const MAX_LOGO_BYTES: u64 = 64 * 1024;
+
+/// Whether `bytes` is UTF-8 text that starts as an SVG document (an XML declaration or comment
+/// may come first).
+fn is_svg(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let text = text.trim_start_matches('\u{feff}').trim_start();
+    let head: String = text.chars().take(512).collect();
+    let opens_svg = head.match_indices("<svg").any(|(i, _)| {
+        head[i + 4..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_whitespace() || c == '>' || c == '/')
+    });
+    (text.starts_with("<svg") || text.starts_with("<?xml") || text.starts_with("<!--")) && opens_svg
+}
 const JPEG: &[u8] = b"\xff\xd8\xff";
 
 /// The online map services the app can show. Each has one fixed host, its own path layout and
@@ -42,14 +62,21 @@ pub enum Source {
     /// EOX Sentinel-2 cloudless 2016 worldwide satellite mosaic (JPEG), about 10 m per pixel.
     /// CC BY 4.0. EOX names 2018 onward as non-commercial or paid; only 2016 is used.
     Eox2016,
+    /// Esri World Imagery through ArcGIS Location Platform, with the person's own API key. Off
+    /// until they save a key; the free tier has no charges while pay-as-you-go stays off.
+    Esri,
+    /// MapTiler Satellite with the person's own key (Free plan: non-commercial use only).
+    MapTiler,
     /// The one imagery source the person added in Settings. Its template and host live in a
     /// `CustomSource`, not here; every limit below still applies to it.
     Custom,
 }
 
 impl Source {
-    /// The sources with a fixed, built-in host.
+    /// The keyless sources with a fixed, built-in host.
     pub const ALL: [Source; 3] = [Source::Osm, Source::UsgsImagery, Source::Eox2016];
+    /// The sources with a fixed host that are used only with the person's own key.
+    pub const KEYED: [Source; 2] = [Source::Esri, Source::MapTiler];
 
     /// The name the window uses; anything else is refused.
     pub fn parse(name: &str) -> Option<Source> {
@@ -57,6 +84,8 @@ impl Source {
             "osm" => Some(Source::Osm),
             "usgs" => Some(Source::UsgsImagery),
             "eox2016" => Some(Source::Eox2016),
+            "esri" => Some(Source::Esri),
+            "maptiler" => Some(Source::MapTiler),
             _ => None,
         }
     }
@@ -71,6 +100,8 @@ impl Source {
             Source::Osm => "tiles-osm",
             Source::UsgsImagery => "tiles-usgs-imagery",
             Source::Eox2016 => "tiles-eox-2016",
+            Source::Esri => "tiles-esri-imagery",
+            Source::MapTiler => "tiles-maptiler-satellite",
             // Only the shared prefix: each configuration has its own folder (`custom_dir_name`).
             Source::Custom => "tiles-custom",
         }
@@ -81,6 +112,8 @@ impl Source {
             Source::Osm => "https://tile.openstreetmap.org",
             Source::UsgsImagery => "https://basemap.nationalmap.gov",
             Source::Eox2016 => "https://tiles.maps.eox.at",
+            Source::Esri => "https://ibasemaps-api.arcgis.com",
+            Source::MapTiler => "https://api.maptiler.com",
             // Never used: a custom client builds its address from its own template.
             Source::Custom => "",
         }
@@ -94,6 +127,7 @@ impl Source {
             Source::Osm => 19,
             Source::UsgsImagery => 16,
             Source::Eox2016 => 14,
+            Source::Esri | Source::MapTiler => 19,
             Source::Custom => 19,
         }
     }
@@ -109,24 +143,51 @@ impl Source {
             Source::Eox2016 => {
                 format!("/wmts/1.0.0/s2cloudless_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg")
             }
+            // Esri's documented raster path for MapLibre (rows before columns).
+            Source::Esri => {
+                format!("/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}")
+            }
+            // MapTiler's raster rendering of its Satellite map at 256 pixels, to match the layer.
+            Source::MapTiler => format!("/maps/satellite/256/{z}/{x}/{y}.jpg"),
             Source::Custom => String::new(),
         }
     }
 
-    /// Whether the service covers only part of the world, so a 404 can mean "no imagery here".
-    /// USGS aerial photos cover the US only. OpenStreetMap and the EOX 2016 mosaic cover the whole
-    /// map grid at every zoom we ask for, so a 404 from them means the address or the service is
-    /// wrong, and it is reported as a failure rather than hidden as a gap.
-    /// The person's own source is not assumed to have gaps: a 404 from it is reported as a failure.
-    fn has_gaps(self) -> bool {
-        matches!(self, Source::UsgsImagery)
+    /// Whether the service is used only with the person's own key.
+    pub fn needs_key(self) -> bool {
+        matches!(self, Source::Esri | Source::MapTiler)
+    }
+
+    /// The query parameter that carries the key, as each service documents it.
+    fn key_param(self) -> &'static str {
+        match self {
+            Source::Esri => "token",
+            _ => "key",
+        }
+    }
+
+    /// Whether `status` means "the service has no imagery for this tile" rather than a fault:
+    /// a 404 from USGS (US coverage only) and MapTiler's documented 204 for an empty tile.
+    /// OpenStreetMap, EOX 2016 and Esri cover the whole map grid at every zoom we ask for, so a
+    /// 404 from them means the address or the service is wrong, and it is reported as a failure
+    /// rather than hidden as a gap. The person's own source is not assumed to have gaps.
+    fn missing_status(self, status: u16) -> bool {
+        match self {
+            Source::UsgsImagery => status == 404,
+            Source::MapTiler => status == 204,
+            _ => false,
+        }
     }
 
     /// Extension of cached tile files: imagery may be JPEG or PNG, so it gets a neutral one.
     fn ext(self) -> &'static str {
         match self {
             Source::Osm => "png",
-            Source::UsgsImagery | Source::Eox2016 | Source::Custom => "img",
+            Source::UsgsImagery
+            | Source::Eox2016
+            | Source::Esri
+            | Source::MapTiler
+            | Source::Custom => "img",
         }
     }
 
@@ -135,7 +196,11 @@ impl Source {
         let is = |t: &str| kind.is_none_or(|k| k.eq_ignore_ascii_case(t));
         match self {
             Source::Osm => is("image/png") && bytes.starts_with(PNG),
-            Source::UsgsImagery | Source::Eox2016 | Source::Custom => {
+            Source::UsgsImagery
+            | Source::Eox2016
+            | Source::Esri
+            | Source::MapTiler
+            | Source::Custom => {
                 (is("image/png") && bytes.starts_with(PNG))
                     || (is("image/jpeg") && bytes.starts_with(JPEG))
             }
@@ -538,7 +603,7 @@ pub enum TileError {
     BadCoordinates,
     /// The server answered something other than a small image, or redirected.
     BadResponse(String),
-    /// A service with partial coverage (USGS aerial photos) has no tile there (404). Only such a
+    /// A service with partial coverage has no tile there (USGS 404, MapTiler 204). Only such a
     /// service reports this; a 404 from a worldwide one is a `BadResponse`.
     Missing,
     Network(String),
@@ -547,6 +612,8 @@ pub enum TileError {
     NotPermitted,
     /// The person's own source was replaced or removed after the window asked for this tile.
     StaleSource,
+    /// A keyed service was asked for with no key saved for it.
+    NoKey,
 }
 
 impl std::fmt::Display for TileError {
@@ -559,6 +626,7 @@ impl std::fmt::Display for TileError {
             TileError::NotPermitted => f.write_str("Online maps are off for this library."),
             TileError::Missing => f.write_str("no map tile here"),
             TileError::StaleSource => f.write_str("That imagery source was replaced or removed."),
+            TileError::NoKey => f.write_str("No key is saved for that map service."),
         }
     }
 }
@@ -692,6 +760,7 @@ impl Scope {
     fn kept_by(self, next: Scope) -> bool {
         Source::ALL
             .iter()
+            .chain(Source::KEYED.iter())
             .all(|&s| !self.permits(s) || next.permits(s))
     }
 
@@ -761,6 +830,10 @@ pub struct TileClient {
     base: String,
     /// Set only for `Source::Custom`.
     custom: Option<CustomSource>,
+    /// The person's own key, set only for a keyed source (`Source::needs_key`).
+    secret: Option<String>,
+    /// MapTiler's logo once fetched (`logo_if`).
+    logo: Mutex<Option<Vec<u8>>>,
     /// Set when the person replaced or removed this client's source: it then admits nothing new
     /// and saves nothing, so nothing it was still fetching can reach another configuration.
     retired: AtomicBool,
@@ -853,6 +926,14 @@ impl TileClient {
         )
     }
 
+    /// The client for a keyed service (`Source::needs_key`), sending `key` as that service
+    /// documents. Same limits as the keyless ones.
+    pub fn new_keyed(source: Source, key: &str, cache: &Path) -> Result<Self, TileError> {
+        let mut client = Self::new(source, cache)?;
+        client.secret = Some(key.to_string());
+        Ok(client)
+    }
+
     /// The client for the person's own source. Same limits as the built-in ones.
     pub fn new_custom(custom: &CustomSource, cache: &Path) -> Result<Self, TileError> {
         Self::custom_with_resolver(
@@ -899,10 +980,10 @@ impl TileClient {
         self.retired.load(Ordering::SeqCst)
     }
 
-    /// Error text for the window. For the person's own source it never repeats what the transport
-    /// said, because that can quote the address, which may hold a key.
+    /// Error text for the window. For the person's own source or a keyed service it never repeats
+    /// what the transport said, because that can quote the address, which holds a key.
     fn say(&self, detail: impl std::fmt::Display) -> String {
-        if self.custom.is_some() {
+        if self.custom.is_some() || self.secret.is_some() {
             "the imagery host could not be used".to_string()
         } else {
             detail.to_string()
@@ -939,6 +1020,8 @@ impl TileClient {
             source,
             base: base.to_string(),
             custom: None,
+            secret: None,
+            logo: Mutex::new(None),
             retired: AtomicBool::new(false),
             cache: cache.to_path_buf(),
             gate: Gate {
@@ -1060,6 +1143,56 @@ impl TileClient {
         result
     }
 
+    /// MapTiler's logo, which its Free plan asks to be shown on the map: an SVG from the service's
+    /// fixed host and documented path, fetched once under the same consent, slot and pause rules
+    /// as tiles, and kept in memory. The window shows it as an image, where SVG runs no script.
+    pub fn logo_if(&self, permit: &dyn Fn() -> bool) -> Result<Vec<u8>, TileError> {
+        if self.source != Source::MapTiler {
+            return Err(TileError::NotPermitted);
+        }
+        let permit = &|| permit() && !self.is_retired();
+        if let Some(bytes) = self.logo.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return Ok(bytes);
+        }
+        let Some(_slot) = Slot::take(&self.gate, &permit) else {
+            return Err(TileError::NotPermitted);
+        };
+        if self.paused() {
+            return Err(TileError::Network(
+                "paused after the map service refused or failed".into(),
+            ));
+        }
+        let req = self.agent.get(format!("{}/resources/logo.svg", self.base));
+        if !permit() {
+            return Err(TileError::NotPermitted);
+        }
+        let mut resp = req.call().map_err(|e| TileError::Network(self.say(e)))?;
+        let kind = resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if resp.status().as_u16() != 200 || kind != "image/svg+xml" {
+            return Err(TileError::BadResponse("the logo is unavailable".into()));
+        }
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(MAX_LOGO_BYTES)
+            .read_to_vec()
+            .map_err(|e| TileError::BadResponse(self.say(e)))?;
+        if !is_svg(&bytes) {
+            return Err(TileError::BadResponse("the logo is unavailable".into()));
+        }
+        *self.logo.lock().unwrap_or_else(|e| e.into_inner()) = Some(bytes.clone());
+        Ok(bytes)
+    }
+
     /// Without a consent check; tests only. Production goes through `tile_if`.
     #[cfg(test)]
     fn tile(&self, key: TileKey) -> Result<Vec<u8>, TileError> {
@@ -1085,9 +1218,15 @@ impl TileClient {
         born: u64,
         permit: &dyn Fn() -> bool,
     ) -> Result<Vec<u8>, TileError> {
-        let url = match &self.custom {
-            Some(c) => c.url(key),
-            None => format!("{}{}", self.base, self.source.path(key)),
+        let url = match (&self.custom, &self.secret) {
+            (Some(c), _) => c.url(key),
+            (None, Some(k)) => format!(
+                "{}{}?{}={k}",
+                self.base,
+                self.source.path(key),
+                self.source.key_param()
+            ),
+            (None, None) => format!("{}{}", self.base, self.source.path(key)),
         };
         let mut req = self.agent.get(&url);
         if let Some((_, meta)) = &stale {
@@ -1122,15 +1261,20 @@ impl TileClient {
             }
             return Ok(bytes);
         }
-        if status == 404 && self.source.has_gaps() {
+        if self.source.missing_status(status) {
             // Possibly a gap in coverage, possibly a fault: no pause, nothing cached. The window
             // reports it as "no imagery sent", never as proof the place is outside coverage.
             return Err(TileError::Missing);
         }
         if status != 200 {
             // Refusals and server trouble stop us asking again for a while; other codes do not.
-            if matches!(status, 403 | 429 | 500..=599) {
+            if matches!(status, 401 | 403 | 429 | 500..=599) {
                 self.pause();
+            }
+            if self.secret.is_some() && matches!(status, 401 | 403 | 429) {
+                // A keyed service refuses when the key is wrong or revoked, and when the free
+                // allowance is used up (no pay-as-you-go). Nothing falls back to another service.
+                return Err(TileError::BadResponse(KEY_REFUSED.into()));
             }
             return Err(TileError::BadResponse(format!("status {status}")));
         }
@@ -1160,8 +1304,12 @@ impl TileClient {
     }
 }
 
-/// Builds the client for a source, given its cache folder.
-type MakeClient = Box<dyn Fn(Source, &Path) -> Result<TileClient, TileError> + Send + Sync>;
+/// What a keyed service's refusal is reported as; the window matches this text.
+pub const KEY_REFUSED: &str = "the service refused the key, or its free allowance is used up";
+
+/// Builds the client for a source, given its key (keyed sources only) and its cache folder.
+type MakeClient =
+    Box<dyn Fn(Source, Option<&str>, &Path) -> Result<TileClient, TileError> + Send + Sync>;
 /// Builds the client for the person's own source, given its cache folder.
 type MakeCustom = Box<dyn Fn(&CustomSource, &Path) -> Result<TileClient, TileError> + Send + Sync>;
 
@@ -1174,8 +1322,99 @@ struct CustomEntry {
 }
 
 struct ClientState {
-    fixed: [Option<Arc<TileClient>>; 3],
+    /// One slot per built-in source, keyless and keyed, by `Source::index`.
+    fixed: [Option<Arc<TileClient>>; 5],
     custom: Option<CustomEntry>,
+    keys: MapKeys,
+}
+
+/// The file in the app data folder that holds the person's keys for the keyed services.
+pub const KEYS_FILE: &str = "map-keys.json";
+
+/// The person's own keys for the keyed services. Like the own source's template, a key never
+/// leaves native code once typed: the window learns only whether one is saved.
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MapKeys {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    esri: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    maptiler: Option<String>,
+}
+
+// By hand, so no derived `Debug` can ever print a key.
+impl std::fmt::Debug for MapKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MapKeys")
+            .field("esri", &self.esri.is_some())
+            .field("maptiler", &self.maptiler.is_some())
+            .finish()
+    }
+}
+
+/// Which keyed services have a key saved; all the window may know.
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+pub struct KeysInfo {
+    pub esri: bool,
+    pub maptiler: bool,
+}
+
+const MAX_KEY: usize = 2000;
+
+impl MapKeys {
+    fn slot(&mut self, source: Source) -> Option<&mut Option<String>> {
+        match source {
+            Source::Esri => Some(&mut self.esri),
+            Source::MapTiler => Some(&mut self.maptiler),
+            _ => None,
+        }
+    }
+
+    pub fn get(&self, source: Source) -> Option<&str> {
+        match source {
+            Source::Esri => self.esri.as_deref(),
+            Source::MapTiler => self.maptiler.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn info(&self) -> KeysInfo {
+        KeysInfo {
+            esri: self.esri.is_some(),
+            maptiler: self.maptiler.is_some(),
+        }
+    }
+
+    /// Only keys of the shape the services issue: letters, digits, `.`, `_`, `-` and `~`, so a key
+    /// can never change the address it is put into. Words fit for the person on failure.
+    pub fn check(key: &str) -> Result<String, String> {
+        let key = key.trim();
+        if key.len() < 8
+            || key.len() > MAX_KEY
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'~'))
+        {
+            return Err("That does not look like an API key: paste the key alone, with no spaces or address around it.".into());
+        }
+        Ok(key.to_string())
+    }
+
+    /// A saved file read back; keys that fail the check are dropped.
+    fn restore(saved: MapKeys) -> MapKeys {
+        let ok = |k: Option<String>| k.and_then(|k| MapKeys::check(&k).ok());
+        MapKeys {
+            esri: ok(saved.esri),
+            maptiler: ok(saved.maptiler),
+        }
+    }
+}
+
+fn load_keys_file(root: &Path) -> MapKeys {
+    std::fs::read(root.join(KEYS_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<MapKeys>(&b).ok())
+        .map(MapKeys::restore)
+        .unwrap_or_default()
 }
 
 /// The app's one client per online map, each made on first use, and the person's own source.
@@ -1193,11 +1432,23 @@ impl Clients {
     /// Production clients, caching under `root/<source folder>`. The saved own source, if any, is
     /// read back (and any other source's leftover cache folder removed).
     pub fn new(root: &Path) -> Self {
-        Self::with(root, Box::new(TileClient::new))
+        Self::with(root, Box::new(Self::production))
     }
 
     fn with(root: &Path, make: MakeClient) -> Self {
         Self::with_makers(root, make, Box::new(TileClient::new_custom))
+    }
+
+    /// Production makers: keyless sources as built in, keyed ones with the saved key.
+    fn production(
+        source: Source,
+        key: Option<&str>,
+        cache: &Path,
+    ) -> Result<TileClient, TileError> {
+        match key {
+            Some(k) => TileClient::new_keyed(source, k, cache),
+            None => TileClient::new(source, cache),
+        }
     }
 
     fn with_makers(root: &Path, make: MakeClient, make_custom: MakeCustom) -> Self {
@@ -1206,11 +1457,12 @@ impl Clients {
         Clients {
             root: root.to_path_buf(),
             state: Mutex::new(ClientState {
-                fixed: [None, None, None],
+                fixed: [None, None, None, None, None],
                 custom: custom.map(|source| CustomEntry {
                     source,
                     client: None,
                 }),
+                keys: load_keys_file(root),
             }),
             make,
             make_custom,
@@ -1233,7 +1485,15 @@ impl Clients {
         if let Some(c) = slot {
             return Ok(c.clone());
         }
-        let c = Arc::new((self.make)(source, &self.root.join(source.dir_name()))?);
+        let key = state.keys.get(source);
+        if source.needs_key() && key.is_none() {
+            return Err(TileError::NoKey);
+        }
+        let c = Arc::new((self.make)(
+            source,
+            key,
+            &self.root.join(source.dir_name()),
+        )?);
         *slot = Some(c.clone());
         Ok(c)
     }
@@ -1303,6 +1563,64 @@ impl Clients {
         Ok(state.custom.as_ref().map(|e| e.source.info()))
     }
 
+    /// Which keyed services have a key saved.
+    pub fn keys_info(&self) -> KeysInfo {
+        self.state().keys.info()
+    }
+
+    /// Saves (or, with `None`, removes) the key for a keyed service. The file is written first and
+    /// nothing in memory changes unless that worked. The service's client is then retired, so
+    /// nothing still queued under the old key is sent, and the next request builds a client with
+    /// the new key. Removing a key also deletes that service's cached tiles (best effort): Esri
+    /// allows caching only to serve the app while it uses the service.
+    pub fn set_key(&self, source: Source, key: Option<String>) -> Result<KeysInfo, String> {
+        let mut state = self.state();
+        let mut next = state.keys.clone();
+        let Some(slot) = next.slot(source) else {
+            return Err("That map service takes no key.".into());
+        };
+        *slot = match key {
+            Some(k) => Some(MapKeys::check(&k)?),
+            None => None,
+        };
+        let removed = slot.is_none();
+        let file = self.root.join(KEYS_FILE);
+        if next == MapKeys::default() {
+            match std::fs::remove_file(&file) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err("The key could not be removed.".into()),
+            }
+        } else {
+            let json = serde_json::to_vec(&next).map_err(|_| "The key could not be saved.")?;
+            write_private(&file, &json).map_err(|_| "The key could not be saved.")?;
+        }
+        state.keys = next;
+        if let Some(client) = state.fixed[source.index()].take() {
+            client.retire();
+        }
+        if removed {
+            // The key is gone either way; tiles that could not be deleted are reported, and
+            // `clear_leftover` tries them again.
+            delete_tiles(&self.root, source)?;
+        }
+        Ok(state.keys.info())
+    }
+
+    /// Deletes a keyed service's cached tiles left behind when its key was removed. Refused while
+    /// a key is saved for it, so a stale retry can never remove a key saved since.
+    pub fn clear_leftover(&self, source: Source) -> Result<KeysInfo, String> {
+        let state = self.state();
+        if state.keys.get(source).is_some() {
+            return Err(format!(
+                "A {} key is saved now, so its tiles are in use and were not deleted.",
+                keyed_name(source)
+            ));
+        }
+        delete_tiles(&self.root, source)?;
+        Ok(state.keys.info())
+    }
+
     /// After consent is withdrawn: waiting requests on every client ask again now.
     pub fn wake_all(&self) {
         let state = self.state();
@@ -1326,22 +1644,38 @@ impl Clients {
     /// `clear_all`, with `between` run after the clients are fixed and before any folder is
     /// cleared: the moment the earlier design missed.
     fn clear_all_with(&self, between: impl FnOnce()) -> Result<Cleared, TileError> {
+        let mut keyless = Cleared::default();
         let clients = {
             let mut state = self.state();
-            let mut out = Vec::with_capacity(Source::ALL.len() + 1);
+            let mut out = Vec::with_capacity(Source::ALL.len() + Source::KEYED.len() + 1);
             for source in Source::ALL {
                 out.push(self.fill(&mut state, source)?);
             }
+            for source in Source::KEYED {
+                if state.keys.get(source).is_some() {
+                    out.push(self.fill(&mut state, source)?);
+                }
+            }
             out.extend(self.fill_custom(&mut state)?);
+            // A keyed service without a key has no client; its folder (if any) is cleared directly.
+            for source in Source::KEYED {
+                if state.keys.get(source).is_none() {
+                    let c = clear_cache(&self.root.join(source.dir_name()))?;
+                    keyless.files += c.files;
+                    keyless.bytes += c.bytes;
+                    keyless.failed += c.failed;
+                }
+            }
             sweep_custom_caches(&self.root, state.custom.as_ref().map(|e| e.source.id()));
             out
         };
         between();
-        let mut total = Cleared::default();
+        let mut total = keyless;
         for client in clients {
             let cleared = client.clear()?;
             total.files += cleared.files;
             total.bytes += cleared.bytes;
+            total.failed += cleared.failed;
         }
         Ok(total)
     }
@@ -1362,12 +1696,38 @@ fn load_custom_file(root: &Path) -> Option<CustomSource> {
     Some(source)
 }
 
+fn keyed_name(source: Source) -> &'static str {
+    if source == Source::Esri {
+        "Esri"
+    } else {
+        "MapTiler"
+    }
+}
+
+/// Deletes a keyed service's cache folder, saying so if any of it stays.
+fn delete_tiles(root: &Path, source: Source) -> Result<(), String> {
+    let left = match clear_cache(&root.join(source.dir_name())) {
+        Ok(c) => c.failed,
+        Err(_) => 1,
+    };
+    if left > 0 {
+        return Err(format!(
+            "The {} key is removed, but some of its cached map tiles could not be deleted. \
+             Close anything that may be using them, then delete them again.",
+            keyed_name(source)
+        ));
+    }
+    Ok(())
+}
+
 /// What `clear_cache` removed.
 #[derive(Debug, Default, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cleared {
     pub files: u32,
     pub bytes: u64,
+    /// Cache files that are still there because deleting them failed (one open elsewhere, say).
+    pub failed: u32,
 }
 
 fn is_zoom_dir(name: &str) -> bool {
@@ -1400,29 +1760,60 @@ fn temp_name(file: &Path, pid: u32, n: u64) -> PathBuf {
 /// Deletes cached tiles under `root` and nothing else: only `<zoom>/<x>/<y>.png|.img|.exp|.tmp` files
 /// in numerically named folders, then any of those folders left empty. A missing folder is fine.
 pub fn clear_cache(root: &Path) -> Result<Cleared, TileError> {
+    clear_cache_with(root, list_dir, |p| std::fs::remove_file(p))
+}
+
+/// `clear_cache` with the file deletion passed in, so a test can make one fail.
+/// A folder's entries, each of which can fail to be read on its own.
+type Listing = std::io::Result<Vec<std::io::Result<std::fs::DirEntry>>>;
+
+fn list_dir(dir: &Path) -> Listing {
+    Ok(std::fs::read_dir(dir)?.collect())
+}
+
+/// As `clear_cache`, with the folder listing and file removal given. An entry that cannot be read
+/// is counted as failed, like a file that cannot be deleted, so a clear that missed anything never
+/// reports itself complete and can be tried again.
+fn clear_cache_with(
+    root: &Path,
+    list: impl Fn(&Path) -> Listing,
+    remove: impl Fn(&Path) -> std::io::Result<()>,
+) -> Result<Cleared, TileError> {
     let io = |e: std::io::Error| TileError::Cache(e.to_string());
     let mut out = Cleared::default();
-    let Ok(zooms) = std::fs::read_dir(root) else {
-        return Ok(out);
+    let zooms = match list(root) {
+        Ok(z) => z,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(io(e)),
     };
-    for z in zooms.flatten() {
+    let readable = |entries: Vec<std::io::Result<std::fs::DirEntry>>, out: &mut Cleared| {
+        let (ok, bad): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| e.is_ok());
+        out.failed += bad.len() as u32;
+        ok.into_iter().flatten().collect::<Vec<_>>()
+    };
+    for z in readable(zooms, &mut out) {
         let (zp, zn) = (z.path(), z.file_name().to_string_lossy().into_owned());
         if !is_zoom_dir(&zn) || !z.file_type().map_err(io)?.is_dir() {
             continue;
         }
-        for x in std::fs::read_dir(&zp).map_err(io)?.flatten() {
+        for x in readable(list(&zp).map_err(io)?, &mut out) {
             let (xp, xn) = (x.path(), x.file_name().to_string_lossy().into_owned());
             if xn.parse::<u32>().is_err() || !x.file_type().map_err(io)?.is_dir() {
                 continue;
             }
-            for f in std::fs::read_dir(&xp).map_err(io)?.flatten() {
+            for f in readable(list(&xp).map_err(io)?, &mut out) {
                 let name = f.file_name().to_string_lossy().into_owned();
                 let meta = f.metadata().map_err(io)?;
-                if meta.is_file() && is_tile_file(&name) && std::fs::remove_file(f.path()).is_ok() {
+                if !meta.is_file() || !is_tile_file(&name) {
+                    continue;
+                }
+                if remove(&f.path()).is_ok() {
                     if name.ends_with(".png") || name.ends_with(".img") {
                         out.files += 1;
                     }
                     out.bytes += meta.len();
+                } else {
+                    out.failed += 1;
                 }
             }
             let _ = std::fs::remove_dir(&xp);
@@ -2270,7 +2661,7 @@ mod tests {
         );
         // The window names its own source `custom-<id>`; the bare word is not a source.
         assert_eq!(Source::parse("custom"), None);
-        assert_eq!(Source::Custom.index(), 3);
+        assert_eq!(Source::Custom.index(), 5);
         assert_eq!(Source::Custom.dir_name(), "tiles-custom");
     }
 
@@ -2610,7 +3001,7 @@ mod tests {
     fn loopback_clients(dir: &Scratch) -> Arc<Clients> {
         Arc::new(Clients::with_makers(
             dir.path(),
-            Box::new(|source, cache| {
+            Box::new(|source, _key, cache| {
                 TileClient::build(
                     source,
                     "",
@@ -3135,7 +3526,8 @@ mod tests {
             cleared,
             Cleared {
                 files: 2,
-                bytes: 40 + 4 + 4 + 10
+                bytes: 40 + 4 + 4 + 10,
+                failed: 0
             }
         );
         assert!(!root.join("5").exists(), "emptied folders go");
@@ -3149,6 +3541,95 @@ mod tests {
             Cleared::default()
         );
         assert_eq!(clear_cache(root).unwrap().files, 0);
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_read_is_reported_and_cleared_on_the_next_try() {
+        // #181 review M8: an entry the folder listing cannot read is not skipped silently.
+        let dir = Scratch::new("tiles-unreadable");
+        let root = dir.path();
+        let tiles = root.join("5").join("1");
+        std::fs::create_dir_all(&tiles).unwrap();
+        std::fs::write(tiles.join("2.png"), [1u8; 10]).unwrap();
+        std::fs::write(tiles.join("3.png"), [1u8; 20]).unwrap();
+        let hidden = tiles.join("3.png");
+        // This time the listing of that folder cannot read one entry.
+        let first = clear_cache_with(
+            root,
+            |p| {
+                let mut v = list_dir(p)?;
+                if p == tiles {
+                    v.retain(|e| e.as_ref().map(|e| e.path() != hidden).unwrap_or(true));
+                    v.push(Err(std::io::Error::other("unreadable entry")));
+                }
+                Ok(v)
+            },
+            |p| std::fs::remove_file(p),
+        )
+        .unwrap();
+        assert_eq!(
+            first,
+            Cleared {
+                files: 1,
+                bytes: 10,
+                failed: 1
+            }
+        );
+        assert!(hidden.exists());
+        // The next try reads it and deletes it.
+        let second = clear_cache(root).unwrap();
+        assert_eq!(
+            second,
+            Cleared {
+                files: 1,
+                bytes: 20,
+                failed: 0
+            }
+        );
+        assert!(!hidden.exists());
+    }
+
+    #[test]
+    fn a_tile_that_cannot_be_deleted_is_reported_and_goes_on_the_next_try() {
+        let dir = Scratch::new("tiles-locked");
+        let root = dir.path();
+        let tiles = root.join("5").join("1");
+        std::fs::create_dir_all(&tiles).unwrap();
+        std::fs::write(tiles.join("2.png"), [1u8; 10]).unwrap();
+        std::fs::write(tiles.join("3.png"), [1u8; 20]).unwrap();
+        std::fs::write(tiles.join("notes.txt"), "keep").unwrap();
+        std::fs::write(root.join("top.png"), "keep").unwrap();
+        let locked = tiles.join("3.png");
+        // Held open elsewhere: deleting it fails this time.
+        let first = clear_cache_with(root, list_dir, |p| {
+            if p == locked {
+                Err(std::io::Error::other("in use"))
+            } else {
+                std::fs::remove_file(p)
+            }
+        })
+        .unwrap();
+        assert_eq!(
+            first,
+            Cleared {
+                files: 1,
+                bytes: 10,
+                failed: 1
+            }
+        );
+        assert!(locked.exists() && !tiles.join("2.png").exists());
+        // Released: the next try deletes it, and nothing else is touched.
+        let second = clear_cache(root).unwrap();
+        assert_eq!(
+            second,
+            Cleared {
+                files: 1,
+                bytes: 20,
+                failed: 0
+            }
+        );
+        assert!(!locked.exists());
+        assert!(tiles.join("notes.txt").exists() && root.join("top.png").exists());
     }
 
     #[test]
@@ -3207,7 +3688,7 @@ mod tests {
         let b = base.clone();
         let clients = Arc::new(Clients::with(
             dir.path(),
-            Box::new(move |source, cache| {
+            Box::new(move |source, _key, cache| {
                 TileClient::build(
                     source,
                     &b,
@@ -3254,6 +3735,267 @@ mod tests {
         // Use after the clear fills the cache again, as it should.
         eox.tile(key).unwrap();
         assert!(eox.file(key).exists());
+    }
+    #[test]
+    fn keyed_services_have_fixed_names_hosts_paths_and_need_a_key() {
+        assert_eq!(Source::parse("esri"), Some(Source::Esri));
+        assert_eq!(Source::parse("maptiler"), Some(Source::MapTiler));
+        for bad in ["Esri", "esri-imagery", "maptiler/1", "arcgis"] {
+            assert_eq!(Source::parse(bad), None, "{bad}");
+        }
+        for s in Source::KEYED {
+            assert!(s.needs_key());
+            assert!(s.base().starts_with("https://") && !s.base().ends_with('/'));
+            assert!(!Source::ALL.contains(&s));
+        }
+        for s in Source::ALL {
+            assert!(!s.needs_key());
+        }
+        assert!(!Source::Custom.needs_key());
+        assert_eq!(Source::Esri.base(), "https://ibasemaps-api.arcgis.com");
+        assert_eq!(Source::MapTiler.base(), "https://api.maptiler.com");
+        let key = TileKey::new(Source::Esri, 3, 1, 2).unwrap();
+        assert_eq!(
+            Source::Esri.path(key),
+            "/arcgis/rest/services/World_Imagery/MapServer/tile/3/2/1"
+        );
+        assert_eq!(Source::MapTiler.path(key), "/maps/satellite/256/3/1/2.jpg");
+        assert_eq!(Source::Esri.key_param(), "token");
+        assert_eq!(Source::MapTiler.key_param(), "key");
+        let dirs: std::collections::HashSet<_> = Source::ALL
+            .iter()
+            .chain(Source::KEYED.iter())
+            .map(|s| s.dir_name())
+            .chain([Source::Custom.dir_name()])
+            .collect();
+        assert_eq!(dirs.len(), 6);
+        assert!(Scope::All.permits(Source::Esri) && Scope::All.permits(Source::MapTiler));
+        assert!(!Scope::Street.permits(Source::Esri) && !Scope::Street.permits(Source::MapTiler));
+    }
+
+    #[test]
+    fn only_keys_of_the_issued_shape_are_accepted() {
+        assert_eq!(
+            MapKeys::check("  AAPK1234abcd.-_~xyz \n").unwrap(),
+            "AAPK1234abcd.-_~xyz"
+        );
+        for bad in [
+            "",
+            "short",
+            "has space inside",
+            "abc&key=other1234",
+            "abcdefgh/../x",
+            "https://example.com/key",
+            "ключключключ",
+        ] {
+            assert!(MapKeys::check(bad).is_err(), "{bad}");
+        }
+        assert!(MapKeys::check(&"a".repeat(2001)).is_err());
+        assert!(MapKeys::check(&"a".repeat(2000)).is_ok());
+        let keys = MapKeys {
+            esri: Some("secret-esri-key".into()),
+            maptiler: None,
+        };
+        let shown = format!("{keys:?}");
+        assert!(!shown.contains("secret"), "{shown}");
+    }
+
+    fn keyed_client(source: Source, base: &str, dir: &Scratch, key: &str) -> TileClient {
+        let mut c = TileClient::build(
+            source,
+            base,
+            &dir.path().join("tiles"),
+            false,
+            production_tls(),
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        c.secret = Some(key.into());
+        c
+    }
+
+    #[test]
+    fn a_keyed_service_gets_its_key_in_the_documented_parameter_and_never_repeats_it() {
+        let dir = Scratch::new("tiles-keyed");
+        let jpeg = [JPEG, &[0u8; 16][..]].concat();
+        let j = jpeg.clone();
+        let (base, hits, _) = serve(move |path, _| match path {
+            "/arcgis/rest/services/World_Imagery/MapServer/tile/3/2/1?token=good-key-1234" => {
+                response(
+                    "200 OK",
+                    "Content-Type: image/jpeg\r\nCache-Control: max-age=60\r\n",
+                    &j,
+                )
+            }
+            _ => response("403 Forbidden", "", b"bad key"),
+        });
+        let key = TileKey::new(Source::Esri, 3, 1, 2).unwrap();
+        let good = keyed_client(Source::Esri, &base, &dir, "good-key-1234");
+        assert_eq!(good.tile(key).unwrap(), jpeg);
+        assert_eq!(
+            good.tile(key).unwrap(),
+            jpeg,
+            "second answer from the cache"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        let dir2 = Scratch::new("tiles-keyed-bad");
+        let bad = keyed_client(Source::Esri, &base, &dir2, "wrong-key-9876");
+        let err = bad.tile(key).unwrap_err();
+        assert_eq!(err, TileError::BadResponse(KEY_REFUSED.into()));
+        assert!(!err.to_string().contains("wrong-key"));
+        // Refused once: the client pauses rather than asking again with the same key.
+        assert!(bad.tile(key).is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_maptiler_empty_tile_is_reported_as_missing_and_not_cached() {
+        let dir = Scratch::new("tiles-maptiler-204");
+        let (base, hits, _) = serve(|_, _| response("204 No Content", "", b""));
+        let client = keyed_client(Source::MapTiler, &base, &dir, "maptiler-key-1");
+        let key = TileKey::new(Source::MapTiler, 3, 1, 2).unwrap();
+        assert_eq!(client.tile(key), Err(TileError::Missing));
+        assert_eq!(client.tile(key), Err(TileError::Missing));
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            2,
+            "a gap is asked again, never paused"
+        );
+    }
+
+    #[test]
+    fn the_maptiler_logo_is_fetched_once_and_only_as_svg() {
+        let dir = Scratch::new("tiles-maptiler-logo");
+        let svg =
+            b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_vec();
+        let s = svg.clone();
+        let (base, hits, _) = serve(move |path, _| match path {
+            "/resources/logo.svg" => response("200 OK", "Content-Type: image/svg+xml\r\n", &s),
+            _ => response("404 Not Found", "", b"no"),
+        });
+        let client = keyed_client(Source::MapTiler, &base, &dir, "maptiler-key-1");
+        assert_eq!(client.logo_if(&|| true).unwrap(), svg);
+        assert_eq!(client.logo_if(&|| true).unwrap(), svg);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert_eq!(client.logo_if(&|| false), Ok(svg), "kept in memory");
+
+        let dir2 = Scratch::new("tiles-maptiler-logo-html");
+        let (base2, _, _) =
+            serve(|_, _| response("200 OK", "Content-Type: image/svg+xml\r\n", b"<html>"));
+        let other = keyed_client(Source::MapTiler, &base2, &dir2, "maptiler-key-1");
+        assert!(other.logo_if(&|| true).is_err());
+        let esri = keyed_client(Source::Esri, &base2, &dir2, "esri-key-1234");
+        assert_eq!(esri.logo_if(&|| true), Err(TileError::NotPermitted));
+        assert!(is_svg(b"<!-- c --><svg/>") && !is_svg(b"<svgx") && !is_svg(&[0xff, 0xfe]));
+    }
+
+    #[test]
+    fn deleting_leftover_tiles_never_removes_a_key_saved_since() {
+        let dir = Scratch::new("tiles-leftover");
+        let clients = Clients::new(dir.path());
+        let tile = TileKey::new(Source::MapTiler, 3, 1, 2).unwrap();
+        let folder = dir.path().join(Source::MapTiler.dir_name());
+        let cached = folder.join(tile.file(Source::MapTiler.ext()));
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        // A tile the first removal could not delete, then a replacement key saved.
+        std::fs::write(&cached, b"x").unwrap();
+        clients
+            .set_key(Source::MapTiler, Some("maptiler-key-1".into()))
+            .unwrap();
+        // The stale retry is refused and the new key stays, in memory and in the file.
+        let e = clients.clear_leftover(Source::MapTiler).unwrap_err();
+        assert!(e.contains("key is saved now"), "{e}");
+        assert!(clients.keys_info().maptiler);
+        let saved = std::fs::read_to_string(dir.path().join(KEYS_FILE)).unwrap();
+        assert!(saved.contains("maptiler-key-1"));
+        assert!(Clients::new(dir.path()).keys_info().maptiler);
+        assert!(cached.exists(), "tiles in use under the new key stay");
+        // With no key saved, the retry deletes the leftover tiles and nothing else.
+        std::fs::write(dir.path().join("unrelated.txt"), "keep").unwrap();
+        std::fs::write(dir.path().join(KEYS_FILE), b"{}").unwrap();
+        let fresh = Clients::new(dir.path());
+        assert!(!fresh.keys_info().maptiler);
+        assert_eq!(
+            fresh.clear_leftover(Source::MapTiler).unwrap(),
+            KeysInfo::default()
+        );
+        assert!(!cached.exists());
+        assert!(dir.path().join("unrelated.txt").exists());
+    }
+
+    #[test]
+    fn keys_are_saved_privately_restored_and_removed_with_their_tiles() {
+        let dir = Scratch::new("tiles-keys");
+        let clients = Clients::new(dir.path());
+        assert_eq!(clients.keys_info(), KeysInfo::default());
+        assert_eq!(clients.get(Source::Esri).err(), Some(TileError::NoKey));
+        assert!(clients
+            .set_key(Source::Osm, Some("abcdefgh1".into()))
+            .is_err());
+        assert!(clients
+            .set_key(Source::Esri, Some("bad key".into()))
+            .is_err());
+        assert!(!dir.path().join(KEYS_FILE).exists());
+
+        let info = clients
+            .set_key(Source::Esri, Some(" esri-key-1234 ".into()))
+            .unwrap();
+        assert_eq!(
+            info,
+            KeysInfo {
+                esri: true,
+                maptiler: false
+            }
+        );
+        let file = dir.path().join(KEYS_FILE);
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(saved.contains("esri-key-1234") && !saved.contains("maptiler"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "group/other access: {mode:o}");
+        }
+        let first = clients.get(Source::Esri).unwrap();
+        assert_eq!(first.secret.as_deref(), Some("esri-key-1234"));
+
+        // A new key retires the old client, so nothing queued under the old key is sent.
+        clients
+            .set_key(Source::Esri, Some("esri-key-5678".into()))
+            .unwrap();
+        assert!(first.is_retired());
+        let second = clients.get(Source::Esri).unwrap();
+        assert_eq!(second.secret.as_deref(), Some("esri-key-5678"));
+
+        // Back after a restart; a file edited to hold a bad key loses only that key.
+        let again = Clients::new(dir.path());
+        assert_eq!(
+            again.keys_info(),
+            KeysInfo {
+                esri: true,
+                maptiler: false
+            }
+        );
+        std::fs::write(&file, br#"{"esri":"ok-key-12345","maptiler":"bad key"}"#).unwrap();
+        assert_eq!(
+            Clients::new(dir.path()).keys_info(),
+            KeysInfo {
+                esri: true,
+                maptiler: false
+            }
+        );
+
+        // Removing the key removes the file once no key is left, and that service's tiles.
+        let tile = TileKey::new(Source::Esri, 3, 1, 2).unwrap();
+        let cached = again.get(Source::Esri).unwrap().file(tile);
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        std::fs::write(&cached, b"x").unwrap();
+        let info = again.set_key(Source::Esri, None).unwrap();
+        assert_eq!(info, KeysInfo::default());
+        assert!(!file.exists());
+        assert!(!cached.exists());
+        assert_eq!(again.get(Source::Esri).err(), Some(TileError::NoKey));
     }
 }
 
