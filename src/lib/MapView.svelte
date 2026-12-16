@@ -1193,6 +1193,12 @@
     right: var(--space-2);
     z-index: 1;
     font-size: var(--text-xs);
+    height: var(--control-height);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background-color: var(--color-card);
+    color: var(--color-text);
   }
   .credit-link {
     padding: 0;
