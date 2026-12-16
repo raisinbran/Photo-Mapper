@@ -40,7 +40,7 @@ Maximize useful, independently verified progress per scarce credit, not the numb
 3. Who independently verifies the result? ChatGPT, never the author. Run the checks first, then review at the current head, then follow `MERGE_MODE` in `AGENTS.md` (manual: advise the owner on merge type and branch deletion; auto: Claude may merge). A model switch by the author is not independent review, and work authored in a chat session must be reviewed by a different session or reviewer, not the same author on another model. If no reviewer is available, report review as pending.
 4. Is another agent already working in this area? Preserve that assignment; parallelize only independent tasks.
 
-When work is larger than a small job, Claude drafts a ready-to-paste handoff prompt for the owner that names the exact PR and head, instead of starting a Claude reviewer thread.
+When work is larger than a small job, Claude drafts a ready-to-paste handoff prompt for the owner that names the exact PR and head, instead of starting a Claude reviewer thread. The prompt must say that the reviewer posts the review as a formal PR review comment before ending, that the comment begins with exactly one of `APPROVED`, `CONDITIONALLY APPROVED — CI PENDING` or `REJECTED` followed by the full head SHA, and that a review not posted on the PR does not count.
 
 ## Mandatory safeguards
 

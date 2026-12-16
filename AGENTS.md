@@ -52,7 +52,13 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   reviewed. No other wording is a status. `CONDITIONALLY APPROVED — CI PENDING` is never
   merge-ready. Follow
   [the PR review standard](agents/pr-review-standard.md) for complete coverage,
-  evidence, consolidated findings and verification of corrections. Authors fill in the pre-review
+  evidence, consolidated findings and verification of corrections.
+  A review exists only when its comment is posted on the PR (a formal review where available,
+  otherwise a PR comment) and read back; a verdict in chat, a report, a file or a summary is not a
+  review, and a reviewer must post it before ending the session. Submit it with the `COMMENT` review event:
+  that comment is the formal review. GitHub's Approve and Request changes events are not required
+  (reviewer and author share one GitHub account, so GitHub refuses them); never withhold the
+  comment because one was refused. Authors fill in the pre-review
   record and read `agents/review-lessons.md` first.
 - Model choice: follow `agents/claude_model_split.md`. Opus only for critical backend or
   infrastructure work; other new tasks run in their own Sonnet 5.5 Medium-effort thread. Several

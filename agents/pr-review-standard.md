@@ -13,6 +13,8 @@ that past reviews met it or that future reviews cannot miss a defect.
   ([For authors](#for-authors)).
 - A third round needs a recorded cause analysis and a fresh independent
   session. If none exists, the owner decides (section 6).
+- A review that is not posted on the PR as a comment does not count, whatever was
+  concluded elsewhere. The reviewer posts it before ending the session (section 4).
 - Every review starts with exactly one of three statuses: `APPROVED`,
   `CONDITIONALLY APPROVED — CI PENDING` or `REJECTED`. The conditional status
   is never merge-ready, and a verdict is not merge readiness (section 4).
@@ -217,9 +219,16 @@ The conditional status is only for a completed source review with no
 outstanding blocker other than named checks that are still pending, as in the
 early-review exception in section 1. It is not permission to merge, and it
 cannot cover failed or cancelled checks or missing substantive evidence; those
-require `REJECTED` or a withheld verdict. Post a formal PR review when available;
-otherwise post the same complete verdict as a PR conversation comment. Use
-the comment review event when needed to preserve the required verdict wording.
+require `REJECTED` or a withheld verdict. A review is not complete until its comment is
+posted on the PR: a verdict given only in chat, a report, a file or a summary is not a review
+and authorizes nothing. The reviewer posts it before ending the session, and if posting fails,
+reports that the review is unposted rather than stating a verdict. Submit it as a PR review with the
+`COMMENT` event (or, failing that, a PR conversation comment). That comment, led by the status
+and head SHA, is the formal review for this repository. GitHub's own Approve and Request changes
+events are not required and are not merge conditions. The reviewer's GitHub account is normally
+the PR author's account, and GitHub refuses those events on one's own PR ("Cannot approve your
+own pull request"). Never skip or withhold the statused comment because such an event was
+refused, and never wait for a second account to submit one.
 Supply the reviewed SHA as the review's commit ID when the API supports it.
 Follow publication controls for the exact submitted text. After a successful
 write, read it back and compare it with that text. A mismatch is an unverified
