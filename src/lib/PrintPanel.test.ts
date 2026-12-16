@@ -32,7 +32,6 @@ const page: PrintPreview = {
   suggestedName: 'map.pdf',
   bytes: 2048,
   pages: 1,
-  checkMap: false,
   checkPages: [],
 };
 

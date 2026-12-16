@@ -106,15 +106,12 @@ export type PreviewImage = 'loading' | 'shown' | 'failed';
  * What the preview says when Google's map may not have drawn on some pages (a picture was nearly
  * one colour); null when there are none. Saving asks again in a window of its own.
  */
-export function checkPagesLine(preview: { checkMap: boolean; checkPages: number[] }): string | null {
-  if (!preview.checkMap) return null;
-  const pages = preview.checkPages;
-  const first =
-    "This map imagery was copied from Google's map in the window. Check that every page shows Google's map, and nothing else from the window, before saving.";
-  if (pages.length === 0) return first;
+export function checkPagesLine(pages: number[]): string | null {
+  if (pages.length === 0) return null;
   const list =
     pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.slice(0, -1).join(', ')} and ${pages[pages.length - 1]}`;
-  return `${first} Google's map looked blank in part of ${list}: it may not have finished drawing, or it may be open water or empty land there.`;
+  const which = pages.length === 1 ? 'that page' : 'those pages';
+  return `Google's map looked blank in part of ${list}. It may not have finished drawing, or it may be open water or empty land there. Check ${which} before saving.`;
 }
 
 export function canSavePreview(image: PreviewImage): boolean {

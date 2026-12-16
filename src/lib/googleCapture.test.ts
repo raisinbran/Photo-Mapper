@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, type GooglePagePlan, type PrintRequest } from './api';
-import { captureGoogle, FRAME_CHANGED, needsCapture, OVERLAP, planShots, POLES, SHIFT_LIMIT, type GoogleHost, type Shot } from './googleCapture';
-import { embedView } from './online';
+import { captureGoogle, FRAME_CHANGED, needsCapture, OVERLAP, planShots, type GoogleHost, type Shot } from './googleCapture';
 
 vi.mock('./api', () => ({ api: { planGooglePrint: vi.fn(), captureGoogleView: vi.fn() } }));
 
@@ -84,9 +83,7 @@ describe('captureGoogle', () => {
       show: async (s) => {
         shown.push(s);
         at = s;
-        // Google's page is asked for the map's centre, as the map asks for it.
-        const page = embedView('google', s.lat, s.lng, s.zoom);
-        return loads ? { lng: page.lng, lat: page.lat } : null;
+        return loads;
       },
       unproject: (x, y) => {
         const world = 512 * 2 ** at.zoom;
@@ -158,49 +155,6 @@ describe('captureGoogle', () => {
       return ok;
     };
     await expect(captureGoogle(h, { print: req() })).rejects.toMatch(/could not be moved over all of page 1/);
-    expect(capture).not.toHaveBeenCalled();
-  });
-
-  it("refuses a page nearer the poles than Google's map is centred, before moving the map (review G6)", async () => {
-    for (const north of [85.04, -84.9]) {
-      const polar: GooglePagePlan = north > 0
-        ? { west: 10, south: 84.98, east: 10.05, north, width: 600, height: 600 }
-        : { west: 10, south: -85.04, east: 10.05, north, width: 600, height: 600 };
-      plan.mockResolvedValue(started([polar]));
-      const { h, shown } = host();
-      await expect(captureGoogle(h, { print: req() })).rejects.toBe(POLES);
-      expect(shown.length).toBe(0);
-      expect(capture).not.toHaveBeenCalled();
-    }
-  });
-
-  it("places pictures by the map when Google's page is centred a few pixels off by rounding, and refuses a wider shift (review G6)", async () => {
-    // Near 85° at Google's deepest zoom, six decimals of latitude are worth a few pixels.
-    const high: GooglePagePlan = { west: 10, south: 84.9995, east: 10.0005, north: 84.99995, width: 900, height: 900 };
-    plan.mockResolvedValue(started([high]));
-    capture.mockResolvedValue(undefined);
-    const { h, shown } = host();
-    await captureGoogle(h, { print: req() });
-    expect(shown[0].zoom).toBe(19);
-    const world = 512 * 2 ** 19;
-    const rounded = embedView('google', shown[0].lat, shown[0].lng, 19);
-    const off = Math.abs(mercY(rounded.lat) - mercY(shown[0].lat)) * world;
-    expect(off).toBeGreaterThan(0.5);
-    expect(off).toBeLessThanOrEqual(SHIFT_LIMIT);
-    // The map shifts Google's page to line up, so the place sent is the map's own.
-    const call = capture.mock.calls[0][0];
-    expect(mercY(call.bounds.north)).toBeCloseTo(mercY(shown[0].lat) + (100 - 350) / world, 12);
-
-    vi.clearAllMocks();
-    plan.mockResolvedValue(started([town]));
-    const far = host();
-    const show = far.h.show;
-    far.h.show = async (s) => {
-      const page = await show(s);
-      const z = 512 * 2 ** s.zoom;
-      return page && { ...page, lat: latOf(mercY(page.lat) + (SHIFT_LIMIT + 2) / z) };
-    };
-    await expect(captureGoogle(far.h, { print: req() })).rejects.toBe(POLES);
     expect(capture).not.toHaveBeenCalled();
   });
 });

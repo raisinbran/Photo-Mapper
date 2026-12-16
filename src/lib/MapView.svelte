@@ -188,25 +188,22 @@
   /** What the window says while Google's map is captured for a print; null when not capturing. */
   let captureNote = $state<string | null>(null);
 
-  /**
-   * Moves the map for one picture and waits for Google's page for that view. Returns the centre
-   * that page was asked for (see `embedView`), or null when it did not load in time.
-   */
-  async function showGoogle(shot: Shot): Promise<{ lng: number; lat: number } | null> {
-    if (!map || !embedShown) return null;
+  /** Moves the map for one picture and waits for Google's page for that view; false on timeout. */
+  async function showGoogle(shot: Shot): Promise<boolean> {
+    if (!map || !embedShown) return false;
     map.jumpTo({ center: [shot.lng, shot.lat], zoom: shot.zoom, bearing: 0, pitch: 0 });
-    const want = embedFor(embedShown, map);
-    const shown = () => embedPages.some((p) => p.ready && p.src === want.src);
+    const want = embedFor(embedShown, map).src;
+    const shown = () => embedPages.some((p) => p.ready && p.src === want);
     const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const end = performance.now() + EMBED_WAIT_MS;
     while (performance.now() < end) {
       if (shown()) {
         await pause(EMBED_SETTLE_MS);
-        return shown() ? { lng: want.lng, lat: want.lat } : null;
+        return shown();
       }
       await pause(100);
     }
-    return null;
+    return false;
   }
 
   /** What printing over Google's map needs from this map; null unless Google's map is shown. */

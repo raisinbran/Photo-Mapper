@@ -7,7 +7,7 @@
  * picture; it prints each different line at the foot of the page's map.
  */
 import { api, type GoogleFrame, type GooglePagePlan, type ImageryChoice, type PrintRequest, type PublishRequest } from './api';
-import { GOOGLE_MAX_LAT, GOOGLE_MAXZOOM } from './online';
+import { GOOGLE_MAXZOOM } from './online';
 
 /** Most pictures for one page, and for one file (as native code allows). */
 export const PAGE_SHOTS = 36;
@@ -17,13 +17,6 @@ export const FILE_SHOTS = 600;
  * (native code refuses a page that is not wholly covered).
  */
 export const OVERLAP = 4;
-/**
- * Most CSS pixels Google's page may be shifted to line up with the map, below the narrowest edge
- * of Google's map that is never kept (native code's margins, 12 px), so the shifted page still
- * fills the part kept. Rounding the centre sent to six decimals shifts it up to about 4 px at
- * Google's deepest zoom near 85°.
- */
-export const SHIFT_LIMIT = 8;
 /** The map's world at zoom 0, in CSS pixels (MapLibre's tile size). */
 const WORLD = 512;
 
@@ -99,12 +92,8 @@ export interface GoogleHost {
   viewport(): [number, number];
   /** Device pixels per CSS pixel. */
   dpr(): number;
-  /**
-   * Moves the map, then waits for Google's page for that view to load and draw. Returns the centre
-   * that page was asked for, which may differ slightly from the map's (it is kept within Google's
-   * range and rounded as sent), or null on timeout.
-   */
-  show(shot: Shot): Promise<{ lng: number; lat: number } | null>;
+  /** Moves the map, then waits for Google's page for that view to load and draw; false on timeout. */
+  show(shot: Shot): Promise<boolean>;
   /** The place under a point of the map box, in CSS pixels from its top left. */
   unproject(x: number, y: number): { lng: number; lat: number };
   /** Shows only Google's map and this note while pictures are taken; null shows everything again. */
@@ -124,9 +113,6 @@ function sameFrame(a: GoogleFrame, b: GoogleFrame): boolean {
   const y = [...b.map, ...b.viewport];
   return x.every((v, i) => Math.abs(v - y[i]) <= 0.5);
 }
-
-/** Said when a page reaches nearer the poles than Google's map is centred. */
-export const POLES = `Google's map does not go nearer the poles than ${GOOGLE_MAX_LAT}° north or south. Print an area nearer the equator.`;
 
 export const FRAME_CHANGED =
   'The window changed size while Google\'s map was being captured. Keep the window as it is until the capture is done, then try again.';
@@ -150,18 +136,18 @@ export async function captureGoogle(
   const budget = Math.max(1, Math.min(PAGE_SHOTS, Math.floor(FILE_SHOTS / Math.max(1, pages.length))));
   const restore = host.keep();
   try {
-    const planned = pages.map((page) => planShots(page, usable, offset, host.dpr(), budget));
-    if (planned.flat().some((shot) => Math.abs(shot.lat) > GOOGLE_MAX_LAT)) throw POLES;
-    for (const [index, shots] of planned.entries()) {
+    for (const [index, page] of pages.entries()) {
+      const shots = planShots(page, usable, offset, host.dpr(), budget);
       for (const [k, shot] of shots.entries()) {
         const which = pages.length > 1 ? ` for page ${index + 1} of ${pages.length}` : '';
         host.capturing(`Capturing Google's map${which}, picture ${k + 1} of ${shots.length}. Keep this window open.`);
-        const page = await host.show(shot);
-        if (!page) {
+        if (!(await host.show(shot))) {
           throw "Google's map did not finish loading. Check the connection, or untick \"Print the map imagery\" and make the page again.";
         }
         const now = frameOf(host);
         if (!sameFrame(frame, now)) throw FRAME_CHANGED;
+        const nw = host.unproject(left, top);
+        const se = host.unproject(left + width, top + height);
         const centre = host.unproject(frame.map[2] / 2, frame.map[3] / 2);
         // Near the map's edge the map cannot be moved all the way; that part would be left out.
         const world = WORLD * 2 ** shot.zoom;
@@ -172,15 +158,6 @@ export async function captureGoogle(
         if (off > 1) {
           throw `Google's map could not be moved over all of page ${index + 1}, which reaches too near the top or foot of the map. Print an area nearer the equator.`;
         }
-        // Google draws its page around the centre its address names, which can sit a little off
-        // the map's (rounded to the six decimals sent, or kept within Google's range), and the map
-        // shifts the page by that much so Google's imagery stays under the right places. A shift
-        // wider than SHIFT_LIMIT could leave the page short of the part kept, so it is refused.
-        const dx = ((((page.lng - centre.lng) % 360) + 540) % 360) - 180;
-        const shift = Math.max(Math.abs(dx / 360), Math.abs(mercY(page.lat) - mercY(centre.lat))) * world;
-        if (shift > SHIFT_LIMIT) throw POLES;
-        const nw = host.unproject(left, top);
-        const se = host.unproject(left + width, top + height);
         const east = se.lng < nw.lng ? se.lng + 360 : se.lng;
         await api.captureGoogleView({
           session,

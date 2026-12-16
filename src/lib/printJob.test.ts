@@ -167,8 +167,7 @@ describe('print text', () => {
     suggestedName: 'Photo map.pdf',
     bytes: 2048,
     pages: 1,
-    checkMap: false,
-  checkPages: [],
+    checkPages: [],
   });
   it('says what the page holds', () => {
     expect(previewLine(preview(1, 0))).toBe('The page shows 1 photo.');
@@ -185,10 +184,8 @@ describe('print text', () => {
 
 describe('checkPagesLine', () => {
   it("names the pages where Google's map may not have drawn, and nothing when there are none", () => {
-    expect(checkPagesLine({ checkMap: false, checkPages: [] })).toBeNull();
-    // #186 G1: every print over Google's map asks for a look at the preview.
-    expect(checkPagesLine({ checkMap: true, checkPages: [] })).toMatch(/^This map imagery was copied from Google's map.*before saving\.$/);
-    expect(checkPagesLine({ checkMap: true, checkPages: [3] })).toMatch(/blank in part of page 3:/);
-    expect(checkPagesLine({ checkMap: true, checkPages: [1, 2, 5] })).toMatch(/pages 1, 2 and 5:/);
+    expect(checkPagesLine([])).toBeNull();
+    expect(checkPagesLine([3])).toMatch(/part of page 3\. .*Check that page before saving/);
+    expect(checkPagesLine([1, 2, 5])).toMatch(/pages 1, 2 and 5\. .*Check those pages/);
   });
 });

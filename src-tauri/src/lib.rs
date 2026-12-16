@@ -80,9 +80,8 @@ struct AppState {
 struct PrintPending {
     token: u64,
     prepared: print::job::Prepared,
-    /// For a print over Google's map, the pages (from 1) whose imagery looked blank; saving asks
-    /// first whenever this is set.
-    check: Option<Vec<usize>>,
+    /// Pages (from 1) whose Google imagery may not have drawn; saving asks first.
+    check: Vec<usize>,
 }
 
 /// The newest composed page and the number the next one gets. Both change together, under one
@@ -97,12 +96,11 @@ impl PrintSlot {
     /// Keeps `prepared` as the newest page, replacing any older one, and returns its number.
     #[cfg(test)]
     fn keep(&mut self, prepared: print::job::Prepared) -> u64 {
-        self.keep_checked(prepared, None)
+        self.keep_checked(prepared, Vec::new())
     }
 
-    /// As `keep`, with what saving asks first: for a print over Google's map, the pages (from 1)
-    /// that looked blank.
-    fn keep_checked(&mut self, prepared: print::job::Prepared, check: Option<Vec<usize>>) -> u64 {
+    /// As `keep`, with the pages (from 1) to check before saving.
+    fn keep_checked(&mut self, prepared: print::job::Prepared, check: Vec<usize>) -> u64 {
         self.last += 1;
         self.page = Some(PrintPending {
             token: self.last,
@@ -162,7 +160,7 @@ struct ToSave {
     pdf: Vec<u8>,
     suggested_name: String,
     binding: Option<print::publish::Binding>,
-    check: Option<Vec<usize>>,
+    check: Vec<usize>,
 }
 
 impl ToSave {
@@ -877,19 +875,16 @@ struct PrintPreview {
     bytes: usize,
     /// Pages in the file; the preview shows the first.
     pages: usize,
-    /// Whether the imagery was copied from Google's map in the window, so the person checks the
-    /// preview before saving.
-    check_map: bool,
     /// Pages (from 1) where Google's map may not have drawn (a picture was nearly one colour).
     check_pages: Vec<usize>,
 }
 
-/// Keeps a composed file for saving and returns the preview of its first page. `check` is set for
-/// a print over Google's map and names the pages (from 0) whose imagery may not have drawn.
+/// Keeps a composed file for saving and returns the preview of its first page. `check` names the
+/// pages (from 0) whose Google imagery may not have drawn, for the person to check.
 fn keep_print(
     state: &AppState,
     prepared: print::job::Prepared,
-    check: Option<Vec<usize>>,
+    check: Vec<usize>,
 ) -> CmdResult<PrintPreview> {
     let view = print::preview::preview(&prepared.pdf)?;
     let summary = prepared
@@ -900,7 +895,7 @@ fn keep_print(
     let suggested_name = prepared.suggested_name.clone();
     let bytes = prepared.pdf.len();
     let pages = prepared.summaries.len();
-    let check: Option<Vec<usize>> = check.map(|pages| pages.into_iter().map(|p| p + 1).collect());
+    let check: Vec<usize> = check.into_iter().map(|p| p + 1).collect();
     let token = state
         .print_page
         .lock()
@@ -915,8 +910,7 @@ fn keep_print(
         suggested_name,
         bytes,
         pages,
-        check_map: check.is_some(),
-        check_pages: check.unwrap_or_default(),
+        check_pages: check,
     })
 }
 
@@ -991,14 +985,13 @@ fn print_grant(
 
 /// Puts the chosen online map's imagery under every page, with its credit. The window names the
 /// map the way its map layer does; the address, any key and the credit come from native state.
-/// For Google's map, returns the pages (from 0) whose pictures looked blank; saving then always
-/// asks first. Tile imagery returns `None`.
+/// Returns the pages (from 0) to check before saving: Google pictures that may not show the map.
 fn add_imagery(
     state: &AppState,
     draft: &mut print::job::Draft,
     choice: &print::imagery::ImageryChoice,
     grant: PrintGrant,
-) -> CmdResult<Option<Vec<usize>>> {
+) -> CmdResult<Vec<usize>> {
     use print::imagery;
     let (source, custom_id, epoch) = match grant {
         PrintGrant::Google { epoch } => return add_google(state, draft, choice, epoch),
@@ -1040,7 +1033,7 @@ fn add_imagery(
         &credit,
         imagery::file_tiles(source),
     )?;
-    Ok(None)
+    Ok(Vec::new())
 }
 
 /// Google's map under the pages, from the window pictures taken for exactly this print: the
@@ -1051,7 +1044,7 @@ fn add_google(
     draft: &mut print::job::Draft,
     choice: &print::imagery::ImageryChoice,
     epoch: u64,
-) -> CmdResult<Option<Vec<usize>>> {
+) -> CmdResult<Vec<usize>> {
     let session = state
         .google_print
         .lock()
@@ -1059,13 +1052,11 @@ fn add_google(
         .take()
         .ok_or("Google's map was not captured for these pages. Make the pages again.")?;
     google_session_fits(&state.consent, &session, choice, epoch)?;
-    session
-        .finish(
-            &mut draft.scenes,
-            print::imagery::PRINT_DPI,
-            print::imagery::MAX_SIDE_PX,
-        )
-        .map(Some)
+    session.finish(
+        &mut draft.scenes,
+        print::imagery::PRINT_DPI,
+        print::imagery::MAX_SIDE_PX,
+    )
 }
 
 /// The pages a print over Google's map needs captured. The window asks for the same print it
@@ -1256,7 +1247,7 @@ async fn prepare_print(
         let mut draft = print::job::draft(&*lock(&state)?, &request)?;
         let check = match (&request.imagery, grant) {
             (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant)?,
-            _ => None,
+            _ => Vec::new(),
         };
         keep_print(&state, draft.render()?, check)
     })
@@ -1286,7 +1277,7 @@ async fn prepare_publish(
         let mut draft = print::publish::draft_publish(&*lock(&state)?, &request)?;
         let check = match (&request.imagery, grant) {
             (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant)?,
-            _ => None,
+            _ => Vec::new(),
         };
         keep_print(&state, draft.render()?, check)
     })
@@ -1329,21 +1320,14 @@ async fn print_page_preview(
     .map_err(|e| format!("Drawing the page stopped unexpectedly: {e}"))?
 }
 
-/// What saving asks first for a print over Google's map (`check` set), naming the pages (from 1)
-/// whose pictures looked blank; `None` for any other print. Every such print asks: the app cannot
-/// tell from the pictures alone that each shows Google's map and nothing else (a page that loaded
-/// in place of the map, or the wrong part of the window), so the person checks the preview.
-fn check_question(check: Option<&[usize]>) -> Option<String> {
-    let pages = check?;
-    let blank = match pages {
-        [] => String::new(),
-        [one] => format!(
-            " Google's map looked blank in part of page {one}: it may not have finished \
-             drawing, or it may be open water or empty land there."
-        ),
+/// What saving asks when Google's map may not have drawn on some pages (from 1); `None` when
+/// there are none.
+fn check_question(pages: &[usize]) -> Option<String> {
+    let list = match pages {
+        [] => return None,
+        [one] => format!("page {one}"),
         [rest @ .., last] => format!(
-            " Google's map looked blank in part of pages {} and {last}: it may not have \
-             finished drawing, or it may be open water or empty land there.",
+            "pages {} and {last}",
             rest.iter()
                 .map(|p| p.to_string())
                 .collect::<Vec<_>>()
@@ -1351,9 +1335,14 @@ fn check_question(check: Option<&[usize]>) -> Option<String> {
         ),
     };
     Some(format!(
-        "This file's map imagery was copied from Google's map in the window. Check in the preview \
-         that every page shows Google's map, and nothing else from the window, before saving.\
-         {blank} Save the file?"
+        "Google's map looked blank in part of {list}: it may not have finished drawing, or it \
+         may be open water or empty land there. Check {} in the preview before saving. Save \
+         anyway?",
+        if pages.len() == 1 {
+            "that page"
+        } else {
+            "those pages"
+        }
     ))
 }
 
@@ -1381,15 +1370,15 @@ async fn save_print(
         // Checked now so a stale set is refused before the person picks a file; the lock is
         // dropped at the end of this statement.
         drop(saving.hold_if_bound(&state.store)?);
-        // Asked here, by native code, so a file copied from Google's map is never saved unasked.
-        if let Some(question) = check_question(saving.check.as_deref()) {
+        // Asked here, by native code, so a file with pages to check is never saved unasked.
+        if let Some(question) = check_question(&saving.check) {
             let save = app
                 .dialog()
                 .message(question)
                 .title("Check Google's map first")
                 .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
                 .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
-                    "Save".into(),
+                    "Save anyway".into(),
                     "Cancel".into(),
                 ))
                 .parent(&window)
@@ -2229,84 +2218,14 @@ mod tests {
     }
 
     #[test]
-    fn saving_asks_before_every_print_over_google_and_names_blank_pages() {
-        // #186 G1 and G3: the pictures cannot show that each is Google's map, so every print over
-        // it asks; tile imagery does not.
-        assert_eq!(check_question(None), None);
-        let q = check_question(Some(&[])).unwrap();
+    fn saving_asks_about_each_page_to_check() {
+        assert_eq!(check_question(&[]), None);
+        assert!(check_question(&[2]).unwrap().contains("part of page 2:"));
+        let q = check_question(&[1, 4, 7]).unwrap();
         assert!(
-            q.contains("copied from Google's map") && !q.contains("blank"),
+            q.contains("pages 1, 4 and 7") && q.contains("those pages"),
             "{q}"
         );
-        assert!(check_question(Some(&[2]))
-            .unwrap()
-            .contains("part of page 2:"));
-        let q = check_question(Some(&[1, 4, 7])).unwrap();
-        assert!(q.contains("pages 1, 4 and 7"), "{q}");
-    }
-
-    #[test]
-    fn one_detailed_picture_that_may_not_be_the_map_is_asked_about_when_saving() {
-        // #186 G1: a single picture with detail and a credit line (perhaps a page Google showed in
-        // place of its map) has nothing to compare with. It is taken, and saving still asks.
-        use print::google::{plans, Bounds, Frame, Session};
-        let extent = print::Extent {
-            west: 0.0,
-            south: 0.0,
-            east: 0.02,
-            north: 0.01,
-        };
-        let mut scenes = vec![print::Scene {
-            title: String::new(),
-            subtitle: String::new(),
-            attribution: Vec::new(),
-            page: print::Page {
-                paper: print::Paper::Letter,
-                landscape: true,
-                margin_pt: 36.0,
-            },
-            extent,
-            photos: Vec::new(),
-            drawings: Vec::new(),
-            outlines: Vec::new(),
-            backdrop: None,
-        }];
-        let frame = Frame {
-            map: [0.0, 0.0, 476.0, 348.0],
-            viewport: [800.0, 600.0],
-        };
-        let mut session = Session::new(1, "google", 1, frame, plans(&scenes, 50.0, 4000));
-        let detail = image::RgbImage::from_fn(80, 40, |x, y| {
-            let v = ((x * 7 + y * 13).wrapping_mul(2_654_435_761) >> 24) as u8;
-            image::Rgb([v, v / 2, 255 - v])
-        });
-        let mut strip = image::RgbImage::from_pixel(120, 10, image::Rgb([255, 255, 255]));
-        for x in [20, 100] {
-            for dx in 0..8 {
-                for y in 3..7 {
-                    strip.put_pixel(x + dx, y, image::Rgb([40, 40, 40]));
-                }
-            }
-        }
-        let whole = Bounds {
-            west: -0.002,
-            east: 0.022,
-            south: -0.001,
-            north: 0.011,
-        };
-        session.add(0, &detail, whole, (strip, 1.0)).unwrap();
-        let blank = session.finish(&mut scenes, 50.0, 4000).unwrap();
-        assert!(blank.is_empty());
-        let mut slot = PrintSlot::default();
-        let prepared = print::job::Prepared {
-            pdf: vec![1],
-            summaries: Vec::new(),
-            suggested_name: "x.pdf".into(),
-            binding: None,
-        };
-        let token = slot.keep_checked(prepared, Some(blank));
-        let saving = slot.copy(token).unwrap();
-        assert!(check_question(saving.check.as_deref()).is_some());
     }
 
     #[test]
@@ -2318,10 +2237,8 @@ mod tests {
             suggested_name: "x.pdf".into(),
             binding: None,
         };
-        let token = slot.keep_checked(prepared.clone(), Some(vec![2]));
-        assert_eq!(slot.copy(token).unwrap().check, Some(vec![2]));
-        let token = slot.keep(prepared);
-        assert_eq!(slot.copy(token).unwrap().check, None);
+        let token = slot.keep_checked(prepared, vec![2]);
+        assert_eq!(slot.copy(token).unwrap().check, vec![2]);
     }
 
     fn photo(rel: &str, hash: &str, gps: Gps) -> NewPhoto {

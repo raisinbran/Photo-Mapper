@@ -45,7 +45,6 @@ const file: PrintPreview = {
   suggestedName: 'Site.pdf',
   bytes: 4096,
   pages: 3,
-  checkMap: false,
   checkPages: [],
 };
 const still: CameraState = { moving: false, bearing: 0, pitch: 0, bounds: { west: 10, south: 20, east: 11, north: 21 } };
