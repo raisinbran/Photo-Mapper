@@ -1215,8 +1215,7 @@ async fn capture_google_view(
             .as_mut()
             .ok_or("No print over Google's map is being made.")?;
         let frame = *session.frame();
-        let (part, _) = print::google::crop(&shot, frame.viewport, frame.usable())?;
-        let credit = print::google::crop(&shot, frame.viewport, frame.credit())?;
+        let (part, credit) = frame.parts(&shot, cfg!(target_os = "macos"))?;
         session.add(capture.page, &part, capture.bounds, credit)
     })
     .await
