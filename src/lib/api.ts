@@ -347,7 +347,7 @@ export const api = {
     invoke<{ host: string; credit: string; id: string } | null>('set_custom_imagery', { template, credit }),
   removeCustomImagery: () => invoke<null>('remove_custom_imagery'),
   /** Deletes cached online map tiles; they are fetched again when needed. */
-  clearTileCache: () => invoke<{ files: number; bytes: number }>('clear_tile_cache'),
+  clearTileCache: () => invoke<{ files: number; bytes: number; failed: number }>('clear_tile_cache'),
   /** Opens the native folder picker, then writes a verified backup of the catalog; null if closed. */
   backupLibrary: () => invoke<BackupInfo | null>('backup_library'),
   restoreState: () => invoke<RestoreState>('restore_state'),

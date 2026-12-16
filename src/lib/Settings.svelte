@@ -30,12 +30,14 @@
     /** Which map services with the person's own key have one saved (never the keys). */
     keys: MapKeys;
     keyError: string | null;
+    /** A removed key whose cached tiles could not all be deleted, or null. */
+    keyLeftover?: KeyedService | null;
     keyBusy: boolean;
     /** Saves a key; true once saved, so the field can be cleared. */
     onsavekey: (service: KeyedService, key: string) => Promise<boolean>;
     onremovekey: (service: KeyedService) => void;
     /** Deletes cached map tiles; resolves to what was removed. */
-    onclearcache: () => Promise<{ files: number; bytes: number }>;
+    onclearcache: () => Promise<{ files: number; bytes: number; failed?: number }>;
     /** The backup's state, owned by the app so it survives leaving this screen. */
     backup: BackupState;
     onbackup: () => void;
@@ -60,7 +62,7 @@
     pictureTiming: PictureTimingOutcome | null;
     ontimepictures: () => void;
   };
-  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, keys, keyError, keyBusy, onsavekey, onremovekey, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
+  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, keys, keyError, keyLeftover = null, keyBusy, onsavekey, onremovekey, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
     $props();
 
   const EXAMPLE = 'https://tiles.example.com/{z}/{x}/{y}.jpg';
@@ -103,11 +105,15 @@
     cleared = null;
     try {
       const r = await onclearcache();
+      const left = r.failed ?? 0;
       cleared =
-        r.files === 0
+        (r.files === 0 && left === 0
           ? 'No cached map tiles to delete.'
           : `Deleted ${r.files} cached map tile${r.files === 1 ? '' : 's'} (${(r.bytes / 1048576).toFixed(1)} MiB).` +
-            (online ? ' The map in view caches tiles again as it loads them.' : '');
+            (online ? ' The map in view caches tiles again as it loads them.' : '')) +
+        (left > 0
+          ? ` ${left} cache file${left === 1 ? '' : 's'} could not be deleted; close anything that may be using them and delete again.`
+          : '');
     } catch (e) {
       cleared = `The cache could not be cleared: ${e}`;
     } finally {
@@ -149,9 +155,11 @@
       per pixel, so too soft for site detail), Google's satellite or street map, or the
       OpenStreetMap street map. None of these needs an account or key. While on, each map view
       requests the visible tiles from the chosen service's public servers, which can see the map
-      area you look at and your network address. No photos or photo details are sent. The Google
+      area you look at and your network address. No photos or photo details are sent, but a view
+      centred on a photo (Show on map) shows the service roughly where that photo is. The Google
       maps are Google's own embedded map page shown under your photos: Google sees the map area
-      and your network address and may set its own cookies, the map moves in whole zoom steps, and
+      and your network address and may set its own cookies, gets the view's centre rounded to a
+      grid (about 40 m at the closest zoom) and never a photo's exact position, the map moves in whole zoom steps, and
       Google's imagery never goes into the app's PDFs. The map stays blank when this is off, and nothing is requested at
       launch or import. The services are best effort and may pause or refuse requests; tiles are
       cached on this computer.
@@ -180,7 +188,8 @@
       service simply stops sending imagery when the free allowance runs out. A key is saved in
       this app's own settings file on this computer, the same way as your own source below (not in
       the library, so backups and exports never carry it), and the window never sees it again
-      after it is saved. Removing a key also deletes that service's cached tiles. Neither
+      after it is saved. Removing a key also deletes that service's cached tiles, and says so if any
+      could not be deleted. Neither
       service's imagery goes into the app's PDFs.
     </p>
     {#each KEYED as k (k.id)}
@@ -200,6 +209,11 @@
     {/each}
     {#if keyError}
       <p class="note" role="alert">{keyError}</p>
+    {/if}
+    {#if keyLeftover}
+      <button class="button" onclick={() => keyLeftover && onremovekey(keyLeftover)} disabled={keyBusy}>
+        Delete the leftover {keyLeftover === 'esri' ? 'Esri' : 'MapTiler'} tiles
+      </button>
     {/if}
     <h3 class="sub">Your own imagery source</h3>
     <p class="note">

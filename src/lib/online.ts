@@ -202,6 +202,21 @@ export function tileUrl(id: Basemap, own: CustomImagery | null = null): string {
   return `${TILE_SCHEME}://${name}/{z}/{x}/{y}`;
 }
 
+/** What the map's online layer was built from: the map, the own source and the key version. */
+export type LayerBuild = { id: Basemap | null; own: CustomImagery | null; keyVersion: number };
+
+/**
+ * Whether the layer on the map still matches what should be shown. A replaced own source, or a
+ * new key for a keyed service, needs a fresh layer: the old one keeps tiles (refused ones too)
+ * that MapLibre would not ask for again.
+ */
+export function layerIsCurrent(shown: LayerBuild, want: LayerBuild): boolean {
+  if (shown.id !== want.id) return false;
+  if (want.id === 'custom' && shown.own !== want.own) return false;
+  if ((want.id === 'esri' || want.id === 'maptiler') && shown.keyVersion !== want.keyVersion) return false;
+  return true;
+}
+
 /** The native refusal for a tile outside a service's coverage; the map just shows nothing there. */
 export const MISSING_TILE = 'no map tile here';
 
@@ -244,6 +259,55 @@ export function tileTrouble(
     };
   }
   return { kind: 'unavailable' };
+}
+
+/**
+ * How far, in screen pixels, the centre sent to Google may be from the centre of the view. The
+ * page is drawn this much larger than the map on every side, so it still covers the view.
+ */
+export const EMBED_SNAP = 256;
+
+/**
+ * The centre to ask Google for: the view's centre rounded to a grid of `EMBED_SNAP` screen pixels
+ * at app zoom `zoom`, so a view centred on a photo ("Show on map") never sends the photo's exact
+ * position. At the deepest zoom a step is about 40 m; it is larger at every shallower zoom.
+ */
+export function embedCenter(lat: number, lng: number, zoom: number): { lat: number; lng: number } {
+  const finite = (n: number) => (Number.isFinite(n) ? n : 0);
+  const world = 512 * 2 ** Math.max(0, Math.round(finite(zoom)));
+  const la = Math.max(-85, Math.min(85, finite(lat)));
+  const lo = ((((finite(lng) + 180) % 360) + 360) % 360) - 180;
+  const snap = (v: number) => Math.round(v / EMBED_SNAP) * EMBED_SNAP;
+  const x = snap(((lo + 180) / 360) * world);
+  const rad = (la * Math.PI) / 180;
+  const y = snap(((1 - Math.log(Math.tan(Math.PI / 4 + rad / 2)) / Math.PI) / 2) * world);
+  const outLng = (x / world) * 360 - 180;
+  const outLat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / world))) * 180) / Math.PI;
+  return {
+    lat: Math.max(-85, Math.min(85, outLat)),
+    lng: ((((outLng + 180) % 360) + 360) % 360) - 180,
+  };
+}
+
+/**
+ * The whole app zoom step to settle on while Google is shown, from the map's zoom `z` and the
+ * shallowest zoom the map can reach, `floor` (MapLibre keeps the world at least as tall as the
+ * view, so a tall window cannot zoom out to 0). Never a step below `floor`, which the map would
+ * refuse and so never settle.
+ */
+export function embedZoom(z: number, floor: number): number {
+  const step = Math.round(z);
+  return step < floor - 1e-6 ? Math.ceil(floor - 1e-6) : step;
+}
+
+/**
+ * What to do after the map stops while Google is shown: ease to a whole step, or load the page.
+ * `asked` is the step asked for after the last stop; it is asked for once, so a map that cannot
+ * land on it still gets its page (scaled to match) instead of asking again on every stop.
+ */
+export function embedSettle(z: number, floor: number, asked: number | null): { ease: number } | { load: true } {
+  const step = embedZoom(z, floor);
+  return Math.abs(z - step) > 1e-6 && asked !== step ? { ease: step } : { load: true };
 }
 
 /**
