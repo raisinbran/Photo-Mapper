@@ -63,4 +63,38 @@ describe('Settings layout', () => {
     expect(rows.map((r) => r.getAttribute('aria-current'))).toEqual([null, null, 'true', null, null]);
     view.destroy();
   });
+
+  describe.each([false, true])('a click on Diagnostics when the scroll is clamped (reduced motion %s)', (reduced) => {
+    it('keeps Diagnostics current through the scroll event, until the person scrolls', () => {
+      window.matchMedia = ((q: string) => ({ matches: reduced && q.includes('reduce') })) as never;
+      const view = render(Settings as never, props());
+      const rows = [...view.target.querySelectorAll<HTMLButtonElement>('nav button')];
+      const behavior: unknown[] = [];
+      document.getElementById('diagnostics')!.closest('section')!.scrollIntoView = ((o: ScrollIntoViewOptions) => {
+        behavior.push(o.behavior);
+      }) as never;
+      // The panel is already at its end: Diagnostics and About fit below the top, so the click clamps.
+      const panel = view.target.querySelector<HTMLElement>('.content')!;
+      Object.defineProperties(panel, {
+        scrollTop: { value: 400, configurable: true },
+        clientHeight: { value: 300, configurable: true },
+        scrollHeight: { value: 700, configurable: true },
+      });
+      const current = () => rows.map((r) => r.getAttribute('aria-current'));
+
+      rows[3].click();
+      flushSync();
+      expect(behavior).toEqual([reduced ? 'auto' : 'smooth']);
+      panel.dispatchEvent(new Event('scroll'));
+      flushSync();
+      expect(current()).toEqual([null, null, null, 'true', null]);
+
+      // Once the person scrolls themselves, the position decides again: at the end, that is About.
+      panel.dispatchEvent(new Event('wheel'));
+      panel.dispatchEvent(new Event('scroll'));
+      flushSync();
+      expect(current()).toEqual([null, null, null, null, 'true']);
+      view.destroy();
+    });
+  });
 });
