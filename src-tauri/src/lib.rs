@@ -758,6 +758,17 @@ fn remove_map_key(
     state.tiles.set_key(source, None)
 }
 
+/// After removing a key left some of its cached tiles behind: deletes them again. Refused while
+/// a key is saved for the service, so this can never remove a key.
+#[tauri::command]
+fn clear_map_key_tiles(
+    state: tauri::State<'_, AppState>,
+    service: String,
+) -> CmdResult<tiles::KeysInfo> {
+    let source = keyed_service(&service)?;
+    state.tiles.clear_leftover(source)
+}
+
 /// MapTiler's logo (SVG bytes), which its Free plan asks to show on the map. Same consent rules
 /// as a MapTiler tile, and refused when no MapTiler key is saved.
 #[tauri::command]
@@ -2016,6 +2027,7 @@ pub fn run() {
             map_keys,
             set_map_key,
             remove_map_key,
+            clear_map_key_tiles,
             maptiler_logo,
             open_maptiler,
             backup_library,

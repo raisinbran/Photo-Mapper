@@ -25,6 +25,7 @@ const COMMANDS: &[&str] = &[
     "map_keys",
     "set_map_key",
     "remove_map_key",
+    "clear_map_key_tiles",
     "maptiler_logo",
     "open_maptiler",
     "backup_library",

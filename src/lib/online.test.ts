@@ -5,6 +5,10 @@ import {
   DEFAULT_BASEMAP,
   basemapChoices,
   basemapInfo,
+  embedSettle,
+  embedZoom,
+  layerIsCurrent,
+  embedLat,
   googleEmbedUrl,
   KEY_REFUSED,
   NO_KEYS,
@@ -235,5 +239,53 @@ describe('printableMap', () => {
   it('offers nothing when no map is shown, or for an own source that is gone', () => {
     expect(printableMap(null, null)).toBeNull();
     expect(printableMap('custom', null)).toBeNull();
+  });
+});
+
+describe('Google page zoom', () => {
+  it('settles a tall window at the world limit on a reachable step, and asks only once', () => {
+    // A 600 px tall view cannot zoom out past log2(600 / 512), about 0.229.
+    const floor = Math.log2(600 / 512);
+    expect(embedZoom(floor, floor)).toBe(1);
+    expect(embedSettle(floor, floor, null)).toEqual({ ease: 1 });
+    // The map landed on 1: load the page.
+    expect(embedSettle(1, floor, 1)).toEqual({ load: true });
+    // A map that could not land on the step asked for still loads, instead of asking again.
+    expect(embedSettle(0.6, floor, 1)).toEqual({ load: true });
+    // Ordinary steps are unchanged.
+    expect(embedZoom(14.4, 0)).toBe(14);
+    expect(embedSettle(14.4, 0, null)).toEqual({ ease: 14 });
+    expect(embedSettle(14, 0, null)).toEqual({ load: true });
+  });
+});
+
+describe('layerIsCurrent', () => {
+  const own = { host: 'tiles.example', credit: 'Example', id: 'a'.repeat(32) };
+  it('loads Esri or MapTiler again after a new key, in the same view and without switching maps', () => {
+    // Refused under the first key, then the person saves a working one.
+    const refused = { id: 'esri' as const, own: null, keyVersion: 1 };
+    expect(layerIsCurrent(refused, { id: 'esri', own: null, keyVersion: 1 })).toBe(true);
+    expect(layerIsCurrent(refused, { id: 'esri', own: null, keyVersion: 2 })).toBe(false);
+    expect(layerIsCurrent({ ...refused, id: 'maptiler' }, { id: 'maptiler', own: null, keyVersion: 2 })).toBe(false);
+  });
+  it('leaves other maps alone when a key changes', () => {
+    expect(layerIsCurrent({ id: 'usgs', own: null, keyVersion: 1 }, { id: 'usgs', own: null, keyVersion: 2 })).toBe(true);
+    expect(layerIsCurrent({ id: null, own: null, keyVersion: 1 }, { id: null, own: null, keyVersion: 2 })).toBe(true);
+  });
+  it('reloads for another map or a replaced own source', () => {
+    expect(layerIsCurrent({ id: 'osm', own: null, keyVersion: 0 }, { id: 'usgs', own: null, keyVersion: 0 })).toBe(false);
+    expect(layerIsCurrent({ id: 'custom', own, keyVersion: 0 }, { id: 'custom', own: { ...own }, keyVersion: 0 })).toBe(false);
+    expect(layerIsCurrent({ id: 'custom', own, keyVersion: 0 }, { id: 'custom', own, keyVersion: 0 })).toBe(true);
+  });
+});
+
+describe('embedLat', () => {
+  it("keeps the map's centre within Google's range near both poles, so the page and the map share it (review M7)", () => {
+    expect(embedLat(85.02)).toBe(85);
+    expect(embedLat(-85.05)).toBe(-85);
+    expect(embedLat(40.5)).toBe(40.5);
+    // The address is built for the same latitude the map is moved back to.
+    expect(googleEmbedUrl('google', embedLat(85.02), 10, 19)).toContain('ll=85.000000,10.000000');
+    expect(googleEmbedUrl('google', embedLat(-85.02), 10, 19)).toContain('ll=-85.000000,10.000000');
   });
 });

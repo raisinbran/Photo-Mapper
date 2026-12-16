@@ -402,6 +402,9 @@ export const api = {
   setMapKey: (service: 'esri' | 'maptiler', key: string) =>
     invoke<{ esri: boolean; maptiler: boolean }>('set_map_key', { service, key }),
   /** Removes the saved key, and that service's cached tiles. */
+  /** Deletes tiles a key removal left behind; refused while a key is saved for the service. */
+  clearMapKeyTiles: (service: 'esri' | 'maptiler') =>
+    invoke<{ esri: boolean; maptiler: boolean }>('clear_map_key_tiles', { service }),
   removeMapKey: (service: 'esri' | 'maptiler') =>
     invoke<{ esri: boolean; maptiler: boolean }>('remove_map_key', { service }),
   /** MapTiler's logo (SVG bytes) for its credit; same consent rules as its tiles. */
@@ -413,7 +416,7 @@ export const api = {
     invoke<{ host: string; credit: string; id: string } | null>('set_custom_imagery', { template, credit }),
   removeCustomImagery: () => invoke<null>('remove_custom_imagery'),
   /** Deletes cached online map tiles; they are fetched again when needed. */
-  clearTileCache: () => invoke<{ files: number; bytes: number }>('clear_tile_cache'),
+  clearTileCache: () => invoke<{ files: number; bytes: number; failed: number }>('clear_tile_cache'),
   /** Opens the native folder picker, then writes a verified backup of the catalog; null if closed. */
   backupLibrary: () => invoke<BackupInfo | null>('backup_library'),
   restoreState: () => invoke<RestoreState>('restore_state'),

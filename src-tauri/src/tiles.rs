@@ -1620,8 +1620,24 @@ impl Clients {
             client.retire();
         }
         if removed {
-            let _ = clear_cache(&self.root.join(source.dir_name()));
+            // The key is gone either way; tiles that could not be deleted are reported, and
+            // `clear_leftover` tries them again.
+            delete_tiles(&self.root, source)?;
         }
+        Ok(state.keys.info())
+    }
+
+    /// Deletes a keyed service's cached tiles left behind when its key was removed. Refused while
+    /// a key is saved for it, so a stale retry can never remove a key saved since.
+    pub fn clear_leftover(&self, source: Source) -> Result<KeysInfo, String> {
+        let state = self.state();
+        if state.keys.get(source).is_some() {
+            return Err(format!(
+                "A {} key is saved now, so its tiles are in use and were not deleted.",
+                keyed_name(source)
+            ));
+        }
+        delete_tiles(&self.root, source)?;
         Ok(state.keys.info())
     }
 
@@ -1648,6 +1664,7 @@ impl Clients {
     /// `clear_all`, with `between` run after the clients are fixed and before any folder is
     /// cleared: the moment the earlier design missed.
     fn clear_all_with(&self, between: impl FnOnce()) -> Result<Cleared, TileError> {
+        let mut keyless = Cleared::default();
         let clients = {
             let mut state = self.state();
             let mut out = Vec::with_capacity(Source::ALL.len() + Source::KEYED.len() + 1);
@@ -1663,18 +1680,22 @@ impl Clients {
             // A keyed service without a key has no client; its folder (if any) is cleared directly.
             for source in Source::KEYED {
                 if state.keys.get(source).is_none() {
-                    clear_cache(&self.root.join(source.dir_name()))?;
+                    let c = clear_cache(&self.root.join(source.dir_name()))?;
+                    keyless.files += c.files;
+                    keyless.bytes += c.bytes;
+                    keyless.failed += c.failed;
                 }
             }
             sweep_custom_caches(&self.root, state.custom.as_ref().map(|e| e.source.id()));
             out
         };
         between();
-        let mut total = Cleared::default();
+        let mut total = keyless;
         for client in clients {
             let cleared = client.clear()?;
             total.files += cleared.files;
             total.bytes += cleared.bytes;
+            total.failed += cleared.failed;
         }
         Ok(total)
     }
@@ -1695,12 +1716,38 @@ fn load_custom_file(root: &Path) -> Option<CustomSource> {
     Some(source)
 }
 
+fn keyed_name(source: Source) -> &'static str {
+    if source == Source::Esri {
+        "Esri"
+    } else {
+        "MapTiler"
+    }
+}
+
+/// Deletes a keyed service's cache folder, saying so if any of it stays.
+fn delete_tiles(root: &Path, source: Source) -> Result<(), String> {
+    let left = match clear_cache(&root.join(source.dir_name())) {
+        Ok(c) => c.failed,
+        Err(_) => 1,
+    };
+    if left > 0 {
+        return Err(format!(
+            "The {} key is removed, but some of its cached map tiles could not be deleted. \
+             Close anything that may be using them, then delete them again.",
+            keyed_name(source)
+        ));
+    }
+    Ok(())
+}
+
 /// What `clear_cache` removed.
 #[derive(Debug, Default, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cleared {
     pub files: u32,
     pub bytes: u64,
+    /// Cache files that are still there because deleting them failed (one open elsewhere, say).
+    pub failed: u32,
 }
 
 fn is_zoom_dir(name: &str) -> bool {
@@ -1733,29 +1780,60 @@ fn temp_name(file: &Path, pid: u32, n: u64) -> PathBuf {
 /// Deletes cached tiles under `root` and nothing else: only `<zoom>/<x>/<y>.png|.img|.exp|.tmp` files
 /// in numerically named folders, then any of those folders left empty. A missing folder is fine.
 pub fn clear_cache(root: &Path) -> Result<Cleared, TileError> {
+    clear_cache_with(root, list_dir, |p| std::fs::remove_file(p))
+}
+
+/// `clear_cache` with the file deletion passed in, so a test can make one fail.
+/// A folder's entries, each of which can fail to be read on its own.
+type Listing = std::io::Result<Vec<std::io::Result<std::fs::DirEntry>>>;
+
+fn list_dir(dir: &Path) -> Listing {
+    Ok(std::fs::read_dir(dir)?.collect())
+}
+
+/// As `clear_cache`, with the folder listing and file removal given. An entry that cannot be read
+/// is counted as failed, like a file that cannot be deleted, so a clear that missed anything never
+/// reports itself complete and can be tried again.
+fn clear_cache_with(
+    root: &Path,
+    list: impl Fn(&Path) -> Listing,
+    remove: impl Fn(&Path) -> std::io::Result<()>,
+) -> Result<Cleared, TileError> {
     let io = |e: std::io::Error| TileError::Cache(e.to_string());
     let mut out = Cleared::default();
-    let Ok(zooms) = std::fs::read_dir(root) else {
-        return Ok(out);
+    let zooms = match list(root) {
+        Ok(z) => z,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(io(e)),
     };
-    for z in zooms.flatten() {
+    let readable = |entries: Vec<std::io::Result<std::fs::DirEntry>>, out: &mut Cleared| {
+        let (ok, bad): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| e.is_ok());
+        out.failed += bad.len() as u32;
+        ok.into_iter().flatten().collect::<Vec<_>>()
+    };
+    for z in readable(zooms, &mut out) {
         let (zp, zn) = (z.path(), z.file_name().to_string_lossy().into_owned());
         if !is_zoom_dir(&zn) || !z.file_type().map_err(io)?.is_dir() {
             continue;
         }
-        for x in std::fs::read_dir(&zp).map_err(io)?.flatten() {
+        for x in readable(list(&zp).map_err(io)?, &mut out) {
             let (xp, xn) = (x.path(), x.file_name().to_string_lossy().into_owned());
             if xn.parse::<u32>().is_err() || !x.file_type().map_err(io)?.is_dir() {
                 continue;
             }
-            for f in std::fs::read_dir(&xp).map_err(io)?.flatten() {
+            for f in readable(list(&xp).map_err(io)?, &mut out) {
                 let name = f.file_name().to_string_lossy().into_owned();
                 let meta = f.metadata().map_err(io)?;
-                if meta.is_file() && is_tile_file(&name) && std::fs::remove_file(f.path()).is_ok() {
+                if !meta.is_file() || !is_tile_file(&name) {
+                    continue;
+                }
+                if remove(&f.path()).is_ok() {
                     if name.ends_with(".png") || name.ends_with(".img") {
                         out.files += 1;
                     }
                     out.bytes += meta.len();
+                } else {
+                    out.failed += 1;
                 }
             }
             let _ = std::fs::remove_dir(&xp);
@@ -3496,7 +3574,8 @@ mod tests {
             cleared,
             Cleared {
                 files: 2,
-                bytes: 40 + 4 + 4 + 10
+                bytes: 40 + 4 + 4 + 10,
+                failed: 0
             }
         );
         assert!(!root.join("5").exists(), "emptied folders go");
@@ -3510,6 +3589,95 @@ mod tests {
             Cleared::default()
         );
         assert_eq!(clear_cache(root).unwrap().files, 0);
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_read_is_reported_and_cleared_on_the_next_try() {
+        // #181 review M8: an entry the folder listing cannot read is not skipped silently.
+        let dir = Scratch::new("tiles-unreadable");
+        let root = dir.path();
+        let tiles = root.join("5").join("1");
+        std::fs::create_dir_all(&tiles).unwrap();
+        std::fs::write(tiles.join("2.png"), [1u8; 10]).unwrap();
+        std::fs::write(tiles.join("3.png"), [1u8; 20]).unwrap();
+        let hidden = tiles.join("3.png");
+        // This time the listing of that folder cannot read one entry.
+        let first = clear_cache_with(
+            root,
+            |p| {
+                let mut v = list_dir(p)?;
+                if p == tiles {
+                    v.retain(|e| e.as_ref().map(|e| e.path() != hidden).unwrap_or(true));
+                    v.push(Err(std::io::Error::other("unreadable entry")));
+                }
+                Ok(v)
+            },
+            |p| std::fs::remove_file(p),
+        )
+        .unwrap();
+        assert_eq!(
+            first,
+            Cleared {
+                files: 1,
+                bytes: 10,
+                failed: 1
+            }
+        );
+        assert!(hidden.exists());
+        // The next try reads it and deletes it.
+        let second = clear_cache(root).unwrap();
+        assert_eq!(
+            second,
+            Cleared {
+                files: 1,
+                bytes: 20,
+                failed: 0
+            }
+        );
+        assert!(!hidden.exists());
+    }
+
+    #[test]
+    fn a_tile_that_cannot_be_deleted_is_reported_and_goes_on_the_next_try() {
+        let dir = Scratch::new("tiles-locked");
+        let root = dir.path();
+        let tiles = root.join("5").join("1");
+        std::fs::create_dir_all(&tiles).unwrap();
+        std::fs::write(tiles.join("2.png"), [1u8; 10]).unwrap();
+        std::fs::write(tiles.join("3.png"), [1u8; 20]).unwrap();
+        std::fs::write(tiles.join("notes.txt"), "keep").unwrap();
+        std::fs::write(root.join("top.png"), "keep").unwrap();
+        let locked = tiles.join("3.png");
+        // Held open elsewhere: deleting it fails this time.
+        let first = clear_cache_with(root, list_dir, |p| {
+            if p == locked {
+                Err(std::io::Error::other("in use"))
+            } else {
+                std::fs::remove_file(p)
+            }
+        })
+        .unwrap();
+        assert_eq!(
+            first,
+            Cleared {
+                files: 1,
+                bytes: 10,
+                failed: 1
+            }
+        );
+        assert!(locked.exists() && !tiles.join("2.png").exists());
+        // Released: the next try deletes it, and nothing else is touched.
+        let second = clear_cache(root).unwrap();
+        assert_eq!(
+            second,
+            Cleared {
+                files: 1,
+                bytes: 20,
+                failed: 0
+            }
+        );
+        assert!(!locked.exists());
+        assert!(tiles.join("notes.txt").exists() && root.join("top.png").exists());
     }
 
     #[test]
@@ -3768,6 +3936,40 @@ mod tests {
         let esri = keyed_client(Source::Esri, &base2, &dir2, "esri-key-1234");
         assert_eq!(esri.logo_if(&|| true), Err(TileError::NotPermitted));
         assert!(is_svg(b"<!-- c --><svg/>") && !is_svg(b"<svgx") && !is_svg(&[0xff, 0xfe]));
+    }
+
+    #[test]
+    fn deleting_leftover_tiles_never_removes_a_key_saved_since() {
+        let dir = Scratch::new("tiles-leftover");
+        let clients = Clients::new(dir.path());
+        let tile = TileKey::new(Source::MapTiler, 3, 1, 2).unwrap();
+        let folder = dir.path().join(Source::MapTiler.dir_name());
+        let cached = folder.join(tile.file(Source::MapTiler.ext()));
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        // A tile the first removal could not delete, then a replacement key saved.
+        std::fs::write(&cached, b"x").unwrap();
+        clients
+            .set_key(Source::MapTiler, Some("maptiler-key-1".into()))
+            .unwrap();
+        // The stale retry is refused and the new key stays, in memory and in the file.
+        let e = clients.clear_leftover(Source::MapTiler).unwrap_err();
+        assert!(e.contains("key is saved now"), "{e}");
+        assert!(clients.keys_info().maptiler);
+        let saved = std::fs::read_to_string(dir.path().join(KEYS_FILE)).unwrap();
+        assert!(saved.contains("maptiler-key-1"));
+        assert!(Clients::new(dir.path()).keys_info().maptiler);
+        assert!(cached.exists(), "tiles in use under the new key stay");
+        // With no key saved, the retry deletes the leftover tiles and nothing else.
+        std::fs::write(dir.path().join("unrelated.txt"), "keep").unwrap();
+        std::fs::write(dir.path().join(KEYS_FILE), b"{}").unwrap();
+        let fresh = Clients::new(dir.path());
+        assert!(!fresh.keys_info().maptiler);
+        assert_eq!(
+            fresh.clear_leftover(Source::MapTiler).unwrap(),
+            KeysInfo::default()
+        );
+        assert!(!cached.exists());
+        assert!(dir.path().join("unrelated.txt").exists());
     }
 
     #[test]
