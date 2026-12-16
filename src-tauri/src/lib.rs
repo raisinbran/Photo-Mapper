@@ -1991,7 +1991,8 @@ pub fn run() {
                 .first()
                 .ok_or("no window configured")?
                 .clone();
-            let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .initialization_script(include_str!("../freeze-main-frame.js"));
             if isolated {
                 window = window.data_directory(dir.join("webview"));
                 // WKWebView has no data directory: a per-profile data store keeps an isolated run's
