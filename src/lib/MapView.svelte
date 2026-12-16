@@ -28,7 +28,7 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, embedCenter, embedSettle, googleEmbedUrl, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
+  import { basemapChoices, basemapInfo, embedSettle, googleEmbedUrl, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
     tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
 
@@ -145,9 +145,8 @@
 
   function loadEmbedPage() {
     if (!map || !embedShown) return;
+    const c = map.getCenter().wrap();
     const zoom = Math.max(0, Math.round(map.getZoom()));
-    const view = map.getCenter().wrap();
-    const c = embedCenter(view.lat, view.lng, zoom);
     const src = googleEmbedUrl(embedShown, c.lat, c.lng, zoom);
     const current = embedPages.find((p) => p.ready);
     if (current?.src === src) {
@@ -1170,11 +1169,9 @@
   }
   .embed iframe {
     position: absolute;
-    /* Larger than the map by the rounding of its centre (EMBED_SNAP) on every side. */
-    top: -256px;
-    left: -256px;
-    width: calc(100% + 512px);
-    height: calc(100% + 512px);
+    inset: 0;
+    width: 100%;
+    height: 100%;
     border: 0;
     transform-origin: center;
     /* The app's map on top takes every click and gesture; Google's page only shows the imagery. */

@@ -36,6 +36,8 @@
     /** Saves a key; true once saved, so the field can be cleared. */
     onsavekey: (service: KeyedService, key: string) => Promise<boolean>;
     onremovekey: (service: KeyedService) => void;
+    /** Deletes tiles a key removal left behind; never removes a key. */
+    onclearleftover?: (service: KeyedService) => void;
     /** Deletes cached map tiles; resolves to what was removed. */
     onclearcache: () => Promise<{ files: number; bytes: number; failed?: number }>;
     /** The backup's state, owned by the app so it survives leaving this screen. */
@@ -62,7 +64,7 @@
     pictureTiming: PictureTimingOutcome | null;
     ontimepictures: () => void;
   };
-  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, keys, keyError, keyLeftover = null, keyBusy, onsavekey, onremovekey, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
+  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, keys, keyError, keyLeftover = null, keyBusy, onsavekey, onremovekey, onclearleftover = () => {}, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
     $props();
 
   const EXAMPLE = 'https://tiles.example.com/{z}/{x}/{y}.jpg';
@@ -155,11 +157,11 @@
       per pixel, so too soft for site detail), Google's satellite or street map, or the
       OpenStreetMap street map. None of these needs an account or key. While on, each map view
       requests the visible tiles from the chosen service's public servers, which can see the map
-      area you look at and your network address. No photos or photo details are sent, but a view
-      centred on a photo (Show on map) shows the service roughly where that photo is. The Google
+      area you look at and your network address. No photos or photo details are sent, but the view
+      is: Show on map centres the view on a photo, so the service can work out where that photo is. The Google
       maps are Google's own embedded map page shown under your photos: Google sees the map area
-      and your network address and may set its own cookies, gets the view's centre rounded to a
-      grid (about 40 m at the closest zoom) and never a photo's exact position, the map moves in whole zoom steps, and
+      and your network address and may set its own cookies, and is sent the exact centre of the
+      view (after Show on map, that photo's own position), the map moves in whole zoom steps, and
       Google's imagery never goes into the app's PDFs. The map stays blank when this is off, and nothing is requested at
       launch or import. The services are best effort and may pause or refuse requests; tiles are
       cached on this computer.
@@ -210,8 +212,8 @@
     {#if keyError}
       <p class="note" role="alert">{keyError}</p>
     {/if}
-    {#if keyLeftover}
-      <button class="button" onclick={() => keyLeftover && onremovekey(keyLeftover)} disabled={keyBusy}>
+    {#if keyLeftover && !keys[keyLeftover]}
+      <button class="button" onclick={() => keyLeftover && onclearleftover(keyLeftover)} disabled={keyBusy}>
         Delete the leftover {keyLeftover === 'esri' ? 'Esri' : 'MapTiler'} tiles
       </button>
     {/if}

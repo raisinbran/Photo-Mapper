@@ -336,6 +336,9 @@ export const api = {
   setMapKey: (service: 'esri' | 'maptiler', key: string) =>
     invoke<{ esri: boolean; maptiler: boolean }>('set_map_key', { service, key }),
   /** Removes the saved key, and that service's cached tiles. */
+  /** Deletes tiles a key removal left behind; refused while a key is saved for the service. */
+  clearMapKeyTiles: (service: 'esri' | 'maptiler') =>
+    invoke<{ esri: boolean; maptiler: boolean }>('clear_map_key_tiles', { service }),
   removeMapKey: (service: 'esri' | 'maptiler') =>
     invoke<{ esri: boolean; maptiler: boolean }>('remove_map_key', { service }),
   /** MapTiler's logo (SVG bytes) for its credit; same consent rules as its tiles. */

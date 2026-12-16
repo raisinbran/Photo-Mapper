@@ -262,34 +262,6 @@ export function tileTrouble(
 }
 
 /**
- * How far, in screen pixels, the centre sent to Google may be from the centre of the view. The
- * page is drawn this much larger than the map on every side, so it still covers the view.
- */
-export const EMBED_SNAP = 256;
-
-/**
- * The centre to ask Google for: the view's centre rounded to a grid of `EMBED_SNAP` screen pixels
- * at app zoom `zoom`, so a view centred on a photo ("Show on map") never sends the photo's exact
- * position. At the deepest zoom a step is about 40 m; it is larger at every shallower zoom.
- */
-export function embedCenter(lat: number, lng: number, zoom: number): { lat: number; lng: number } {
-  const finite = (n: number) => (Number.isFinite(n) ? n : 0);
-  const world = 512 * 2 ** Math.max(0, Math.round(finite(zoom)));
-  const la = Math.max(-85, Math.min(85, finite(lat)));
-  const lo = ((((finite(lng) + 180) % 360) + 360) % 360) - 180;
-  const snap = (v: number) => Math.round(v / EMBED_SNAP) * EMBED_SNAP;
-  const x = snap(((lo + 180) / 360) * world);
-  const rad = (la * Math.PI) / 180;
-  const y = snap(((1 - Math.log(Math.tan(Math.PI / 4 + rad / 2)) / Math.PI) / 2) * world);
-  const outLng = (x / world) * 360 - 180;
-  const outLat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / world))) * 180) / Math.PI;
-  return {
-    lat: Math.max(-85, Math.min(85, outLat)),
-    lng: ((((outLng + 180) % 360) + 360) % 360) - 180,
-  };
-}
-
-/**
  * The whole app zoom step to settle on while Google is shown, from the map's zoom `z` and the
  * shallowest zoom the map can reach, `floor` (MapLibre keeps the world at least as tall as the
  * view, so a tall window cannot zoom out to 0). Never a step below `floor`, which the map would

@@ -4,8 +4,6 @@ import {
   DEFAULT_BASEMAP,
   basemapChoices,
   basemapInfo,
-  embedCenter,
-  EMBED_SNAP,
   embedSettle,
   embedZoom,
   layerIsCurrent,
@@ -223,41 +221,7 @@ describe('Google embed', () => {
   });
 });
 
-describe('Google page centre and zoom', () => {
-  const px = (lat: number, lng: number, zoom: number) => {
-    const world = 512 * 2 ** zoom;
-    const rad = (lat * Math.PI) / 180;
-    return {
-      x: ((lng + 180) / 360) * world,
-      y: ((1 - Math.log(Math.tan(Math.PI / 4 + rad / 2)) / Math.PI) / 2) * world,
-    };
-  };
-
-  it("never sends a photo's exact position, and stays within the page's margin of the view", () => {
-    // A synthetic photo position, as "Show on map" would centre on it.
-    const photo = { lat: 37.774929, lng: -122.419416 };
-    for (const zoom of [3, 10, 15, 18, 19]) {
-      const c = embedCenter(photo.lat, photo.lng, zoom);
-      const url = googleEmbedUrl('google', c.lat, c.lng, zoom);
-      expect(url).not.toContain('37.774929');
-      expect(url).not.toContain('-122.419416');
-      const a = px(photo.lat, photo.lng, zoom);
-      const b = px(c.lat, c.lng, zoom);
-      expect(Math.abs(a.x - b.x)).toBeLessThanOrEqual(EMBED_SNAP / 2 + 1e-6);
-      expect(Math.abs(a.y - b.y)).toBeLessThanOrEqual(EMBED_SNAP / 2 + 1e-6);
-      // On the grid: every nearby view sends the same centre.
-      expect(embedCenter(photo.lat + 1e-5, photo.lng - 1e-5, zoom)).toEqual(c);
-    }
-  });
-
-  it('keeps the centre in range, with numbers only', () => {
-    expect(embedCenter(Number.NaN, Infinity, Number.NaN)).toEqual({ lat: 0, lng: 0 });
-    const c = embedCenter(89, 540, 4);
-    expect(c.lat).toBeLessThanOrEqual(85);
-    expect(c.lng).toBeGreaterThanOrEqual(-180);
-    expect(c.lng).toBeLessThan(180);
-  });
-
+describe('Google page zoom', () => {
   it('settles a tall window at the world limit on a reachable step, and asks only once', () => {
     // A 600 px tall view cannot zoom out past log2(600 / 512), about 0.229.
     const floor = Math.log2(600 / 512);

@@ -599,6 +599,8 @@
     if (keyBusy) return false;
     keyBusy = true;
     keyError = null;
+    // A new key ends any retry offered for an earlier removal.
+    keyLeftover = null;
     try {
       mapKeys = readKeys(await api.setMapKey(service, key));
       keyVersion++;
@@ -627,6 +629,22 @@
         keyLeftover = service;
         if (basemap === service) basemap = readBasemap(null);
       }
+    } finally {
+      keyBusy = false;
+    }
+  }
+
+  /** Deletes the tiles a key removal left behind. Native code refuses while a key is saved. */
+  async function clearLeftover(service: KeyedService) {
+    if (keyBusy) return;
+    keyBusy = true;
+    keyError = null;
+    try {
+      mapKeys = readKeys(await api.clearMapKeyTiles(service));
+      keyLeftover = null;
+    } catch (e) {
+      keyError = await keyFailure(e);
+      if (mapKeys[service]) keyLeftover = null;
     } finally {
       keyBusy = false;
     }
@@ -1007,6 +1025,7 @@
         {keyBusy}
         onsavekey={saveKey}
         onremovekey={removeKey}
+        onclearleftover={clearLeftover}
         onclearcache={() => api.clearTileCache()}
         {backup}
         {restore}

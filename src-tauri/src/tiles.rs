@@ -1601,23 +1601,23 @@ impl Clients {
         }
         if removed {
             // The key is gone either way; tiles that could not be deleted are reported, and
-            // removing again (with no key saved) tries them again.
-            let left = match clear_cache(&self.root.join(source.dir_name())) {
-                Ok(c) => c.failed,
-                Err(_) => 1,
-            };
-            if left > 0 {
-                let name = if source == Source::Esri {
-                    "Esri"
-                } else {
-                    "MapTiler"
-                };
-                return Err(format!(
-                    "The {name} key is removed, but some of its cached map tiles could not be \
-                     deleted. Close anything that may be using them, then delete them again."
-                ));
-            }
+            // `clear_leftover` tries them again.
+            delete_tiles(&self.root, source)?;
         }
+        Ok(state.keys.info())
+    }
+
+    /// Deletes a keyed service's cached tiles left behind when its key was removed. Refused while
+    /// a key is saved for it, so a stale retry can never remove a key saved since.
+    pub fn clear_leftover(&self, source: Source) -> Result<KeysInfo, String> {
+        let state = self.state();
+        if state.keys.get(source).is_some() {
+            return Err(format!(
+                "A {} key is saved now, so its tiles are in use and were not deleted.",
+                keyed_name(source)
+            ));
+        }
+        delete_tiles(&self.root, source)?;
         Ok(state.keys.info())
     }
 
@@ -1694,6 +1694,30 @@ fn load_custom_file(root: &Path) -> Option<CustomSource> {
         }
     }
     Some(source)
+}
+
+fn keyed_name(source: Source) -> &'static str {
+    if source == Source::Esri {
+        "Esri"
+    } else {
+        "MapTiler"
+    }
+}
+
+/// Deletes a keyed service's cache folder, saying so if any of it stays.
+fn delete_tiles(root: &Path, source: Source) -> Result<(), String> {
+    let left = match clear_cache(&root.join(source.dir_name())) {
+        Ok(c) => c.failed,
+        Err(_) => 1,
+    };
+    if left > 0 {
+        return Err(format!(
+            "The {} key is removed, but some of its cached map tiles could not be deleted. \
+             Close anything that may be using them, then delete them again.",
+            keyed_name(source)
+        ));
+    }
+    Ok(())
 }
 
 /// What `clear_cache` removed.
@@ -3802,6 +3826,40 @@ mod tests {
         let esri = keyed_client(Source::Esri, &base2, &dir2, "esri-key-1234");
         assert_eq!(esri.logo_if(&|| true), Err(TileError::NotPermitted));
         assert!(is_svg(b"<!-- c --><svg/>") && !is_svg(b"<svgx") && !is_svg(&[0xff, 0xfe]));
+    }
+
+    #[test]
+    fn deleting_leftover_tiles_never_removes_a_key_saved_since() {
+        let dir = Scratch::new("tiles-leftover");
+        let clients = Clients::new(dir.path());
+        let tile = TileKey::new(Source::MapTiler, 3, 1, 2).unwrap();
+        let folder = dir.path().join(Source::MapTiler.dir_name());
+        let cached = folder.join(tile.file(Source::MapTiler.ext()));
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        // A tile the first removal could not delete, then a replacement key saved.
+        std::fs::write(&cached, b"x").unwrap();
+        clients
+            .set_key(Source::MapTiler, Some("maptiler-key-1".into()))
+            .unwrap();
+        // The stale retry is refused and the new key stays, in memory and in the file.
+        let e = clients.clear_leftover(Source::MapTiler).unwrap_err();
+        assert!(e.contains("key is saved now"), "{e}");
+        assert!(clients.keys_info().maptiler);
+        let saved = std::fs::read_to_string(dir.path().join(KEYS_FILE)).unwrap();
+        assert!(saved.contains("maptiler-key-1"));
+        assert!(Clients::new(dir.path()).keys_info().maptiler);
+        assert!(cached.exists(), "tiles in use under the new key stay");
+        // With no key saved, the retry deletes the leftover tiles and nothing else.
+        std::fs::write(dir.path().join("unrelated.txt"), "keep").unwrap();
+        std::fs::write(dir.path().join(KEYS_FILE), b"{}").unwrap();
+        let fresh = Clients::new(dir.path());
+        assert!(!fresh.keys_info().maptiler);
+        assert_eq!(
+            fresh.clear_leftover(Source::MapTiler).unwrap(),
+            KeysInfo::default()
+        );
+        assert!(!cached.exists());
+        assert!(dir.path().join("unrelated.txt").exists());
     }
 
     #[test]
