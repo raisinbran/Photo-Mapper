@@ -336,6 +336,19 @@ export type PublishRequest = {
   drawings: PrintRequest['drawings'];
   imagery: ImageryChoice | null;
 };
+/** The area one page's map shows (degrees; east may pass 180) and its imagery's size in pixels. */
+export type GooglePagePlan = { west: number; south: number; east: number; north: number; width: number; height: number };
+/** One window picture for a print over Google's map, in CSS pixels of the window. */
+export type GoogleCapture = {
+  page: number;
+  /** The usable part of the map: x, y, width, height. */
+  rect: [number, number, number, number];
+  viewport: [number, number];
+  /** The area that part shows, in degrees. */
+  bounds: { west: number; south: number; east: number; north: number };
+  /** Where Google's credit line sits, for the page's first picture. */
+  credit: [number, number, number, number] | null;
+};
 export type PrintSaved = { fileName: string; bytes: number; replaced: boolean; tempLeft: string | null };
 
 export const api = {
@@ -453,6 +466,11 @@ export const api = {
   reorderPrintAreas: (setId: number, ids: number[]) => invoke<void>('reorder_print_areas', { setId, ids }),
   /** Composes the set's file from the library; refused if the set or the content changed. */
   preparePublish: (request: PublishRequest) => invoke<PrintPreview>('prepare_publish', { request }),
+  /** Starts a print over Google's map: the area and size each page needs captured. */
+  planGooglePrint: (target: { print: PrintRequest } | { publish: PublishRequest }) =>
+    invoke<GooglePagePlan[]>('plan_google_print', { request: target }),
+  /** Takes a picture of the window and keeps the map's part for one page of that print. */
+  captureGoogleView: (capture: GoogleCapture) => invoke<void>('capture_google_view', { capture }),
   /** Page `page` (from 0) of the file `token` names. */
   printPagePreview: (token: number, page: number) =>
     invoke<PrintPagePreview>('print_page_preview', { token, page }),

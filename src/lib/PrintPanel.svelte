@@ -22,6 +22,7 @@
     imagery = $bindable(),
     planPrints = $bindable(),
     request,
+    before,
     onareas,
     ondismiss,
   }: {
@@ -36,6 +37,8 @@
     planPrints: boolean;
     /** The request for the map's view right now, or why there is nothing to print. */
     request: () => PrintRequest | string;
+    /** Work done before the page is made, such as capturing Google's map; throws why it failed. */
+    before?: (r: PrintRequest) => Promise<void>;
     /** Switches to printing several saved areas into one file. */
     onareas: () => void;
     ondismiss: () => void;
@@ -69,6 +72,7 @@
     }
     stage = 'preparing';
     try {
+      if (before) await before(r);
       preview = await api.preparePrint(r);
       stage = 'preview';
     } catch (e) {

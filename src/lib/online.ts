@@ -204,20 +204,21 @@ export function tileUrl(id: Basemap, own: CustomImagery | null = null): string {
 
 /**
  * A map a page can be printed over: the name its map layer uses for its tiles, what the print
- * panel calls it, and whether it is MapTiler, whose plans differ on printing.
+ * panel calls it, whether it is MapTiler, whose plans differ on printing, and whether it is
+ * Google's embedded map, which is captured from the window instead of downloaded.
  */
-export type PrintableMap = { source: string; label: string; maptiler: boolean };
+export type PrintableMap = { source: string; label: string; maptiler: boolean; google: boolean };
 
 /**
  * The map shown now as a page can print it, or null when nothing online is shown. Native code
- * fetches the same tiles for the page; Google's embedded pages have no tiles to fetch.
+ * fetches the same tiles for the page; Google's embedded map is captured from the window.
  */
 export function printableMap(shown: Basemap | null, custom: CustomImagery | null): PrintableMap | null {
   if (!shown) return null;
   const info = basemapInfo(shown, custom);
-  if (info.embed || (shown === 'custom' && !custom)) return null;
+  if (shown === 'custom' && !custom) return null;
   const source = shown === 'custom' && custom ? `custom-${custom.id}` : shown;
-  return { source, label: info.label, maptiler: shown === 'maptiler' };
+  return { source, label: info.label, maptiler: shown === 'maptiler', google: info.embed };
 }
 
 /** The native refusal for a tile outside a service's coverage; the map just shows nothing there. */

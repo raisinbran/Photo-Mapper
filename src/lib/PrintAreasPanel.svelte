@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type Extent, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet } from './api';
+  import { api, type Extent, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type PublishRequest } from './api';
   import AreaOverlay from './AreaOverlay.svelte';
   import {
     buildPublishRequest,
@@ -31,6 +31,7 @@
     map,
     imagery = $bindable(),
     planPrints = $bindable(),
+    before,
     onshow,
     ondismiss,
   }: {
@@ -45,6 +46,8 @@
     imagery: boolean;
     /** The person's word that their MapTiler plan includes printing. */
     planPrints: boolean;
+    /** Work done before the pages are made, such as capturing Google's map; throws why it failed. */
+    before?: (r: PublishRequest) => Promise<void>;
     /** Frames the map on an area. */
     onshow: (e: Extent) => void;
     ondismiss: () => void;
@@ -260,6 +263,7 @@
     const key = keyPage ? { paper: keyPaper, landscape: keyLandscape } : null;
     const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery);
     try {
+      if (before) await before(request);
       const p = await api.preparePublish(request);
       preview = p;
       previewAreas = includedAreas(set);

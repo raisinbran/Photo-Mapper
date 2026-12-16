@@ -16,6 +16,7 @@ mod profile;
 mod relink;
 mod remove;
 mod restore;
+mod snapshot;
 #[cfg(test)]
 mod test_support;
 mod thumbs;
@@ -69,6 +70,9 @@ struct AppState {
     /// True while a page is being made or saved. Only one of either runs at a time (see
     /// `print_admit`).
     print_busy: AtomicBool,
+    /// The pages of a print over Google's map and the window pictures taken for them so far,
+    /// from `plan_google_print` until `prepare_print` or `prepare_publish` uses them.
+    google_print: Mutex<Option<print::google::Session>>,
 }
 
 struct PrintPending {
@@ -909,6 +913,9 @@ fn add_imagery(
     choice: &print::imagery::ImageryChoice,
 ) -> CmdResult<()> {
     use print::imagery;
+    if matches!(choice.source.as_str(), "google" | "google-map") {
+        return add_google(state, draft);
+    }
     let (source, custom_id) = match tiles::parse_custom_name(&choice.source) {
         Some(id) => (tiles::Source::Custom, Some(id.to_string())),
         None => (
@@ -949,6 +956,119 @@ fn add_imagery(
         &credit,
         imagery::file_tiles(source),
     )
+}
+
+/// Google's map under the pages, from the window pictures taken for exactly these pages.
+fn add_google(state: &AppState, draft: &mut print::job::Draft) -> CmdResult<()> {
+    if !state.consent.all() {
+        return Err(tiles::TileError::NotPermitted.to_string());
+    }
+    let session = state
+        .google_print
+        .lock()
+        .map_err(|_| "Google's map could not be used.".to_string())?
+        .take()
+        .ok_or("Google's map was not captured for these pages. Make the pages again.")?;
+    session.finish(
+        &mut draft.scenes,
+        print::imagery::PRINT_DPI,
+        print::imagery::MAX_SIDE_PX,
+    )
+}
+
+/// The pages a print over Google's map needs captured. The window asks for the same print it
+/// will prepare: one page, or a print set.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GooglePrintFor {
+    print: Option<print::job::PrintRequest>,
+    publish: Option<print::publish::PublishRequest>,
+}
+
+/// Starts a print over Google's map: says which area each page shows and at what size, and
+/// forgets any pictures taken for an earlier print.
+#[tauri::command]
+async fn plan_google_print(
+    app: tauri::AppHandle,
+    request: GooglePrintFor,
+) -> CmdResult<Vec<print::google::PagePlan>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        if !state.consent.all() {
+            return Err(tiles::TileError::NotPermitted.to_string());
+        }
+        let draft = match (&request.print, &request.publish) {
+            (Some(r), None) => print::job::draft(&*lock(&state)?, r)?,
+            (None, Some(r)) => print::publish::draft_publish(&*lock(&state)?, r)?,
+            _ => return Err("Name one print.".to_string()),
+        };
+        let plans = print::google::plans(
+            &draft.scenes,
+            print::imagery::PRINT_DPI,
+            print::imagery::MAX_SIDE_PX,
+        );
+        *state
+            .google_print
+            .lock()
+            .map_err(|_| "Google's map could not be used.".to_string())? =
+            Some(print::google::Session::new(plans.clone()));
+        Ok(plans)
+    })
+    .await
+    .map_err(|e| format!("Preparing the pages stopped unexpectedly: {e}"))?
+}
+
+/// One picture for a print over Google's map: where the map's usable part sits in the window
+/// (CSS pixels), the window's size, the area that part shows, and optionally where Google's
+/// credit line sits.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GoogleCapture {
+    page: usize,
+    rect: [f64; 4],
+    viewport: [f64; 2],
+    bounds: print::google::Bounds,
+    credit: Option<[f64; 4]>,
+}
+
+/// Takes a picture of the window and keeps the map's part of it for one page of the print that
+/// `plan_google_print` started. The picture itself never leaves native code.
+#[tauri::command]
+async fn capture_google_view(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    capture: GoogleCapture,
+) -> CmdResult<()> {
+    {
+        let state = app.state::<AppState>();
+        let started = state
+            .google_print
+            .lock()
+            .map_err(|_| "Google's map could not be used.".to_string())?
+            .is_some();
+        if !started || !state.consent.all() {
+            return Err("No print over Google's map is being made.".into());
+        }
+    }
+    let shot = snapshot::take(&webview).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let (part, _) = print::google::crop(&shot, capture.viewport, capture.rect)?;
+        let credit = match capture.credit {
+            Some(r) => Some(print::google::crop(&shot, capture.viewport, r)?),
+            None => None,
+        };
+        let mut slot = state
+            .google_print
+            .lock()
+            .map_err(|_| "Google's map could not be used.".to_string())?;
+        let session = slot
+            .as_mut()
+            .ok_or("No print over Google's map is being made.")?;
+        session.add(capture.page, &part, capture.bounds, credit)
+    })
+    .await
+    .map_err(|e| format!("Capturing the map stopped unexpectedly: {e}"))?
 }
 
 /// Composes the page from the library as it is now (refusing it if anything differs from what
@@ -1636,6 +1756,7 @@ pub fn run() {
                 export_pending: Mutex::new(None),
                 print_page: Mutex::new(PrintSlot::default()),
                 print_busy: AtomicBool::new(false),
+                google_print: Mutex::new(None),
                 _lock: library_lock,
                 dir: dir.clone(),
                 restored,
@@ -1734,6 +1855,8 @@ pub fn run() {
             reorder_print_areas,
             prepare_publish,
             print_page_preview,
+            plan_google_print,
+            capture_google_view,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");

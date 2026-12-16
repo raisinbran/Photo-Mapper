@@ -16,6 +16,8 @@
     type PhotoGroup,
     type Point,
     type PointSource,
+    type PrintRequest,
+    type PublishRequest,
   } from './lib/api';
   import FilterBar from './lib/FilterBar.svelte';
   import { applyFilters, areaFromCamera, cameras, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
@@ -56,6 +58,7 @@
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
+  import { captureGoogle, needsCapture } from './lib/googleCapture';
   import PhotoPreview from './lib/PhotoPreview.svelte';
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
@@ -506,6 +509,15 @@
     };
   }
 
+  /** Captures Google's map for the pages first, when Google's map is what they print over. */
+  async function beforePrint(target: { print: PrintRequest } | { publish: PublishRequest }) {
+    const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
+    if (!needsCapture(choice)) return;
+    const host = mapView?.googleHost();
+    if (!host) throw "Google's map is not shown on the map now. Show it, or untick \"Print the map imagery\".";
+    await captureGoogle(host, target);
+  }
+
   function closePrint() {
     printOpen = false;
     printMode = 'view';
@@ -852,6 +864,7 @@
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
               request={printRequest}
+              before={(r) => beforePrint({ print: r })}
               onareas={() => (printMode = 'areas')}
               ondismiss={closePrint}
             />
@@ -863,6 +876,7 @@
               map={printMap}
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
+              before={(r) => beforePrint({ publish: r })}
               onshow={(e) => mapView?.frameBox([[e.west, e.south], [e.east, e.north]])}
               ondismiss={closePrint}
             />

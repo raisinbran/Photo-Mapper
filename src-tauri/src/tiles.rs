@@ -804,6 +804,11 @@ impl Consent {
         state.0.permits(source).then_some(state.1)
     }
 
+    /// Whether every service is allowed, as Google's embedded map needs.
+    pub fn all(&self) -> bool {
+        self.lock().0 == Scope::All
+    }
+
     /// Whether a request for `source` bound to `epoch` may still start.
     pub fn allows(&self, source: Source, epoch: u64) -> bool {
         let state = self.lock();

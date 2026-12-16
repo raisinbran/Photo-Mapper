@@ -55,7 +55,7 @@ async function mountPanel(camera: CameraState | null = still) {
     host: null,
     camera: () => camera,
     content: () => ({ photos: [{ id: 5, lon: 0.5, lat: 0.5 }], drawings: [], imagery: { source: 'usgs', planPrints: false } }),
-    map: { source: 'usgs', label: 'Aerial photos (US)', maptiler: false },
+    map: { source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false },
     imagery: true,
     planPrints: false,
     ...calls,

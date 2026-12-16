@@ -83,11 +83,13 @@ export function imageryChoice(map: PrintableMap | null, wanted: boolean, planPri
  */
 export function printNotes(online: boolean, map: PrintableMap | null = null, wanted = false): string[] {
   const under = map && wanted
-    ? `The page shows the photos and drawings over the map shown now, ${map.label}, with its credit. Downloading it can take a minute for a large area.`
+    ? map.google
+      ? `The page shows the photos and drawings over the map shown now, ${map.label}, captured from this window with Google's credit. While it is captured, the window shows only the map; many pages can take several minutes. Google allows printing its maps for non-commercial or personal use.`
+      : `The page shows the photos and drawings over the map shown now, ${map.label}, with its credit. Downloading it can take a minute for a large area.`
     : map
       ? 'The page shows the photos and drawings on white, without the map.'
       : online
-        ? "Google's embedded map is not printed. The page shows the photos and drawings on white."
+        ? 'The page shows the photos and drawings on white.'
         : 'The page shows the photos and drawings on white, with no background map.';
   return [
     under,

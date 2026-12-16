@@ -89,21 +89,24 @@ describe('printArea', () => {
 describe('printNotes', () => {
   it('says before the page is made what it leaves out and how it differs from the map', () => {
     const on = printNotes(true).join(' ');
-    expect(on).toMatch(/Google's embedded map is not printed/);
+    expect(on).toMatch(/on white/);
     expect(on).toMatch(/Each photo is its own dot/);
     expect(on).toMatch(/whatever their opacity/);
     expect(on).toMatch(/half-inch margins/);
     expect(printNotes(false).join(' ')).not.toMatch(/online/);
     expect(printNotes(false).join(' ')).toMatch(/no background map/);
-    const usgs = { source: 'usgs', label: 'Aerial photos (US)', maptiler: false };
+    const usgs = { source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false };
     expect(printNotes(true, usgs, true)[0]).toMatch(/over the map shown now, Aerial photos \(US\), with its credit/);
     expect(printNotes(true, usgs, false)[0]).toMatch(/on white, without the map/);
+    const google = { source: 'google', label: 'Google satellite', maptiler: false, google: true };
+    expect(printNotes(true, google, true)[0]).toMatch(/captured from this window with Google's credit/);
+    expect(printNotes(true, google, true)[0]).toMatch(/non-commercial or personal use/);
   });
 });
 
 describe('imageryChoice', () => {
-  const usgs = { source: 'usgs', label: 'Aerial photos (US)', maptiler: false };
-  const maptiler = { source: 'maptiler', label: 'MapTiler satellite (your key)', maptiler: true };
+  const usgs = { source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false };
+  const maptiler = { source: 'maptiler', label: 'MapTiler satellite (your key)', maptiler: true, google: false };
   it('asks for the shown map only while the person keeps it ticked', () => {
     expect(imageryChoice(usgs, true, true)).toEqual({ source: 'usgs', planPrints: false });
     expect(imageryChoice(usgs, false, true)).toBeNull();
