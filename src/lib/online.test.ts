@@ -7,6 +7,7 @@ import {
   embedSettle,
   embedZoom,
   layerIsCurrent,
+  embedLat,
   googleEmbedUrl,
   KEY_REFUSED,
   NO_KEYS,
@@ -255,5 +256,16 @@ describe('layerIsCurrent', () => {
     expect(layerIsCurrent({ id: 'osm', own: null, keyVersion: 0 }, { id: 'usgs', own: null, keyVersion: 0 })).toBe(false);
     expect(layerIsCurrent({ id: 'custom', own, keyVersion: 0 }, { id: 'custom', own: { ...own }, keyVersion: 0 })).toBe(false);
     expect(layerIsCurrent({ id: 'custom', own, keyVersion: 0 }, { id: 'custom', own, keyVersion: 0 })).toBe(true);
+  });
+});
+
+describe('embedLat', () => {
+  it("keeps the map's centre within Google's range near both poles, so the page and the map share it (review M7)", () => {
+    expect(embedLat(85.02)).toBe(85);
+    expect(embedLat(-85.05)).toBe(-85);
+    expect(embedLat(40.5)).toBe(40.5);
+    // The address is built for the same latitude the map is moved back to.
+    expect(googleEmbedUrl('google', embedLat(85.02), 10, 19)).toContain('ll=85.000000,10.000000');
+    expect(googleEmbedUrl('google', embedLat(-85.02), 10, 19)).toContain('ll=-85.000000,10.000000');
   });
 });

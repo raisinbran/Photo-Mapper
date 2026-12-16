@@ -28,7 +28,7 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, embedSettle, googleEmbedUrl, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
+  import { basemapChoices, basemapInfo, embedLat, embedSettle, googleEmbedUrl, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
     tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
 
@@ -129,6 +129,13 @@
   /** After a move while Google is shown: settle on a whole zoom step, then load the page for this view. */
   function embedAfterMove() {
     if (!map || !embedShown) return;
+    // Google's page is centred no nearer the poles than GOOGLE_MAX_LAT; the map follows it there,
+    // so the page and everything drawn over it share one centre.
+    const centre = map.getCenter();
+    if (Math.abs(centre.lat - embedLat(centre.lat)) > 1e-6) {
+      map.jumpTo({ center: [centre.lng, embedLat(centre.lat)] });
+      return;
+    }
     const z = map.getZoom();
     // MapLibre keeps the world at least as tall as the view, so a tall window has a floor above 0.
     const floor = Math.max(map.getMinZoom(), Math.log2(Math.max(1, container.clientHeight) / 512));
