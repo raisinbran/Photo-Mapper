@@ -553,8 +553,8 @@
       </p>
       <button class="btn" onclick={() => showPage(pageIndex + 1)} disabled={working || pageIndex >= preview.pages - 1}>Next</button>
     </div>
-    {#if checkPagesLine(preview.checkPages)}
-      <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
+    {#if checkPagesLine(preview)}
+      <p class="error" role="alert">{checkPagesLine(preview)}</p>
     {/if}
     {#if image === 'failed'}
       <p class="error" role="alert">

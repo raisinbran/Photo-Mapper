@@ -9,6 +9,7 @@ import {
   embedZoom,
   layerIsCurrent,
   embedLat,
+  embedView,
   googleEmbedUrl,
   KEY_REFUSED,
   NO_KEYS,
@@ -289,3 +290,14 @@ describe('embedLat', () => {
     expect(googleEmbedUrl('google', embedLat(-85.02), 10, 19)).toContain('ll=-85.000000,10.000000');
   });
 });
+
+describe('embedView', () => {
+  it("gives the centre Google's address sends, within Google's range and to the digit written (review G6)", () => {
+    const v = embedView('google', 85.02, 190.123456789, 19.2);
+    expect(v.src).toBe('https://www.google.com/maps?ll=85.000000,-169.876543&z=20&t=k&output=embed');
+    expect(v).toMatchObject({ lat: 85, lng: -169.876543, zoom: 19 });
+    expect(embedView('google-map', -86, 0, 3).lat).toBe(-85);
+    expect(embedView('google', 47.12345678, 8.1, 12).lat).toBe(47.123457);
+  });
+});
+

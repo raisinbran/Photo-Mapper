@@ -28,7 +28,7 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, embedLat, embedSettle, googleEmbedUrl, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
+  import { basemapChoices, basemapInfo, embedLat, embedSettle, embedView, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
     tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
   import type { AreaHost } from './printAreas';
@@ -158,8 +158,7 @@
    */
   function embedFor(which: 'google' | 'google-map', m: MapLibreMap) {
     const c = m.getCenter().wrap();
-    const zoom = Math.round(m.getZoom());
-    return { src: googleEmbedUrl(which, c.lat, c.lng, zoom), lng: c.lng, lat: c.lat, zoom };
+    return embedView(which, c.lat, c.lng, Math.round(m.getZoom()));
   }
 
   function loadEmbedPage() {
@@ -189,22 +188,25 @@
   /** What the window says while Google's map is captured for a print; null when not capturing. */
   let captureNote = $state<string | null>(null);
 
-  /** Moves the map for one picture and waits for Google's page for that view; false on timeout. */
-  async function showGoogle(shot: Shot): Promise<boolean> {
-    if (!map || !embedShown) return false;
+  /**
+   * Moves the map for one picture and waits for Google's page for that view. Returns the centre
+   * that page was asked for (see `embedView`), or null when it did not load in time.
+   */
+  async function showGoogle(shot: Shot): Promise<{ lng: number; lat: number } | null> {
+    if (!map || !embedShown) return null;
     map.jumpTo({ center: [shot.lng, shot.lat], zoom: shot.zoom, bearing: 0, pitch: 0 });
-    const want = embedFor(embedShown, map).src;
-    const shown = () => embedPages.some((p) => p.ready && p.src === want);
+    const want = embedFor(embedShown, map);
+    const shown = () => embedPages.some((p) => p.ready && p.src === want.src);
     const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const end = performance.now() + EMBED_WAIT_MS;
     while (performance.now() < end) {
       if (shown()) {
         await pause(EMBED_SETTLE_MS);
-        return shown();
+        return shown() ? { lng: want.lng, lat: want.lat } : null;
       }
       await pause(100);
     }
-    return false;
+    return null;
   }
 
   /** What printing over Google's map needs from this map; null unless Google's map is shown. */

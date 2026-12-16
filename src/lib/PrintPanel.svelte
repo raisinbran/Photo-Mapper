@@ -165,8 +165,8 @@
       />
     {/if}
     <p>{previewLine(preview)} <span class="muted">{formatBytes(preview.bytes)} PDF.</span></p>
-    {#if checkPagesLine(preview.checkPages)}
-      <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
+    {#if checkPagesLine(preview)}
+      <p class="error" role="alert">{checkPagesLine(preview)}</p>
     {/if}
     {#if image === 'failed'}
       <p class="error" role="alert">{PREVIEW_FAILED}</p>

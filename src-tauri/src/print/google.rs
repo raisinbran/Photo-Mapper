@@ -27,6 +27,18 @@ pub const CREDIT_HEIGHT: f64 = 30.0;
 pub const MIN_USABLE: [f64; 2] = [240.0, 160.0];
 /// Most different credit lines one page prints; Google can name other providers in each view.
 pub const MAX_CREDITS: usize = 4;
+/// Most of a page's map height its credit lines may take; a shorter map is refused rather than
+/// printing the lines smaller or losing one.
+const MAX_CREDIT_SHARE: f64 = 0.5;
+/// Fewest dark-on-light text pixels a picture's credit strip must show. Google always writes its
+/// credit along the foot of its map; a strip without it is not Google's map as drawn (still
+/// loading, an error or consent page, or a part of the window that is not the map).
+const MIN_CREDIT_TEXT: usize = 30;
+/// Furthest latitude Google's embedded page is centred on (the window's `GOOGLE_MAX_LAT`).
+pub const MAX_LAT: f64 = 85.0;
+/// Said when a picture is placed nearer the poles than Google's page is centred.
+pub const POLES: &str = "Google's map does not go nearer the poles than 85\u{b0} north or south. \
+                         Print an area nearer the equator.";
 
 /// Where Google's map sits in the window, in CSS pixels: its box (left, top, width, height) and
 /// the window's size. Fixed when a print starts: every picture keeps the same parts of the window,
@@ -319,6 +331,28 @@ fn text_mask(strip: &RgbImage) -> Vec<bool> {
     mask
 }
 
+/// How many pixels of a credit strip are dark text on a light box, as Google writes its credit.
+/// Imagery seen through or around the box can have sharp edges too, but rarely beside near-white.
+fn credit_text(strip: &RgbImage) -> usize {
+    let (w, h) = strip.dimensions();
+    let lum = |x: u32, y: u32| {
+        let [r, g, b] = strip.get_pixel(x, y).0.map(u32::from);
+        (r * 299 + g * 587 + b * 114) / 1000
+    };
+    (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let l = lum(x, y);
+            let lightest = (y.saturating_sub(1)..(y + 2).min(h))
+                .flat_map(|ny| (x.saturating_sub(1)..(x + 2).min(w)).map(move |nx| (nx, ny)))
+                .map(|(nx, ny)| lum(nx, ny))
+                .max()
+                .unwrap_or(l);
+            l < 128 && lightest >= (l + 70).max(190)
+        })
+        .count()
+}
+
 /// Whether two credit lines say the same thing: their text is in the same places, give or take a
 /// few pixels of imagery seen through the box. Lines that differ more are both printed.
 fn same_credit(a: &(RgbImage, Vec<bool>), b: &(RgbImage, Vec<bool>)) -> bool {
@@ -330,14 +364,19 @@ fn same_credit(a: &(RgbImage, Vec<bool>), b: &(RgbImage, Vec<bool>)) -> bool {
     differ <= (text / 100).max(3)
 }
 
-/// Draws Google's credit line at the right of the map, `above` pixels up from its foot, about as
-/// large as on screen (smaller only when it would be wider than the map). `css` is picture pixels
-/// per CSS pixel. Returns the height drawn.
+/// The size a credit line is printed at on a map `width` pixels wide: about as large as on
+/// screen, smaller only when it would be wider than the map. `css` is picture pixels per CSS pixel.
+fn credit_size(width: f64, ppi: f64, strip: &RgbImage, css: f64) -> (f64, f64) {
+    let (sw, sh) = (f64::from(strip.width()), f64::from(strip.height()));
+    let scale = (ppi / CSS_PPI / css).min(width / sw);
+    ((sw * scale).round().max(1.0), (sh * scale).round().max(1.0))
+}
+
+/// Draws Google's credit line at the right of the map, `above` pixels up from its foot, at
+/// `credit_size`. Returns the height drawn.
 fn paint_credit(canvas: &mut RgbImage, ppi: f64, strip: &RgbImage, css: f64, above: f64) -> f64 {
     let (w, h) = (f64::from(canvas.width()), f64::from(canvas.height()));
-    let (sw, sh) = (f64::from(strip.width()), f64::from(strip.height()));
-    let scale = (ppi / CSS_PPI / css).min(w / sw).min(h / sh);
-    let (dw, dh) = ((sw * scale).round().max(1.0), (sh * scale).round().max(1.0));
+    let (dw, dh) = credit_size(w, ppi, strip, css);
     let resized = image::imageops::resize(
         strip,
         dw as u32,
@@ -448,6 +487,24 @@ impl Session {
                     .into(),
             );
         }
+        // Where the map's centre lies, from the part kept: it can be no nearer the poles than the
+        // centre Google's page is drawn around.
+        let [_, my, _, mh] = self.frame.map;
+        let [_, uy, _, _] = self.frame.usable();
+        let centre = y0 + (my + mh / 2.0 - uy) / uh * (y1 - y0);
+        let [_, limit] = world(0.0, MAX_LAT);
+        let pixel = (y1 - y0) / uh;
+        if centre < limit - pixel || centre > 1.0 - limit + pixel {
+            return Err(POLES.into());
+        }
+        if credit_text(&credit.0) < MIN_CREDIT_TEXT {
+            return Err(format!(
+                "Google's credit was not showing at the foot of its map in a picture for page {}, \
+                 so the picture may not show Google's map. Check that Google's map has finished \
+                 drawing in the window, then try again.",
+                page + 1
+            ));
+        }
         let blank = looks_blank(shot);
         let thumb = thumbnail(shot);
         if !blank
@@ -520,9 +577,23 @@ impl Session {
                     page + 1
                 ));
             }
+            let ppi = self.plans[page].ppi;
+            let (w, h) = (f64::from(canvas.width()), f64::from(canvas.height()));
+            let total: f64 = credits
+                .iter()
+                .map(|((strip, css), _)| credit_size(w, ppi, strip, *css).1)
+                .sum();
+            if total > h * MAX_CREDIT_SHARE {
+                return Err(format!(
+                    "Page {}'s map is too short to print Google's credit lines at a readable \
+                     size. Print a taller area on each page, or a smaller one so Google names \
+                     fewer providers.",
+                    page + 1
+                ));
+            }
             let mut above = 0.0;
             for ((strip, css), _) in &credits {
-                above += paint_credit(&mut canvas, self.plans[page].ppi, strip, *css, above);
+                above += paint_credit(&mut canvas, ppi, strip, *css, above);
             }
             self.done[page] = Some(super::imagery::encode(&canvas)?);
         }
@@ -691,8 +762,9 @@ mod tests {
         (strip, 1.0)
     }
 
+    /// An ordinary credit line, with two words.
     fn plain() -> Credit {
-        credit(&[])
+        credit(&[20, 100])
     }
 
     fn backdrop(scene: &Scene) -> RgbImage {
@@ -825,10 +897,16 @@ mod tests {
         let mut scenes = vec![scene(strip_area())];
         let mut s = session(plans(&scenes, 96.0, 4000));
         let [west, east] = halves();
-        s.add(0, &textured(1), west, credit(&[100])).unwrap();
-        s.add(0, &textured(2), east, credit(&[100, 60])).unwrap();
-        s.add(0, &textured(3), view(0.02, 0.005, 0.022), credit(&[100]))
+        s.add(0, &textured(1), west, credit(&[20, 100])).unwrap();
+        s.add(0, &textured(2), east, credit(&[20, 100, 60]))
             .unwrap();
+        s.add(
+            0,
+            &textured(3),
+            view(0.02, 0.005, 0.022),
+            credit(&[20, 100]),
+        )
+        .unwrap();
         assert_eq!(s.current.as_ref().unwrap().credits.len(), 2);
         s.finish(&mut scenes, 96.0, 4000).unwrap();
         let img = backdrop(&scenes[0]);
@@ -846,14 +924,139 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_without_google_credit_is_refused() {
+        // G1 and G4: Google always writes its credit at the foot of its map. A detailed picture
+        // whose strip is blank, or shows only imagery, is not Google's map as drawn.
+        let mut s = session(plans(&[scene(strip_area())], 50.0, 4000));
+        let [west, east] = halves();
+        let err = s.add(0, &textured(1), west, credit(&[])).unwrap_err();
+        assert!(err.contains("credit was not showing"), "{err}");
+        let imagery = (textured(5), 1.0);
+        let err = s.add(0, &textured(2), east, imagery).unwrap_err();
+        assert!(err.contains("credit was not showing"), "{err}");
+        assert_eq!(s.captures, 0);
+        // A picture with Google's credit is taken.
+        s.add(0, &textured(3), west, plain()).unwrap();
+    }
+
+    #[test]
+    fn a_wrong_part_of_the_window_held_throughout_is_refused() {
+        // G3: the window chose a part that is not the map and kept it: every picture shows the
+        // same piece of the app, with no credit at its foot.
+        let ui = solid([243, 243, 243]);
+        let mut s = session(plans(&[scene(strip_area())], 50.0, 4000));
+        for at in halves() {
+            let err = s
+                .add(0, &ui, at, (solid([243, 243, 243]), 1.0))
+                .unwrap_err();
+            assert!(err.contains("credit was not showing"), "{err}");
+        }
+    }
+
+    /// A view of the part kept whose map is centred at `lat`, in the frame's shape.
+    fn polar(lat: f64) -> Bounds {
+        let unworld = |y: f64| {
+            (std::f64::consts::PI * (1.0 - 2.0 * y))
+                .sinh()
+                .atan()
+                .to_degrees()
+        };
+        let wide = 0.0001;
+        let tall = wide / 2.0;
+        // The map's centre is 74 of the part kept's 200 CSS pixels down from its top.
+        let top = world(0.0, lat)[1] - 0.37 * tall;
+        Bounds {
+            west: 10.0,
+            east: 10.0 + wide * 360.0,
+            north: unworld(top),
+            south: unworld(top + tall),
+        }
+    }
+
+    #[test]
+    fn a_picture_nearer_the_poles_than_google_goes_is_refused() {
+        // G6: Google's page is centred no nearer the poles than 85 degrees.
+        let mut s = session(plans(&[scene(strip_area())], 50.0, 4000));
+        for lat in [85.03, -85.03] {
+            let err = s.add(0, &textured(1), polar(lat), plain()).unwrap_err();
+            assert_eq!(err, POLES);
+        }
+        // At the limit itself the place is accepted (it then misses this page near the equator).
+        let err = s.add(0, &textured(1), polar(84.999), plain()).unwrap_err();
+        assert!(err.contains("outside page 1"), "{err}");
+    }
+
+    #[test]
+    fn credit_lines_stack_inside_a_short_map_or_the_page_is_refused() {
+        // G4: two different lines on a wide, short map. Both print inside the map when it is
+        // tall enough for them; a shorter map is refused rather than losing a line.
+        let fits = Extent {
+            west: 0.0,
+            south: 0.0,
+            east: 0.04,
+            north: 0.004,
+        };
+        let mut scenes = vec![scene(fits)];
+        let mut s = session(plans(&scenes, 96.0, 4000));
+        s.add(
+            0,
+            &textured(1),
+            view(0.01, 0.002, 0.022),
+            credit(&[20, 100]),
+        )
+        .unwrap();
+        s.add(
+            0,
+            &textured(2),
+            view(0.03, 0.002, 0.022),
+            credit(&[20, 100, 60]),
+        )
+        .unwrap();
+        s.finish(&mut scenes, 96.0, 4000).unwrap();
+        let img = backdrop(&scenes[0]);
+        let (w, h) = img.dimensions();
+        assert!(h < 120, "a short map: {h}");
+        let dark = |x: u32, y: u32| img.get_pixel(x, y).0[0] < 100;
+        assert!(dark(w - 120 + 104, h - 5), "first line");
+        assert!(dark(w - 120 + 64, h - 15), "second line, above it");
+
+        let short = Extent {
+            north: 0.001,
+            ..fits
+        };
+        let mut scenes = vec![scene(short)];
+        let mut s = session(plans(&scenes, 96.0, 4000));
+        s.add(
+            0,
+            &textured(1),
+            view(0.01, 0.0005, 0.022),
+            credit(&[20, 100]),
+        )
+        .unwrap();
+        s.add(
+            0,
+            &textured(2),
+            view(0.03, 0.0005, 0.022),
+            credit(&[20, 100, 60]),
+        )
+        .unwrap();
+        let err = s.finish(&mut scenes, 96.0, 4000).unwrap_err();
+        assert!(
+            err.contains("too short to print Google's credit lines"),
+            "{err}"
+        );
+        assert!(scenes[0].backdrop.is_none());
+    }
+
+    #[test]
     fn too_many_different_credit_lines_are_refused() {
         let mut s = session(plans(&[scene(strip_area())], 50.0, 4000));
         for k in 0..MAX_CREDITS as u32 {
-            s.add(0, &textured(k), halves()[0], credit(&[k * 12]))
+            s.add(0, &textured(k), halves()[0], credit(&[k * 12, 100]))
                 .unwrap();
         }
         let err = s
-            .add(0, &textured(99), halves()[1], credit(&[100]))
+            .add(0, &textured(99), halves()[1], credit(&[60, 100]))
             .unwrap_err();
         assert!(err.contains("too many to print"), "{err}");
     }
