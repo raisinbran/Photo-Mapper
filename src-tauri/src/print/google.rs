@@ -14,8 +14,10 @@ pub const MAX_CAPTURES: usize = 600;
 /// The printed credit; the providers Google names are in the captured credit line under it.
 pub const CREDIT: &str =
     "Map imagery \u{a9} Google and the providers credited at the foot of the map";
-/// CSS pixels per inch, so the captured credit line prints about as large as it shows on screen.
+/// CSS pixels per inch, which gives the captured credit line's size on screen.
 const CSS_PPI: f64 = 96.0;
+/// The credit line's printed size against its size on screen.
+const CREDIT_SCALE: f64 = 0.75;
 const WHITE: [u8; 3] = [255, 255, 255];
 /// Edges of Google's map, in CSS pixels (top, right, bottom, left), that Google's own buttons,
 /// boxes and credit may cover; they are never printed as imagery. Google's "View larger map" box
@@ -346,6 +348,43 @@ fn text_mask(strip: &RgbImage) -> Vec<bool> {
     mask
 }
 
+/// The data credit ("Map data © … Imagery © …") out of Google's credit bar, without the links
+/// beside it. The bar's items are told apart by their text, as the gaps between their boxes vanish
+/// over pale imagery. The bar reads: keyboard shortcuts, data credit, terms, report. The credit is
+/// taken only when the widest item is also third from the right; otherwise the whole bar is kept,
+/// so that a link is never printed in its place.
+fn data_credit(bar: RgbImage) -> RgbImage {
+    let (w, h) = bar.dimensions();
+    let mask = text_mask(&bar);
+    // Word spaces are narrower than this; the padding between two items is wider.
+    let max_space = h / 2;
+    let mut items: Vec<(u32, u32)> = Vec::new();
+    for x in 0..w {
+        // Text never reaches this high, where a box is pale: a darker column there is the imagery
+        // in the gap between two boxes.
+        let [r, g, b] = bar.get_pixel(x, h / 8).0.map(u32::from);
+        let text = (r * 299 + g * 587 + b * 114) / 1000 >= 170
+            && (0..h).any(|y| mask[(y * w + x) as usize]);
+        if !text {
+            continue;
+        }
+        match items.last_mut() {
+            Some((_, end)) if x - *end <= max_space => *end = x,
+            _ => items.push((x, x)),
+        }
+    }
+    let widest = (0..items.len()).max_by_key(|&i| items[i].1 - items[i].0);
+    match widest {
+        Some(i) if i + 3 == items.len() => {
+            let pad = h * 5 / 14;
+            let left = items[i].0.saturating_sub(pad);
+            let right = (items[i].1 + pad + 1).min(w);
+            image::imageops::crop_imm(&bar, left, 0, right - left, h).to_image()
+        }
+        _ => bar,
+    }
+}
+
 /// Google's credit bar alone: the pale box at the right of the strip, without the imagery beside
 /// it. It is followed leftwards along a row above its text, over the narrow gaps between its
 /// parts. A strip with no such box is kept whole.
@@ -367,7 +406,7 @@ fn credit_bar(strip: &RgbImage) -> RgbImage {
     if w - left < h * 4 {
         return strip.clone();
     }
-    image::imageops::crop_imm(strip, left, 0, w - left, h).to_image()
+    data_credit(image::imageops::crop_imm(strip, left, 0, w - left, h).to_image())
 }
 
 /// Whether two credit lines say the same thing: their text is in the same places from the right.
@@ -398,13 +437,13 @@ fn same_credit(a: &(RgbImage, Vec<bool>), b: &(RgbImage, Vec<bool>)) -> bool {
     differ <= (text / 100).max(3)
 }
 
-/// Draws Google's credit line at the right of the map, `above` pixels up from its foot, about as
-/// large as on screen (smaller only when it would be wider than the map). `css` is picture pixels
+/// Draws Google's credit line at the right of the map, `above` pixels up from its foot, at
+/// `CREDIT_SCALE` of its size on screen (smaller only when it would be wider than the map). `css` is picture pixels
 /// per CSS pixel. Returns the height drawn.
 fn paint_credit(canvas: &mut RgbImage, ppi: f64, strip: &RgbImage, css: f64, above: f64) -> f64 {
     let (w, h) = (f64::from(canvas.width()), f64::from(canvas.height()));
     let (sw, sh) = (f64::from(strip.width()), f64::from(strip.height()));
-    let scale = (ppi / CSS_PPI / css).min(w / sw).min(h / sh);
+    let scale = (ppi * CREDIT_SCALE / CSS_PPI / css).min(w / sw).min(h / sh);
     let (dw, dh) = ((sw * scale).round().max(1.0), (sh * scale).round().max(1.0));
     let resized = image::imageops::resize(
         strip,
@@ -891,17 +930,18 @@ mod tests {
         // G4: a view that names other providers adds its credit line; the same line twice is
         // printed once.
         let mut scenes = vec![scene(strip_area())];
-        let mut s = session(plans(&scenes, 96.0, 4000));
+        // 128 pixels per inch prints the line at its own picture size.
+        let mut s = session(plans(&scenes, 128.0, 4000));
         let [west, east] = halves();
         s.add(0, &textured(1), west, credit(&[100])).unwrap();
         s.add(0, &textured(2), east, credit(&[100, 60])).unwrap();
         s.add(0, &textured(3), view(0.02, 0.005, 0.022), credit(&[100]))
             .unwrap();
         assert_eq!(s.current.as_ref().unwrap().credits.len(), 2);
-        s.finish(&mut scenes, 96.0, 4000).unwrap();
+        s.finish(&mut scenes, 128.0, 4000).unwrap();
         let img = backdrop(&scenes[0]);
         let (w, h) = img.dimensions();
-        // 120 by 10 CSS pixels at 96 pixels per inch: two lines, 10 pixels each, at the foot.
+        // 120 by 10 CSS pixels at three quarters size: two lines, 10 pixels each, at the foot.
         // The newer line (with the word at 60) sits above the first.
         let dark = |x: u32, y: u32| img.get_pixel(x, y).0[0] < 100;
         assert!(dark(w - 120 + 104, h - 5), "first line's word");
@@ -1042,6 +1082,69 @@ mod tests {
         // No bar found: nothing is cut away.
         let dark = RgbImage::from_pixel(476, 14, image::Rgb([60, 80, 40]));
         assert_eq!(credit_bar(&dark).dimensions(), (476, 14));
+    }
+
+    /// A credit bar 14 pixels tall: a pale box for each item, `(width, words)`, a gap of dark
+    /// imagery between boxes, and each item's words parted by word spaces.
+    fn bar(items: &[(u32, u32)], gap: [u8; 3]) -> RgbImage {
+        let w = items.iter().map(|(w, _)| w + 1).sum::<u32>() - 1;
+        let mut strip = RgbImage::from_pixel(w, 14, image::Rgb(gap));
+        let mut left = 0;
+        for &(width, words) in items {
+            for x in left..left + width {
+                for y in 0..14 {
+                    strip.put_pixel(x, y, image::Rgb([200, 200, 200]));
+                }
+            }
+            // Text fills the box but for 5 pixels of padding, with 3 pixel word spaces.
+            let text = width - 10;
+            for dx in 0..text {
+                if words > 1 && dx % (text / words) < 3 && dx > 3 {
+                    continue;
+                }
+                for y in 4..10 {
+                    if dx % 2 == 0 {
+                        strip.put_pixel(left + 5 + dx, y, image::Rgb([30, 30, 30]));
+                    }
+                }
+            }
+            left += width + 1;
+        }
+        strip
+    }
+
+    #[test]
+    fn only_the_data_credit_is_kept_from_the_bar() {
+        let items = [(90, 2), (301, 8), (41, 1), (101, 4)];
+        // Gaps over dark imagery, over imagery as pale as the boxes, and over imagery that is
+        // lighter at the top of the gap than below it.
+        for (top, gap) in [(50, 50), (200, 200), (148, 60)] {
+            let mut whole = bar(&items, [gap; 3]);
+            for x in [90, 392, 434] {
+                for y in 0..4 {
+                    whole.put_pixel(x, y, image::Rgb([top; 3]));
+                }
+            }
+            let kept = credit_bar(&whole);
+            assert_eq!(
+                kept,
+                image::imageops::crop_imm(&whole, 91, 0, kept.width(), 14).to_image()
+            );
+            assert!((290..=301).contains(&kept.width()), "{}", kept.width());
+        }
+    }
+
+    #[test]
+    fn a_bar_not_laid_out_as_expected_is_kept_whole() {
+        // A link missing, or a link wider than the credit: never print a link in its place.
+        for items in [
+            &[(90, 2), (301, 8), (41, 1)][..],
+            &[(90, 2), (101, 8), (41, 1), (151, 4)][..],
+            &[(301, 8)][..],
+        ] {
+            let whole = bar(items, [50, 60, 40]);
+            assert_eq!(credit_bar(&whole), whole, "{items:?}");
+        }
     }
 
     #[test]
