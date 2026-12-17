@@ -56,20 +56,24 @@
     };
   });
 
-  /** Reports the first frame after the picture has loaded and decoded. */
+  /** Reports the first frame after the picture has loaded and decoded. A picture that fails to
+   *  decode is reported as no picture, so it never counts as a timed sample. */
   function loadedPicture(img: HTMLImageElement) {
     if (!onshown) return;
     const shownId = id;
     const cached = fromCache;
     const src = img.src;
+    const current = () => img.isConnected && img.src === src;
     const decoded = typeof img.decode === 'function' ? img.decode() : Promise.resolve();
-    decoded
-      .catch(() => {})
-      .then(() =>
+    decoded.then(
+      () =>
         requestAnimationFrame((at) => {
-          if (img.isConnected && img.src === src) onshown(shownId, cached, at);
+          if (current()) onshown(shownId, cached, at);
         }),
-      );
+      () => {
+        if (current()) onnone?.(shownId);
+      },
+    );
   }
 </script>
 

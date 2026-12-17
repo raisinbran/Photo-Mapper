@@ -29,7 +29,7 @@ export class HoverTiming {
   loaded = $state<number[]>([]);
   /** Cards that closed before their picture showed. */
   leftEarly = $state(0);
-  /** Cards with no picture to time: several photos at one spot, no preview, or not loaded. */
+  /** Cards with no picture to time: several photos at one spot, no preview, not loaded, or not decoded. */
   noPicture = $state(0);
   private pending: { id: number; at: number } | null = null;
 

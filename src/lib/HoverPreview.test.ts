@@ -76,4 +76,22 @@ describe('HoverPreview', () => {
     expect(onnone).toHaveBeenLastCalledWith(2);
     expect(onshown).toHaveBeenCalledTimes(2);
   });
+
+  it('reports a picture that fails to decode as no picture, not as a timed sample', async () => {
+    const decode = vi
+      .spyOn(HTMLImageElement.prototype, 'decode')
+      .mockImplementation(() => Promise.reject(new Error('cannot decode')));
+    try {
+      const onshown = vi.fn();
+      const onnone = vi.fn();
+      mounted = render(HoverPreview, { ...props(new ThumbCache(async () => new ArrayBuffer(2))), onshown, onnone });
+      await mounted.settle();
+      mounted.target.querySelector('img')!.dispatchEvent(new Event('load'));
+      await vi.waitFor(() => expect(onnone).toHaveBeenCalledWith(1));
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      expect(onshown).not.toHaveBeenCalled();
+    } finally {
+      decode.mockRestore();
+    }
+  });
 });
