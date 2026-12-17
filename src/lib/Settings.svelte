@@ -237,7 +237,8 @@
       <button class="button" onclick={() => onsetonline(true)}>Allow aerial photos and satellite</button>
     {/if}
     <p class="note">
-      Credits: USDA, USGS The National Map: Orthoimagery; EOxCloudless
+      Credits: USDA, USGS The National Map: Orthoimagery. Map services and data available from U.S.
+      Geological Survey, National Geospatial Program; EOxCloudless
       <span class="mono">https://cloudless.eox.at</span> by EOX IT Services GmbH (Contains modified
       Copernicus Sentinel data 2016 &amp; 2017), licence CC BY 4.0; map data © OpenStreetMap contributors
       (<span class="mono">https://www.openstreetmap.org/copyright</span>). Google, Esri and MapTiler

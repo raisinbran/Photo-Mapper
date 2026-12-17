@@ -177,7 +177,7 @@ describe('print text', () => {
   it('says what saving did, and names a temporary copy left behind', () => {
     expect(savedLines({ fileName: 'a.pdf', bytes: 1, replaced: false, tempLeft: null })).toEqual({ text: 'Saved a.pdf.', left: null });
     const r = savedLines({ fileName: 'a.pdf', bytes: 1, replaced: true, tempLeft: '.a.pdf.tmp' });
-    expect(r.text).toBe('Replaced a.pdf with the new page.');
+    expect(r.text).toBe('Replaced a.pdf with the new file.');
     expect(r.left).toContain('.a.pdf.tmp');
   });
 });

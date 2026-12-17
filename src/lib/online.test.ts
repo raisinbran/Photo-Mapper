@@ -67,7 +67,9 @@ describe('basemap choice', () => {
     expect(readBasemap('esri')).toBe('esri');
   });
   it('gives each source the credit its terms ask for', () => {
-    expect(basemapInfo('usgs').credit).toMatch(/USGS The National Map/);
+    expect(basemapInfo('usgs').credit).toBe(
+      'USDA, USGS The National Map: Orthoimagery. Map services and data available from U.S. Geological Survey, National Geospatial Program.',
+    );
     expect(basemapInfo('eox2016').credit).toBe(
       'EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017), CC BY 4.0',
     );

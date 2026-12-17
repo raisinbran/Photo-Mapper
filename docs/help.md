@@ -27,6 +27,8 @@ If the map has no points, check the import summary, the missing-original toggle 
 
 The filters above the list apply to both the map and the photo list. Export uses the resulting list, including its selected scope.
 
+**File name contains** is always shown. Click **More filters** to show or hide the others, so the photo list stays in reach in a small window. While they are hidden, the button says how many of them are on, for example **More filters (2 on)**, and they still apply. They start shown when one of them is already on.
+
 - **File name contains:** type part of a file name. Capital and small letters match each other, including Greek and other alphabets; spaces before and after the text are ignored. Otherwise the text is matched exactly: it is not a folder search or a pattern, and a letter is not matched by a spelled-out form (ß does not match "ss").
 - **Camera:** select a camera from the catalog, or **Any**.
 - **From** and **To:** set either or both calendar dates. Both endpoints are included. Dates are the camera's recorded calendar dates; no time-zone conversion is applied to this filter.
