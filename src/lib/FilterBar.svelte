@@ -55,7 +55,9 @@
   let open = $state(hiddenOn(filters) > 0);
   const hiddenCount = $derived(hiddenOn(filters));
   function hiddenOn(f: Filters) {
-    return [f.camera !== '', f.project !== null, f.from !== '', f.to !== '', f.undated !== 'hide', f.area !== null, f.tags.length > 0].filter(Boolean).length;
+    // "Only these" ignores From and To (see applyFilters), so kept dates are not counted then.
+    const dates = f.undated !== 'only';
+    return [f.camera !== '', f.project !== null, dates && f.from !== '', dates && f.to !== '', f.undated !== 'hide', f.area !== null, f.tags.length > 0].filter(Boolean).length;
   }
 
   const projects = $derived(groups.filter((g) => g.kind === 'project'));

@@ -158,3 +158,15 @@ it('starts unfolded when a folded filter is already on', () => {
     m.destroy();
   }
 });
+
+it('does not count kept From and To dates while "No date" shows only undated photos', () => {
+  const m = render(FilterBar, {
+    filters: { ...noFilters, undated: 'only', from: '2024-01-01', to: '2024-02-01' }, cameras: [], matched: 0, total: 0,
+  } as never);
+  try {
+    // applyFilters ignores the dates in this mode, so only "No date" itself is on.
+    expect(m.target.querySelector('button[aria-controls$="-more"]')!.textContent?.trim()).toBe('More filters (1 on)');
+  } finally {
+    m.destroy();
+  }
+});
