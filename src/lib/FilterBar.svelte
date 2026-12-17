@@ -49,6 +49,17 @@
     searchBox?.focus();
   }
 
+  /** Every filter but the name search sits behind this, so the list stays in reach in a small window (issue 185). */
+  const uid = $props.id();
+  const moreId = `${uid}-more`;
+  let open = $state(hiddenOn(filters) > 0);
+  const hiddenCount = $derived(hiddenOn(filters));
+  function hiddenOn(f: Filters) {
+    // "Only these" ignores From and To (see applyFilters), so kept dates are not counted then.
+    const dates = f.undated !== 'only';
+    return [f.camera !== '', f.project !== null, dates && f.from !== '', dates && f.to !== '', f.undated !== 'hide', f.area !== null, f.tags.length > 0].filter(Boolean).length;
+  }
+
   const projects = $derived(groups.filter((g) => g.kind === 'project'));
   const tags = $derived(groups.filter((g) => g.kind === 'tag'));
   const projectValue = $derived(filters.project === null ? '' : String(filters.project));
@@ -67,83 +78,92 @@
     File name contains
     <input type="search" bind:value={filters.search} bind:this={searchBox} placeholder="Any" />
   </label>
-  <label>
-    Camera
-    <select bind:value={filters.camera}>
-      <option value="">Any</option>
-      {#each cameras as c (c)}
-        <option value={c}>{c}</option>
-      {/each}
-    </select>
-  </label>
-  {#if projects.length > 0}
-    <label>
-      Project
-      <select value={projectValue} onchange={(e) => pickProject(e.currentTarget.value)}>
-        <option value="">Any</option>
-        <option value="none">In no project</option>
-        {#each projects as p (p.id)}
-          <option value={String(p.id)}>{p.name}</option>
-        {/each}
-      </select>
-    </label>
-  {/if}
-  <label>
-    From
-    <input
-      type="date"
-      bind:value={filters.from}
-      max={filters.to || undefined}
-      disabled={filters.undated === 'only'}
-    />
-  </label>
-  <label>
-    To
-    <input
-      type="date"
-      bind:value={filters.to}
-      min={filters.from || undefined}
-      disabled={filters.undated === 'only'}
-    />
-  </label>
-  <label>
-    No date
-    <select bind:value={filters.undated}>
-      <option value="hide">Hide when dated</option>
-      <option value="include">Include</option>
-      <option value="only">Only these</option>
-    </select>
-  </label>
-  <div class="area" role="group" aria-label="Map area" bind:this={areaBox}>
-    {#if filters.area}
-      <span class="area-state">Map area set</span>
-      {#if onshowarea}
-        <button onclick={() => filters.area && onshowarea(filters.area)}>Show area</button>
+  <button class="more" aria-expanded={open} aria-controls={moreId} onclick={() => (open = !open)}>
+    {hiddenCount > 0 ? `More filters (${hiddenCount} on)` : 'More filters'}
+  </button>
+  <button disabled={!isActive(filters)} onclick={clearAll}>Clear</button>
+  {#if open}
+    <div class="more-filters" id={moreId}>
+      <label>
+        Camera
+        <select bind:value={filters.camera}>
+          <option value="">Any</option>
+          {#each cameras as c (c)}
+            <option value={c}>{c}</option>
+          {/each}
+        </select>
+      </label>
+      {#if projects.length > 0}
+        <label>
+          Project
+          <select value={projectValue} onchange={(e) => pickProject(e.currentTarget.value)}>
+            <option value="">Any</option>
+            <option value="none">In no project</option>
+            {#each projects as p (p.id)}
+              <option value={String(p.id)}>{p.name}</option>
+            {/each}
+          </select>
+        </label>
       {/if}
-      <button onclick={removeArea}>Remove area</button>
-    {:else}
-      <button
-        disabled={!takearea}
-        use:tooltip={!takearea
-          ? 'There is no map to take an area from.'
-          : 'Keep only photos inside the map as it is shown now. Moving the map later does not change it.'}
-        onclick={useView}>Use map view as area</button
-      >
-    {/if}
-  </div>
-  {#if areaNote && !filters.area}
-    <p class="area-note" role="alert">{areaNote}</p>
-  {/if}
-  {#if tags.length > 0}
-    <div class="tags" role="group" aria-label="Tags (a photo needs every one chosen)">
-      {#each tags as t (t.id)}
-        <button class="tag" use:tooltip={t.name} aria-pressed={filters.tags.includes(t.id)} onclick={() => toggleTag(t.id)}>
-          {t.name}
-        </button>
-      {/each}
+      <div class="dates">
+        <label>
+          From
+          <input
+            type="date"
+            bind:value={filters.from}
+            max={filters.to || undefined}
+            disabled={filters.undated === 'only'}
+          />
+        </label>
+        <label>
+          To
+          <input
+            type="date"
+            bind:value={filters.to}
+            min={filters.from || undefined}
+            disabled={filters.undated === 'only'}
+          />
+        </label>
+      </div>
+      <label>
+        No date
+        <select bind:value={filters.undated}>
+          <option value="hide">Hide when dated</option>
+          <option value="include">Include</option>
+          <option value="only">Only these</option>
+        </select>
+      </label>
+      <div class="area" role="group" aria-label="Map area" bind:this={areaBox}>
+        {#if filters.area}
+          <span class="area-state">Map area set</span>
+          {#if onshowarea}
+            <button onclick={() => filters.area && onshowarea(filters.area)}>Show area</button>
+          {/if}
+          <button onclick={removeArea}>Remove area</button>
+        {:else}
+          <button
+            disabled={!takearea}
+            use:tooltip={!takearea
+              ? 'There is no map to take an area from.'
+              : 'Keep only photos inside the map as it is shown now. Moving the map later does not change it.'}
+            onclick={useView}>Use map view as area</button
+          >
+        {/if}
+      </div>
+      {#if areaNote && !filters.area}
+        <p class="area-note" role="alert">{areaNote}</p>
+      {/if}
+      {#if tags.length > 0}
+        <div class="tags" role="group" aria-label="Tags (a photo needs every one chosen)">
+          {#each tags as t (t.id)}
+            <button class="tag" use:tooltip={t.name} aria-pressed={filters.tags.includes(t.id)} onclick={() => toggleTag(t.id)}>
+              {t.name}
+            </button>
+          {/each}
+        </div>
+      {/if}
     </div>
   {/if}
-  <button disabled={!isActive(filters)} onclick={clearAll}>Clear</button>
 </div>
 <p class="hint" role="status">
   {#if isActive(filters)}
@@ -159,7 +179,7 @@
     {#if filters.area}
       Photos without a location are left out while a map area is set.
     {/if}
-  {:else}
+  {:else if open}
     Dates are the camera's own calendar date, no time zone applied.
   {/if}
 </p>
@@ -200,10 +220,29 @@
     cursor: default;
     opacity: 0.6;
   }
-  /* Many tags scroll inside about two rows, so the photo list and Clear stay in reach. */
   .search {
     flex: 1 1 100%;
   }
+  .more[aria-expanded='true'] {
+    border-color: var(--color-accent);
+  }
+  .more-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--space-2);
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  /* From and To share one row, so the open filters stay short. */
+  .dates {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-2);
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  /* Many tags scroll inside about two rows, so the photo list stays in reach. */
   .area {
     display: flex;
     flex-wrap: wrap;

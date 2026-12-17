@@ -8,7 +8,7 @@ const pkg = JSON.parse(read('package.json')).version as string;
 const lock = JSON.parse(read('package-lock.json'));
 const tauri = JSON.parse(read('src-tauri/tauri.conf.json')).version as string;
 const cargo = /^\[package\][^[]*?^version = "([^"]+)"/m.exec(read('src-tauri/Cargo.toml'))?.[1];
-const cargoLock = /name = "photo-mapper"\nversion = "([^"]+)"/.exec(read('src-tauri/Cargo.lock'))?.[1];
+const cargoLock = /name = "photo-mapper"\r?\nversion = "([^"]+)"/.exec(read('src-tauri/Cargo.lock'))?.[1];
 
 /** Two lines, LF or CRLF, one optional final line ending; the change ends with its (#N ...) reference. */
 const isNote = (text: string) => /^Kind: (minor|patch)\r?\nChange: \S[^\r\n]*\(#\d+[^)\r\n]*\)\.?(\r?\n)?$/.test(text);
