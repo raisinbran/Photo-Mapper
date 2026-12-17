@@ -280,9 +280,19 @@ live by whoever reports readiness:
    brought in.
 2. The PR still targets the same branch.
 3. The PR's own changes are unchanged: the diff from the merge base to the
-   head has the same patch ID as it had at the approved head. One way to check:
-   `git diff $(git merge-base origin/main <approved>) <approved> | git patch-id --stable`
-   and the same for the new head give the same ID.
+   head has the same patch ID as it had at the approved head. Measure against
+   the PR's own target branch, which is `main` for most PRs and the parent
+   feature branch for a stacked PR. Measuring a stacked child against `main`
+   would count the parent's changes too, so the IDs could differ even when the
+   child's own diff did not. One way to check, with `<target>` as the PR's
+   base branch:
+   `git diff $(git merge-base origin/<target> <approved>) <approved> | git patch-id --stable`
+   and the same for the new head give the same ID. Stacked example from this
+   repository: `claude/p4a-ts-helpers` targeted `claude/p4a-registration-store`
+   and took a clean merge of it at `07c37a8`. Against that target, the IDs at
+   `5f89e1c` (before) and `07c37a8` (after) both start `c45002f1eb`. Against
+   `main` as it was then (`c20896d`), they differ (`e1a7010654` and
+   `4e89c0be77`).
 4. Every check that ran at the approved head, App checks included, has passed
    at the new head.
 
