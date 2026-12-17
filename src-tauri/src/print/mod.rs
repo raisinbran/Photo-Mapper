@@ -177,6 +177,10 @@ pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024 * 1024;
 pub const FIXED_SCALES: [u32; 6] = [240, 480, 600, 1200, 500, 1000];
 const OUTLINE_BLUE: [u8; 3] = [30, 80, 170];
 const OUTLINE_SIZE: f64 = 9.0;
+const OUTLINE_WIDTH: f64 = 1.25;
+/// The white under each outline and its label, so they read over dark imagery.
+const OUTLINE_CASING: [u8; 3] = [255, 255, 255];
+const OUTLINE_CASING_WIDTH: f64 = 3.25;
 /// Subtitle text size, in points.
 pub(crate) const SUBTITLE_PT: f64 = 10.0;
 
@@ -978,13 +982,14 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
 /// its top-left corner. An outline is drawn on the copy of the world nearest the middle of the
 /// map and on the copies either side, so one that crosses the map's edge on a whole-world key
 /// shows in both parts. The label goes on the widest visible part and is kept inside the map.
+/// Each rectangle has a white casing under it and each label a white box behind it, so both read
+/// over dark imagery as well as on white (#192).
 fn draw_outlines(c: &mut Canvas, v: &View, outlines: &[Outline]) {
     if outlines.is_empty() {
         return;
     }
     let [bx, by, bw, bh] = v.map_box;
-    c.stroke_rgb(OUTLINE_BLUE);
-    c.line_width(1.25);
+    let mut rects = Vec::new();
     let mut labels = Vec::with_capacity(outlines.len());
     for o in outlines {
         let e = o.extent;
@@ -998,28 +1003,46 @@ fn draw_outlines(c: &mut Canvas, v: &View, outlines: &[Outline]) {
             if right <= left {
                 continue;
             }
-            c.rect(lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]);
-            c.stroke();
+            rects.push([lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]]);
             if widest.is_none_or(|(l, r, _)| right - left > r - l) {
                 widest = Some((left, right, hi[1].min(by + bh)));
             }
         }
-        if let Some(part) = widest {
-            labels.push((o, part));
+        if let Some((left, right, top)) = widest {
+            let full = format!("{} {}", o.number, o.name);
+            let label = if text_width(&full, OUTLINE_SIZE) <= right - left - 6.0 {
+                full
+            } else {
+                o.number.to_string()
+            };
+            let width = text_width(&label, OUTLINE_SIZE);
+            let x = (left + 3.0).min(bx + bw - width - 2.0).max(bx + 2.0);
+            let y = (top - 11.0).max(by + 2.0);
+            labels.push((x, y, width, label));
         }
     }
+    // White casing, then the blue frames on it. The white label boxes come after every frame, so a
+    // frame of an overlapping sheet never crosses a label, and the blue text goes last.
+    c.stroke_rgb(OUTLINE_CASING);
+    c.line_width(OUTLINE_CASING_WIDTH);
+    for [x, y, w, h] in &rects {
+        c.rect(*x, *y, *w, *h);
+        c.stroke();
+    }
+    c.stroke_rgb(OUTLINE_BLUE);
+    c.line_width(OUTLINE_WIDTH);
+    for [x, y, w, h] in &rects {
+        c.rect(*x, *y, *w, *h);
+        c.stroke();
+    }
+    c.fill_rgb(OUTLINE_CASING);
+    for (x, y, width, _) in &labels {
+        c.rect(x - 1.5, y - 2.5, width + 3.0, OUTLINE_SIZE + 3.0);
+        c.fill_nonzero(false);
+    }
     c.fill_rgb(OUTLINE_BLUE);
-    for (o, (left, right, top)) in labels {
-        let full = format!("{} {}", o.number, o.name);
-        let label = if text_width(&full, OUTLINE_SIZE) <= right - left - 6.0 {
-            full
-        } else {
-            o.number.to_string()
-        };
-        let width = text_width(&label, OUTLINE_SIZE);
-        let x = (left + 3.0).min(bx + bw - width - 2.0).max(bx + 2.0);
-        let y = (top - 11.0).max(by + 2.0);
-        c.text(x, y, OUTLINE_SIZE, &label);
+    for (x, y, _, label) in &labels {
+        c.text(*x, *y, OUTLINE_SIZE, label);
     }
 }
 
