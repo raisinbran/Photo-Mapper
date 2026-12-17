@@ -33,7 +33,9 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   MERGE_MODE: manual
   Allowed values: `manual` or `auto`. Only the owner changes this line.
   Independent review is required in both modes: a review comment starting `APPROVED`, stated for
-  the PR's current head, plus passing CI, not a draft, and passing privacy checks.
+  the PR's current head, plus passing CI, not a draft, and passing privacy checks. An approval
+  also covers a newer head reached only by a clean update merge from the target branch (see
+  "Clean update merge" in `agents/pr-review-standard.md`).
   `CONDITIONALLY APPROVED — CI PENDING` is never enough to merge.
   - `manual` (default): the owner performs every merge; agents and threads never merge. For each PR
     the agent tells the owner the merge type (merge commit, squash or rebase) and whether to delete
@@ -81,7 +83,8 @@ These apply to every session that reports PR status to the owner, planners inclu
 1. Call a PR "ready", or list it as a merge for the owner, only after checking GitHub live in
    that session for all of: an `APPROVED` review at the PR's current head SHA, passing CI at that
    head, a branch that is up to date, and not a draft. "Conditionally approved", an approval at an
-   older head, or pending CI is not ready.
+   older head, or pending CI is not ready. The one exception is an approval carried by a clean
+   update merge (`agents/pr-review-standard.md`, section 4), which the report names.
 2. Every status list shows each PR's live state taken from GitHub in that session: open or merged,
    the latest review verdict with its head SHA, and CI. Never take it from memory, earlier chat,
    a handoff or another agent's summary.
