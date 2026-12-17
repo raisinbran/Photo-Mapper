@@ -266,9 +266,29 @@ finishes green and the reviewed evidence is unchanged, the reviewer posts a new
 `APPROVED` for that head; that promotion is not a new substantive round.
 Passing checks never clear a `REJECTED`. Failed checks, a changed head or a changed target make the earlier
 verdict historical even if the head SHA is unchanged, and the latest current
-verdict supersedes it. A review of a draft is a scoped verdict only and never
+verdict supersedes it, except for a clean update merge as defined below. A review of a draft is a scoped verdict only and never
 makes the PR ready. When a PR is actually ready, state the merge type and
 whether to delete the branch.
+
+**Clean update merge (owner decision, 2026-12-17).** An `APPROVED` verdict
+carries to a newer head, with no new review, when all of these hold, checked
+live by whoever reports readiness:
+
+1. Every commit added since the approved head is a merge of the PR's target
+   branch into the PR branch (for example GitHub's Update branch button), and
+   none of them resolved a conflict or changed any file beyond what the target
+   brought in.
+2. The PR still targets the same branch.
+3. The PR's own changes are unchanged: the diff from the merge base to the
+   head has the same patch ID as it had at the approved head. One way to check:
+   `git diff $(git merge-base origin/main <approved>) <approved> | git patch-id --stable`
+   and the same for the new head give the same ID.
+4. Every check that ran at the approved head, App checks included, has passed
+   at the new head.
+
+Any other head change, a conflict resolution, a retarget or a failed check
+still makes the approval historical. The report that calls the PR ready names
+the approved head, the new head and that the approval carried by this rule.
 
 Use this compact record, expanding only the applicable evidence:
 
@@ -414,6 +434,7 @@ decision and any ambiguity. These are procedure checks, not application tests.
 | A placement calculation works near the initial view | Check relevant world wrapping, pan/zoom and clipping boundaries with suitable evidence. |
 | Green checks belong to another head or skipped the changed behavior | Withhold approval and identify the missing evidence. |
 | New head or target arrives during review | Revalidate the affected scope and evidence; never silently carry approval forward. |
+| An approved PR falls behind and the owner presses Update branch | If it is a clean update merge (section 4), the approval carries to the new head once the checks pass; no new review. Otherwise it is historical. |
 | Only the target advances while the verdict is being posted | The post-write target check detects the change; mark the verdict historical and reassess the affected integration before claiming current approval. |
 | The write succeeds but the posted body differs | Treat publication of the intended verdict as unverified; correct the text through the permitted path and compare the readback again. |
 | A later reviewer spots a defect already in the first head | Record the earlier miss and repair the review method; do not describe it as new scope. |
@@ -426,7 +447,7 @@ decision and any ambiguity. These are procedure checks, not application tests.
 | Early review is clean while checks are pending | Post `CONDITIONALLY APPROVED — CI PENDING` naming the checks. It is not ready (section 4). |
 | Checks later pass on unchanged evidence | Post a new `APPROVED` for that head and verify readiness live. It is not a new round (section 4). |
 | Checks later fail | The conditional verdict is historical. Post `REJECTED` or withhold the verdict, with the failure named (section 4). |
-| The target changes while the head is unchanged | The earlier verdict is superseded. Reassess integration and post a current verdict before readiness (section 4). |
+| The target changes while the head is unchanged | The earlier verdict is superseded. Reassess integration and post a current verdict before readiness, unless the PR is then brought up to date by a clean update merge (section 4). |
 | A review comment lacks one of the three statuses as its first words, or uses another wording | It is not a review status and authorizes nothing; the reviewer posts a corrected review with a status and the full head SHA (section 4). |
 | The author omits the pre-review record, or marks an applicable item N/A without a reason | The reviewer does not complete an approval; the missing item is a finding (For authors). |
 | The PR touches a feature with an applicable lessons row that the record does not mention | The reviewer treats the lesson as unchecked and verifies that mechanism directly (For authors, section 2). |
