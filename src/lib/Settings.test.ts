@@ -114,3 +114,33 @@ describe('Settings About', () => {
     view.destroy();
   });
 });
+
+describe('Hover card test', () => {
+  it('starts and stops recording, and shows what the map recorded', async () => {
+    const { hoverTiming } = await import('./hoverTiming.svelte');
+    const view = render(Settings as never, props());
+    const button = (t: string) => [...view.target.querySelectorAll('button')].find((b) => b.textContent?.trim() === t);
+    const row = () => [...view.target.querySelectorAll('dt')].find((d) => d.textContent === 'Hover card test')!.nextElementSibling!.textContent!.replace(/\s+/g, ' ');
+    try {
+      expect(row()).toContain('Not run');
+      button('Time hover cards')!.click();
+      flushSync();
+      expect(row()).toContain('Recording.');
+      hoverTiming.begin(1, 0);
+      hoverTiming.shown(1, true, 40);
+      hoverTiming.begin(2, 100);
+      hoverTiming.end();
+      flushSync();
+      expect(row()).toContain('Picture already in memory: median 40.0 ms, 95th percentile 40.0 ms, slowest 40.0 ms, over 1 cards.');
+      expect(row()).toContain('Picture read when the card opened: no cards.');
+      expect(row()).toContain('1 closed before the picture showed, 0 with no picture to time.');
+      button('Stop timing hover cards')!.click();
+      flushSync();
+      expect(row()).not.toContain('Recording.');
+      expect(row()).toContain('over 1 cards');
+    } finally {
+      hoverTiming.stop();
+      view.destroy();
+    }
+  });
+});

@@ -51,4 +51,61 @@ describe('HoverPreview', () => {
     expect(cache.foregroundActive).toBe(false);
     expect(idle).toHaveBeenCalledTimes(1);
   });
+
+  it('reports to the hover timer when the picture is ready, and when there is no picture', async () => {
+    const cache = new ThumbCache(async () => new ArrayBuffer(2));
+    const onshown = vi.fn();
+    const onnone = vi.fn();
+    mounted = render(HoverPreview, { ...props(cache), onshown, onnone });
+    await mounted.settle();
+    mounted.target.querySelector('img')!.dispatchEvent(new Event('load'));
+    await vi.waitFor(() => expect(onshown).toHaveBeenCalledWith(1, false, expect.any(Number)));
+    mounted.destroy();
+    // The same picture again comes from memory.
+    mounted = render(HoverPreview, { ...props(cache), onshown, onnone });
+    await mounted.settle();
+    mounted.target.querySelector('img')!.dispatchEvent(new Event('load'));
+    await vi.waitFor(() => expect(onshown).toHaveBeenLastCalledWith(1, true, expect.any(Number)));
+    mounted.destroy();
+    mounted = render(HoverPreview, { ...props(cache), shared: 3, onshown, onnone });
+    await mounted.settle();
+    expect(onnone).toHaveBeenCalledWith(1);
+    mounted.destroy();
+    mounted = render(HoverPreview, { ...props(new ThumbCache(async () => Promise.reject('gone'))), id: 2, onshown, onnone });
+    await mounted.settle();
+    expect(onnone).toHaveBeenLastCalledWith(2);
+    expect(onshown).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports a picture that fails to decode as no picture, not as a timed sample', async () => {
+    const decode = vi
+      .spyOn(HTMLImageElement.prototype, 'decode')
+      .mockImplementation(() => Promise.reject(new Error('cannot decode')));
+    try {
+      const onshown = vi.fn();
+      const onnone = vi.fn();
+      mounted = render(HoverPreview, { ...props(new ThumbCache(async () => new ArrayBuffer(2))), onshown, onnone });
+      await mounted.settle();
+      mounted.target.querySelector('img')!.dispatchEvent(new Event('load'));
+      await vi.waitFor(() => expect(onnone).toHaveBeenCalledWith(1));
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      expect(onshown).not.toHaveBeenCalled();
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
+  it('falls back to "No preview" and reports no picture when the picture fails to load', async () => {
+    const onshown = vi.fn();
+    const onnone = vi.fn();
+    mounted = render(HoverPreview, { ...props(new ThumbCache(async () => new ArrayBuffer(2))), onshown, onnone });
+    await mounted.settle();
+    mounted.target.querySelector('img')!.dispatchEvent(new Event('error'));
+    await mounted.settle();
+    expect(onnone).toHaveBeenCalledTimes(1);
+    expect(onnone).toHaveBeenCalledWith(1);
+    expect(onshown).not.toHaveBeenCalled();
+    expect(mounted.target.querySelector('img')).toBeNull();
+    expect(mounted.target.textContent).toContain('No preview');
+  });
 });

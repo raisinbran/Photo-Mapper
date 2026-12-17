@@ -20,6 +20,7 @@
   import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
   import { HoverTracker, hoverCardAnchor, worldShift } from './hover';
+  import { hoverTiming } from './hoverTiming.svelte';
   import ClusterPreview from './ClusterPreview.svelte';
   import { buildThumbElement, overThumbnail, routeMove, ThumbHoverOwner, thumbShift } from './thumbElement';
   import type { PictureRun, PictureTimingOutcome } from './pictureBench';
@@ -328,8 +329,15 @@
   let hover = $state<{ p: Located; shared: number; x: number; y: number; below: boolean } | null>(null);
 
   function hideHover() {
+    if (hover) hoverTiming.close(hover.p.id);
     hover = null;
   }
+
+  /** When the pointer last moved over the map or a picture on it; a hover card is timed from here. */
+  let pointerAt = 0;
+  const notePointer = (e: PointerEvent) => {
+    pointerAt = e.timeStamp;
+  };
 
   /** Shows the card for the photo under the pointer, on the world copy under the pointer. */
   function showHover({ id, shift, lift }: { id: number; shift: number; lift: number }) {
@@ -345,6 +353,7 @@
       y,
       below,
     };
+    hoverTiming.begin(id, pointerAt);
   }
 
   const tracker = new HoverTracker(showHover, hideHover);
@@ -1186,7 +1195,15 @@
     {/if}
   </div>
 {/if}
-<div class="map" bind:this={container} bind:clientWidth={mapWidth} role="region" aria-label={label}></div>
+<div
+  class="map"
+  bind:this={container}
+  bind:clientWidth={mapWidth}
+  role="region"
+  aria-label={label}
+  onpointerovercapture={notePointer}
+  onpointermovecapture={notePointer}
+></div>
 {#if captureNote}
   <p class="capture-note" role="status">{captureNote}</p>
 {/if}
@@ -1243,6 +1260,8 @@
     x={hover.x}
     y={hover.y}
     below={hover.below}
+    onshown={(id, cached, at) => hoverTiming.shown(id, cached, at)}
+    onnone={(id) => hoverTiming.none(id)}
   />
 {/if}
 {#if clusterCard && !stack}
