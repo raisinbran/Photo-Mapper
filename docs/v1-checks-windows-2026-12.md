@@ -71,6 +71,11 @@ Export preview, then Export, verbatim:
 "12 new files will be copied. 3 share a name with an earlier photo in this export and are
 skipped." then "Export finished: 14 of 15 originals copied."
 
+The preview planned 12 copies + 3 name-skips but the run copied 14; the one-file difference
+was not re-derived per file because cleanup deleted the working folders before this
+reconciliation was written. The integrity evidence is the destination/source hash match
+below, not the preview's counts.
+
 | Check | Result | Notes |
 |---|---|---|
 | Originals copied unchanged | PASS | all 14 destination content hashes are present in the source set; nothing was rewritten in place. |
@@ -116,11 +121,11 @@ was prepared but not imported in this session. No timing or memory figure is cla
 
 ## Section 8 — layout and keyboard
 
-NOT RUN per the owner's decision. Recorded as observed: the window cannot be shrunk below
-its minimum size (1296×839 client) — resize attempts returned identical captures, so the
-layout is stable at the smallest size the app allows; captures at default and after a
-maximize attempt were identical and showed no overflow. No keyboard-walk conclusion is
-claimed.
+NOT RUN per the owner's decision. Recorded as observed: resize attempts at 480×360 and at
+maximize returned identical 1296×839 captures, so no layout conclusion is drawn from them;
+whether the app enforces a minimum window size or the attempts were inert is unverified
+(1296×839 could be physical pixels under display scaling). Captures showed no overflow. No
+keyboard-walk conclusion is claimed.
 
 ## Cleanup
 
