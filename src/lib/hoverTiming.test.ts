@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HoverTiming, summarize } from './hoverTiming.svelte';
+import { HoverTiming, MAX_SAMPLES, summarize } from './hoverTiming.svelte';
 
 describe('HoverTiming', () => {
   it('times each card from the pointer to its picture, split by whether the picture was in memory', () => {
@@ -50,5 +50,19 @@ describe('HoverTiming', () => {
     expect(summarize([])).toBeNull();
     const times = Array.from({ length: 20 }, (_, i) => (i + 1) * 10);
     expect(summarize(times)).toEqual({ count: 20, p50Ms: 100, p95Ms: 190, maxMs: 200 });
+  });
+
+  it('stops recording by itself once a list is full, and summarizes a list of any length', () => {
+    const t = new HoverTiming();
+    t.start();
+    for (let i = 0; i <= MAX_SAMPLES; i += 1) {
+      t.begin(i, 0);
+      t.shown(i, true, 10);
+    }
+    expect(t.cached.length).toBe(MAX_SAMPLES);
+    expect(t.recording).toBe(false);
+    // Far more than any engine takes as spread arguments.
+    const many = Array.from({ length: 300_000 }, (_, i) => i % 1000);
+    expect(summarize(many)).toEqual({ count: 300_000, p50Ms: 499, p95Ms: 949, maxMs: 999 });
   });
 });

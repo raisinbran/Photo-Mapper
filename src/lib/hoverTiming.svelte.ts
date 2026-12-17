@@ -5,6 +5,9 @@
 import { untrack } from 'svelte';
 import { percentile } from './geo';
 
+/** Each list keeps at most this many times; recording stops by itself when one is full. */
+export const MAX_SAMPLES = 5000;
+
 export type HoverTimes = { count: number; p50Ms: number; p95Ms: number; maxMs: number };
 
 export function summarize(times: number[]): HoverTimes | null {
@@ -13,7 +16,8 @@ export function summarize(times: number[]): HoverTimes | null {
     count: times.length,
     p50Ms: percentile(times, 50),
     p95Ms: percentile(times, 95),
-    maxMs: Math.max(...times),
+    // A loop, not Math.max(...times), which throws once a list passes the engine's argument limit.
+    maxMs: times.reduce((max, t) => (t > max ? t : max), -Infinity),
   };
 }
 
@@ -63,7 +67,11 @@ export class HoverTiming {
     if (this.pending?.id !== id) return;
     const ms = Math.max(0, at - this.pending.at);
     this.pending = null;
-    untrack(() => (cached ? this.cached : this.loaded).push(ms));
+    untrack(() => {
+      const list = cached ? this.cached : this.loaded;
+      list.push(ms);
+      if (list.length >= MAX_SAMPLES) this.stop();
+    });
   }
 
   /** The card for this photo shows no picture, so there is nothing to time. */
