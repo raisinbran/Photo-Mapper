@@ -158,9 +158,9 @@ export function previewLine(p: PrintPreview): string {
 
 /** What saving did, in a sentence, and a note when a temporary copy was left behind. */
 export function savedLines(s: PrintSaved): { text: string; left: string | null } {
-  const text = s.replaced ? `Replaced ${s.fileName} with the new page.` : `Saved ${s.fileName}.`;
+  const text = s.replaced ? `Replaced ${s.fileName} with the new file.` : `Saved ${s.fileName}.`;
   const left = s.tempLeft
-    ? `A temporary copy, ${s.tempLeft}, could not be removed from the same folder. It holds the same page and can be deleted.`
+    ? `A temporary copy, ${s.tempLeft}, could not be removed from the same folder. It is a copy of the new file and can be deleted.`
     : null;
   return { text, left };
 }
