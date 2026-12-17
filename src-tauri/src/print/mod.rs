@@ -1021,9 +1021,16 @@ fn draw_outlines(c: &mut Canvas, v: &View, outlines: &[Outline]) {
             labels.push((x, y, width, label));
         }
     }
-    // The white casing and label boxes first, so the blue lines and text sit on top of them.
+    // White casing, then the blue frames on it. The white label boxes come after every frame, so a
+    // frame of an overlapping sheet never crosses a label, and the blue text goes last.
     c.stroke_rgb(OUTLINE_CASING);
     c.line_width(OUTLINE_CASING_WIDTH);
+    for [x, y, w, h] in &rects {
+        c.rect(*x, *y, *w, *h);
+        c.stroke();
+    }
+    c.stroke_rgb(OUTLINE_BLUE);
+    c.line_width(OUTLINE_WIDTH);
     for [x, y, w, h] in &rects {
         c.rect(*x, *y, *w, *h);
         c.stroke();
@@ -1032,12 +1039,6 @@ fn draw_outlines(c: &mut Canvas, v: &View, outlines: &[Outline]) {
     for (x, y, width, _) in &labels {
         c.rect(x - 1.5, y - 2.5, width + 3.0, OUTLINE_SIZE + 3.0);
         c.fill_nonzero(false);
-    }
-    c.stroke_rgb(OUTLINE_BLUE);
-    c.line_width(OUTLINE_WIDTH);
-    for [x, y, w, h] in &rects {
-        c.rect(*x, *y, *w, *h);
-        c.stroke();
     }
     c.fill_rgb(OUTLINE_BLUE);
     for (x, y, _, label) in &labels {

@@ -748,10 +748,11 @@ pub(crate) mod tests {
         let mut rects = Vec::new();
         let mut labels = Vec::new();
         let mut outlining = false;
-        for line in text[start..end].lines() {
+        let mut lines = text[start..end].lines().peekable();
+        while let Some(line) = lines.next() {
             if line == "1.25 w" {
                 outlining = true;
-            } else if outlining && line.ends_with(" re") {
+            } else if outlining && line.ends_with(" re") && lines.peek() == Some(&"S") {
                 let n: Vec<f64> = line
                     .split(' ')
                     .take(4)
@@ -820,47 +821,68 @@ pub(crate) mod tests {
         let end = text[start..].find("endstream").unwrap() + start;
         let lines: Vec<&str> = text[start..end].lines().collect();
         let (mut width, mut white_fill) = ("", false);
-        let (mut casing, mut boxes) = (Vec::new(), Vec::new());
-        let mut first_blue = None;
+        let (mut casing, mut frames, mut boxes) = (Vec::new(), Vec::new(), Vec::new());
+        let mut first_text = None;
         for (i, w) in lines.windows(2).enumerate() {
             let (line, next) = (w[0], w[1]);
             if let Some(v) = line.strip_suffix(" w") {
                 width = v;
-                if v == "1.25" && first_blue.is_none() {
-                    first_blue = Some(i);
-                }
             }
             if line.ends_with(" rg") {
                 white_fill = line == "1 1 1 rg";
             }
+            if line.starts_with("BT ") && first_text.is_none() {
+                first_text = Some(i);
+            }
             if let Some(r) = line.strip_suffix(" re") {
                 let n: Vec<f64> = r.split(' ').map(|v| v.parse().unwrap()).collect();
+                let r = [n[0], n[1], n[2], n[3]];
                 if width == "3.25" && next == "S" {
-                    casing.push(([n[0], n[1], n[2], n[3]], i));
+                    casing.push((r, i));
+                } else if width == "1.25" && next == "S" {
+                    frames.push((r, i));
                 } else if white_fill && next == "f" {
-                    boxes.push(([n[0], n[1], n[2], n[3]], i));
+                    boxes.push((r, i));
                 }
             }
         }
-        let first_blue = first_blue.unwrap();
+        let first_frame = frames.iter().map(|(_, i)| *i).min().unwrap();
+        let last_frame = frames.iter().map(|(_, i)| *i).max().unwrap();
+        let first_text = first_text.unwrap();
         // Every blue frame has a white one of the same size drawn before it.
         assert_eq!(casing.len(), blue.len(), "{casing:?} {blue:?}");
         for b in &blue {
             assert!(casing.iter().any(|(c, _)| c == b), "{b:?} has no casing");
         }
-        assert!(casing.iter().all(|(_, i)| *i < first_blue));
-        // Every label sits on a white box drawn before the blue lines and text.
+        assert!(casing.iter().all(|(_, i)| *i < first_frame));
+        // Every label sits on a white box drawn after all the blue frames and before the text, so a
+        // frame of an overlapping sheet never crosses a label (review PRINT-198-1).
         assert_eq!(boxes.len(), labels.len(), "{boxes:?} {labels:?}");
+        assert!(boxes
+            .iter()
+            .all(|(_, i)| last_frame < *i && *i < first_text));
         for (x, y, _) in &labels {
             assert!(
-                boxes.iter().any(|([bx, by, bw, bh], i)| *i < first_blue
-                    && *bx < *x
+                boxes.iter().any(|([bx, by, bw, bh], _)| *bx < *x
                     && *by < *y
                     && *x < bx + bw
                     && *y + 6.0 < by + bh),
                 "label at {x},{y} has no box"
             );
         }
+        // The overlapping sheets really do put a frame edge through another sheet's label box.
+        let crosses = |[fx, fy, fw, fh]: [f64; 4], [bx, by, bw, bh]: [f64; 4]| {
+            let across = |v: f64, lo: f64, len: f64| lo < v && v < lo + len;
+            let overlaps = |a: f64, al: f64, b: f64, bl: f64| a < b + bl && b < a + al;
+            ((across(fx, bx, bw) || across(fx + fw, bx, bw)) && overlaps(fy, fh, by, bh))
+                || ((across(fy, by, bh) || across(fy + fh, by, bh)) && overlaps(fx, fw, bx, bw))
+        };
+        assert!(
+            frames
+                .iter()
+                .any(|(f, _)| boxes.iter().any(|(b, _)| crosses(*f, *b))),
+            "{frames:?} {boxes:?}"
+        );
     }
 
     #[test]
