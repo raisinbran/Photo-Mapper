@@ -32,6 +32,8 @@ export class HoverTiming {
   /** Cards with no picture to time: several photos at one spot, no preview, not loaded, or not decoded. */
   noPicture = $state(0);
   private pending: { id: number; at: number } | null = null;
+  /** A card that closed in the current task; its photo reopening before the task ends means it only moved. */
+  private closing: number | null = null;
 
   /** Clears earlier results and starts recording. */
   start() {
@@ -46,13 +48,33 @@ export class HoverTiming {
   stop() {
     this.recording = false;
     this.pending = null;
+    this.closing = null;
   }
 
-  /** A card opened for this photo; `at` is the pointer event's time stamp. */
+  /**
+   * A card opened for this photo; `at` is the pointer event's time stamp. If this photo's card
+   * closed earlier in the same task, as when the pointer moves from a photo's picture onto its
+   * dot, the card on screen never went away: its timing carries on, or stays done, unchanged.
+   */
   begin(id: number, at: number) {
+    if (this.closing === id) {
+      this.closing = null;
+      return;
+    }
+    this.closing = null;
     if (!this.recording) return;
     this.end();
     this.pending = { id, at };
+  }
+
+  /** The map hid this photo's card. It counts as closed once the current task ends without the same photo reopening. */
+  close(id: number) {
+    this.closing = id;
+    queueMicrotask(() => {
+      if (this.closing !== id) return;
+      this.closing = null;
+      this.end();
+    });
   }
 
   /** The card closed. It can close from inside the map's effects, so nothing here is tracked by them. */

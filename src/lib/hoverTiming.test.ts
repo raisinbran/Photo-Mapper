@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { HoverTracker } from './hover';
 import { HoverTiming, MAX_SAMPLES, summarize } from './hoverTiming.svelte';
 
 describe('HoverTiming', () => {
@@ -64,5 +65,68 @@ describe('HoverTiming', () => {
     // Far more than any engine takes as spread arguments.
     const many = Array.from({ length: 300_000 }, (_, i) => i % 1000);
     expect(summarize(many)).toEqual({ count: 300_000, p50Ms: 499, p95Ms: 949, maxMs: 999 });
+  });
+
+  // The map's own wiring: the tracker hides and reshows the card, and hiding closes its timing.
+  function wired(t: HoverTiming) {
+    let open: number | null = null;
+    let at = 0;
+    const tracker = new HoverTracker(
+      ({ id }) => {
+        open = id;
+        t.begin(id, at);
+      },
+      () => {
+        if (open !== null) t.close(open);
+        open = null;
+      },
+    );
+    return { tracker, at: (ms: number) => (at = ms) };
+  }
+  const tick = () => new Promise<void>((done) => queueMicrotask(done));
+
+  it('keeps a shown card done when the pointer moves from its picture onto its dot', async () => {
+    const t = new HoverTiming();
+    t.start();
+    const w = wired(t);
+    w.at(100);
+    w.tracker.move(1, 0, 56); // over the photo's picture
+    t.shown(1, true, 120);
+    w.at(300);
+    w.tracker.move(1, 0); // onto the same photo's dot: the card only moves
+    await tick();
+    w.tracker.leave();
+    await tick();
+    expect(t.cached).toEqual([20]);
+    expect(t.leftEarly).toBe(0);
+  });
+
+  it('times a card from its first pointer event when it moves before its picture shows', async () => {
+    const t = new HoverTiming();
+    t.start();
+    const w = wired(t);
+    w.at(100);
+    w.tracker.move(1, 0, 56);
+    w.at(300);
+    w.tracker.move(1, 0); // moved while the picture was still decoding
+    await tick();
+    t.shown(1, false, 400); // the decode from the first open finishes
+    expect(t.loaded).toEqual([300]);
+    expect(t.leftEarly).toBe(0);
+  });
+
+  it('still counts a card that closed and later reopened for the same photo', async () => {
+    const t = new HoverTiming();
+    t.start();
+    const w = wired(t);
+    w.at(100);
+    w.tracker.move(1, 0);
+    w.tracker.leave();
+    await tick(); // the card really went away
+    w.at(500);
+    w.tracker.move(1, 0);
+    t.shown(1, true, 530);
+    expect(t.leftEarly).toBe(1);
+    expect(t.cached).toEqual([30]);
   });
 });

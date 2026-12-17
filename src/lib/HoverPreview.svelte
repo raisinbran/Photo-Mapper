@@ -75,6 +75,14 @@
       },
     );
   }
+
+  /** The picture could not be shown: fall back to "No preview" and report no picture. */
+  function brokenPicture(img: HTMLImageElement) {
+    if (!url || img.src !== url) return;
+    url = null;
+    failed = true;
+    onnone?.(id);
+  }
 </script>
 
 <!-- Decorative help only: it never takes focus or pointer events, and the list and the click
@@ -84,7 +92,12 @@
     <p>{shared} photos at this spot</p>
   {:else}
     {#if url}
-      <img src={url} alt="" onload={(e) => loadedPicture(e.currentTarget as HTMLImageElement)} />
+      <img
+        src={url}
+        alt=""
+        onload={(e) => loadedPicture(e.currentTarget as HTMLImageElement)}
+        onerror={(e) => brokenPicture(e.currentTarget as HTMLImageElement)}
+      />
     {:else if failed}
       <p>No preview</p>
     {:else if late}

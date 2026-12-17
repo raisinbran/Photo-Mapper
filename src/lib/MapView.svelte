@@ -329,8 +329,8 @@
   let hover = $state<{ p: Located; shared: number; x: number; y: number; below: boolean } | null>(null);
 
   function hideHover() {
+    if (hover) hoverTiming.close(hover.p.id);
     hover = null;
-    hoverTiming.end();
   }
 
   /** When the pointer last moved over the map or a picture on it; a hover card is timed from here. */

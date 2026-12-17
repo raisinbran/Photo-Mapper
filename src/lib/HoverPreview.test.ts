@@ -94,4 +94,18 @@ describe('HoverPreview', () => {
       decode.mockRestore();
     }
   });
+
+  it('falls back to "No preview" and reports no picture when the picture fails to load', async () => {
+    const onshown = vi.fn();
+    const onnone = vi.fn();
+    mounted = render(HoverPreview, { ...props(new ThumbCache(async () => new ArrayBuffer(2))), onshown, onnone });
+    await mounted.settle();
+    mounted.target.querySelector('img')!.dispatchEvent(new Event('error'));
+    await mounted.settle();
+    expect(onnone).toHaveBeenCalledTimes(1);
+    expect(onnone).toHaveBeenCalledWith(1);
+    expect(onshown).not.toHaveBeenCalled();
+    expect(mounted.target.querySelector('img')).toBeNull();
+    expect(mounted.target.textContent).toContain('No preview');
+  });
 });
