@@ -417,8 +417,15 @@ struct Line {
 }
 
 /// Most a line's pixels may differ, on average, from another's for the two to count as the same
-/// line (the same text drawn again over different imagery behind it).
+/// line at once (the same text drawn again over different imagery behind it).
 const SAME_LINE_TOLERANCE: f64 = 2.0;
+/// How far, in pixels, the same line may sit from itself in two pictures (the page is placed at
+/// fractions of a pixel, so the text lands a pixel or two off and is smoothed differently), and
+/// how much wider or taller its cut-out may come out.
+const SAME_LINE_SHIFT: i64 = 3;
+/// The share of one line's text pixels that must lie on the other's (within a pixel) to be the
+/// same line, both ways round.
+const SAME_LINE_OVERLAP: f64 = 0.85;
 /// Blank pixels, with a thin rule in the middle, between two lines side by side in one credit.
 const LINE_SEPARATOR: u32 = 7;
 impl Line {
@@ -431,21 +438,112 @@ impl Line {
         }
     }
 
-    /// Whether `other` shows the same text at the same size.
+    /// Whether `other` shows the same text at the same size. Pictures of one line taken on a real
+    /// screen are rarely equal pixel for pixel: the cut-out can differ by a pixel in size, the text
+    /// can sit a pixel off and be smoothed differently, and the imagery behind the box differs.
+    /// Lines of the same size whose pixels hardly differ are the same at once; otherwise their text
+    /// (the dark strokes) is compared, allowing a small shift. Different text, or a different size
+    /// by more than a few pixels, is a different line, and every different line is kept.
     fn same_as(&self, other: &Line) -> bool {
-        if self.image.dimensions() != other.image.dimensions()
-            || (self.per_css - other.per_css).abs() > 1e-6
+        if (self.per_css - other.per_css).abs() > self.per_css.max(other.per_css) * 0.01 {
+            return false;
+        }
+        if self.image.dimensions() == other.image.dimensions() {
+            let total: u64 = self
+                .image
+                .as_raw()
+                .iter()
+                .zip(other.image.as_raw())
+                .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                .sum();
+            if (total as f64) / (self.image.as_raw().len().max(1) as f64) <= SAME_LINE_TOLERANCE {
+                return true;
+            }
+        }
+        let (aw, ah) = self.image.dimensions();
+        let (bw, bh) = other.image.dimensions();
+        let slack_w = SAME_LINE_SHIFT.max(i64::from(aw.max(bw)) / 50);
+        if (i64::from(aw) - i64::from(bw)).abs() > slack_w
+            || (i64::from(ah) - i64::from(bh)).abs() > SAME_LINE_SHIFT
         {
             return false;
         }
-        let total: u64 = self
-            .image
-            .as_raw()
-            .iter()
-            .zip(other.image.as_raw())
-            .map(|(a, b)| u64::from(a.abs_diff(*b)))
-            .sum();
-        (total as f64) / (self.image.as_raw().len().max(1) as f64) <= SAME_LINE_TOLERANCE
+        let a = Ink::of(&self.image);
+        let b = Ink::of(&other.image);
+        match (a.count, b.count) {
+            (0, 0) => return true,
+            (0, _) | (_, 0) => return false,
+            _ => {}
+        }
+        // The amount of text must be alike too, so that a line is not the same as a longer one.
+        let (small, large) = (a.count.min(b.count), a.count.max(b.count));
+        if (small as f64) < (large as f64) * 0.75 {
+            return false;
+        }
+        (-SAME_LINE_SHIFT..=SAME_LINE_SHIFT).any(|dx| {
+            (-SAME_LINE_SHIFT..=SAME_LINE_SHIFT).any(|dy| {
+                a.lies_on(&b, dx, dy) >= SAME_LINE_OVERLAP
+                    && b.lies_on(&a, -dx, -dy) >= SAME_LINE_OVERLAP
+            })
+        })
+    }
+}
+
+/// The text pixels of a line, and the same grown by a pixel all round.
+struct Ink {
+    w: i64,
+    h: i64,
+    text: Vec<bool>,
+    near: Vec<bool>,
+    count: usize,
+}
+
+impl Ink {
+    fn of(image: &RgbImage) -> Ink {
+        let (w, h) = (i64::from(image.width()), i64::from(image.height()));
+        let text = text_mask(image);
+        let mut near = vec![false; text.len()];
+        for y in 0..h {
+            for x in 0..w {
+                if text[(y * w + x) as usize] {
+                    for ny in (y - 1).max(0)..(y + 2).min(h) {
+                        for nx in (x - 1).max(0)..(x + 2).min(w) {
+                            near[(ny * w + nx) as usize] = true;
+                        }
+                    }
+                }
+            }
+        }
+        let count = text.iter().filter(|t| **t).count();
+        Ink {
+            w,
+            h,
+            text,
+            near,
+            count,
+        }
+    }
+
+    /// The share of this line's text that lies within a pixel of `other`'s text when this line is
+    /// moved by (`dx`, `dy`).
+    fn lies_on(&self, other: &Ink, dx: i64, dy: i64) -> f64 {
+        let mut hits = 0usize;
+        for y in 0..self.h {
+            for x in 0..self.w {
+                if self.text[(y * self.w + x) as usize] {
+                    let (ox, oy) = (x + dx, y + dy);
+                    if ox >= 0
+                        && oy >= 0
+                        && ox < other.w
+                        && oy < other.h
+                        && other.near[(oy * other.w + ox) as usize]
+                    {
+                        hits += 1;
+                    }
+                }
+            }
+        }
+        hits as f64 / self.count.max(1) as f64
     }
 }
 
@@ -1009,6 +1107,55 @@ mod tests {
         let repeated = credit_of(&[3, 7, 5, 7, 3], &mut again);
         assert_eq!(repeated.size, credit.size);
         assert!(scenes[0].attribution.is_empty());
+    }
+
+    #[test]
+    fn the_same_line_seen_a_little_off_is_one_line_and_different_lines_stay() {
+        let line = |c: Credit| Line::from(&c);
+        let base = credit(&[10, 40, 70]);
+        // The same text a pixel over, a pixel wider, on another shade, and smoothed.
+        let mut moved = RgbImage::from_pixel(121, 10, image::Rgb([236, 238, 240]));
+        image::imageops::replace(&mut moved, &base.0, 1, 0);
+        let moved = image::imageops::blur(&moved, 0.6);
+        let l = line((moved, 1.0));
+        let b = line(base.clone());
+        assert!(b.same_as(&l) && l.same_as(&b));
+        // Another size by a few pixels is not the same line; nor is text elsewhere, or less text.
+        assert!(!b.same_as(&line(credit(&[10, 40, 90]))));
+        assert!(!b.same_as(&line(credit(&[10, 40]))));
+        assert!(!b.same_as(&line(plain())));
+        let wide = RgbImage::from_pixel(140, 10, image::Rgb(WHITE));
+        assert!(!b.same_as(&line((wide, 1.0))));
+        assert!(!b.same_as(&line((base.0.clone(), 2.0))));
+    }
+
+    #[test]
+    fn a_line_seen_slightly_differently_in_each_picture_is_printed_once() {
+        let mut one = vec![scene(strip_area())];
+        let single = credit_of(&[3], &mut one);
+        // Every picture's bar is a pixel off and smoothed differently; still one line.
+        let mut s = vec![scene(strip_area())];
+        let mut sess = session(plans(&s, 50.0, 4000));
+        let [west, east] = halves();
+        let views = [
+            west,
+            east,
+            view(0.02, 0.005, 0.022),
+            view(0.015, 0.005, 0.022),
+        ];
+        for (k, at) in views.into_iter().enumerate() {
+            let b = bar(
+                &[(90, 2), (180, 3), (41, 1), (101, 4)],
+                [50 + 9 * k as u8, 60, 40],
+            );
+            let mut off =
+                RgbImage::from_pixel(b.width() + 1, b.height(), image::Rgb([240, 240, 242]));
+            image::imageops::replace(&mut off, &b, i64::from(k as u32 % 2), 0);
+            let off = image::imageops::blur(&off, 0.5 + 0.4 * k as f32);
+            sess.add(0, &textured(k as u32), at, (off, 1.0)).unwrap();
+        }
+        sess.finish(&mut s, 50.0, 4000).unwrap();
+        assert_eq!(s[0].map_credit.as_ref().unwrap().size, single.size);
     }
 
     #[test]
