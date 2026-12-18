@@ -137,19 +137,20 @@ setup was not extracted. The bundled file is not the per-platform candidate, whi
 
 ### Bundled notice file
 
-What ships is the repository's `THIRD_PARTY_LICENSES.txt` (resource in `src-tauri/tauri.conf.json`), not the
-candidate. To verify a built package, compare the installed copy with the repository file and check that it
+What ships is the repository's `THIRD_PARTY_LICENSES.txt` and `THIRD_PARTY_NOTICES.md` (resources in
+`src-tauri/tauri.conf.json`; Settings > About names both), not the candidate. To verify a built package, compare the installed copy with the repository file and check that it
 carries the appended section:
 
 ```sh
 shasum -a 256 "$APP/Contents/Resources/THIRD_PARTY_LICENSES.txt" THIRD_PARTY_LICENSES.txt   # macOS
+shasum -a 256 "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md" THIRD_PARTY_NOTICES.md
 grep -c "^ADDITIONAL NOTICES" "$APP/Contents/Resources/THIRD_PARTY_LICENSES.txt"            # expect 1
 ```
 
 On Windows extract the MSI (`msiexec /a <msi> /qn TARGETDIR=<empty temp dir>`) and compare
-`THIRD_PARTY_LICENSES.txt` beside `photo-mapper.exe` with `Get-FileHash -Algorithm SHA256`. The two hashes must
-match. This confirms the right file is packaged; it does not make the file complete (it is still a partial,
-redacted review copy, see `THIRD_PARTY_NOTICES.md`), and the crate scan above remains partial evidence.
+`THIRD_PARTY_LICENSES.txt` and `THIRD_PARTY_NOTICES.md` beside `photo-mapper.exe` with `Get-FileHash -Algorithm SHA256`. Each pair of hashes must
+match. This confirms the right file is packaged. The file holds the unredacted upstream texts of every lockfile
+package (see `THIRD_PARTY_NOTICES.md`); the crate scan above remains partial evidence of what the binary links.
 
 ## Launch (isolated profile)
 
@@ -211,7 +212,7 @@ download will do until that is checked.
   launch from an installer were not tested. No auto-update was built or tested.
 - The per-platform notice set is generated and partly compared with the built executables (see above),
   but not verified against the full bundle or an installer;
-  `THIRD_PARTY_LICENSES.txt` is a partial, redacted review copy (see `THIRD_PARTY_NOTICES.md`).
+  `THIRD_PARTY_LICENSES.txt` is the unredacted lockfile-wide text set (see `THIRD_PARTY_NOTICES.md`).
 - An unattributed WebView2 network connection was seen once on Windows and did not reproduce; Windows
   offline-privacy acceptance remains open (`b4-windows-results.md`).
 - Native results come from one Mac and one Windows PC; Linux is a CI and feasibility platform only.
