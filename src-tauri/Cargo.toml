@@ -64,3 +64,8 @@ strip = true
 
 [dev-dependencies]
 rcgen = { version = "=0.14.11", default-features = false, features = ["ring", "pem"] }
+
+# Run the generator's own tests (generate each small set, then verify it) under `cargo test`.
+[[example]]
+name = "b2_fixtures"
+test = true

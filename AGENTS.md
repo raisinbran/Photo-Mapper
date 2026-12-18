@@ -25,6 +25,8 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   note in `changes/`; a separate release PR bumps the version and writes the history in
   `docs/versioning.md` (rules there). Docs, tests, CI and tool-only PRs add no note.
 - Fixture data is synthetic. Label it as such; never present it as imported photos.
+- Test photos come only from the shared generator (`docs/test-photos.md`); never hand-build them.
+  Add a named set there instead, and run its `--verify` before blaming the app.
 - Comments state a needed fact the code does not.
 - Keep photos, location data, private paths and credentials out of the repository, issues and CI.
 - Install the privacy hook (`python3 tools/install_privacy_hook.py`) and commit with the

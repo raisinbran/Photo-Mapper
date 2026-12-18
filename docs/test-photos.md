@@ -1,0 +1,36 @@
+# Synthetic test photos
+
+Every native check and test that needs photos uses the shared generator,
+`src-tauri/examples/b2_fixtures.rs`. **Do not hand-build photos** (a script of your own, a
+Python EXIF writer, copies of real pictures). Hand-built photos cost whole runs in the past: a
+wrong EXIF tag looked like an app bug. If you need a shape the generator lacks, add a named set to
+it in a PR. All images are generated blocks with invented positions; none comes from a camera.
+
+```sh
+cd src-tauri
+cargo run --example b2_fixtures -- <empty folder> --set <name>   # write a set, then verify it
+cargo run --example b2_fixtures -- <folder> --verify --set <name> # re-check an existing folder
+```
+
+Without `--set`, `b2` is used, so older instructions still work. Writing a set always ends with a
+verify pass; `--verify` alone writes nothing. Verify re-reads each file with the app's own metadata
+reader (the one the importer uses) and compares position, GPS state, orientation, size, camera and
+UTC capture time with what the set promises. It prints the mismatches and exits 1 if there are any.
+Run it before blaming the app for a surprising import result.
+
+| Set | Files | Use |
+| --- | --- | --- |
+| `b2` | 13 | The original import check: four hemispheres, 0,0, a rotated photo, a PNG, a duplicate, a fake `.jpg`, a `.txt`. Counts in `docs/b2-native-verification.md`. |
+| `import-60` | 60 | 50 with a location, 10 without; two camera models; 600x400 pictures. |
+| `bulk-10000` | 10,000 | Three cameras, random positions, tiny pictures. About 15 seconds to write and verify on a laptop. |
+| `names` | 13 | A 145-character name, spaces, `&`, `#`, parentheses, NFC and NFD accents, CJK, Cyrillic, emoji, `.JPG`, `.jpeg`, and one read-only file. |
+| `export-cancel` | 40 | 4 MiB each (160 MiB), so an import or export can be cancelled part-way. |
+
+Notes:
+
+- Sets are deterministic (fixed seeds), so two machines produce the same photos.
+- The folder must be empty. Delete a set with the usual tools; on Windows clear the read-only flag
+  of `read-only.jpg` first.
+- Use an isolated profile (`PHOTO_MAPPER_PROFILE`), never a real library.
+- `cargo test` runs the generator's tests: each small set is written and verified, and a wrong
+  file must be reported.
