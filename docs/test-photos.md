@@ -14,7 +14,7 @@ cargo run --example b2_fixtures -- <folder> --verify --set <name> # re-check an 
 
 Without `--set`, `b2` is used, so older instructions still work. Writing a set always ends with a
 verify pass; `--verify` alone writes nothing. Verify re-reads each file with the app's own metadata
-reader (the one the importer uses) and compares position, GPS state, orientation, size, camera and
+reader (the one the importer uses) and compares position (to within one half-step of the EXIF encoding), GPS state, orientation, size, camera and
 UTC capture time with what the set promises. It prints the mismatches and exits 1 if there are any.
 Run it before blaming the app for a surprising import result.
 

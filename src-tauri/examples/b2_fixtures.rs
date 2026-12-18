@@ -40,6 +40,10 @@ fn dms(tag: Tag, v: f64) -> Field {
     }
 }
 
+/// Half of one EXIF step (0.01 arc-second = 2.78e-6 degrees) plus float slack, so the writer's own
+/// rounding passes and a one-centisecond shift is reported.
+const TOLERANCE: f64 = 2.0e-6;
+
 const CAPTURE_UTC: &str = "2024-06-01T12:30:05Z";
 
 /// How one file is produced.
@@ -473,7 +477,9 @@ fn verify(dir: &Path, items: &[Item]) -> Vec<String> {
             bad.push(format!("gps {} (want {})", got.gps_state, want.gps_state));
         }
         match (got.position, want.position) {
-            (Some((a, b)), Some((c, d))) if (a - c).abs() > 1e-4 || (b - d).abs() > 1e-4 => {
+            (Some((a, b)), Some((c, d)))
+                if (a - c).abs() > TOLERANCE || (b - d).abs() > TOLERANCE =>
+            {
                 bad.push(format!("position {a:.5},{b:.5} (want {c:.5},{d:.5})"))
             }
             (None, Some(_)) | (Some(_), None) => bad.push("position presence differs".into()),
@@ -551,35 +557,63 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
-    fn scratch(tag: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("pm-photos-{tag}-{}", std::process::id()))
-    }
+    /// A scratch folder this test created itself (exclusive create, unique name) and removes on
+    /// drop, also when the test fails. Nothing else in the temp folder is ever touched.
+    struct Scratch(std::path::PathBuf);
 
-    // Windows cannot delete a read-only file; the files are our own throwaway ones.
-    #[allow(clippy::permissions_set_readonly_false)]
-    fn clean(dir: &Path) {
-        if let Ok(rd) = std::fs::read_dir(dir) {
-            for e in rd.flatten() {
-                let mut p = e.metadata().unwrap().permissions();
-                p.set_readonly(false);
-                let _ = std::fs::set_permissions(e.path(), p);
+    impl Scratch {
+        fn new(tag: &str) -> Scratch {
+            static N: AtomicU32 = AtomicU32::new(0);
+            loop {
+                let n = N.fetch_add(1, Ordering::Relaxed);
+                let path = std::env::temp_dir()
+                    .join(format!("pm-photos-{tag}-{}-{n}", std::process::id()));
+                match std::fs::create_dir(&path) {
+                    Ok(()) => return Scratch(path),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => panic!("create scratch folder: {e}"),
+                }
             }
         }
-        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    impl Drop for Scratch {
+        // Windows cannot delete a read-only file; these are our own throwaway files.
+        #[allow(clippy::permissions_set_readonly_false)]
+        fn drop(&mut self) {
+            if let Ok(rd) = std::fs::read_dir(&self.0) {
+                for e in rd.flatten() {
+                    if let Ok(m) = e.metadata() {
+                        let mut p = m.permissions();
+                        p.set_readonly(false);
+                        let _ = std::fs::set_permissions(e.path(), p);
+                    }
+                }
+            }
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     #[test]
     fn small_sets_verify_after_writing() {
         for set in ["b2", "import-60", "names"] {
-            let dir = scratch(set);
-            clean(&dir);
+            let dir = Scratch::new(set);
             let items = plan(set).unwrap();
-            write_set(&dir, &items);
-            let problems = verify(&dir, &items);
-            clean(&dir);
+            write_set(&dir.0, &items);
+            let problems = verify(&dir.0, &items);
             assert!(problems.is_empty(), "{set}: {problems:?}");
         }
+    }
+
+    #[test]
+    fn scratch_never_reuses_an_existing_folder() {
+        let a = Scratch::new("own");
+        std::fs::write(a.0.join("sentinel"), b"keep").unwrap();
+        let b = Scratch::new("own");
+        assert_ne!(a.0, b.0);
+        assert_eq!(std::fs::read(a.0.join("sentinel")).unwrap(), b"keep");
     }
 
     #[test]
@@ -610,44 +644,66 @@ mod tests {
 
     #[test]
     fn write_refuses_to_overwrite() {
-        let dir = scratch("clash");
-        clean(&dir);
+        let dir = Scratch::new("clash");
         let mut items = plan("b2").unwrap();
         items.truncate(1);
         items.push(jpeg_item("north-east.jpg", 1, None, None));
-        let r = std::panic::catch_unwind(|| write_set(&scratch("clash"), &items));
-        clean(&dir);
+        let r = std::panic::catch_unwind(|| write_set(&dir.0, &items));
         assert!(r.is_err());
     }
 
     #[test]
     fn seconds_never_round_up_to_sixty() {
         // 0.99999999 degrees is 59 min 59.99996 s, which used to round to 60.00 s.
-        let dir = scratch("sixty");
-        clean(&dir);
+        let dir = Scratch::new("sixty");
         let item = jpeg_item("edge.jpg", 50, Some((0.99999999, -0.99999999)), Some(1));
-        write_set(&dir, std::slice::from_ref(&item));
-        let problems = verify(&dir, &[item]);
-        clean(&dir);
+        write_set(&dir.0, std::slice::from_ref(&item));
+        let problems = verify(&dir.0, &[item]);
         assert!(problems.is_empty(), "{problems:?}");
     }
 
     #[test]
+    fn verify_reports_a_one_centisecond_shift_but_not_writer_rounding() {
+        let dir = Scratch::new("shift");
+        // A position that is not a whole centisecond: ordinary rounding must pass.
+        let promised = jpeg_item("p.jpg", 50, Some((12.345678, 98.765432)), Some(1));
+        write_set(&dir.0, std::slice::from_ref(&promised));
+        assert!(verify(&dir.0, std::slice::from_ref(&promised)).is_empty());
+        // The same file checked against a promise one centisecond (2.78e-6 degrees) away.
+        let shifted = jpeg_item(
+            "p.jpg",
+            50,
+            Some((12.345678 + 0.01 / 3600.0, 98.765432)),
+            Some(1),
+        );
+        assert_eq!(verify(&dir.0, &[shifted]).len(), 1);
+    }
+
+    #[test]
     fn verify_catches_a_wrong_file() {
-        let dir = scratch("wrong");
-        clean(&dir);
+        let dir = Scratch::new("wrong");
         let items = plan("b2").unwrap();
-        write_set(&dir, &items);
+        write_set(&dir.0, &items);
         // Overwrite a located photo with one that has no location.
         std::fs::write(
-            dir.join("zero.jpg"),
+            dir.0.join("zero.jpg"),
             jpeg(1, None, None, ("Synthetic", "Fixture"), (1200, 800), 0),
         )
         .unwrap();
-        let problems = verify(&dir, &items);
-        clean(&dir);
+        let problems = verify(&dir.0, &items);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].starts_with("zero.jpg"));
+    }
+
+    #[test]
+    fn verify_reports_a_missing_file() {
+        let dir = Scratch::new("missing");
+        let items = plan("b2").unwrap();
+        write_set(&dir.0, &items);
+        std::fs::remove_file(dir.0.join("plain.png")).unwrap();
+        let problems = verify(&dir.0, &items);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("cannot read"));
     }
 
     #[test]
