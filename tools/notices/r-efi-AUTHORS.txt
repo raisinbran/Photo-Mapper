@@ -56,23 +56,23 @@ COPYRIGHT: (ordered alphabetically)
         Copyright (C) 2022-2023 David Rheinsberg
 
 AUTHORS: (ordered alphabetically)
-        Alan Egerton <[email omitted]>
-        Alex James <[email omitted]>
-        Ayush Singh <[email omitted]>
-        Boris-Chengbiao Zhou <[email omitted]>
-        Bret Barkelew <[email omitted]>
-        Chris Fernald <[email omitted]>
-        Christopher Zurcher <[email omitted]>
-        David Rheinsberg <[email omitted]>
-        Dmitry Mostovenko <[email omitted]>
-        Enric Balletbo i Serra <[email omitted]>
-        Hiroki Tokunaga <[email omitted]>
-        Joe Richey <[email omitted]>
-        John Schock <[email omitted]>
-        Kat Perez <[email omitted]>
-        Michael Kubacki <[email omitted]>
-        Oliver Smith-Denny <[email omitted]>
-        Richard Wiedenhöft <[email omitted]>
-        Rob Bradford <[email omitted]>, <[email omitted]>
-        Tom Gundersen <[email omitted]>
-        Trevor Gross <[email omitted]>
+        Alan Egerton <eggyal@gmail.com>
+        Alex James <theracermaster@gmail.com>
+        Ayush Singh <ayushsingh1325@gmail.com>
+        Boris-Chengbiao Zhou <bobo1239@web.de>
+        Bret Barkelew <bret@corthon.com>
+        Chris Fernald <chfernal@microsoft.com>
+        Christopher Zurcher <christopher.zurcher@microsoft.com>
+        David Rheinsberg <david@readahead.eu>
+        Dmitry Mostovenko <trueberserker@gmail.com>
+        Enric Balletbo i Serra <eballetb@redhat.com>
+        Hiroki Tokunaga <tokusan441@gmail.com>
+        Joe Richey <joerichey@google.com>
+        John Schock <joschock@microsoft.com>
+        Kat Perez <katperez@microsoft.com>
+        Michael Kubacki <michael.kubacki@microsoft.com>
+        Oliver Smith-Denny <osde@microsoft.com>
+        Richard Wiedenhöft <richard@wiedenhoeft.xyz>
+        Rob Bradford <robert.bradford@intel.com>, <rbradford@rivosinc.com>
+        Tom Gundersen <teg@jklm.no>
+        Trevor Gross <tmgross@umich.edu>
