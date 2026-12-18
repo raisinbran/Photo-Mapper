@@ -494,7 +494,7 @@
     </p>
     <p class="note">
       Built with open-source components, including MapLibre, Tauri, Svelte and SQLite. Their
-      licences are listed in THIRD_PARTY_NOTICES.md with the source code.
+      licences are listed in THIRD_PARTY_NOTICES.md and THIRD_PARTY_LICENSES.txt, installed with the app.
     </p>
   </section>
   </div>

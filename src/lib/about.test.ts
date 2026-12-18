@@ -64,3 +64,15 @@ describe('about text', () => {
     expect(versionLine('0.8.1', '2026-12-13', 0, 'abc1234')).toBe('Photo Mapper 0.8.1 (abc1234), last updated 2026-12-13');
   });
 });
+
+describe('licence files', () => {
+  it('installs every licence file that Settings > About names', () => {
+    const named = [...read('src/lib/Settings.svelte').matchAll(/THIRD_PARTY_\w+\.\w+/g)].map((m) => m[0]);
+    expect(named.length).toBeGreaterThan(0);
+    const resources = JSON.parse(read('src-tauri/tauri.conf.json')).bundle.resources as Record<string, string>;
+    for (const name of new Set(named)) {
+      expect(resources[`../${name}`], name).toBe(name);
+      expect(read(name).length, name).toBeGreaterThan(0);
+    }
+  });
+});
