@@ -128,13 +128,20 @@ from Settings > Library: "Saved photo-mapper-library-<timestamp>.sqlite3 (30 pho
 checked it. Your original photos are not in it." The backup and the fixture folder (30 photos and the DXF) were then copied to the owner's chosen
 cloud folder (33 items there, the folder entry included). Nothing was committed.
 
-## Section 6 — installer and notices
+## Section 6 — installer and notices (resume run)
 
-NOT RUN per the owner's decision for this session. Recorded as observed: the NSIS installer
-exists at `src-tauri\target\release\bundle\nsis\Photo Mapper_0.8.1_x64-setup.exe`,
-3,551,571 B, SHA-256 D25977E0C1FF1BBBBD5EE97F68CEF764EAA0A558FD264BA9A30C6B8DE5B9185C —
-identical to the Section 0 record — and `changes/` carries 24 change notes, including the
-hover one for #143. The installer was not executed and the notices were not walked.
+Installer `Photo Mapper_0.8.1_x64-setup.exe`, 3,551,571 B, SHA-256 `D25977E0…185C` (unchanged).
+Installed for the current user, not elevated, with `/S` (silent) into the default per-user folder
+(`<localappdata>\Photo Mapper`); nothing of that name existed before. The app was launched from a
+terminal with `PHOTO_MAPPER_PROFILE` set to an empty `<temp>` folder, not from the Start menu.
+
+| Check | Result | Notes |
+|---|---|---|
+| Install | PASS | exit 0; folder holds `photo-mapper.exe` (8,349,696 B), `THIRD_PARTY_LICENSES.txt` (1,086,688 B) and `uninstall.exe`; one Start menu shortcut "Photo Mapper"; a per-user uninstall entry "Photo Mapper", 0.8.1. |
+| Installed app starts and reads the version | PASS | Settings > About: "Photo Mapper 0.8.1 + 23 changes (a30cd7f), last updated 2026-12-16"; Diagnostics "Version 0.8.1, MapLibre 6.21.0", map usable after 1,256 ms from page start. |
+| Installed exe equals the release exe | NOTE | same size, but 3 bytes differ (offset about 7.41 million) and the SHA-256 differs from the release exe in `target` (`DB3D03D5…1A72`). The installed file is dated 12 s before the release exe, so it looks like a rebuild after the installer was packaged (probably an embedded build stamp). Not investigated. |
+| Notice or licence text in the installed folder | FAIL (mismatch) | the only text is `THIRD_PARTY_LICENSES.txt`, whose own header says it is a "PARTIAL, REDACTED REVIEW COPY", "NOT a distribution notice", incomplete, with unmodified texts still "an outstanding packaging requirement". The About page instead says licences "are listed in THIRD_PARTY_NOTICES.md with the source code"; no such file is installed. The bundled file is dated 2026-12-13, before the build. |
+| Uninstaller | PASS | `uninstall.exe /S` exit 0 removed the install folder, the Start menu shortcut and the uninstall entry; nothing named Photo Mapper was left in the roaming or local app-data folders. The test profile folder was untouched (it is not the uninstaller's). |
 
 ## Section 7 — 1,000-photo timing and memory (resume run)
 
