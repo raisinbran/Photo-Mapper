@@ -104,10 +104,8 @@ Fresh isolated library, 30 synthetic photos (20 with GPS, 10 without), one ASCII
 placed with two control points (saved: "2 controls, scale 7.5200 m per unit, turned 0.00°
 anticlockwise"), one project holding 2 photos, one tag on 1 photo, one flagged photo. Backup made
 from Settings > Library: "Saved photo-mapper-library-<timestamp>.sqlite3 (30 photos, 160 KiB) and
-checked it. Your original photos are not in it." The backup and the fixture folder (30 photos and
-the DXF) were staged under `<temp>`; copying them to the owner's chosen cloud folder was not
-done by this run (the run could not touch that folder), so the owner must carry them over.
-Nothing was committed.
+checked it. Your original photos are not in it." The backup and the fixture folder (30 photos and the DXF) were then copied to the owner's chosen
+cloud folder (33 items there, the folder entry included). Nothing was committed.
 
 ## Section 6 — installer and notices
 
