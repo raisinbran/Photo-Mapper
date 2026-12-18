@@ -407,53 +407,105 @@ fn credit_bar(strip: &RgbImage) -> RgbImage {
 /// Google's credit line from one picture, with that picture's pixels per CSS pixel.
 pub type Credit = (RgbImage, f64);
 
-/// The credit line kept for a page: the line, its width on screen in CSS pixels, and whether
-/// the data credit was cut out of Google's bar.
+/// One credit line seen on a page: the picture, its pixels per CSS pixel, and whether the data
+/// credit was cut out of Google's bar.
 struct Line {
     image: RgbImage,
-    css_width: f64,
+    per_css: f64,
     cut: bool,
 }
+
+/// Most a line's pixels may differ, on average, from another's for the two to count as the same
+/// line (the same text drawn again over different imagery behind it).
+const SAME_LINE_TOLERANCE: f64 = 2.0;
+/// Blank rows between two lines stacked in one credit, in the credit's own pixels.
+const LINE_GAP: u32 = 2;
+/// Most of the map's height the credit may take, so many different lines cannot cover the map.
+pub const CREDIT_MAX_SHARE: f64 = 0.25;
 
 impl Line {
     fn from(credit: &Credit) -> Line {
         let (image, cut) = data_credit(&credit.0);
-        let css_width = f64::from(image.width()) / credit.1;
         Line {
             image,
-            css_width,
+            per_css: credit.1,
             cut,
         }
     }
 
-    /// Whether this line should be printed rather than `other`: a line cut out of the bar
-    /// before a whole bar (which would print Google's links), then the wider. The line is a
-    /// picture, so the app cannot read which providers it names: width is only a rough guide,
-    /// and a provider named only on a narrower line of the same page is not printed.
-    fn better_than(&self, other: &Line) -> bool {
-        (self.cut, self.css_width) > (other.cut, other.css_width)
-    }
-
-    /// The line as printed over the map: its picture and its size in points.
-    fn credit(&self) -> Result<MapCredit, String> {
-        let css_height =
-            self.css_width * f64::from(self.image.height()) / f64::from(self.image.width().max(1));
-        let scale = PT_PER_CSS * CREDIT_SCALE;
-        Ok(MapCredit {
-            name: NAME.to_string(),
-            strip: super::imagery::encode(&self.image)?,
-            size: [self.css_width * scale, css_height * scale],
-        })
+    /// Whether `other` shows the same text at the same size.
+    fn same_as(&self, other: &Line) -> bool {
+        if self.image.dimensions() != other.image.dimensions()
+            || (self.per_css - other.per_css).abs() > 1e-6
+        {
+            return false;
+        }
+        let total: u64 = self
+            .image
+            .as_raw()
+            .iter()
+            .zip(other.image.as_raw())
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        (total as f64) / (self.image.as_raw().len().max(1) as f64) <= SAME_LINE_TOLERANCE
     }
 }
 
-/// The page being drawn: its imagery so far, the parts pictures covered, and the credit line
-/// kept for it.
+/// Every different credit line a page's pictures showed, as one credit over the map's bottom
+/// right. The line is a picture, so the app cannot read which providers it names, and Google asks
+/// for its credit "as it appears in the image": nothing is shortened, and a line is left out only
+/// when another picture showed the same one. A line cut out of Google's bar is kept before a
+/// whole bar (which would carry Google's links). The lines are stacked, right edges together, at
+/// one scale; the page is never refused for how many there are.
+fn combine(lines: &[Line]) -> Result<Option<MapCredit>, String> {
+    let any_cut = lines.iter().any(|l| l.cut);
+    let kept: Vec<&Line> = lines.iter().filter(|l| l.cut == any_cut).collect();
+    let Some(per_css) = kept.iter().map(|l| l.per_css).reduce(f64::max) else {
+        return Ok(None);
+    };
+    let sized: Vec<RgbImage> = kept
+        .iter()
+        .map(|l| {
+            if (l.per_css - per_css).abs() < 1e-6 {
+                l.image.clone()
+            } else {
+                let k = per_css / l.per_css;
+                image::imageops::resize(
+                    &l.image,
+                    ((f64::from(l.image.width()) * k).round() as u32).max(1),
+                    ((f64::from(l.image.height()) * k).round() as u32).max(1),
+                    image::imageops::FilterType::Triangle,
+                )
+            }
+        })
+        .collect();
+    let width = sized.iter().map(RgbImage::width).max().unwrap_or(1);
+    let height = sized.iter().map(RgbImage::height).sum::<u32>()
+        + LINE_GAP * (sized.len() as u32).saturating_sub(1);
+    let mut all = RgbImage::from_pixel(width, height, image::Rgb(WHITE));
+    let mut y = 0;
+    for img in &sized {
+        image::imageops::replace(&mut all, img, i64::from(width - img.width()), i64::from(y));
+        y += img.height() + LINE_GAP;
+    }
+    let scale = PT_PER_CSS * CREDIT_SCALE;
+    Ok(Some(MapCredit {
+        name: NAME.to_string(),
+        strip: super::imagery::encode(&all)?,
+        size: [
+            f64::from(width) / per_css * scale,
+            f64::from(height) / per_css * scale,
+        ],
+    }))
+}
+
+/// The page being drawn: its imagery so far, the parts pictures covered, and the credit lines
+/// seen for it.
 struct Current {
     page: usize,
     canvas: RgbImage,
     covered: Vec<[u32; 4]>,
-    line: Option<Line>,
+    lines: Vec<Line>,
 }
 
 /// The pages of one print over Google's map and the pictures taken for them so far, page by page,
@@ -512,8 +564,8 @@ impl Session {
     }
 
     /// Adds one picture of `page`: `shot` is the map's usable part, which shows `at`, and
-    /// `credit` Google's credit line from the same picture. Of the different lines a page's
-    /// pictures show, one is printed (see `Line::better_than`). A page's pictures come together:
+    /// `credit` Google's credit line from the same picture. The different lines a page's
+    /// pictures show are all printed, as one credit (see `combine`). A page's pictures come together:
     /// moving on to another page finishes the one before. Refused when the place does not match
     /// the part of the window kept, misses the page, or shows what another place already showed
     /// (Google's map was then showing something else, such as a consent or error page).
@@ -570,7 +622,7 @@ impl Session {
             page,
             canvas: RgbImage::from_pixel(plan.width, plan.height, image::Rgb(WHITE)),
             covered: Vec::new(),
-            line: None,
+            lines: Vec::new(),
         });
         let covered = paint(&mut current.canvas, &plan, shot, &at).ok_or_else(|| {
             format!(
@@ -580,12 +632,8 @@ impl Session {
         })?;
         current.covered.push(covered);
         let line = Line::from(&credit);
-        if current
-            .line
-            .as_ref()
-            .is_none_or(|kept| line.better_than(kept))
-        {
-            current.line = Some(line);
+        if !current.lines.iter().any(|kept| kept.same_as(&line)) {
+            current.lines.push(line);
         }
         if blank && !self.uncertain.contains(&page) {
             self.uncertain.push(page);
@@ -600,7 +648,7 @@ impl Session {
             page,
             canvas,
             covered,
-            line,
+            lines,
         }) = self.current.take()
         {
             if !covers(&covered, canvas.width(), canvas.height()) {
@@ -610,7 +658,7 @@ impl Session {
                     page + 1
                 ));
             }
-            let credit = line.map(|l| l.credit()).transpose()?;
+            let credit = combine(&lines)?;
             self.done[page] = Some((super::imagery::encode(&canvas)?, credit));
         }
         Ok(())
@@ -913,9 +961,10 @@ mod tests {
     }
 
     #[test]
-    fn of_the_different_credit_lines_only_the_widest_is_printed_and_none_is_refused() {
-        // G4: views can name other providers. Each page prints one line, the widest; however
-        // many different lines the views show, the page is made.
+    fn every_different_credit_line_is_printed_in_one_credit_and_none_is_refused() {
+        // G4: views can name other providers (here a narrow line differs from the widest one).
+        // The page prints each different line, stacked in the one credit; a line shown again is
+        // printed once; however many lines there are, the page is made.
         let item = |words: u32| (60 + 40 * words, words);
         let line = |words: u32| -> Credit {
             let b = bar(&[(90, 2), item(words), (41, 1), (101, 4)], [50, 60, 40]);
@@ -930,43 +979,52 @@ mod tests {
             view(0.02, 0.005, 0.022),
             view(0.015, 0.005, 0.022),
         ];
+        // 3, 7, 5 and 2 words, then 7 again: the repeat is not printed twice.
         for (k, (at, words)) in views.into_iter().zip([3, 7, 5, 2]).enumerate() {
             s.add(0, &textured(k as u32), at, line(words)).unwrap();
         }
-        s.add(0, &textured(9), view(0.025, 0.005, 0.022), line(6))
+        s.add(0, &textured(9), view(0.025, 0.005, 0.022), line(7))
             .unwrap();
         s.finish(&mut scenes, 50.0, 4000).unwrap();
         let credit = scenes[0].map_credit.as_ref().unwrap();
-        let printed = image::load_from_memory(&credit.strip.bytes).unwrap();
-        // The seven-word item, cut out of its bar with its padding.
+        let printed = image::load_from_memory(&credit.strip.bytes)
+            .unwrap()
+            .to_rgb8();
         let widest = 60 + 40 * 7;
         assert!(
             (widest - 12..=widest).contains(&printed.width()),
             "{}",
             printed.width()
         );
+        // Four different lines (each about 14 px tall, cut out of its bar) with three gaps.
+        let one = line(3).0;
+        let (_, cut) = data_credit(&one);
+        assert!(cut);
+        let h = data_credit(&one).0.height();
+        assert_eq!(printed.height(), 4 * h + 3 * LINE_GAP);
         assert!(scenes[0].attribution.is_empty());
     }
 
     #[test]
-    fn the_wider_line_is_printed_even_when_a_narrower_one_has_more_words() {
-        // Width, not the number of names, picks the line: one long name (2 words, 330 px) is
-        // printed over three short ones (6 words, 250 px). The app cannot read the names.
-        let long = bar(&[(90, 2), (330, 2), (41, 1), (101, 4)], [50, 60, 40]);
-        let many = bar(&[(90, 2), (250, 6), (41, 1), (101, 4)], [50, 60, 40]);
+    fn a_narrower_line_naming_another_provider_is_kept_beside_the_widest() {
+        // The widest line is not enough: the narrow one differs and must still be printed.
+        let wide = bar(&[(90, 2), (330, 2), (41, 1), (101, 4)], [50, 60, 40]);
+        let narrow = bar(&[(90, 2), (150, 6), (41, 1), (101, 4)], [50, 60, 40]);
+        let mut alone = vec![scene(strip_area())];
+        let mut s = session(plans(&alone, 50.0, 4000));
+        let [west, east] = halves();
+        s.add(0, &textured(1), west, (wide.clone(), 1.0)).unwrap();
+        s.add(0, &textured(2), east, (wide.clone(), 1.0)).unwrap();
+        s.finish(&mut alone, 50.0, 4000).unwrap();
+        let one = alone[0].map_credit.clone().unwrap();
         let mut scenes = vec![scene(strip_area())];
         let mut s = session(plans(&scenes, 50.0, 4000));
-        let [west, east] = halves();
-        s.add(0, &textured(1), west, (many, 1.0)).unwrap();
-        s.add(0, &textured(2), east, (long, 1.0)).unwrap();
+        s.add(0, &textured(1), west, (wide, 1.0)).unwrap();
+        s.add(0, &textured(2), east, (narrow, 1.0)).unwrap();
         s.finish(&mut scenes, 50.0, 4000).unwrap();
-        let credit = scenes[0].map_credit.as_ref().unwrap();
-        let printed = image::load_from_memory(&credit.strip.bytes).unwrap();
-        assert!(
-            (330 - 12..=330).contains(&printed.width()),
-            "{}",
-            printed.width()
-        );
+        let both = scenes[0].map_credit.as_ref().unwrap();
+        assert_eq!(both.size[0], one.size[0], "the wide line sets the width");
+        assert!(both.size[1] > one.size[1], "{:?} {:?}", both.size, one.size);
     }
 
     #[test]

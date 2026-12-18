@@ -1014,7 +1014,7 @@ const MAP_CREDIT_TEXT: [u8; 3] = [255, 255, 255];
 fn draw_map_credit(c: &mut Canvas, map_box: [f64; 4], credit: &MapCredit) {
     let [bx, by, bw, bh] = map_box;
     let [w, h] = credit.size;
-    let fit = (bw / w).min(bh / h).min(1.0);
+    let fit = (bw / w).min(bh * google::CREDIT_MAX_SHARE / h).min(1.0);
     let (w, h) = (w * fit, h * fit);
     let x = bx + bw - w;
     c.image(credit.strip.clone(), x, by, w, h);
@@ -1293,6 +1293,24 @@ mod tests {
         assert!(text.contains(&place), "made to fit the map's width");
         let above = pdf::num_for_test(y + 8.0 + MAP_CREDIT_GAP);
         assert!(text.contains(&format!(" {above} Td (Google) Tj")));
+    }
+
+    #[test]
+    fn a_map_credit_of_many_lines_never_takes_more_than_a_quarter_of_the_map_s_height() {
+        let mut s = scene();
+        let (_, summary) = pdf_text(&s);
+        let [x, y, w, h] = summary.map_box;
+        s.map_credit = Some(google_credit([w / 2.0, h]));
+        let (text, _) = pdf_text(&s);
+        let fit = h * google::CREDIT_MAX_SHARE / h;
+        let place = format!(
+            "{} 0 0 {} {} {} cm",
+            pdf::num_for_test(w / 2.0 * fit),
+            pdf::num_for_test(h * fit),
+            pdf::num_for_test(x + w - w / 2.0 * fit),
+            pdf::num_for_test(y)
+        );
+        assert!(text.contains(&place), "{place}");
     }
 
     #[test]
