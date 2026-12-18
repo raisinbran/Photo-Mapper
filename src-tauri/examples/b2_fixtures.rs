@@ -367,7 +367,10 @@ fn plan(set: &str) -> Option<Vec<Item>> {
                 }
                 items.push(cut);
             }
-            items.push(not_image("not-an-image.jpg", "synthetic text, not an image"));
+            items.push(not_image(
+                "not-an-image.jpg",
+                "synthetic text, not an image",
+            ));
             items.push(not_image("notes.txt", "synthetic text"));
         }
         _ => return None,
