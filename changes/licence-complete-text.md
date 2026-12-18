@@ -1,2 +1,2 @@
 Kind: patch
-Change: The installed third-party licence file now holds the complete, unredacted licence text of every dependency (#207).
+Change: The third-party licence file now carries every dependency's upstream licence text unredacted; six packages whose upstream has no notice still carry a standard text, and the installers are not yet rebuilt to confirm it ships (#207).
