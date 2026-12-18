@@ -44,11 +44,23 @@ longitude, latitude −16.9°). Import message verbatim: "Import finished for 5 
 | ±180° pair on the right sides of 180° | PASS | both stored (+179.95 / −179.95); centring each shows its marker at the seam. |
 | Satellite drawn | PASS | over Paris with the full credit line (Google, Airbus/CNES, Maxar, Vexcel). |
 | Blank flash on view change | NOTE | after a view change the map area is a pale/gray blank for roughly 5–10 s before tiles load; at the Pacific seam zoom (street and satellite) tiles stayed blank for 10 s+ in one observation. Screenshots kept outside the repo. |
-| Print Letter landscape, imagery on, street, default window | FAIL (not by design; cause not diagnosed) | refused verbatim: "Google credits more than 4 different sets of providers on page 1, too many to print. Print a smaller area on each page." |
-| Print Letter landscape, imagery on, satellite, default window | FAIL (not by design; cause not diagnosed) | same refusal verbatim. |
+| Print Letter landscape, imagery on, street (Google), default window | FAIL (reproduced; likely a wrong count) | resume run, Paris at a district-wide zoom: refused verbatim "Google credits more than 4 different sets of providers on page 1, too many to print. Print a smaller area on each page." I recorded the window every 0.4 s during the capture (9 pictures). Google's own credit line showed only "Map data ©2026 Google" (one set) in every frame, with "Keyboard shortcuts" and "Terms" and "Report a map error" beside it. So the on-screen credits do not support the count; the refusal looks wrong for the street map. Cause not diagnosed (no app code was read or changed). |
+| Print Letter landscape, imagery on, satellite, default window | PASS in the resume run (the first run's refusal did not reproduce) | at two Paris zoom levels the page previewed and was not refused: "The page shows 2 photos. 882.7 KB PDF." and "The page shows 3 photos. 899.0 KB PDF.", with the foot line "Map imagery © Google and the providers credited at the foot of the map." The 9 captured pictures showed credit lines that changed between pictures (for example "Map data ©2026 Google Imagery ©2026 Airbus, CNES / Airbus, Maxar Technologies, Vexcel Imaging US, Inc." and a variant with "Landsat / Copernicus"), still 2 to 3 sets. The first run's refusal was probably a view that spanned more provider sets; that view was not kept. Not saved to disk in the resume run. |
 | Print Letter landscape, imagery on, street, maximized | PASS | saved `<fixtures>/print-street-max.pdf`, 1 page, 599,591 B; rendered: image fills the page, marker on the landmark, title, north arrow, legend, one Google credit strip at the foot, no app controls, no thumbnail. |
-| Print Letter landscape, imagery on, satellite, maximized | FAIL (not by design; cause not diagnosed) | same refusal verbatim; the refusal also occurs maximized. One Paris page should not be refused; the credit-count fix was verified only on macOS. The resume run did not reach the evidence-gathering steps. |
-| Print areas: two areas, key page | INCONCLUSIVE (imagery was off, so #192 was not tested) | 3-page PDF saved: key page white with numbered area frames 1 and 2 and blue labels on the white edge (readable; the #192 contrast note is addressed by the white edge); two white sheets with marker and legend. |
+| Print Letter landscape, imagery on, satellite, maximized | NOT RUN in the resume run | the first run's refusal here is superseded by the default-window satellite pass above; maximized was not repeated. |
+| Blank map near 180° (satellite, photo at +179.95°) | NOTE (loads) | after Show on map the map was a dark blank for about 5 s, then ocean imagery with "© 2026 Google" watermarks and the credit "Map data ©2026 CNES / Airbus, Maxar Technologies". The photo marker sat at the centre. |
+| Print areas: key page over imagery (Google satellite, imagery ticked) | FAIL (not by design as worded; cause not diagnosed) | a set with one Letter landscape area over Paris, "Print the map imagery under the photos and drawings" ticked, "Preview 2 pages": refused with "Google credits more than 4 different sets of providers on page 1, too many to print. Print a smaller area on each page." Page 1 is the key page, which covers a wide area, and there is no area to shrink for it; unticking imagery is the only way round. |
+| Print areas: two areas, key page, imagery off (first run) | PASS (imagery off, so #192 was not tested then) | 3-page PDF saved: key page white with numbered area frames 1 and 2 and blue labels on the white edge (readable; the #192 contrast note is addressed by the white edge); two white sheets with marker and legend. |
+
+**Why MapTiler is not embedded the way Google is** (from `docs/b3-provider-evidence.md`, not a new test).
+Google can be a window because Google publishes a keyless embed page, its Geo Guidelines allow
+embedding and annotating a map with points and lines without asking, and the owner approved exactly one
+security-policy frame entry for it (`frame-src https://www.google.com/maps`). MapTiler is drawn as
+tiles from the owner's own key instead. Its terms (5.3 and 6.2) give print and export rights only on
+paid plans, so a window would not change what the Free plan may print: the limit is the plan, not
+the drawing method. The evidence notes list no MapTiler web page that needs no key. Adding one would also
+need a second frame entry, which the owner has not approved and the project rules say not to weaken.
+I did not test whether such a page exists. The app's own Flex/Custom tick box is the supported route.
 
 ## Section 2 — Esri and MapTiler keys (resume run)
 
@@ -155,7 +167,7 @@ exactly. The app's real minimum is 960×600 logical pixels; that size was not tr
 | Filters folded behind More filters; unfold and refold | PASS | unfolds to Camera, Project, From/To, No date, Use map view as area, tag chips; refolds. The button reads "More filters (1 on)" when a filter is on. At 1000 wide the From/To date text is cut ("mm/dd/y"). |
 | Import banner | NOTE | at 1000×720 the "Import finished" banner covers the map's zoom buttons until dismissed. |
 | Tab order from the file-name search | PASS | File name contains, More filters, All, In current view, Sort, Flagged, Project or tag, Which photos, Add, Remove, Manage…, Export originals…, Remove from library…, then the photo list. |
-| Print areas panel against the online map credit | NOT RUN | needs an online map on; not reached. |
+| Print areas panel against the online map credit | PASS | at 1296×839 with Google satellite on, the Print areas panel stops above the credit bar; "Map data… Terms Report a map error" stayed visible beside and below it, also with one area added (panel taller, still above the bar). Other window sizes not tried. |
 
 ## Cleanup
 
