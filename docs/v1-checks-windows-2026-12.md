@@ -98,9 +98,16 @@ without a usable location."
 | Quit and relaunch | PASS | library opened with 525; a repeat import of that folder gave "445 new photos added. 40 photos already in the library. 10 duplicates skipped. 5 files could not be imported. 970 photos in the library", exactly the missing 445. |
 | Originals unchanged | PASS | both folders re-hashed against their manifests: 0 of 1,000 changed. |
 
-## Section 5 — Mac backup
+## Section 5 — Mac backup (resume run)
 
-NOT RUN: the owner must choose the carry-to-Mac folder. Recorded as pending owner action.
+Fresh isolated library, 30 synthetic photos (20 with GPS, 10 without), one ASCII DXF (5 lines)
+placed with two control points (saved: "2 controls, scale 7.5200 m per unit, turned 0.00°
+anticlockwise"), one project holding 2 photos, one tag on 1 photo, one flagged photo. Backup made
+from Settings > Library: "Saved photo-mapper-library-<timestamp>.sqlite3 (30 photos, 160 KiB) and
+checked it. Your original photos are not in it." The backup and the fixture folder (30 photos and
+the DXF) were staged under `<temp>`; copying them to the owner's chosen cloud folder was not
+done by this run (the run could not touch that folder), so the owner must carry them over.
+Nothing was committed.
 
 ## Section 6 — installer and notices
 
@@ -127,12 +134,21 @@ presses; results read from the app's own text.
 | Memory | PASS (note) | app plus its WebView2 child processes (7 processes, working set): 440 MB after a relaunch on the 1,000-photo library, 511 MB after the diagnostics and hover test. Not read immediately after the import (the app was relaunched first). |
 | Hover cards (150 ms target) | PASS | "Picture already in memory: median 4.7 ms, 95th percentile 9.9 ms, slowest 14.3 ms, over 90 cards." "Picture read when the card opened: no cards. 0 closed before the picture showed, 0 with no picture to time." 46 different photos over several panned views, each visited twice, one second per card, real pointer moves. Every card counted as already in memory, so the slower read-from-disk path was not exercised here. Timing stopped afterwards ("Stop timing hover cards"). |
 
-## Section 8 — layout and keyboard
+## Section 8 — layout and keyboard (resume run, partly run)
 
-NOT RUN. Correction: 1296×839 is the default 1280×800 window plus its frame, so the earlier
-resize attempts never took effect and no minimum size was found; the app's real minimum is
-960×600 logical pixels. The resume run did not reach this section. Captures showed no overflow. No
-keyboard-walk conclusion is claimed.
+Correction: 1296×839 was the default 1280×800 window plus its frame, so the earlier resize
+attempts never took effect. This run used `SetWindowPos` and read the client size back with
+`GetClientRect` (DPI 96, so logical equals physical): 1280×720 and 1000×720 were both reached
+exactly. The app's real minimum is 960×600 logical pixels; that size was not tried.
+
+| Check | Result | Notes |
+|---|---|---|
+| Map page at 1280×720 and 1000×720, Light | PASS | no overlap of the map, side panel and list; the photo list stays in reach (the panel scrolls). |
+| Same, Dark | PASS (partial) | seen at 1000×720 and at the default window; 1280×720 Dark was not captured separately. |
+| Filters folded behind More filters; unfold and refold | PASS | unfolds to Camera, Project, From/To, No date, Use map view as area, tag chips; refolds. The button reads "More filters (1 on)" when a filter is on. At 1000 wide the From/To date text is cut ("mm/dd/y"). |
+| Import banner | NOTE | at 1000×720 the "Import finished" banner covers the map's zoom buttons until dismissed. |
+| Tab order from the file-name search | PASS | File name contains, More filters, All, In current view, Sort, Flagged, Project or tag, Which photos, Add, Remove, Manage…, Export originals…, Remove from library…, then the photo list. |
+| Print areas panel against the online map credit | NOT RUN | needs an online map on; not reached. |
 
 ## Cleanup
 
