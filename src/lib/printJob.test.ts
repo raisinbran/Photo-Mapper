@@ -11,7 +11,6 @@ import {
   printBlocked,
   printExtent,
   imageryChoice,
-  printNotes,
   PRINT_MARGIN_PT,
   savedLines,
 } from './printJob';
@@ -84,24 +83,6 @@ describe('printArea', () => {
   it('refuses a turned or tilted camera, since the page is north-up and flat', () => {
     expect(printArea({ ...settled, bearing: 12 })).toMatch(/north-up/);
     expect(printArea({ ...settled, pitch: 30 })).toMatch(/north-up/);
-  });
-});
-
-describe('printNotes', () => {
-  it('says before the page is made what it leaves out and how it differs from the map', () => {
-    const on = printNotes(true).join(' ');
-    expect(on).toMatch(/on white/);
-    expect(on).toMatch(/Each photo is its own dot/);
-    expect(on).toMatch(/whatever their opacity/);
-    expect(on).toMatch(/half-inch margins/);
-    expect(printNotes(false).join(' ')).not.toMatch(/online/);
-    expect(printNotes(false).join(' ')).toMatch(/no background map/);
-    const usgs = { source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false };
-    expect(printNotes(true, usgs, true)[0]).toMatch(/over the map shown now, Aerial photos \(US\), with its credit/);
-    expect(printNotes(true, usgs, false)[0]).toMatch(/on white, without the map/);
-    const google = { source: 'google', label: 'Google satellite', maptiler: false, google: true };
-    expect(printNotes(true, google, true)[0]).toMatch(/captured from this window with Google's credit/);
-    expect(printNotes(true, google, true)[0]).toMatch(/non-commercial or personal use/);
   });
 });
 

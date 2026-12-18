@@ -142,7 +142,7 @@ export async function captureGoogle(
         const which = pages.length > 1 ? ` for page ${index + 1} of ${pages.length}` : '';
         host.capturing(`Capturing Google's map${which}, picture ${k + 1} of ${shots.length}. Keep this window open.`);
         if (!(await host.show(shot))) {
-          throw "Google's map did not finish loading. Check the connection, or untick \"Print the map imagery\" and make the page again.";
+          throw "Google's map did not finish loading. Check the connection, or untick \"Include the map imagery\" and make the page again.";
         }
         const now = frameOf(host);
         if (!sameFrame(frame, now)) throw FRAME_CHANGED;

@@ -316,7 +316,7 @@ pub fn underlay(
         let tiles = fetch_all(source, &plan).map_err(|e| {
             format!(
                 "The {name} imagery for this page could not be downloaded: {e}. Check the \
-                 connection, or untick \"Print the map imagery\" and make the page again."
+                 connection, or untick \"Include the map imagery\" and make the page again."
             )
         })?;
         scene.backdrop = Some(encode(&stitch(&plan, &tiles))?);
@@ -709,7 +709,7 @@ mod tests {
         .unwrap_err();
         assert!(e.contains("Esri imagery"), "{e}");
         assert!(e.contains("could not be reached"), "{e}");
-        assert!(e.contains("Print the map imagery"), "{e}");
+        assert!(e.contains("Include the map imagery"), "{e}");
         assert!(scenes[0].backdrop.is_none() && scenes[0].attribution.is_empty());
         // Workers stop at the first failure instead of trying every tile.
         assert!(fake.calls.load(Ordering::Relaxed) <= WORKERS);

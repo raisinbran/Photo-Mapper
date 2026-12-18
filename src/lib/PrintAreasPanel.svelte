@@ -358,18 +358,14 @@
   />
 {/if}
 
-<div class="panel" class:wide={stage !== 'edit'} role="dialog" aria-label="Print areas">
+<div class="panel" class:wide={stage !== 'edit'} role="dialog" aria-label="Publish several areas">
   {#if stage === 'edit'}
     <div class="row">
-      <h2 class="grow">Print areas</h2>
+      <h2 class="grow">Publish several areas</h2>
       <!-- Off while a change and its re-read are under way, so no closed panel keeps working behind
            a new one; a failed re-read ends the work and turns it back on. -->
       <button class="btn" onclick={ondismiss} disabled={working}>Close</button>
     </div>
-    <p class="muted">
-      Print several areas of the map into one PDF, one sheet each, with a key page that shows where they are.
-      Each set is separate from your projects and from other sets.
-    </p>
 
     {#if !current && !working}
       <button class="btn" onclick={retryLoad}>Reload print sets</button>
@@ -485,9 +481,7 @@
           </select>
         </label>
         <p class="muted">
-          {area.scale === null
-            ? 'The area is fitted to the page. Drag its corners to resize it, or its edges or label to move it.'
-            : 'At a fixed scale the frame’s size comes from the paper and the scale. Drag its edges or label to move it.'}
+          {area.scale === null ? 'Drag the frame on the map to move or resize it.' : 'Drag the frame on the map to move it.'}
         </p>
         <button class="btn" onclick={() => onshow(area.extent)}>Show on map</button>
       </fieldset>
@@ -501,7 +495,7 @@
           <span>Title on every page</span>
           <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={title} />
         </label>
-        <label class="opt"><input type="checkbox" bind:checked={keyPage} /> Start with a key page that shows every sheet’s area</label>
+        <label class="opt"><input type="checkbox" bind:checked={keyPage} /> Key page</label>
         {#if keyPage}
           <div class="row">
             <label class="field grow">
@@ -562,14 +556,7 @@
         <button class="btn" onclick={() => showPage(pageIndex)} disabled={working}>Try this page again</button>
       </p>
     {/if}
-    <p class="muted">
-      You have looked at {seen.size} of {preview.pages} pages. {formatBytes(preview.bytes)} PDF. These pages are drawn
-      from the file that will be saved. Moving the map or changing photos now does not change it; changing the set's
-      areas means making the pages again before you can save.
-    </p>
-    {#if stage === 'saving'}
-      <p>Choose where to save in the window that opened.</p>
-    {/if}
+    <p class="muted">Viewed {seen.size} of {preview.pages} pages. {formatBytes(preview.bytes)} PDF.</p>
     <div class="row">
       <button class="btn primary" onclick={save} disabled={working || !canSavePreview(image)}>Save PDF…</button>
       <button class="btn" onclick={backToAreas} disabled={working}>Back to areas</button>

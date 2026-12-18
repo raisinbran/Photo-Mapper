@@ -43,7 +43,6 @@ function mountPanel(
 ) {
   mounted = render(PrintPanel, {
     settings: defaultPrintSettings(),
-    online: map !== null,
     map,
     imagery: true,
     planPrints: false,
@@ -77,21 +76,29 @@ describe('PrintPanel', () => {
   it('offers the shown map under the page, and asks about MapTiler plans only for MapTiler', async () => {
     mountPanel(undefined, undefined, undefined, { source: 'esri', label: 'Esri World Imagery (your key)', maptiler: false, google: false });
     const text = () => mounted!.target.textContent ?? '';
-    expect(text()).toContain('Print the map imagery under the photos and drawings');
-    expect(text()).toContain('over the map shown now, Esri World Imagery (your key), with its credit');
+    expect(text()).toContain('Include the map imagery');
     expect(text()).not.toContain('MapTiler plan');
     mounted!.destroy();
     mountPanel(undefined, undefined, undefined, { source: 'maptiler', label: 'MapTiler satellite (your key)', maptiler: true, google: false });
-    expect(text()).toContain('My MapTiler plan includes map printing');
+    expect(text()).toContain('My MapTiler plan includes printing');
     mounted!.destroy();
     mountPanel();
-    expect(text()).not.toContain('Print the map imagery');
-    expect(text()).toContain('with no background map');
+    expect(text()).not.toContain('Include the map imagery');
+  });
+
+  it('shows labels and controls only, with no explanation of how the page is made', async () => {
+    mountPanel(undefined, undefined, undefined, { source: 'google', label: 'Google satellite', maptiler: false, google: true });
+    const text = mounted!.target.textContent ?? '';
+    expect(text).toContain('Publish to PDF');
+    for (const gone of ['captured', 'non-commercial', 'credit', 'half-inch', 'its own dot', 'orange']) {
+      expect(text).not.toContain(gone);
+    }
+    expect(mounted!.target.querySelectorAll('li, .muted').length).toBe(0);
   });
 
   it('offers printing several areas from the first step', async () => {
     const { onareas } = mountPanel();
-    button('Print several areas').click();
+    button('Publish several areas').click();
     expect(onareas).toHaveBeenCalledOnce();
   });
 
@@ -177,7 +184,6 @@ describe('PrintPanel', () => {
     });
     mounted = render(PrintPanel, {
       settings: defaultPrintSettings(),
-      online: true,
       map: null,
       imagery: true,
       planPrints: false,
@@ -195,7 +201,6 @@ describe('PrintPanel', () => {
     prepare.mockClear();
     mounted = render(PrintPanel, {
       settings: defaultPrintSettings(),
-      online: true,
       map: null,
       imagery: true,
       planPrints: false,

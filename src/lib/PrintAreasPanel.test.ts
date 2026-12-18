@@ -172,17 +172,17 @@ describe('PrintAreasPanel', () => {
       imagery: { source: 'usgs', planPrints: false },
     });
     expect(text()).toContain('Page 1 of 3: Key page');
-    expect(text()).toContain('You have looked at 0 of 3 pages.');
+    expect(text()).toContain('Viewed 0 of 3 pages.');
     expect(button('Save PDF').disabled).toBe(true);
     // Moving on before the first page is drawn counts nothing.
     button('Next').click();
     await mounted!.settle();
     expect(m.printPagePreview).toHaveBeenCalledWith(9, 1);
     expect(text()).toContain('Page 2 of 3: Sheet 1: Area 1');
-    expect(text()).toContain('You have looked at 0 of 3 pages.');
+    expect(text()).toContain('Viewed 0 of 3 pages.');
     imageLoads();
     await mounted!.settle();
-    expect(text()).toContain('You have looked at 1 of 3 pages.');
+    expect(text()).toContain('Viewed 1 of 3 pages.');
     button('Save PDF').click();
     await mounted!.settle();
     expect(m.savePrint).toHaveBeenCalledWith(9);
@@ -231,7 +231,7 @@ describe('PrintAreasPanel', () => {
     imageLoads('error');
     await mounted!.settle();
     expect(text()).toContain('This page could not be shown');
-    expect(text()).toContain('You have looked at 0 of 3 pages.');
+    expect(text()).toContain('Viewed 0 of 3 pages.');
     expect(button('Save PDF').disabled).toBe(true);
     button('Try this page again').click();
     await mounted!.settle();
@@ -255,7 +255,7 @@ describe('PrintAreasPanel', () => {
     expect(button('Save PDF').disabled).toBe(true);
     imageLoads();
     await mounted!.settle();
-    expect(text()).toContain('You have looked at 1 of 3 pages.');
+    expect(text()).toContain('Viewed 1 of 3 pages.');
     expect(button('Save PDF').disabled).toBe(false);
   });
 
