@@ -24,6 +24,8 @@ Run it before blaming the app for a surprising import result.
 | `import-60` | 60 | 50 with a location, 10 without; two camera models; 600x400 pictures. |
 | `bulk-10000` | 10,000 | Three cameras, random positions, tiny pictures. About 15 seconds to write and verify on a laptop. |
 | `names` | 13 (12 on macOS) | A 145-character name, spaces, `&`, `#`, parentheses, NFC and NFD accents, CJK, Cyrillic, emoji, `.JPG`, `.jpeg`, and one read-only file. macOS folds NFC and NFD names into one file, so the NFD twin is skipped there. |
+| `antimeridian` | 4 | Positions beside the 180 degree line on both sides (+/-179.95 at latitude -16.9, +/-179.999 on the equator), for map seam checks. |
+| `truncated` | 12 | 5 whole JPEGs, 5 JPEGs cut off at 60 percent of their bytes with the EXIF intact, one text file named `.jpg`, one `.txt` (hidden by the import dialog filter). By the importer's own rules 5 are added and 6 fail once cut-off files are refused (#214). |
 | `export-cancel` | 40 | 4 MiB each (160 MiB), so an import or export can be cancelled part-way. |
 
 Notes:
