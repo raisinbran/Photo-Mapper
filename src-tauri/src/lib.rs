@@ -31,6 +31,41 @@ use tauri::ipc::Channel;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
+/// What the app's own metadata reader finds in one photo. Used only by `examples/b2_fixtures.rs
+/// --verify`, so generated test photos are checked with the same code the importer uses.
+#[doc(hidden)]
+#[derive(Debug, Default, PartialEq)]
+pub struct PhotoReadback {
+    /// "located", "absent" or "invalid".
+    pub gps_state: &'static str,
+    pub position: Option<(f64, f64)>,
+    pub orientation: Option<u8>,
+    pub size: Option<(u32, u32)>,
+    pub make: Option<String>,
+    pub model: Option<String>,
+    pub captured_utc: Option<String>,
+}
+
+#[doc(hidden)]
+pub fn read_back_photo(path: &Path) -> std::io::Result<PhotoReadback> {
+    let mut reader = std::io::BufReader::new(std::fs::File::open(path)?);
+    let found = metadata::extract(&mut reader)?;
+    let (gps_state, position) = match found.gps() {
+        catalog::Gps::Located { lat, lon } => ("located", Some((lat, lon))),
+        catalog::Gps::Absent => ("absent", None),
+        catalog::Gps::Invalid => ("invalid", None),
+    };
+    Ok(PhotoReadback {
+        gps_state,
+        position,
+        orientation: found.orientation,
+        size: found.width.zip(found.height),
+        make: found.make,
+        model: found.model,
+        captured_utc: found.captured.and_then(|c| c.utc),
+    })
+}
+
 pub use db::{fixture_anchors, Anchor, Store, StoreError, FIXTURE_COUNT, SCHEMA_VERSION};
 
 struct AppState {

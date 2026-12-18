@@ -50,6 +50,16 @@ class EncodingTest(unittest.TestCase):
                     with self.assertRaisesRegex(Blocked, rule):
                         self.gate.text(encode(payload))
 
+    def test_upstream_notice_allowlist_is_exact(self):
+        listed = "ahmed.masud" + "@" + "saf.ai"
+        self.gate.text(("Copyright (C) 2019 Ahmed Masud <" + listed + ">\n").encode())
+        for other in (listed.upper(), "x" + listed, "ahmed.masud" + "@" + "saf.ai.example", UNSAFE):
+            with self.subTest(other=other):
+                with self.assertRaisesRegex(Blocked, "Email rule"):
+                    self.gate.text(("Copyright <" + other + ">").encode())
+        with self.assertRaisesRegex(Blocked, "Email rule"):
+            self.gate.text((listed + " and " + UNSAFE).encode())
+
     def test_unsupported_text_is_refused(self):
         for payload in (b"\xff\x81\x80", b"ordinary\x01text",
                         codecs.BOM_UTF16_LE + b"\x00", b"\x00\x01\x02\x03",
