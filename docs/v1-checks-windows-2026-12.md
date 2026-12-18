@@ -1,8 +1,16 @@
 # Windows V1 checks, 2026-12
 
-Owner merged PRs #198/#199/#200; this run executes the "Photo Mapper V1 checks on Windows"
-runbook on the merged main. Docs only, no app change. Reproduced defects get a note here and
-a separate issue; none was found that required an app change during this run.
+PRs #198/#199/#200 are merged; this run executes the "Photo Mapper V1 checks on Windows"
+runbook on the merged main (a30cd7f). Docs only: no app change was made during this run.
+The tested build contains neither #204 (open, not merged) nor #205 (merged after this run).
+
+Unresolved failures in the tested build and their trackers:
+- Google print refused a page that should print: change proposed in #204, not merged.
+- Installed notices file did not match Settings > About: change in #205, merged after this run and not retested here.
+- Export preview counts shared names that NTFS copies separately: issue #213.
+- Numbered export name exceeds the 200-byte limit: issue #212.
+- Import counts differ from the manifest (truncated JPEGs accepted): issue #214.
+- Blank tiles near 180° were not explained.
 
 Environment: Windows build 26300.10253 (Core/26H2), WebView2 159.0.4402.55, node v26.13.0,
 npm 11.20.0, rustc 1.99.1. App 0.8.1, release build `src-tauri\target\release\photo-mapper.exe`
@@ -88,12 +96,12 @@ dialog selects within one folder). All originals were hashed first.
 | Check | Result | Notes |
 |---|---|---|
 | Preview, default choice | FAIL | verbatim: "18 new files will be copied." and "2 share a name with an earlier photo in this export and are skipped." Choices: "Keep what is in the folder and skip those photos." and "Keep both (save the new ones as “name (2)”)." |
-| Result of that export | FAIL (preview mismatch) | verbatim: "Export finished: 20 of 20 originals copied." The preview said 2 would be skipped, but all 20 landed, each under its own spelling. A filtered preview of just the café pair said "1 new file will be copied. 1 share a name with an earlier photo in this export and are skipped.", so the NFC/NFD pair is counted as a shared name but copied as two files on NTFS. The second shared pair (probably ß/SS) was not isolated. |
+| Result of that export | INCONCLUSIVE (conflict action not recorded; tracker #213) | verbatim: "Export finished: 20 of 20 originals copied." The preview said 2 would be skipped, but all 20 landed, each under its own spelling. A filtered preview of just the café pair said "1 new file will be copied. 1 share a name with an earlier photo in this export and are skipped.", so the NFC/NFD pair is counted as a shared name but copied as two files on NTFS. The second shared pair (probably ß/SS) was not isolated. The report does not record the conflict action selected for this export or the exact names of the second pair, and the run logs are not in the repository; no source for them was found while correcting this report, and the section was not rerun. The default in the app is Skip (src/lib/ExportPanel.svelte); if Skip was selected, 20 copied against 2 skipped is a preview mismatch, and if Keep both was selected, 20 copied is expected. The label stays INCONCLUSIVE until a rerun records the action and both pairs. |
 | Copies match originals | PASS | all 20 destination SHA-256 values equal the originals' values. |
 | Originals unchanged, read-only kept | PASS | 0 changed; both read-only originals still read-only. The copies are not read-only. |
 | Long names | PASS | shortened at the stem, extension kept, to at most 200 bytes: 210 ASCII to 200, 103 é to 102 (200 B), 70 CJK to 69 (199 B), 55 emoji to 50 (200 B). The limit is 200 bytes, not 255. |
 | Export again, same folder | PASS | preview "0 new files will be copied. 18 already there with identical contents, left alone. 2 share a name with an earlier photo in this export and are skipped."; result "Export finished: 0 of 20 originals copied. 20 photos skipped and the file in the folder left as it was." Identical files are not copied again; the earlier note that Windows re-copies identical files was wrong. |
-| Keep both | PASS (note) | "18 photos already there with identical contents saved again as “name (2)”." "2 share a name … saved as “name (2)”."; result "20 of 20 originals copied". 40 files; all 20 "(2)" copies match their originals. A shortened name plus " (2)" reaches 204 bytes, over the 200-byte limit. |
+| Keep both | FAIL (limit exceeded; tracker #212) | "18 photos already there with identical contents saved again as “name (2)”." "2 share a name … saved as “name (2)”."; result "20 of 20 originals copied". 40 files; all 20 "(2)" copies match their originals. A shortened name plus " (2)" reaches 204 bytes, over the 200-byte limit. |
 | Replace over a different read-only file | PASS (no Replace offered) | the app offers no Replace choice. With a different read-only file under an export name, the preview said "1 match a folder, link, read-only or unreadable file; skipped and never replaced."; the file was unchanged afterwards. |
 | 2,000 more photos (about 1 MB each), Cancel partway | PASS | 2,000 imported in about 86 s ("2020 photos in the library"). Cancel message verbatim: "Export cancelled. 109 originals copied before it stopped." The folder held 109 files, all matching; no partial files. |
 | Kill during export | PASS (note) | ended only the launched process with `Stop-Process -Id` after 25 files landed. Relaunch opened the same library (2020 photos). The 25 files all match; no leftover partial file was found. The Map page reports it: "The last export, to <export folder>, did not finish because the app stopped while it ran. Each copy it finished was checked before it got its name, but the app cannot tell which copies those were. To finish, export again, review the name conflicts it shows, and check the skipped and failed photos in the result: skipping protects a file already in the folder, which may be a different photo with the same name." |
