@@ -63,6 +63,8 @@ enum Kind {
     Text(&'static str),
     /// Byte-for-byte copy of another file in the set.
     Copy(String),
+    /// A generated JPEG cut off after this share (in percent) of its bytes, EXIF kept.
+    CutOff(Box<Kind>, usize),
 }
 
 /// What the app's reader must report for an image; `Item::expect` is `None` for a non-image.
@@ -152,7 +154,7 @@ impl Lcg {
 }
 
 fn set_names() -> &'static str {
-    "b2, import-60, bulk-10000, names, export-cancel"
+    "b2, import-60, bulk-10000, names, export-cancel, antimeridian, truncated"
 }
 
 fn plan(set: &str) -> Option<Vec<Item>> {
@@ -328,6 +330,46 @@ fn plan(set: &str) -> Option<Vec<Item>> {
                 ));
             }
         }
+        // Positions beside the 180 degree line, on both sides, for map seam checks.
+        "antimeridian" => {
+            let places = [
+                ("east-179-95.jpg", -16.9, 179.95),
+                ("west-179-95.jpg", -16.9, -179.95),
+                ("east-179-999.jpg", 0.0, 179.999),
+                ("west-179-999.jpg", 0.0, -179.999),
+            ];
+            for (i, (name, lat, lon)) in places.iter().enumerate() {
+                items.push(jpeg_item(
+                    name,
+                    100 + i as u8 * 30,
+                    Some((*lat, *lon)),
+                    Some(1),
+                ));
+            }
+        }
+        // 5 good photos, 5 cut off at 60 percent of their bytes with the EXIF intact, 2 non-images.
+        "truncated" => {
+            for i in 0..5u8 {
+                items.push(jpeg_item(
+                    &format!("whole-{i}.jpg"),
+                    80 + i * 20,
+                    Some((10.0 + i as f64, 20.0 + i as f64)),
+                    Some(1),
+                ));
+                let mut cut = jpeg_item(
+                    &format!("cut-off-{i}.jpg"),
+                    90 + i * 20,
+                    Some((30.0 + i as f64, 40.0 + i as f64)),
+                    Some(1),
+                );
+                if let Kind::Jpeg { .. } = cut.kind {
+                    cut.kind = Kind::CutOff(Box::new(cut.kind), 60);
+                }
+                items.push(cut);
+            }
+            items.push(not_image("not-an-image.jpg", "synthetic text, not an image"));
+            items.push(not_image("notes.txt", "synthetic text"));
+        }
         _ => return None,
     }
     Some(items)
@@ -420,6 +462,11 @@ fn render(kind: &Kind, dir: &Path) -> Vec<u8> {
         }
         Kind::Text(t) => t.as_bytes().to_vec(),
         Kind::Copy(from) => std::fs::read(dir.join(from)).expect("copy source"),
+        Kind::CutOff(inner, percent) => {
+            let mut bytes = render(inner, dir);
+            bytes.truncate(bytes.len() * percent / 100);
+            bytes
+        }
     }
 }
 
