@@ -424,8 +424,10 @@ const SAME_LINE_TOLERANCE: f64 = 2.0;
 /// how much wider or taller its cut-out may come out.
 const SAME_LINE_SHIFT: i64 = 3;
 /// The share of one line's text pixels that must lie on the other's (within a pixel) to be the
-/// same line, both ways round.
-const SAME_LINE_OVERLAP: f64 = 0.85;
+/// same line, both ways round, and the share every stretch about one letter wide must reach on its
+/// own, so that one different word or letter in a long line is not lost among the rest.
+const SAME_LINE_OVERLAP: f64 = 0.92;
+const SAME_LINE_STRETCH: f64 = 0.8;
 /// Blank pixels, with a thin rule in the middle, between two lines side by side in one credit.
 const LINE_SEPARATOR: u32 = 7;
 impl Line {
@@ -482,8 +484,11 @@ impl Line {
         }
         (-SAME_LINE_SHIFT..=SAME_LINE_SHIFT).any(|dx| {
             (-SAME_LINE_SHIFT..=SAME_LINE_SHIFT).any(|dy| {
-                a.lies_on(&b, dx, dy) >= SAME_LINE_OVERLAP
-                    && b.lies_on(&a, -dx, -dy) >= SAME_LINE_OVERLAP
+                a.lies_on(&b, dx, dy).is_some_and(|(all, worst)| {
+                    all >= SAME_LINE_OVERLAP && worst >= SAME_LINE_STRETCH
+                }) && b.lies_on(&a, -dx, -dy).is_some_and(|(all, worst)| {
+                    all >= SAME_LINE_OVERLAP && worst >= SAME_LINE_STRETCH
+                })
             })
         })
     }
@@ -525,25 +530,35 @@ impl Ink {
     }
 
     /// The share of this line's text that lies within a pixel of `other`'s text when this line is
-    /// moved by (`dx`, `dy`).
-    fn lies_on(&self, other: &Ink, dx: i64, dy: i64) -> f64 {
-        let mut hits = 0usize;
+    /// moved by (`dx`, `dy`), over the whole line and in its worst stretch about a letter wide
+    /// that holds text.
+    fn lies_on(&self, other: &Ink, dx: i64, dy: i64) -> Option<(f64, f64)> {
+        let stretch = (self.h / 2).max(4);
+        let n = (self.w / stretch + 1) as usize;
+        let (mut hits, mut of) = (vec![0usize; n], vec![0usize; n]);
         for y in 0..self.h {
             for x in 0..self.w {
                 if self.text[(y * self.w + x) as usize] {
                     let (ox, oy) = (x + dx, y + dy);
+                    let k = (x / stretch) as usize;
+                    of[k] += 1;
                     if ox >= 0
                         && oy >= 0
                         && ox < other.w
                         && oy < other.h
                         && other.near[(oy * other.w + ox) as usize]
                     {
-                        hits += 1;
+                        hits[k] += 1;
                     }
                 }
             }
         }
-        hits as f64 / self.count.max(1) as f64
+        let all = hits.iter().sum::<usize>() as f64 / self.count.max(1) as f64;
+        let worst = (0..n)
+            .filter(|&k| of[k] >= 4)
+            .map(|k| hits[k] as f64 / of[k] as f64)
+            .fold(1.0, f64::min);
+        Some((all, worst))
     }
 }
 
@@ -1127,6 +1142,62 @@ mod tests {
         let wide = RgbImage::from_pixel(140, 10, image::Rgb(WHITE));
         assert!(!b.same_as(&line((wide, 1.0))));
         assert!(!b.same_as(&line((base.0.clone(), 2.0))));
+    }
+
+    /// A line of `letters`, each a fixed pseudo-random glyph of 4 by 5 blobs of 2 px, on white.
+    fn lettered(letters: &[u32]) -> RgbImage {
+        let mut img = RgbImage::from_pixel(letters.len() as u32 * 10 + 8, 16, image::Rgb(WHITE));
+        for (k, &l) in letters.iter().enumerate() {
+            let mut r = l.wrapping_mul(2654435761).wrapping_add(12345);
+            for gy in 0..5u32 {
+                for gx in 0..4u32 {
+                    r = r.wrapping_mul(1664525).wrapping_add(1013904223);
+                    if (r >> 24) % 2 == 0 {
+                        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                            let (x, y) = (4 + k as u32 * 10 + gx * 2 + dx, 3 + gy * 2 + dy);
+                            img.put_pixel(x, y, image::Rgb([30, 30, 30]));
+                        }
+                    }
+                }
+            }
+        }
+        img
+    }
+
+    #[test]
+    fn a_line_differing_in_one_word_is_kept_though_pictures_of_one_line_collapse() {
+        let wrap = |i: RgbImage| Line {
+            image: i,
+            per_css: 1.0,
+            cut: true,
+        };
+        let text: Vec<u32> = (0..40).collect();
+        let mut other = text.clone();
+        // A different provider word amid a long shared line.
+        for (k, l) in other.iter_mut().enumerate().skip(30).take(5) {
+            *l = 100 + k as u32;
+        }
+        let base = wrap(lettered(&text));
+        let varied = |img: &RgbImage| {
+            let mut moved = RgbImage::from_pixel(img.width() + 1, 16, image::Rgb([236, 238, 240]));
+            image::imageops::replace(&mut moved, img, 1, 0);
+            wrap(image::imageops::blur(&moved, 0.6))
+        };
+        assert!(base.same_as(&varied(&lettered(&text))), "same line");
+        assert!(
+            !base.same_as(&varied(&lettered(&other))),
+            "one word differs"
+        );
+        assert!(
+            !base.same_as(&wrap(lettered(&other))),
+            "one word differs, same capture"
+        );
+        let mut one = text.clone();
+        one[20] = 999;
+        assert!(
+            !base.same_as(&varied(&lettered(&one))),
+            "one letter differs"
+        );
     }
 
     #[test]
