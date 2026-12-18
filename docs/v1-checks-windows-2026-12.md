@@ -50,10 +50,19 @@ longitude, latitude −16.9°). Import message verbatim: "Import finished for 5 
 | Print Letter landscape, imagery on, satellite, maximized | FAIL (not by design; cause not diagnosed) | same refusal verbatim; the refusal also occurs maximized. One Paris page should not be refused; the credit-count fix was verified only on macOS. The resume run did not reach the evidence-gathering steps. |
 | Print areas: two areas, key page | INCONCLUSIVE (imagery was off, so #192 was not tested) | 3-page PDF saved: key page white with numbered area frames 1 and 2 and blue labels on the white edge (readable; the #192 contrast note is addressed by the white edge); two white sheets with marker and legend. |
 
-## Section 2 — Esri and MapTiler keys
+## Section 2 — Esri and MapTiler keys (resume run)
 
-NOT RUN: the owner types the keys into Settings themselves, and per the owner's decision a
-different agent will run this section later. No key was typed, read or stored during this run.
+The owner typed both free keys into Settings themselves and removed them afterwards; this run never
+typed, read or stored a key (the key file was only checked by name and size). Fresh isolated library
+with five synthetic photos (Paris and Fiji), online maps on.
+
+| Check | Result | Notes |
+|---|---|---|
+| Esri World Imagery in Paris to the deepest zoom | PASS | imagery drew (street-level detail at the map's deepest zoom); "Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community" shown. |
+| MapTiler satellite in Paris and Fiji | PASS | drew in both with the MapTiler logo and "© MapTiler © OpenStreetMap contributors" links (not clicked). At the deepest zoom at the Fiji photo the picture was dark and tiles were slow to appear for a few seconds before imagery loaded. |
+| Print one Letter page over Esri | PASS | the panel says the page shows the map "with its credit"; the preview showed imagery, title, scale bar, north arrow, legend, the Esri credit line at the foot and "The page shows 1 photo. 753.1 KB PDF."; saved a 771,191 B PDF. |
+| Print over MapTiler | PASS (refused as designed) | with the plan box unticked: "MapTiler's Free plan does not include printing its maps. If your MapTiler plan includes map printing (Flex or Custom), tick that box and make the page again; otherwise pick another map to print over." The box was not ticked. |
+| Keys removed afterwards | PASS | the owner removed both in Settings; the `map-keys.json` file in the profile was 338 B before and was gone afterwards. |
 
 ## Section 3 — export safety on NTFS (resume run)
 
