@@ -16,7 +16,7 @@ are inspected, so every package here should be treated as a possible notice obli
   runtime is), so "dev dependency" is not "does not ship".
 
 - Rust: 472 registry packages, 454 normal or build and 18 test-only.
-- npm: 135 packages, 26 runtime and 109 dev.
+- npm: 138 packages, 26 runtime and 112 dev.
 
 ## Rust packages
 
@@ -514,6 +514,7 @@ are inspected, so every package here should be treated as a possible notice obli
 | @maplibre/mlt | 1.4.0 | (MIT OR Apache-2.0) | runtime dependency |
 | @maplibre/vt-pbf | 4.3.3 | MIT | runtime dependency |
 | @oxc-project/types | 0.160.0 | MIT | dev dependency (may still be bundled) |
+| @playwright/test | 1.63.0 | Apache-2.0 | dev dependency (may still be bundled) |
 | @rolldown/binding-android-arm-eabi | 1.3.4 | MIT | dev dependency (may still be bundled) |
 | @rolldown/binding-android-arm64 | 1.3.4 | MIT | dev dependency (may still be bundled) |
 | @rolldown/binding-darwin-arm64 | 1.3.4 | MIT | dev dependency (may still be bundled) |
@@ -608,6 +609,8 @@ are inspected, so every package here should be treated as a possible notice obli
 | pbf | 5.2.1 | BSD-3-Clause | runtime dependency |
 | picocolors | 1.1.1 | ISC | dev dependency (may still be bundled) |
 | picomatch | 4.0.7 | MIT | dev dependency (may still be bundled) |
+| playwright | 1.63.0 | Apache-2.0 | dev dependency (may still be bundled) |
+| playwright-core | 1.63.0 | Apache-2.0 | dev dependency (may still be bundled) |
 | postcss | 8.5.34 | MIT | dev dependency (may still be bundled) |
 | potpack | 2.1.0 | ISC | runtime dependency |
 | protocol-buffers-schema | 3.6.1 | MIT | runtime dependency |
