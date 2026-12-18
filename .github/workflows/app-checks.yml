@@ -55,3 +55,29 @@ jobs:
       - name: Dependency inventory is current
         if: steps.present.outputs.app == 'yes'
         run: python3 tools/gen_inventory.py --check
+  browser-ui:
+    name: browser-ui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch exact head
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$HEAD"
+          git checkout --detach "$HEAD"
+          test "$(git rev-parse HEAD)" = "$HEAD"
+      - name: Skip revisions without browser tests
+        id: present
+        run: |
+          if test -f playwright.config.ts; then echo "e2e=yes" >> "$GITHUB_OUTPUT"; else echo 'No browser tests in this revision; not applicable.'; fi
+      - name: Install dependencies and Chromium
+        if: steps.present.outputs.e2e == 'yes'
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Browser UI tests (mocked native bridge)
+        if: steps.present.outputs.e2e == 'yes'
+        run: npm run e2e
