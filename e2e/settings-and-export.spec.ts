@@ -33,7 +33,7 @@ test('export covers only the photos the filters leave listed', async ({ page }) 
   await page.getByLabel('File name contains').fill('0001');
   await page.getByRole('button', { name: /Export originals \(1\)/ }).click();
   await page.getByRole('button', { name: 'Choose folder…' }).click();
-  await expect(page.getByText('1 new file will be copied.')).toBeVisible();
+  await expect(page.getByText('1 file will be copied.')).toBeVisible();
   const [sent] = await calls(page, 'export_preview');
   expect(sent).toEqual({ ids: [1] });
   // The copy itself must get the same filtered list, not only the preview.
