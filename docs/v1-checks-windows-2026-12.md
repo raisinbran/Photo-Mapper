@@ -110,17 +110,22 @@ exists at `src-tauri\target\release\bundle\nsis\Photo Mapper_0.8.1_x64-setup.exe
 identical to the Section 0 record — and `changes/` carries 24 change notes, including the
 hover one for #143. The installer was not executed and the notices were not walked.
 
-## Section 7 — 1,000-photo timing and memory (partly run)
+## Section 7 — 1,000-photo timing and memory (resume run)
 
 1,000 synthetic 4000×3000 JPEGs (about 3.1 GB, GPS inside one town-sized area, four camera
-models), fresh isolated library, online maps off.
+models), fresh isolated library, online maps off. Driven with real pointer input and key
+presses; results read from the app's own text.
 
 | Check | Result | Notes |
 |---|---|---|
 | Import | PASS (time not measured) | "Import finished for 1000 selected files. 1000 new photos added. 1000 photos in the library, 1000 with a location." The stopwatch figure was lost: the app's accessibility tree became too slow to poll during the import, so only "a few minutes" is known. |
-| Map usable after, fresh launch before import | PASS | 1363 ms from page start. A later launch measured after an import showed 325129 ms because the page had been busy for minutes; not comparable. |
-| Pan and zoom test, 1,000 photos | PASS | "899 frames: median 5.6 ms, 95th percentile 5.8 ms, slowest 8.2 ms." (third of three runs; the first two were not read). |
-| Time pictures here, filters, memory, hover cards | NOT RUN | not reached. |
+| Map usable after | PASS | 1363 ms on a fresh launch before any import; 679 ms on a relaunch with the 1,000-photo library. A launch measured while an import ran showed 325129 ms because the page had been busy; not comparable. |
+| Pan and zoom test | PASS | "899 frames: median 5.6 ms, 95th percentile 5.8 ms, slowest 8.2 ms." (third of three runs; the other two were not read.) |
+| Time pictures here, three runs | PASS | "No new preview requests: median 11.1 ms, 95th percentile 15.8 ms, slowest 15.8 ms, over 3 stops." / "median 11.1 ms, 95th percentile 16.0 ms, slowest 16.0 ms, over 3 stops." / "median 10.9 ms, 95th percentile 11.2 ms, slowest 11.2 ms, over 3 stops." View: about 7 separate picture cards on screen. The test stops with no result if the pointer or a card is touched while it runs (two earlier attempts did). |
+| Camera filter | PASS | list updated to "250 of 1000 shown" within about 150 ms of the key press. Measured by polling the app's own count text, which has about 240 ms resolution; so "under about a quarter of a second", not an exact figure. |
+| Date range filter (arrow keys on the From field) | PASS | "0 of 1000 shown" about 126 ms after the arrow that completed the date; two more arrow presses gave "888 of 1000 shown" in about 116 ms. Same polling limit. |
+| Memory | PASS (note) | app plus its WebView2 child processes (7 processes, working set): 440 MB after a relaunch on the 1,000-photo library, 511 MB after the diagnostics and hover test. Not read immediately after the import (the app was relaunched first). |
+| Hover cards (150 ms target) | PASS | "Picture already in memory: median 4.7 ms, 95th percentile 9.9 ms, slowest 14.3 ms, over 90 cards." "Picture read when the card opened: no cards. 0 closed before the picture showed, 0 with no picture to time." 46 different photos over several panned views, each visited twice, one second per card, real pointer moves. Every card counted as already in memory, so the slower read-from-disk path was not exercised here. Timing stopped afterwards ("Stop timing hover cards"). |
 
 ## Section 8 — layout and keyboard
 
