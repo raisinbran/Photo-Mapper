@@ -121,6 +121,13 @@ export function summarizePreview(p: ExportPreview): PreviewSummary {
   };
 }
 
+/** How many files the export will write under the chosen policy; the review headline must match the copy step. */
+export function willCopy(s: PreviewSummary, policy: ConflictPolicy): number {
+  if (policy === 'rename') return s.fresh + s.identical + s.different + s.blocked + s.sharedNames;
+  if (policy === 'replace') return s.fresh + s.different + s.sharedNames;
+  return s.fresh;
+}
+
 /** What each kind of conflict will do under the chosen policy; only kinds that occur are listed. */
 export function policyNotes(s: PreviewSummary, policy: ConflictPolicy): string[] {
   const keepBoth = policy === 'rename';
