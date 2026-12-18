@@ -415,11 +415,20 @@ fn collision_key(name: &str) -> String {
         .collect()
 }
 
+/// "name (n).ext", with the stem shortened so the whole name stays within `MAX_NAME` bytes.
 fn numbered(name: &str, n: u32) -> String {
-    match name.rfind('.') {
-        Some(dot) if dot > 0 => format!("{} ({n}){}", &name[..dot], &name[dot..]),
-        _ => format!("{name} ({n})"),
-    }
+    let suffix = format!(" ({n})");
+    let dot = match name.rfind('.') {
+        Some(dot) if dot > 0 => dot,
+        _ => name.len(),
+    };
+    let (stem, ext) = name.split_at(dot);
+    let room = MAX_NAME.saturating_sub(ext.len() + suffix.len());
+    let keep = (0..=room.min(stem.len()))
+        .rev()
+        .find(|i| stem.is_char_boundary(*i))
+        .unwrap_or(0);
+    format!("{}{suffix}{ext}", &stem[..keep])
 }
 
 /// The export item for a catalogued photo. The original is resolved inside its approved root the
@@ -1001,33 +1010,26 @@ pub fn run_with(
         };
         // The preview counts these as sharing a name, so the copy must too, whatever the
         // destination's file system thinks: NTFS keeps "café" (NFC) and "café" (NFD) apart.
-        let renamed;
-        let item = match (first, policy) {
-            (false, OnConflict::Skip) => {
-                report.skipped += 1;
-                report.results.push(FileResult {
-                    id: item.id,
-                    outcome: Outcome::SkippedExists,
-                    saved_as: None,
-                    temp_left: None,
-                });
-                progress(i + 1, items.len());
-                continue;
-            }
-            // A name that is already taken is numbered by the copy itself; only a distinct
-            // spelling the file system would keep apart needs the number added here.
-            (false, OnConflict::Rename)
-                if dest.join(safe_name(&item.name)).symlink_metadata().is_err() =>
-            {
-                renamed = Item {
-                    name: numbered(&safe_name(&item.name), 2),
-                    ..item.clone()
-                };
-                &renamed
-            }
-            _ => item,
+        // A later photo sharing a name never takes the plain spelling, even where the file
+        // system would keep the two apart: Skip leaves it out and Keep both numbers it, so the
+        // result matches the preview.
+        if !first && policy == OnConflict::Skip {
+            report.skipped += 1;
+            report.results.push(FileResult {
+                id: item.id,
+                outcome: Outcome::SkippedExists,
+                saved_as: None,
+                temp_left: None,
+            });
+            progress(i + 1, items.len());
+            continue;
+        }
+        let start = if !first && policy == OnConflict::Rename {
+            2
+        } else {
+            1
         };
-        let result = export_one(item, dest, policy, stamp);
+        let result = export_one_from(item, dest, policy, stamp, &remove_file, start);
         match result.outcome {
             Outcome::Copied => report.copied += 1,
             Outcome::Replaced => report.replaced += 1,
@@ -1040,16 +1042,25 @@ pub fn run_with(
     Ok(report)
 }
 
-fn export_one(item: &Item, dest: &Path, policy: OnConflict, stamp: Option<Stamp>) -> FileResult {
-    export_one_with(item, dest, policy, stamp, &remove_file)
-}
-
+#[cfg(test)]
 fn export_one_with(
     item: &Item,
     dest: &Path,
     policy: OnConflict,
     stamp: Option<Stamp>,
     remove: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> FileResult {
+    export_one_from(item, dest, policy, stamp, remove, 1)
+}
+
+/// `start` is the first name tried: 1 is the plain name, 2 begins at "name (2)".
+fn export_one_from(
+    item: &Item,
+    dest: &Path,
+    policy: OnConflict,
+    stamp: Option<Stamp>,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+    start: u32,
 ) -> FileResult {
     let fail = |outcome| FileResult {
         id: item.id,
@@ -1081,7 +1092,7 @@ fn export_one_with(
             }
         }
     };
-    publish(item, dest, &name, policy, temp, hard_link, remove)
+    publish_from(item, dest, &name, policy, temp, hard_link, remove, start)
 }
 
 pub(crate) fn is_read_only(path: &Path) -> bool {
@@ -1179,7 +1190,21 @@ fn gave_up(
 }
 
 /// Tries the final name (and, when renaming, the next free numbered ones) until one is created.
+#[cfg(test)]
 fn publish(
+    item: &Item,
+    dest: &Path,
+    name: &str,
+    policy: OnConflict,
+    temp: Temp,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> FileResult {
+    publish_from(item, dest, name, policy, temp, link, remove, 1)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_from(
     item: &Item,
     dest: &Path,
     name: &str,
@@ -1187,8 +1212,9 @@ fn publish(
     mut temp: Temp,
     link: impl Fn(&Path, &Path) -> std::io::Result<()>,
     remove: &dyn Fn(&Path) -> std::io::Result<()>,
+    start: u32,
 ) -> FileResult {
-    let mut n = 1;
+    let mut n = start;
     loop {
         let candidate = if n == 1 {
             name.to_string()
@@ -2167,6 +2193,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn keep_both_numbers_within_the_name_limit_and_continues_the_sequence() {
+        // Case-only twins at the limit: the second spelling must still get its " (2)".
+        let long = "a".repeat(196);
+        let (x, y) = (
+            format!("{long}.jpg"),
+            format!("{}.JPG", long.to_uppercase()),
+        );
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let items = [
+            item(1, src.path(), &x, b"first"),
+            item(2, src.path(), &y, b"second"),
+        ];
+        let r = go(&items, dst.path(), OnConflict::Rename);
+        let second = r.results[1].saved_as.clone().unwrap();
+        assert!(second.ends_with(" (2).JPG"), "{second}");
+        assert!(second.len() <= MAX_NAME, "{} bytes", second.len());
+        assert_eq!(files_in(dst.path()).len(), 2);
+
+        // An occupied "name (2)" moves on to "name (3)", never "name (2) (2)".
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        std::fs::write(dst.path().join("cafe\u{301} (2).jpg"), b"old").unwrap();
+        let items = [
+            item(1, src.path(), "caf\u{e9}.jpg", b"first"),
+            item(2, src.path(), "cafe\u{301}.jpg", b"second"),
+        ];
+        let r = go(&items, dst.path(), OnConflict::Rename);
+        assert_eq!(
+            r.results[1].saved_as.as_deref(),
+            Some("cafe\u{301} (3).jpg")
+        );
     }
 
     #[test]
