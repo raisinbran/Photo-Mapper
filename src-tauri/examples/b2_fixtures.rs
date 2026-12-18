@@ -255,7 +255,6 @@ fn plan(set: &str) -> Option<Vec<Item>> {
                 long.as_str(),
                 "with spaces & (parens) #1",
                 "caf\u{e9}-NFC",
-                "cafe\u{301}-NFD",
                 "\u{65e5}\u{672c}\u{8a9e}-\u{5199}\u{771f}",
                 "\u{dc}n\u{ef}c\u{f6}d\u{e9}-\u{f1}",
                 "emoji-\u{1f30d}",
@@ -263,6 +262,13 @@ fn plan(set: &str) -> Option<Vec<Item>> {
                 "dots.in.name.v2",
                 "-leading-dash",
             ];
+            // macOS folds NFC and NFD names into one file, so the NFD twin exists only elsewhere.
+            let nfd = "cafe\u{301}-NFD";
+            let names: Vec<&str> = names
+                .iter()
+                .copied()
+                .chain((!cfg!(target_os = "macos")).then_some(nfd))
+                .collect();
             for (i, n) in names.iter().enumerate() {
                 items.push(jpeg_full(
                     &format!("{n}.jpg"),
@@ -424,8 +430,15 @@ fn write_set(dir: &Path, items: &[Item]) {
     );
     for item in items {
         let path = dir.join(&item.name);
-        std::fs::write(&path, render(&item.kind, dir))
+        // create_new: a name collision (e.g. NFC/NFD names on macOS) must fail, never overwrite.
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap_or_else(|e| panic!("{}: {e} (two names may map to one file)", item.name));
+        std::io::Write::write_all(&mut file, &render(&item.kind, dir))
             .unwrap_or_else(|e| panic!("{}: {e}", item.name));
+        drop(file);
         if item.readonly {
             let mut perms = std::fs::metadata(&path).unwrap().permissions();
             perms.set_readonly(true);
@@ -586,6 +599,37 @@ mod tests {
         assert_eq!(plan("bulk-10000").unwrap().len(), 10_000);
         assert_eq!(plan("export-cancel").unwrap().len(), 40);
         assert!(plan("nope").is_none());
+    }
+
+    #[test]
+    fn names_set_has_the_platform_count_and_distinct_names() {
+        let items = plan("names").unwrap();
+        let expected = if cfg!(target_os = "macos") { 12 } else { 13 };
+        assert_eq!(items.len(), expected);
+    }
+
+    #[test]
+    fn write_refuses_to_overwrite() {
+        let dir = scratch("clash");
+        clean(&dir);
+        let mut items = plan("b2").unwrap();
+        items.truncate(1);
+        items.push(jpeg_item("north-east.jpg", 1, None, None));
+        let r = std::panic::catch_unwind(|| write_set(&scratch("clash"), &items));
+        clean(&dir);
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn seconds_never_round_up_to_sixty() {
+        // 0.99999999 degrees is 59 min 59.99996 s, which used to round to 60.00 s.
+        let dir = scratch("sixty");
+        clean(&dir);
+        let item = jpeg_item("edge.jpg", 50, Some((0.99999999, -0.99999999)), Some(1));
+        write_set(&dir, std::slice::from_ref(&item));
+        let problems = verify(&dir, &[item]);
+        clean(&dir);
+        assert!(problems.is_empty(), "{problems:?}");
     }
 
     #[test]

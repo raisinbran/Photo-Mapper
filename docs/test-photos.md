@@ -23,13 +23,13 @@ Run it before blaming the app for a surprising import result.
 | `b2` | 13 | The original import check: four hemispheres, 0,0, a rotated photo, a PNG, a duplicate, a fake `.jpg`, a `.txt`. Counts in `docs/b2-native-verification.md`. |
 | `import-60` | 60 | 50 with a location, 10 without; two camera models; 600x400 pictures. |
 | `bulk-10000` | 10,000 | Three cameras, random positions, tiny pictures. About 15 seconds to write and verify on a laptop. |
-| `names` | 13 | A 145-character name, spaces, `&`, `#`, parentheses, NFC and NFD accents, CJK, Cyrillic, emoji, `.JPG`, `.jpeg`, and one read-only file. |
+| `names` | 13 (12 on macOS) | A 145-character name, spaces, `&`, `#`, parentheses, NFC and NFD accents, CJK, Cyrillic, emoji, `.JPG`, `.jpeg`, and one read-only file. macOS folds NFC and NFD names into one file, so the NFD twin is skipped there. |
 | `export-cancel` | 40 | 4 MiB each (160 MiB), so an import or export can be cancelled part-way. |
 
 Notes:
 
 - Sets are deterministic (fixed seeds), so two machines produce the same photos.
-- The folder must be empty. Delete a set with the usual tools; on Windows clear the read-only flag
+- The folder must be empty, and a name collision fails loudly instead of overwriting. Delete a set with the usual tools; on Windows clear the read-only flag
   of `read-only.jpg` first.
 - Use an isolated profile (`PHOTO_MAPPER_PROFILE`), never a real library.
 - `cargo test` runs the generator's tests: each small set is written and verified, and a wrong
