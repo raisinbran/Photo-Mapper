@@ -178,7 +178,15 @@ exactly. The app's real minimum is 960×600 logical pixels; that size was not tr
 
 ## Cleanup
 
-After every section had a result, the run-created `<temp>` folders were deleted and nothing
-else: `<temp>\pm-v1-fixtures` (generator, UIA/screenshot drivers, manifests, shot and
-export folders, scratch Rust probe) and `<temp>\pm-v1-profiles` (the five isolated profiles
-used here). No repository content was deleted; the normal library was never opened.
+After every section had a result and the report was pushed, the folders this resume run created under
+`<temp>` were deleted and nothing else: the generator and UI drivers, the screenshot and
+frame captures, the fixture sets (500, 1,000, 2,000 and the small ones), the export and PDF output
+folders, the Mac-backup staging folders and the isolated profiles. The owner's cloud copy of the backup
+and fixtures was left alone, as were the build and the checkout. The normal library was never opened and
+no repository content was deleted.
+
+Incident, unverified: during the first 1,000-photo import attempt the app was not in front when
+input was sent, so a pasted fixture folder path, Ctrl+A, Enter and some mouse clicks may have gone to
+another application window (the Claude desktop app). The owner was told and asked to look for a stray
+message; this run cannot confirm whether one arrived. Guards that refuse to send input unless the
+foreground window belongs to the launched app were added afterwards and used for the rest of the run.
