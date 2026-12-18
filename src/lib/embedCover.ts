@@ -21,12 +21,21 @@ export const LAYERS_BUTTON: Box = { left: 10, bottom: 10, width: 42, height: 43 
  */
 export const EMBED_LEFT_CUT = LAYERS_BUTTON.left + LAYERS_BUTTON.width + 4;
 
+/**
+ * The strip cut off the left of Google's page for a map `mapWidth` px wide. None where the page
+ * would be narrower than `MIN_PANEL_WIDTH`: Google's links row was only measured that wide and
+ * wider, and on a narrower page it may reach the left edge, so the layers button is left showing.
+ */
+export function leftCut(mapWidth: number): number {
+  return mapWidth + EMBED_LEFT_CUT >= MIN_PANEL_WIDTH ? EMBED_LEFT_CUT : 0;
+}
+
 /** Height in px of the strip cut off the top of Google's page; its "Open in Maps" card is shorter. */
 export const EMBED_TOP_CUT = 56;
 
 /** Google's page width for a map `mapWidth` px wide. */
 export function pageWidth(mapWidth: number): number {
-  return mapWidth + EMBED_LEFT_CUT;
+  return mapWidth + leftCut(mapWidth);
 }
 
 /**
@@ -60,7 +69,7 @@ export function googleLinksRow(frameWidth: number): Box {
   return { left: frameWidth - 552, bottom: 0, width: 552, height: 14 };
 }
 
-/** Narrower pages do not get the blur: Google's links row was only measured at this width. */
+/** Narrower pages get no left cut and no blur: Google's links row was only measured at this width. */
 export const MIN_PANEL_WIDTH = 780;
 
 /** The gap in px the blur keeps from the logo, at least. */

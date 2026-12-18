@@ -12,7 +12,7 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
-  import { EMBED_LEFT_CUT, EMBED_TOP_CUT, cameraCover, coverShown, pageAtRest, pageWidth } from './embedCover';
+  import { EMBED_TOP_CUT, cameraCover, coverShown, leftCut, pageAtRest, pageWidth } from './embedCover';
   import type { Located } from './geo';
   import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
@@ -106,9 +106,10 @@
    * and swapped in once it has loaded. Google's own logo and copyright, along the bottom of the
    * page, are never covered or cropped at rest: the page ends exactly at the map's bottom and right
    * edges. A strip along the top is cut off, which hides the page's "Open in Maps" card, and one
-   * along the left, which hides its layers button; the map panel itself keeps its size.
+   * along the left, which hides its layers button (only on a map wide enough, see `leftCut`); the
+   * map panel itself keeps its size. Each page keeps the left cut it was made for.
    */
-  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; ready: boolean };
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; ready: boolean };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
   /** Bumped on every camera change, so each page's position is worked out again. */
@@ -122,11 +123,11 @@
   const DEFAULT_MAX_ZOOM = 22;
 
   /**
-   * The map pixel under the page's centre: the page is taller and wider than the map by the cut
-   * strips, so it sits half a strip high and half a strip to the left.
+   * The map pixel under the centre of a page with left cut `cut`: the page is taller and wider than
+   * the map by the cut strips, so it sits half a strip high and half a strip to the left.
    */
-  function embedCentrePx(): [number, number] {
-    return [container.clientWidth / 2 - EMBED_LEFT_CUT / 2, container.clientHeight / 2 - EMBED_TOP_CUT / 2];
+  function embedCentrePx(cut: number): [number, number] {
+    return [container.clientWidth / 2 - cut / 2, container.clientHeight / 2 - EMBED_TOP_CUT / 2];
   }
 
   /** How far a page is shifted and scaled to keep its centre under the same place on the moving map. */
@@ -135,7 +136,7 @@
     // does not throw the page a whole world away.
     const lng = page.lng + 360 * Math.round((map!.getCenter().lng - page.lng) / 360);
     const p = map!.project([lng, page.lat]);
-    const [cx, cy] = embedCentrePx();
+    const [cx, cy] = embedCentrePx(page.cut);
     return { dx: p.x - cx, dy: p.y - cy, scale: 2 ** (map!.getZoom() - page.zoom) };
   }
 
@@ -191,13 +192,14 @@
     // centre, so its clipped top strip leaves Google's logo and copyright on the panel's bottom
     // edge. The centre is sent exactly. Near the poles `embedView` clamps the latitude and returns
     // the centre it really asked for, so the page stays aligned (the patches hide while it is shifted).
-    const c = m.unproject(embedCentrePx()).wrap();
-    return embedView(which, c.lat, c.lng, Math.round(m.getZoom()));
+    const cut = leftCut(container.clientWidth);
+    const c = m.unproject(embedCentrePx(cut)).wrap();
+    return { ...embedView(which, c.lat, c.lng, Math.round(m.getZoom())), cut };
   }
 
   function loadEmbedPage() {
     if (!map || !embedShown) return;
-    const { src, lng, lat, zoom } = embedFor(embedShown, map);
+    const { src, lng, lat, zoom, cut } = embedFor(embedShown, map);
     const current = embedPages.find((p) => p.ready);
     if (current?.src === src) {
       embedPages = [current];
@@ -205,7 +207,7 @@
     }
     if (embedPages.some((p) => !p.ready && p.src === src)) return;
     // Keep the page on screen and at most one loading; a newer view replaces a page still loading.
-    embedPages = [...(current ? [current] : []), { key: ++embedKey, src, lng, lat, zoom, ready: false }];
+    embedPages = [...(current ? [current] : []), { key: ++embedKey, src, lng, lat, zoom, cut, ready: false }];
   }
 
   /** A loaded page waits a moment for its imagery to draw, then replaces the one on screen. */
@@ -1175,7 +1177,7 @@
         title="Google map under the photos"
         src={page.src}
         class:loading={!page.ready}
-        style="left: -{EMBED_LEFT_CUT}px; top: -{EMBED_TOP_CUT}px; width: calc(100% + {EMBED_LEFT_CUT}px); height: calc(100% + {EMBED_TOP_CUT}px); {pageStyle(page, cameraTick)}"
+        style="left: -{page.cut}px; top: -{EMBED_TOP_CUT}px; width: calc(100% + {page.cut}px); height: calc(100% + {EMBED_TOP_CUT}px); {pageStyle(page, cameraTick)}"
         sandbox="allow-scripts allow-same-origin"
         referrerpolicy="no-referrer"
         tabindex="-1"

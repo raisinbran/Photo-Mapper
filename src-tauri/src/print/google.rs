@@ -427,8 +427,9 @@ impl Line {
     }
 
     /// Whether this line should be printed rather than `other`: a line cut out of the bar
-    /// before a whole bar (which would print Google's links), then the wider, which names more
-    /// providers.
+    /// before a whole bar (which would print Google's links), then the wider. The line is a
+    /// picture, so the app cannot read which providers it names: width is only a rough guide,
+    /// and a provider named only on a narrower line of the same page is not printed.
     fn better_than(&self, other: &Line) -> bool {
         (self.cut, self.css_width) > (other.cut, other.css_width)
     }
@@ -512,7 +513,7 @@ impl Session {
 
     /// Adds one picture of `page`: `shot` is the map's usable part, which shows `at`, and
     /// `credit` Google's credit line from the same picture. Of the different lines a page's
-    /// pictures show, the one naming the most providers is printed. A page's pictures come together:
+    /// pictures show, one is printed (see `Line::better_than`). A page's pictures come together:
     /// moving on to another page finishes the one before. Refused when the place does not match
     /// the part of the window kept, misses the page, or shows what another place already showed
     /// (Google's map was then showing something else, such as a consent or error page).
@@ -913,8 +914,8 @@ mod tests {
 
     #[test]
     fn of_the_different_credit_lines_only_the_widest_is_printed_and_none_is_refused() {
-        // G4: views can name other providers. Each page prints one line, the one naming the
-        // most providers; however many different lines the views show, the page is made.
+        // G4: views can name other providers. Each page prints one line, the widest; however
+        // many different lines the views show, the page is made.
         let item = |words: u32| (60 + 40 * words, words);
         let line = |words: u32| -> Credit {
             let b = bar(&[(90, 2), item(words), (41, 1), (101, 4)], [50, 60, 40]);
@@ -945,6 +946,27 @@ mod tests {
             printed.width()
         );
         assert!(scenes[0].attribution.is_empty());
+    }
+
+    #[test]
+    fn the_wider_line_is_printed_even_when_a_narrower_one_has_more_words() {
+        // Width, not the number of names, picks the line: one long name (2 words, 330 px) is
+        // printed over three short ones (6 words, 250 px). The app cannot read the names.
+        let long = bar(&[(90, 2), (330, 2), (41, 1), (101, 4)], [50, 60, 40]);
+        let many = bar(&[(90, 2), (250, 6), (41, 1), (101, 4)], [50, 60, 40]);
+        let mut scenes = vec![scene(strip_area())];
+        let mut s = session(plans(&scenes, 50.0, 4000));
+        let [west, east] = halves();
+        s.add(0, &textured(1), west, (many, 1.0)).unwrap();
+        s.add(0, &textured(2), east, (long, 1.0)).unwrap();
+        s.finish(&mut scenes, 50.0, 4000).unwrap();
+        let credit = scenes[0].map_credit.as_ref().unwrap();
+        let printed = image::load_from_memory(&credit.strip.bytes).unwrap();
+        assert!(
+            (330 - 12..=330).contains(&printed.width()),
+            "{}",
+            printed.width()
+        );
     }
 
     #[test]

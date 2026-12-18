@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMBED_LEFT_CUT, pageAtRest, pageWidth, MIN_CAMERA_CLEARANCE, cameraButton, cameraCover, gapY, LAYERS_BUTTON, MIN_CLEARANCE, MIN_PANEL_WIDTH, coverShown, gapX, googleLinksRow, googleLogo } from './embedCover';
+import { EMBED_LEFT_CUT, leftCut, pageAtRest, pageWidth, MIN_CAMERA_CLEARANCE, cameraButton, cameraCover, gapY, LAYERS_BUTTON, MIN_CLEARANCE, MIN_PANEL_WIDTH, coverShown, gapX, googleLinksRow, googleLogo } from './embedCover';
 
 describe('Google\'s dead buttons', () => {
   it('cuts the whole layers button off the map, shadow included', () => {
@@ -8,16 +8,33 @@ describe('Google\'s dead buttons', () => {
     expect(right).toBeLessThanOrEqual(-4);
   });
 
-  it('leaves Google\'s logo and links row inside the map at every width', () => {
-    for (let w = 300; w <= 4000; w += 7) {
+  it('leaves Google\'s logo and whole links row inside the map at every width', () => {
+    for (let w = 300; w <= 4000; w += 1) {
+      const cut = leftCut(w);
       const page = pageWidth(w);
+      expect(page).toBe(w + cut);
       const logo = googleLogo(page);
       // The logo, moved into the map's px, starts right of the map's left edge.
-      expect(logo.left - EMBED_LEFT_CUT).toBeGreaterThanOrEqual(0);
-      // The links row is right-aligned, and the page's right edge is the map's.
-      const links = googleLinksRow(page);
-      expect(links.left + links.width - EMBED_LEFT_CUT).toBe(w);
+      expect(logo.left - cut).toBeGreaterThanOrEqual(0);
+      if (cut > 0) {
+        // The page is as wide as the measured layout or wider, so the whole row, right-aligned on
+        // the map's right edge, starts inside the map.
+        expect(page).toBeGreaterThanOrEqual(MIN_PANEL_WIDTH);
+        const links = googleLinksRow(page);
+        expect(links.left - cut).toBeGreaterThanOrEqual(0);
+        expect(links.left + links.width - cut).toBe(w);
+      } else {
+        // Narrower: the row was not measured there, so nothing of Google's page is cut.
+        expect(page).toBeLessThan(MIN_PANEL_WIDTH);
+      }
     }
+  });
+
+  it('cuts the left strip only where the page is at least the measured width', () => {
+    // The review's case: a 300 px map would put a 552 px row 252 px left of the map.
+    expect(leftCut(300)).toBe(0);
+    expect(leftCut(MIN_PANEL_WIDTH - EMBED_LEFT_CUT - 1)).toBe(0);
+    expect(leftCut(MIN_PANEL_WIDTH - EMBED_LEFT_CUT)).toBe(EMBED_LEFT_CUT);
   });
 
   it('blurs the camera button, keeping clear of the logo and the links row', () => {
