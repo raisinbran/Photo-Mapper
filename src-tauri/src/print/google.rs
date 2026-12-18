@@ -996,7 +996,7 @@ mod tests {
     }
 
     /// Pages whose maps are wide, to see lines fit beside each other.
-    fn credit_of(lines: &[u32], scenes: &mut Vec<Scene>) -> MapCredit {
+    fn credit_of(lines: &[u32], scenes: &mut [Scene]) -> MapCredit {
         let item = |words: u32| (60 + 40 * words, words);
         let mut s = session(plans(scenes, 50.0, 4000));
         let [west, east] = halves();
