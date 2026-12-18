@@ -408,6 +408,7 @@ mod tests {
             drawings: Vec::new(),
             outlines: Vec::new(),
             backdrop: None,
+            map_credit: None,
         }
     }
 

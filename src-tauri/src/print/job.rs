@@ -168,6 +168,7 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         photos,
         drawings,
         backdrop: None,
+        map_credit: None,
         outlines: Vec::new(),
     })
 }

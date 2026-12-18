@@ -12,7 +12,7 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
-  import { COVER, cameraCover, coverShown, pageAtRest } from './embedCover';
+  import { EMBED_LEFT_CUT, EMBED_TOP_CUT, cameraCover, coverShown, pageAtRest, pageWidth } from './embedCover';
   import type { Located } from './geo';
   import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
@@ -104,16 +104,16 @@
    * picked. Each page is built for one centre and whole zoom step; while the map moves, the shown
    * page is shifted and scaled to follow, and after the move a new page is loaded for the new view
    * and swapped in once it has loaded. Google's own logo and copyright, along the bottom of the
-   * page, are never covered or cropped at rest: the page ends exactly at the map's bottom edge.
-   * Only a strip along the top is cut off, which hides the page's "Open in Maps" card; the map
-   * panel itself keeps its size.
+   * page, are never covered or cropped at rest: the page ends exactly at the map's bottom and right
+   * edges. A strip along the top is cut off, which hides the page's "Open in Maps" card, and one
+   * along the left, which hides its layers button; the map panel itself keeps its size.
    */
   type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; ready: boolean };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
   /** Bumped on every camera change, so each page's position is worked out again. */
   let cameraTick = $state(0);
-  /** The map's width, for the patch over Google's layers button. */
+  /** The map's width, for the blur over Google's camera button. */
   let mapWidth = $state(0);
   let embedTimer: ReturnType<typeof setTimeout> | undefined;
   /** The whole zoom step last asked for after a move, so an unreachable one is asked for once. */
@@ -121,12 +121,12 @@
   /** The deepest zoom MapLibre allows by default; restored when Google is no longer shown. */
   const DEFAULT_MAX_ZOOM = 22;
 
-  /** Height in px of the strip cut off the top of Google's page; the page's own button card is shorter than this. */
-  const EMBED_TOP_CUT = 56;
-
-  /** The map pixel under the page's centre: the page is taller than the map by the cut strip, so it sits half a strip high. */
+  /**
+   * The map pixel under the page's centre: the page is taller and wider than the map by the cut
+   * strips, so it sits half a strip high and half a strip to the left.
+   */
   function embedCentrePx(): [number, number] {
-    return [container.clientWidth / 2, container.clientHeight / 2 - EMBED_TOP_CUT / 2];
+    return [container.clientWidth / 2 - EMBED_LEFT_CUT / 2, container.clientHeight / 2 - EMBED_TOP_CUT / 2];
   }
 
   /** How far a page is shifted and scaled to keep its centre under the same place on the moving map. */
@@ -146,9 +146,9 @@
   }
 
   /**
-   * True only while the page on screen sits exactly where it was loaded. The patches over Google's
-   * dead buttons are fixed, so while the page is moved or scaled (a pan, a zoom, or an old page
-   * waiting for its replacement) they are hidden: they could otherwise land on Google's links row.
+   * True only while the page on screen sits exactly where it was loaded. The blur over Google's
+   * dead camera button is fixed, so while the page is moved or scaled (a pan, a zoom, or an old
+   * page waiting for its replacement) it is hidden: it could otherwise land on Google's links row.
    */
   function embedAtRest(_tick: number): boolean {
     if (!map) return false;
@@ -1175,21 +1175,17 @@
         title="Google map under the photos"
         src={page.src}
         class:loading={!page.ready}
-        style={pageStyle(page, cameraTick)}
+        style="left: -{EMBED_LEFT_CUT}px; top: -{EMBED_TOP_CUT}px; width: calc(100% + {EMBED_LEFT_CUT}px); height: calc(100% + {EMBED_TOP_CUT}px); {pageStyle(page, cameraTick)}"
         sandbox="allow-scripts allow-same-origin"
         referrerpolicy="no-referrer"
         tabindex="-1"
         onload={() => embedLoaded(page.key)}
       ></iframe>
     {/each}
-    {#if coverShown(mapWidth) && embedAtRest(cameraTick)}
-      <div
-        class="layers-cover"
-        style="left: {COVER.left}px; bottom: {COVER.bottom}px; width: {COVER.width}px; height: {COVER.height}px;"
-      ></div>
+    {#if coverShown(pageWidth(mapWidth)) && embedAtRest(cameraTick)}
       {@const cam = cameraCover(mapWidth)}
       <div
-        class="layers-cover"
+        class="camera-blur"
         style="left: {cam.left}px; bottom: {cam.bottom}px; width: {cam.width}px; height: {cam.height}px;"
       ></div>
     {/if}
@@ -1219,6 +1215,8 @@
       <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
     {/each}
   </select>
+  <!-- Google's own credit is on its map, so the app adds none of its own over it. -->
+  {#if !credit.embed || keyProblem || onlineProblem || noImagery || linkProblem}
   <div class="credit" class:top={credit.embed}>
     {#if keyProblem ?? onlineProblem}
       <p role="status">{keyProblem ?? onlineProblem}</p>
@@ -1245,10 +1243,11 @@
         ©
         <button type="button" class="credit-link" onclick={openCredit}>OpenStreetMap contributors</button>
       </p>
-    {:else}
+    {:else if !credit.embed}
       <p>{credit.credit}</p>
     {/if}
   </div>
+  {/if}
 {/if}
 {#if hover && !stack}
   <HoverPreview
@@ -1330,27 +1329,31 @@
   }
   .embed iframe {
     position: absolute;
-    /* Taller than the map, shifted up: the top strip is clipped by .embed, the bottom edge (with
-       Google's logo and copyright) stays exactly on the map's bottom edge. */
-    top: -56px;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    width: 100%;
-    height: calc(100% + 56px);
+    /* Taller and wider than the map, shifted up and left (sizes set on the element from
+       embedCover): the top and left strips are clipped by .embed, and the bottom and right edges
+       (with Google's logo and copyright) stay exactly on the map's. */
     border: 0;
     transform-origin: center;
     /* The app's map on top takes every click and gesture; Google's page only shows the imagery. */
     pointer-events: none;
   }
   /* A plain patch over each dead Google button; the app's map above it still takes the clicks. */
-  .layers-cover {
+  /* Blurs Google's dead camera button into the imagery around it. */
+  .camera-blur {
     position: absolute;
     border-radius: var(--radius-control);
-    background: var(--color-card);
-    border: 1px solid var(--color-border);
-    box-sizing: border-box;
+    background: color-mix(in srgb, var(--color-card) 15%, transparent);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
     pointer-events: none;
+  }
+  /* Where the system's web view cannot blur, a plain patch hides the button instead. */
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .camera-blur {
+      background: var(--color-card);
+      border: 1px solid var(--color-border);
+      box-sizing: border-box;
+    }
   }
   .embed iframe.loading {
     visibility: hidden;

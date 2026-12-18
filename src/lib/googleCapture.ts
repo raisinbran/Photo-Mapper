@@ -4,7 +4,7 @@
  * step, Google's embedded map is left to load, and native code takes a picture of the window and
  * keeps the map's part for that page. Native code chooses that part, away from Google's own
  * buttons and boxes at the map's edges, and keeps Google's credit line from the foot of every
- * picture; it prints each different line at the foot of the page's map.
+ * picture; it prints one, with Google's name, over the bottom right of the page's map.
  */
 import { api, type GoogleFrame, type GooglePagePlan, type ImageryChoice, type PrintRequest, type PublishRequest } from './api';
 import { GOOGLE_MAXZOOM } from './online';

@@ -2291,6 +2291,7 @@ mod tests {
             photos: vec![],
             drawings: vec![],
             backdrop: None,
+            map_credit: None,
             outlines: vec![],
         };
         let (pdf, summaries) = print::render_pages([&page, &page]).unwrap();

@@ -164,8 +164,21 @@ pub struct Scene {
     pub drawings: Vec<Path>,
     pub outlines: Vec<Outline>,
     /// Map imagery stretched over the whole map box, under everything else (`imagery`). Its
-    /// credit is one of the `attribution` lines.
+    /// credit is one of the `attribution` lines, or `map_credit`.
     pub backdrop: Option<Jpeg>,
+    /// A credit printed over the map's bottom-right corner instead of in the footer (Google's map,
+    /// `google`).
+    pub map_credit: Option<MapCredit>,
+}
+
+/// A map credit printed over the bottom-right corner of the map, on top of everything drawn
+/// there: a picture of the provider's own credit line at the corner, and a name typed beside it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapCredit {
+    pub name: String,
+    pub strip: Jpeg,
+    /// The picture's printed width and height, in points; made smaller to fit the map.
+    pub size: [f64; 2],
 }
 
 /// Most pages one file takes.
@@ -264,6 +277,12 @@ fn validate(s: &Scene) -> Result<(), PrintError> {
         return Err(invalid(
             "the attribution has characters this PDF cannot print yet",
         ));
+    }
+    if let Some(c) = &s.map_credit {
+        let shown = c.name.chars().count() <= MAX_TEXT_CHARS && encodable(&c.name);
+        if !shown || !finite(&c.size) || c.size[0] <= 0.0 || c.size[1] <= 0.0 {
+            return Err(invalid("the map's credit cannot be printed"));
+        }
     }
     if s.attribution.len() > MAX_ATTRIBUTION_LINES {
         return Err(invalid(format!(
@@ -946,6 +965,9 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
     let paths = draw_drawings(&mut c, &v, &scene.drawings);
     let photos = draw_markers(&mut c, &v, &scene.photos);
     draw_outlines(&mut c, &v, &scene.outlines);
+    if let Some(credit) = &scene.map_credit {
+        draw_map_credit(&mut c, v.map_box, credit);
+    }
     c.restore();
     c.stroke_rgb(FRAME_GREY);
     c.line_width(0.5);
@@ -976,6 +998,39 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
         scale_bar_m: metres(footer.bar),
     };
     Ok(((w, h), c, summary))
+}
+
+/// Size of the name typed beside a map credit, in points.
+const MAP_CREDIT_NAME_PT: f64 = 7.0;
+/// Space between the name and the credit line, in points.
+const MAP_CREDIT_GAP: f64 = 3.0;
+/// The name's shadow, so white text reads over pale imagery as well as dark.
+const MAP_CREDIT_SHADOW: [u8; 3] = [40, 40, 40];
+const MAP_CREDIT_TEXT: [u8; 3] = [255, 255, 255];
+
+/// The map's credit at the bottom right of the map, over the imagery and anything drawn on it:
+/// the captured line in the corner (made smaller only where the map is narrower or shorter), the
+/// name to its left, or above it when the map has no room beside it. The map keeps its size.
+fn draw_map_credit(c: &mut Canvas, map_box: [f64; 4], credit: &MapCredit) {
+    let [bx, by, bw, bh] = map_box;
+    let [w, h] = credit.size;
+    let fit = (bw / w).min(bh / h).min(1.0);
+    let (w, h) = (w * fit, h * fit);
+    let x = bx + bw - w;
+    c.image(credit.strip.clone(), x, by, w, h);
+    let name_w = text_width(&credit.name, MAP_CREDIT_NAME_PT);
+    let (nx, ny) = if x - MAP_CREDIT_GAP - name_w >= bx {
+        (
+            x - MAP_CREDIT_GAP - name_w,
+            by + (h - MAP_CREDIT_NAME_PT * 0.7) / 2.0,
+        )
+    } else {
+        (bx + bw - name_w - MAP_CREDIT_GAP, by + h + MAP_CREDIT_GAP)
+    };
+    c.fill_rgb(MAP_CREDIT_SHADOW);
+    c.text(nx + 0.4, ny - 0.4, MAP_CREDIT_NAME_PT, &credit.name);
+    c.fill_rgb(MAP_CREDIT_TEXT);
+    c.text(nx, ny, MAP_CREDIT_NAME_PT, &credit.name);
 }
 
 /// Each outline as a blue rectangle with its number, and its name where the name fits, inside
@@ -1071,6 +1126,7 @@ mod tests {
             photos: vec![],
             drawings: vec![],
             backdrop: None,
+            map_credit: None,
             outlines: vec![],
         }
     }
@@ -1164,6 +1220,93 @@ mod tests {
         // Without imagery the page holds no image at all.
         let (plain, _) = render(&scene()).unwrap();
         assert!(!String::from_utf8_lossy(&plain).contains("/XObject"));
+    }
+
+    fn google_credit(size: [f64; 2]) -> MapCredit {
+        MapCredit {
+            name: "Google".into(),
+            strip: Jpeg {
+                bytes: vec![0xff, 0xd8, 0xff, 0xd9],
+                width: 120,
+                height: 14,
+            },
+            size,
+        }
+    }
+
+    #[test]
+    fn a_map_credit_sits_over_the_map_s_bottom_right_on_top_of_everything() {
+        let mut s = scene();
+        s.photos = vec![Marker {
+            id: 1,
+            lon: 0.0,
+            lat: 0.0,
+        }];
+        s.backdrop = Some(Jpeg {
+            bytes: vec![0xff, 0xd8, 0xff, 0xd9],
+            width: 4,
+            height: 3,
+        });
+        s.map_credit = Some(google_credit([67.5, 7.875]));
+        let (text, summary) = pdf_text(&s);
+        let [x, y, w, _] = summary.map_box;
+        let place = format!(
+            "{} 0 0 {} {} {} cm\n/Im1 Do",
+            pdf::num_for_test(67.5),
+            pdf::num_for_test(7.875),
+            pdf::num_for_test(x + w - 67.5),
+            pdf::num_for_test(y)
+        );
+        let at = text.find(&place).expect("the credit is in the corner");
+        // Over the imagery and the photo's marker, inside the map's clip.
+        assert!(text.find("/Im0 Do").unwrap() < at);
+        assert!(text.find(" c\n").unwrap() < at);
+        let name = text
+            .match_indices("(Google) Tj")
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        assert_eq!(name.len(), 2, "shadow and name");
+        // Before the clip ends and the map's frame is drawn.
+        let frame = at + text[at..].find(" re\nS").unwrap();
+        assert!(name.iter().all(|&i| at < i && i < frame));
+        // Typed just left of the line, never in the footer.
+        let name_x = x + w - 67.5 - MAP_CREDIT_GAP - text_width("Google", MAP_CREDIT_NAME_PT);
+        assert!(text.contains(&format!("Tf {} ", pdf::num_for_test(name_x))));
+        assert!(s.attribution.iter().all(|a| !a.contains("Google")));
+    }
+
+    #[test]
+    fn a_map_credit_wider_than_the_map_shrinks_and_puts_the_name_above_it() {
+        let mut s = scene();
+        let (_, summary) = pdf_text(&s);
+        let [x, y, w, _] = summary.map_box;
+        s.map_credit = Some(google_credit([w * 2.0, 16.0]));
+        let (text, summary) = pdf_text(&s);
+        assert_eq!(summary.map_box, [x, y, w, summary.map_box[3]]);
+        let place = format!(
+            "{} 0 0 {} {} {} cm",
+            pdf::num_for_test(w),
+            pdf::num_for_test(8.0),
+            pdf::num_for_test(x),
+            pdf::num_for_test(y)
+        );
+        assert!(text.contains(&place), "made to fit the map's width");
+        let above = pdf::num_for_test(y + 8.0 + MAP_CREDIT_GAP);
+        assert!(text.contains(&format!(" {above} Td (Google) Tj")));
+    }
+
+    #[test]
+    fn a_map_credit_that_cannot_be_printed_is_refused() {
+        for size in [[0.0, 7.0], [10.0, f64::NAN], [-1.0, 7.0]] {
+            let mut s = scene();
+            s.map_credit = Some(google_credit(size));
+            assert!(render(&s).unwrap_err().to_string().contains("credit"));
+        }
+        let mut s = scene();
+        let mut c = google_credit([10.0, 7.0]);
+        c.name = "地図".into();
+        s.map_credit = Some(c);
+        assert!(render(&s).is_err());
     }
 
     #[test]

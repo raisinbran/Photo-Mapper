@@ -27,7 +27,7 @@
     <p class="muted">MapTiler allows printed maps up to A4 for your own use (Letter is slightly wider, so choose A4), and counts each print against the plan's monthly allowance.</p>
   {/if}
   {#if use && map.google}
-    <p class="muted">Google's map is captured from this window, which shows only the map until it is done. Google allows printing its maps for non-commercial or personal use, with its credit: each different credit line Google shows for the page is printed at the foot of the map. If the map looked blank anywhere, the preview names those pages to check.</p>
+    <p class="muted">Google's map is captured from this window, which shows only the map until it is done. Google allows printing its maps for non-commercial or personal use, with its credit, which is printed once over the bottom right of the map. If the map looked blank anywhere, the preview names those pages to check.</p>
   {/if}
 {/if}
 
