@@ -421,13 +421,6 @@ struct Line {
 const SAME_LINE_TOLERANCE: f64 = 2.0;
 /// Blank pixels, with a thin rule in the middle, between two lines side by side in one credit.
 const LINE_SEPARATOR: u32 = 7;
-/// Smallest the credit may be printed against its natural size before the narrowest lines are
-/// left off to keep the rest readable.
-const LEGIBLE_SCALE: f64 = 0.6;
-/// Width of the name "Google" typed beside the credit and the gap before it, in points, kept
-/// free when judging whether the credit fits the map's width.
-const NAME_ROOM_PT: f64 = 40.0;
-
 impl Line {
     fn from(credit: &Credit) -> Line {
         let (image, cut) = data_credit(&credit.0);
@@ -456,41 +449,20 @@ impl Line {
     }
 }
 
-/// Every different credit line a page's pictures showed, as one row over the map's bottom right,
-/// `map_width` points wide. The lines are pictures, so the app cannot read which providers they
+/// Every different credit line a page's pictures showed, as one row over the map's bottom right. The lines are pictures, so the app cannot read which providers they
 /// name, and Google asks for its credit "as it appears in the image": nothing is shortened, and a
 /// line is left out only when another picture showed the same one. A line cut out of Google's bar
 /// is used before a whole bar (which would carry Google's links). The lines sit side by side, in
 /// one row no taller than a single line, at one scale, so the credit never grows downward over the
-/// map; the row is made smaller to fit the map's width (see `draw_map_credit`). Only when that
-/// would make it smaller than `LEGIBLE_SCALE` of its natural size are the narrowest lines left
-/// off until the rest fit. The page is never refused for how many lines there are.
-fn combine(lines: &[Line], map_width: f64) -> Result<Option<MapCredit>, String> {
+/// map; the row is made smaller to fit the map's width (see `draw_map_credit`) and no line is left
+/// off, however small that makes the text. The page is never refused for how many lines there are.
+fn combine(lines: &[Line]) -> Result<Option<MapCredit>, String> {
     let any_cut = lines.iter().any(|l| l.cut);
-    let mut kept: Vec<&Line> = lines.iter().filter(|l| l.cut == any_cut).collect();
+    let kept: Vec<&Line> = lines.iter().filter(|l| l.cut == any_cut).collect();
     let Some(per_css) = kept.iter().map(|l| l.per_css).reduce(f64::max) else {
         return Ok(None);
     };
     let scale = PT_PER_CSS * CREDIT_SCALE;
-    let natural = |kept: &[&Line]| -> f64 {
-        let px: f64 = kept
-            .iter()
-            .map(|l| f64::from(l.image.width()) * per_css / l.per_css)
-            .sum::<f64>()
-            + f64::from(LINE_SEPARATOR) * (kept.len().saturating_sub(1)) as f64;
-        px / per_css * scale
-    };
-    let room = (map_width - NAME_ROOM_PT).max(1.0);
-    while kept.len() > 1 && natural(&kept) * LEGIBLE_SCALE > room {
-        // Leave off the narrowest line.
-        let narrowest = (0..kept.len())
-            .min_by(|&a, &b| {
-                let w = |i: usize| f64::from(kept[i].image.width()) / kept[i].per_css;
-                w(a).total_cmp(&w(b))
-            })
-            .unwrap_or(0);
-        kept.remove(narrowest);
-    }
     let sized: Vec<RgbImage> = kept
         .iter()
         .map(|l| {
@@ -720,7 +692,7 @@ impl Session {
                 "Google's map was not captured for every page. Make the pages again, and keep the \
                  map on screen until it is done.",
             )?;
-            scene.map_credit = combine(&lines, map_placement(scene).0[2])?;
+            scene.map_credit = combine(&lines)?;
             scene.backdrop = Some(jpeg);
         }
         let mut uncertain = self.uncertain;
@@ -1055,26 +1027,21 @@ mod tests {
     }
 
     #[test]
-    fn lines_are_left_off_narrowest_first_only_when_the_row_would_be_unreadable() {
-        let lines = |n: usize| -> Vec<Line> {
-            (0..n)
-                .map(|k| Line {
-                    image: RgbImage::from_pixel(300 + 20 * k as u32, 12, image::Rgb([40, 40, 40])),
-                    per_css: 1.0,
-                    cut: true,
-                })
-                .collect()
-        };
-        let size = |n, map: f64| combine(&lines(n), map).unwrap().unwrap().size[0];
-        // A wide map keeps all six; a narrow one keeps fewer, and always at least one.
-        let full = size(6, 4000.0);
-        assert!(full > size(6, 400.0));
-        assert!(size(6, 400.0) * LEGIBLE_SCALE <= 400.0 - NAME_ROOM_PT + 1e-9);
-        assert!(size(6, 10.0) > 0.0, "one line is always kept");
-        // The widest line survives; the narrowest go first.
-        let c = combine(&lines(6), 330.0).unwrap().unwrap();
-        let kept = image::load_from_memory(&c.strip.bytes).unwrap();
-        assert!(kept.width() >= 300 + 100);
+    fn no_line_is_left_off_however_many_there_are() {
+        let lines: Vec<Line> = (0..8)
+            .map(|k| Line {
+                image: RgbImage::from_pixel(300 + 20 * k, 12, image::Rgb([40, 40, 40])),
+                per_css: 1.0,
+                cut: true,
+            })
+            .collect();
+        let credit = combine(&lines).unwrap().unwrap();
+        let printed = image::load_from_memory(&credit.strip.bytes).unwrap();
+        // All eight, side by side with seven separators, still one line tall.
+        let widths: u32 = (0..8).map(|k| 300 + 20 * k).sum();
+        assert_eq!(printed.width(), widths + 7 * LINE_SEPARATOR);
+        assert_eq!(printed.height(), 12);
+        assert!(combine(&[]).unwrap().is_none());
     }
 
     #[test]
