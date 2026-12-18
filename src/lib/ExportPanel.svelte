@@ -3,6 +3,7 @@
   import {
     effectivePolicy,
     policyNotes,
+    willCopy,
     formatBytes,
     resultRows,
     runningView,
@@ -62,7 +63,7 @@
     </div>
   {:else if stage === 'review' && summary}
     <p>
-      {summary.fresh} new {summary.fresh === 1 ? 'file' : 'files'} will be copied.
+      {willCopy(summary, policy)} {willCopy(summary, policy) === 1 ? 'file' : 'files'} will be copied.
       {#if summary.identical + summary.different + summary.blocked + summary.sharedNames === 0}
         Nothing in the folder has a matching name.
       {/if}
