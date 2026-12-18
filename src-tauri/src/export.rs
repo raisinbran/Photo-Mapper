@@ -999,6 +999,34 @@ pub fn run_with(
             OnConflict::Replace => (OnConflict::Replace, approved.get(&item.id).cloned()),
             other => (other, None),
         };
+        // The preview counts these as sharing a name, so the copy must too, whatever the
+        // destination's file system thinks: NTFS keeps "café" (NFC) and "café" (NFD) apart.
+        let renamed;
+        let item = match (first, policy) {
+            (false, OnConflict::Skip) => {
+                report.skipped += 1;
+                report.results.push(FileResult {
+                    id: item.id,
+                    outcome: Outcome::SkippedExists,
+                    saved_as: None,
+                    temp_left: None,
+                });
+                progress(i + 1, items.len());
+                continue;
+            }
+            // A name that is already taken is numbered by the copy itself; only a distinct
+            // spelling the file system would keep apart needs the number added here.
+            (false, OnConflict::Rename)
+                if dest.join(safe_name(&item.name)).symlink_metadata().is_err() =>
+            {
+                renamed = Item {
+                    name: numbered(&safe_name(&item.name), 2),
+                    ..item.clone()
+                };
+                &renamed
+            }
+            _ => item,
+        };
         let result = export_one(item, dest, policy, stamp);
         match result.outcome {
             Outcome::Copied => report.copied += 1,
@@ -2104,6 +2132,40 @@ mod tests {
             let r = replace_run(&items, dst.path(), &pv);
             assert_eq!((r.copied, r.skipped), (2, 0));
             assert_eq!(files_in(dst.path()).len(), 2);
+        }
+    }
+
+    #[test]
+    fn skip_and_keep_both_follow_the_preview_for_names_that_may_be_one_file() {
+        let pairs = [
+            ("cafe\u{301}.jpg", "caf\u{e9}.jpg"),
+            ("stra\u{df}e.jpg", "STRASSE.JPG"),
+            ("Photo.jpg", "PHOTO.JPG"),
+        ];
+        for (x, y) in pairs {
+            for policy in [OnConflict::Skip, OnConflict::Rename] {
+                let src = Scratch::new("exp-src");
+                let dst = Scratch::new("exp-dst");
+                let items = [
+                    item(1, src.path(), x, b"first"),
+                    item(2, src.path(), y, b"second"),
+                ];
+                let pv = preview(&items, dst.path()).unwrap();
+                assert_eq!(pv.shared_names, 1, "{x} / {y}");
+                let r = go(&items, dst.path(), policy);
+                let on_disk = files_in(dst.path());
+                if policy == OnConflict::Skip {
+                    assert_eq!((r.copied, r.skipped), (1, 1), "{x} / {y}");
+                    assert_eq!(r.results[1].outcome, Outcome::SkippedExists);
+                    assert_eq!(on_disk.len(), 1);
+                } else {
+                    assert_eq!((r.copied, r.skipped), (2, 0), "{x} / {y}");
+                    let second = r.results[1].saved_as.clone().unwrap();
+                    assert!(second.contains(" (2)."), "{second}");
+                    assert_eq!(on_disk.len(), 2);
+                    assert_eq!(std::fs::read(dst.path().join(&second)).unwrap(), b"second");
+                }
+            }
         }
     }
 
