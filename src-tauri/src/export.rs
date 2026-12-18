@@ -1003,6 +1003,7 @@ pub fn run_with(
         // A later photo with the same name as an earlier one never replaces it.
         // Same rule as the preview: only photos that can be written claim a name.
         let first = item.source.is_none() || claimed.insert(collision_key(&safe_name(&item.name)));
+        let chosen = policy;
         let (policy, stamp) = match policy {
             OnConflict::Replace if !first => (OnConflict::Rename, None),
             OnConflict::Replace => (OnConflict::Replace, approved.get(&item.id).cloned()),
@@ -1010,10 +1011,11 @@ pub fn run_with(
         };
         // The preview counts these as sharing a name, so the copy must too, whatever the
         // destination's file system thinks: NTFS keeps "café" (NFC) and "café" (NFD) apart.
+        // Only Skip and Keep both, as the person chose them, change here; Replace is as before.
         // A later photo sharing a name never takes the plain spelling, even where the file
         // system would keep the two apart: Skip leaves it out and Keep both numbers it, so the
         // result matches the preview.
-        if !first && policy == OnConflict::Skip {
+        if !first && chosen == OnConflict::Skip {
             report.skipped += 1;
             report.results.push(FileResult {
                 id: item.id,
@@ -1024,7 +1026,7 @@ pub fn run_with(
             progress(i + 1, items.len());
             continue;
         }
-        let start = if !first && policy == OnConflict::Rename {
+        let start = if !first && chosen == OnConflict::Rename {
             2
         } else {
             1
@@ -2228,6 +2230,22 @@ mod tests {
             r.results[1].saved_as.as_deref(),
             Some("cafe\u{301} (3).jpg")
         );
+    }
+
+    // macOS folds NFC and NFD into one file, so the second name is taken there.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn replace_still_tries_a_later_shared_name_under_its_own_spelling_first() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let items = [
+            item(1, src.path(), "caf\u{e9}.jpg", b"first"),
+            item(2, src.path(), "cafe\u{301}.jpg", b"second"),
+        ];
+        let pv = preview(&items, dst.path()).unwrap();
+        let r = replace_run(&items, dst.path(), &pv);
+        // The file system keeps the two spellings apart, so the second keeps its own name.
+        assert_eq!(r.results[1].saved_as.as_deref(), Some("cafe\u{301}.jpg"));
     }
 
     #[test]
