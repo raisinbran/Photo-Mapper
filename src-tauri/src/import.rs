@@ -647,6 +647,8 @@ mod tests {
             write(src.path(), "header-only.jpg", &jpeg(&photo_spec(2))),
             // A real JPEG cut in half.
             write(src.path(), "truncated.jpg", &good[..good.len() / 2]),
+            // Cut off just before the end marker: EXIF and nearly all pixels intact.
+            write(src.path(), "cut-tail.jpg", &good[..good.len() - 2]),
             // A GIF header renamed .jpg: its dimensions are readable, its format is not supported.
             write(
                 src.path(),
@@ -655,7 +657,7 @@ mod tests {
             ),
         ];
         let r = import(&s, &files);
-        assert_eq!((r.added, r.failed), (1, 3));
+        assert_eq!((r.added, r.failed), (1, 4));
         assert!(
             r.problems.iter().all(|p| p.reason == Reason::NotAnImage),
             "{:?}",
