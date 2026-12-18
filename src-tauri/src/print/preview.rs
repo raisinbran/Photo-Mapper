@@ -503,6 +503,7 @@ mod tests {
                 colour: [0xd9, 0x48, 0x0f],
             }],
             backdrop: None,
+            map_credit: None,
             outlines: vec![],
         };
         let (pdf, _) = render(&scene).unwrap();

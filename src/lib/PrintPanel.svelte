@@ -7,7 +7,6 @@
     PREVIEW_FAILED,
     PRINT_TEXT_MAX,
     previewLine,
-    printNotes,
     savedLines,
     type PreviewImage,
     type PrintSettings,
@@ -18,7 +17,6 @@
 
   let {
     settings = $bindable(),
-    online,
     map,
     imagery = $bindable(),
     planPrints = $bindable(),
@@ -28,8 +26,6 @@
     ondismiss,
   }: {
     settings: PrintSettings;
-    /** Whether the online map is on, so the panel can say what is printed under the page. */
-    online: boolean;
     /** The map shown now as a page can print it, or null. */
     map: PrintableMap | null;
     /** Whether to print that map under the page. */
@@ -111,17 +107,12 @@
   const done = $derived(saved ? savedLines(saved) : null);
 </script>
 
-<div class="panel" role="dialog" aria-label="Print map to PDF">
+<div class="panel" role="dialog" aria-label="Publish map to PDF">
   {#if stage === 'setup' || stage === 'preparing'}
     <div class="row">
-      <p class="grow">Make a PDF page of the map's current area, with the photos and drawings it shows.</p>
-      <button class="btn" onclick={onareas} disabled={busy}>Print several areas…</button>
+      <h2 class="grow">Publish to PDF</h2>
+      <button class="btn" onclick={onareas} disabled={busy}>Publish several areas…</button>
     </div>
-    <ul class="notes">
-      {#each printNotes(online, map, imagery) as note}
-        <li>{note}</li>
-      {/each}
-    </ul>
     <ImageryOption {map} bind:use={imagery} bind:planPrints disabled={busy} />
     <label class="field">
       <span>Title</span>
@@ -171,12 +162,6 @@
     {#if image === 'failed'}
       <p class="error" role="alert">{PREVIEW_FAILED}</p>
     {/if}
-    <p class="muted">
-      This preview is drawn from the PDF that will be saved. Moving the map now does not change it.
-    </p>
-    {#if stage === 'saving'}
-      <p>Choose where to save in the window that opened.</p>
-    {/if}
     <div class="row">
       <button class="btn primary" onclick={save} disabled={busy || !canSavePreview(image)}>Save PDF…</button>
       <button class="btn" onclick={change} disabled={busy}>Change settings</button>
@@ -224,6 +209,10 @@
     flex: 1;
     min-width: 0;
   }
+  h2 {
+    margin: 0;
+    font-size: var(--text-md);
+  }
   p {
     margin: 0;
   }
@@ -270,12 +259,6 @@
   }
   .page.hidden {
     display: none;
-  }
-  .notes {
-    margin: 0;
-    padding-left: var(--space-3);
-    color: var(--color-text-muted);
-    font-size: var(--text-sm);
   }
   .muted {
     color: var(--color-text-muted);

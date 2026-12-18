@@ -4,7 +4,7 @@
  * step, Google's embedded map is left to load, and native code takes a picture of the window and
  * keeps the map's part for that page. Native code chooses that part, away from Google's own
  * buttons and boxes at the map's edges, and keeps Google's credit line from the foot of every
- * picture; it prints each different line at the foot of the page's map.
+ * picture; it prints one, with Google's name, over the bottom right of the page's map.
  */
 import { api, type GoogleFrame, type GooglePagePlan, type ImageryChoice, type PrintRequest, type PublishRequest } from './api';
 import { GOOGLE_MAXZOOM } from './online';
@@ -142,7 +142,7 @@ export async function captureGoogle(
         const which = pages.length > 1 ? ` for page ${index + 1} of ${pages.length}` : '';
         host.capturing(`Capturing Google's map${which}, picture ${k + 1} of ${shots.length}. Keep this window open.`);
         if (!(await host.show(shot))) {
-          throw "Google's map did not finish loading. Check the connection, or untick \"Print the map imagery\" and make the page again.";
+          throw "Google's map did not finish loading. Check the connection, or untick \"Include the map imagery\" and make the page again.";
         }
         const now = frameOf(host);
         if (!sameFrame(frame, now)) throw FRAME_CHANGED;

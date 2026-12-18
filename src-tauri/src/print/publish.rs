@@ -353,6 +353,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
             photos: Vec::new(),
             drawings: Vec::new(),
             backdrop: None,
+            map_credit: None,
             outlines: Vec::new(),
         }
     };
@@ -374,6 +375,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
             photos: Vec::new(),
             drawings: Vec::new(),
             backdrop: None,
+            map_credit: None,
             outlines: included
                 .iter()
                 .zip(&extents)
@@ -987,6 +989,7 @@ pub(crate) mod tests {
                 photos,
                 drawings,
                 backdrop: None,
+                map_credit: None,
                 outlines: vec![],
             };
             let whole = render(&scene(photos.to_vec(), paths.to_vec())).unwrap();

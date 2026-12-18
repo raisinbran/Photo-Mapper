@@ -7,7 +7,7 @@ export const ICONS = {
   drawing: 'M4 19 12 5l8 14H4Zm5-4h6m-3-6v3',
   flag: 'M5 21V4m0 0h11l-2 4 2 4H5',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z',
-  print: 'M7 9V4h10v5M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 14h10v6H7v-6Z',
+  publish: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Zm0 0v5h5M12 18v-6m0 0-3 3m3-3 3 3',
 } as const;
 
 export type IconName = keyof typeof ICONS;

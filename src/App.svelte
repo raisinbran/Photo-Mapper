@@ -518,7 +518,7 @@
     const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
     if (!needsCapture(choice)) return;
     const host = mapView?.googleHost();
-    if (!host) throw "Google's map is not shown on the map now. Show it, or untick \"Print the map imagery\".";
+    if (!host) throw "Google's map is not shown on the map now. Show it, or untick \"Include the map imagery\".";
     await captureGoogle(host, target);
   }
 
@@ -810,10 +810,10 @@
     <button
       class="nav"
       disabled={printWhyNot !== null || printOpen || exportStage !== null}
-      use:tooltip={printWhyNot ?? 'Make a PDF page of the map as it is shown now.'}
+      use:tooltip={printWhyNot ?? 'Make a PDF of the map as it is shown now.'}
       onclick={openPrint}
     >
-      <Icon name="print" /> Print
+      <Icon name="publish" /> Publish
     </button>
     <div class="grow"></div>
     <button
@@ -889,7 +889,6 @@
           {#if printMode === 'view'}
             <PrintPanel
               bind:settings={printSettings}
-              {online}
               map={printMap}
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
