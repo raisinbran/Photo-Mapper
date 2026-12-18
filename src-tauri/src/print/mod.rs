@@ -1014,7 +1014,7 @@ const MAP_CREDIT_TEXT: [u8; 3] = [255, 255, 255];
 fn draw_map_credit(c: &mut Canvas, map_box: [f64; 4], credit: &MapCredit) {
     let [bx, by, bw, bh] = map_box;
     let [w, h] = credit.size;
-    let fit = (bw / w).min(bh * google::CREDIT_MAX_SHARE / h).min(1.0);
+    let fit = (bw / w).min(bh / h).min(1.0);
     let (w, h) = (w * fit, h * fit);
     let x = bx + bw - w;
     c.image(credit.strip.clone(), x, by, w, h);
@@ -1296,18 +1296,19 @@ mod tests {
     }
 
     #[test]
-    fn a_map_credit_of_many_lines_never_takes_more_than_a_quarter_of_the_map_s_height() {
+    fn a_map_credit_wider_than_the_map_keeps_its_one_row_height_or_less() {
+        // A long row of lines is made smaller in proportion; it is never made taller than the
+        // single line it started as, so it cannot grow down over the map.
         let mut s = scene();
         let (_, summary) = pdf_text(&s);
-        let [x, y, w, h] = summary.map_box;
-        s.map_credit = Some(google_credit([w / 2.0, h]));
+        let [x, y, w, _] = summary.map_box;
+        s.map_credit = Some(google_credit([w * 3.0, 7.875]));
         let (text, _) = pdf_text(&s);
-        let fit = h * google::CREDIT_MAX_SHARE / h;
         let place = format!(
             "{} 0 0 {} {} {} cm",
-            pdf::num_for_test(w / 2.0 * fit),
-            pdf::num_for_test(h * fit),
-            pdf::num_for_test(x + w - w / 2.0 * fit),
+            pdf::num_for_test(w),
+            pdf::num_for_test(7.875 / 3.0),
+            pdf::num_for_test(x),
             pdf::num_for_test(y)
         );
         assert!(text.contains(&place), "{place}");

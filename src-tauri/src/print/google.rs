@@ -409,6 +409,7 @@ pub type Credit = (RgbImage, f64);
 
 /// One credit line seen on a page: the picture, its pixels per CSS pixel, and whether the data
 /// credit was cut out of Google's bar.
+#[derive(Clone)]
 struct Line {
     image: RgbImage,
     per_css: f64,
@@ -418,10 +419,14 @@ struct Line {
 /// Most a line's pixels may differ, on average, from another's for the two to count as the same
 /// line (the same text drawn again over different imagery behind it).
 const SAME_LINE_TOLERANCE: f64 = 2.0;
-/// Blank rows between two lines stacked in one credit, in the credit's own pixels.
-const LINE_GAP: u32 = 2;
-/// Most of the map's height the credit may take, so many different lines cannot cover the map.
-pub const CREDIT_MAX_SHARE: f64 = 0.25;
+/// Blank pixels, with a thin rule in the middle, between two lines side by side in one credit.
+const LINE_SEPARATOR: u32 = 7;
+/// Smallest the credit may be printed against its natural size before the narrowest lines are
+/// left off to keep the rest readable.
+const LEGIBLE_SCALE: f64 = 0.6;
+/// Width of the name "Google" typed beside the credit and the gap before it, in points, kept
+/// free when judging whether the credit fits the map's width.
+const NAME_ROOM_PT: f64 = 40.0;
 
 impl Line {
     fn from(credit: &Credit) -> Line {
@@ -451,18 +456,41 @@ impl Line {
     }
 }
 
-/// Every different credit line a page's pictures showed, as one credit over the map's bottom
-/// right. The line is a picture, so the app cannot read which providers it names, and Google asks
-/// for its credit "as it appears in the image": nothing is shortened, and a line is left out only
-/// when another picture showed the same one. A line cut out of Google's bar is kept before a
-/// whole bar (which would carry Google's links). The lines are stacked, right edges together, at
-/// one scale; the page is never refused for how many there are.
-fn combine(lines: &[Line]) -> Result<Option<MapCredit>, String> {
+/// Every different credit line a page's pictures showed, as one row over the map's bottom right,
+/// `map_width` points wide. The lines are pictures, so the app cannot read which providers they
+/// name, and Google asks for its credit "as it appears in the image": nothing is shortened, and a
+/// line is left out only when another picture showed the same one. A line cut out of Google's bar
+/// is used before a whole bar (which would carry Google's links). The lines sit side by side, in
+/// one row no taller than a single line, at one scale, so the credit never grows downward over the
+/// map; the row is made smaller to fit the map's width (see `draw_map_credit`). Only when that
+/// would make it smaller than `LEGIBLE_SCALE` of its natural size are the narrowest lines left
+/// off until the rest fit. The page is never refused for how many lines there are.
+fn combine(lines: &[Line], map_width: f64) -> Result<Option<MapCredit>, String> {
     let any_cut = lines.iter().any(|l| l.cut);
-    let kept: Vec<&Line> = lines.iter().filter(|l| l.cut == any_cut).collect();
+    let mut kept: Vec<&Line> = lines.iter().filter(|l| l.cut == any_cut).collect();
     let Some(per_css) = kept.iter().map(|l| l.per_css).reduce(f64::max) else {
         return Ok(None);
     };
+    let scale = PT_PER_CSS * CREDIT_SCALE;
+    let natural = |kept: &[&Line]| -> f64 {
+        let px: f64 = kept
+            .iter()
+            .map(|l| f64::from(l.image.width()) * per_css / l.per_css)
+            .sum::<f64>()
+            + f64::from(LINE_SEPARATOR) * (kept.len().saturating_sub(1)) as f64;
+        px / per_css * scale
+    };
+    let room = (map_width - NAME_ROOM_PT).max(1.0);
+    while kept.len() > 1 && natural(&kept) * LEGIBLE_SCALE > room {
+        // Leave off the narrowest line.
+        let narrowest = (0..kept.len())
+            .min_by(|&a, &b| {
+                let w = |i: usize| f64::from(kept[i].image.width()) / kept[i].per_css;
+                w(a).total_cmp(&w(b))
+            })
+            .unwrap_or(0);
+        kept.remove(narrowest);
+    }
     let sized: Vec<RgbImage> = kept
         .iter()
         .map(|l| {
@@ -479,19 +507,27 @@ fn combine(lines: &[Line]) -> Result<Option<MapCredit>, String> {
             }
         })
         .collect();
-    let width = sized.iter().map(RgbImage::width).max().unwrap_or(1);
-    let height = sized.iter().map(RgbImage::height).sum::<u32>()
-        + LINE_GAP * (sized.len() as u32).saturating_sub(1);
-    let mut all = RgbImage::from_pixel(width, height, image::Rgb(WHITE));
-    let mut y = 0;
-    for img in &sized {
-        image::imageops::replace(&mut all, img, i64::from(width - img.width()), i64::from(y));
-        y += img.height() + LINE_GAP;
+    let height = sized.iter().map(RgbImage::height).max().unwrap_or(1);
+    let width = sized.iter().map(RgbImage::width).sum::<u32>()
+        + LINE_SEPARATOR * (sized.len() as u32).saturating_sub(1);
+    let mut row = RgbImage::from_pixel(width, height, image::Rgb(WHITE));
+    let mut x = 0;
+    for (k, img) in sized.iter().enumerate() {
+        if k > 0 {
+            // A thin grey rule in the middle of the gap tells the lines apart.
+            let rule = x + LINE_SEPARATOR / 2;
+            for y in 0..height {
+                row.put_pixel(rule, y, image::Rgb([150, 150, 150]));
+            }
+            x += LINE_SEPARATOR;
+        }
+        let top = (height - img.height()) / 2;
+        image::imageops::replace(&mut row, img, i64::from(x), i64::from(top));
+        x += img.width();
     }
-    let scale = PT_PER_CSS * CREDIT_SCALE;
     Ok(Some(MapCredit {
         name: NAME.to_string(),
-        strip: super::imagery::encode(&all)?,
+        strip: super::imagery::encode(&row)?,
         size: [
             f64::from(width) / per_css * scale,
             f64::from(height) / per_css * scale,
@@ -518,7 +554,7 @@ pub struct Session {
     epoch: u64,
     frame: Frame,
     plans: Vec<PagePlan>,
-    done: Vec<Option<(Jpeg, Option<MapCredit>)>>,
+    done: Vec<Option<(Jpeg, Vec<Line>)>>,
     current: Option<Current>,
     captures: usize,
     /// Pages (from 0) with a picture that may not show Google's map.
@@ -658,8 +694,7 @@ impl Session {
                     page + 1
                 ));
             }
-            let credit = combine(&lines)?;
-            self.done[page] = Some((super::imagery::encode(&canvas)?, credit));
+            self.done[page] = Some((super::imagery::encode(&canvas)?, lines));
         }
         Ok(())
     }
@@ -681,12 +716,12 @@ impl Session {
         }
         self.finish_current()?;
         for (scene, done) in scenes.iter_mut().zip(self.done) {
-            let (jpeg, credit) = done.ok_or(
+            let (jpeg, lines) = done.ok_or(
                 "Google's map was not captured for every page. Make the pages again, and keep the \
                  map on screen until it is done.",
             )?;
+            scene.map_credit = combine(&lines, map_placement(scene).0[2])?;
             scene.backdrop = Some(jpeg);
-            scene.map_credit = credit;
         }
         let mut uncertain = self.uncertain;
         uncertain.sort_unstable();
@@ -960,71 +995,86 @@ mod tests {
         );
     }
 
-    #[test]
-    fn every_different_credit_line_is_printed_in_one_credit_and_none_is_refused() {
-        // G4: views can name other providers (here a narrow line differs from the widest one).
-        // The page prints each different line, stacked in the one credit; a line shown again is
-        // printed once; however many lines there are, the page is made.
+    /// Pages whose maps are wide, to see lines fit beside each other.
+    fn credit_of(lines: &[u32], scenes: &mut Vec<Scene>) -> MapCredit {
         let item = |words: u32| (60 + 40 * words, words);
-        let line = |words: u32| -> Credit {
-            let b = bar(&[(90, 2), item(words), (41, 1), (101, 4)], [50, 60, 40]);
-            (b, 1.0)
-        };
-        let mut scenes = vec![scene(strip_area())];
-        let mut s = session(plans(&scenes, 50.0, 4000));
+        let mut s = session(plans(scenes, 50.0, 4000));
         let [west, east] = halves();
         let views = [
             west,
             east,
             view(0.02, 0.005, 0.022),
             view(0.015, 0.005, 0.022),
+            view(0.025, 0.005, 0.022),
         ];
-        // 3, 7, 5 and 2 words, then 7 again: the repeat is not printed twice.
-        for (k, (at, words)) in views.into_iter().zip([3, 7, 5, 2]).enumerate() {
-            s.add(0, &textured(k as u32), at, line(words)).unwrap();
+        for (k, at) in views.into_iter().enumerate() {
+            let words = lines[k.min(lines.len() - 1)];
+            let b = bar(&[(90, 2), item(words), (41, 1), (101, 4)], [50, 60, 40]);
+            s.add(0, &textured(k as u32), at, (b, 1.0)).unwrap();
         }
-        s.add(0, &textured(9), view(0.025, 0.005, 0.022), line(7))
-            .unwrap();
-        s.finish(&mut scenes, 50.0, 4000).unwrap();
-        let credit = scenes[0].map_credit.as_ref().unwrap();
+        s.finish(scenes, 50.0, 4000).unwrap();
+        scenes[0].map_credit.clone().unwrap()
+    }
+
+    #[test]
+    fn every_different_credit_line_shares_one_row_and_none_is_refused() {
+        // G4: views can name other providers. The page prints each different line side by side
+        // in one row as tall as a single line; a line shown again is printed once.
+        let mut one = vec![scene(strip_area())];
+        let single = credit_of(&[3], &mut one);
+        let mut scenes = vec![scene(strip_area())];
+        let credit = credit_of(&[3, 7, 5], &mut scenes);
         let printed = image::load_from_memory(&credit.strip.bytes)
             .unwrap()
             .to_rgb8();
-        let widest = 60 + 40 * 7;
-        assert!(
-            (widest - 12..=widest).contains(&printed.width()),
-            "{}",
-            printed.width()
-        );
-        // Four different lines (each about 14 px tall, cut out of its bar) with three gaps.
-        let one = line(3).0;
-        let (_, cut) = data_credit(&one);
-        assert!(cut);
-        let h = data_credit(&one).0.height();
-        assert_eq!(printed.height(), 4 * h + 3 * LINE_GAP);
+        // Three cut lines (about 40 * words + 60 wide) and two separators, one line tall.
+        let widths: u32 = [3, 7, 5].iter().map(|w| 60 + 40 * w).sum();
+        assert!(printed.width() >= widths - 36, "{}", printed.width());
+        assert!(printed.width() <= widths + 2 * LINE_SEPARATOR);
+        assert_eq!(credit.size[1], single.size[1], "never taller than one line");
+        // A repeated line adds nothing.
+        let mut again = vec![scene(strip_area())];
+        let repeated = credit_of(&[3, 7, 5, 7, 3], &mut again);
+        assert_eq!(repeated.size, credit.size);
         assert!(scenes[0].attribution.is_empty());
     }
 
     #[test]
     fn a_narrower_line_naming_another_provider_is_kept_beside_the_widest() {
-        // The widest line is not enough: the narrow one differs and must still be printed.
-        let wide = bar(&[(90, 2), (330, 2), (41, 1), (101, 4)], [50, 60, 40]);
-        let narrow = bar(&[(90, 2), (150, 6), (41, 1), (101, 4)], [50, 60, 40]);
-        let mut alone = vec![scene(strip_area())];
-        let mut s = session(plans(&alone, 50.0, 4000));
-        let [west, east] = halves();
-        s.add(0, &textured(1), west, (wide.clone(), 1.0)).unwrap();
-        s.add(0, &textured(2), east, (wide.clone(), 1.0)).unwrap();
-        s.finish(&mut alone, 50.0, 4000).unwrap();
-        let one = alone[0].map_credit.clone().unwrap();
-        let mut scenes = vec![scene(strip_area())];
-        let mut s = session(plans(&scenes, 50.0, 4000));
-        s.add(0, &textured(1), west, (wide, 1.0)).unwrap();
-        s.add(0, &textured(2), east, (narrow, 1.0)).unwrap();
-        s.finish(&mut scenes, 50.0, 4000).unwrap();
-        let both = scenes[0].map_credit.as_ref().unwrap();
-        assert_eq!(both.size[0], one.size[0], "the wide line sets the width");
-        assert!(both.size[1] > one.size[1], "{:?} {:?}", both.size, one.size);
+        let mut one = vec![scene(strip_area())];
+        let wide = credit_of(&[7], &mut one);
+        let mut two = vec![scene(strip_area())];
+        let both = credit_of(&[7, 2], &mut two);
+        assert!(
+            both.size[0] > wide.size[0],
+            "{:?} {:?}",
+            both.size,
+            wide.size
+        );
+        assert_eq!(both.size[1], wide.size[1]);
+    }
+
+    #[test]
+    fn lines_are_left_off_narrowest_first_only_when_the_row_would_be_unreadable() {
+        let lines = |n: usize| -> Vec<Line> {
+            (0..n)
+                .map(|k| Line {
+                    image: RgbImage::from_pixel(300 + 20 * k as u32, 12, image::Rgb([40, 40, 40])),
+                    per_css: 1.0,
+                    cut: true,
+                })
+                .collect()
+        };
+        let size = |n, map: f64| combine(&lines(n), map).unwrap().unwrap().size[0];
+        // A wide map keeps all six; a narrow one keeps fewer, and always at least one.
+        let full = size(6, 4000.0);
+        assert!(full > size(6, 400.0));
+        assert!(size(6, 400.0) * LEGIBLE_SCALE <= 400.0 - NAME_ROOM_PT + 1e-9);
+        assert!(size(6, 10.0) > 0.0, "one line is always kept");
+        // The widest line survives; the narrowest go first.
+        let c = combine(&lines(6), 330.0).unwrap().unwrap();
+        let kept = image::load_from_memory(&c.strip.bytes).unwrap();
+        assert!(kept.width() >= 300 + 100);
     }
 
     #[test]
