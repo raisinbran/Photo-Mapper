@@ -648,7 +648,7 @@ mod tests {
 
     #[test]
     fn small_sets_verify_after_writing() {
-        for set in ["b2", "import-60", "names"] {
+        for set in ["b2", "import-60", "names", "antimeridian", "truncated"] {
             let dir = Scratch::new(set);
             let items = plan(set).unwrap();
             write_set(&dir.0, &items);
