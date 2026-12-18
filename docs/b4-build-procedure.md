@@ -137,17 +137,18 @@ setup was not extracted. The bundled file is not the per-platform candidate, whi
 
 ### Bundled notice file
 
-What ships is the repository's `THIRD_PARTY_LICENSES.txt` (resource in `src-tauri/tauri.conf.json`), not the
-candidate. To verify a built package, compare the installed copy with the repository file and check that it
+What ships is the repository's `THIRD_PARTY_LICENSES.txt` and `THIRD_PARTY_NOTICES.md` (resources in
+`src-tauri/tauri.conf.json`; Settings > About names both), not the candidate. To verify a built package, compare the installed copy with the repository file and check that it
 carries the appended section:
 
 ```sh
 shasum -a 256 "$APP/Contents/Resources/THIRD_PARTY_LICENSES.txt" THIRD_PARTY_LICENSES.txt   # macOS
+shasum -a 256 "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md" THIRD_PARTY_NOTICES.md
 grep -c "^ADDITIONAL NOTICES" "$APP/Contents/Resources/THIRD_PARTY_LICENSES.txt"            # expect 1
 ```
 
 On Windows extract the MSI (`msiexec /a <msi> /qn TARGETDIR=<empty temp dir>`) and compare
-`THIRD_PARTY_LICENSES.txt` beside `photo-mapper.exe` with `Get-FileHash -Algorithm SHA256`. The two hashes must
+`THIRD_PARTY_LICENSES.txt` and `THIRD_PARTY_NOTICES.md` beside `photo-mapper.exe` with `Get-FileHash -Algorithm SHA256`. Each pair of hashes must
 match. This confirms the right file is packaged; it does not make the file complete (it is still a partial,
 redacted review copy, see `THIRD_PARTY_NOTICES.md`), and the crate scan above remains partial evidence.
 
