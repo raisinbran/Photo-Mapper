@@ -1,5 +1,5 @@
 {
- "note": "Upstream licence texts for packages whose published source ships no licence file. Each package is keyed by ecosystem, name and the exact locked version the text was checked against; a different version stays unresolved until re-checked. 'kind' is 'generic' for a standard licence text that is not that package's own notice; otherwise the text is the upstream repository's notice. Only email addresses are replaced, by '[email omitted]', because the privacy gate rejects them.",
+ "note": "Upstream licence texts for packages whose published source ships no licence file. Each package is keyed by ecosystem, name and the exact locked version the text was checked against; a different version stays unresolved until re-checked. 'kind' is 'generic' for a standard licence text that is not that package's own notice; otherwise the text is the upstream repository's notice. Texts are stored exactly as upstream published them; addresses in them are admitted by the privacy gate's exact list.",
  "entries": {
   "objc2-mit": {
    "file": "objc2-LICENSE-MIT.txt",
@@ -101,8 +101,15 @@
    "upstream": "https://github.com/3liz/proj4rs",
    "commit": "main branch, checked 2026-12-08",
    "path": "(none)",
-   "note": "Standard MIT licence text with no copyright line. The upstream repository (3liz/proj4rs) ships no LICENSE file at its root and the published crates carry none; both crates declare 'MIT OR Apache-2.0' and are used here under the MIT option. This is NOT the authors' own notice and names no copyright holder, so it does not satisfy a requirement to reproduce one. Ask the authors to add a licence file, or confirm their copyright line, before distribution.",
+   "note": "Standard MIT licence text with no copyright line. The upstream repository (3liz/proj4rs) ships no LICENSE file at its root and the published crates carry none; both crates declare 'MIT OR Apache-2.0' and are used here under the MIT option. This is NOT the authors' own notice and names no copyright holder, so it does not satisfy a requirement to reproduce one. Ask the authors to add a licence file, or confirm their copyright line, before distribution. Also used for is-reference, locate-character (npm, declared MIT, upstream repositories ship no licence file) and libappindicator-sys (Linux tray bindings, declared Apache-2.0 OR MIT, no repository in its metadata): none of these upstreams names a copyright holder in a licence file.",
    "kind": "generic"
+  },
+  "rolldown": {
+   "file": "rolldown-LICENSE.txt",
+   "upstream": "https://github.com/rolldown/rolldown",
+   "commit": "eafb6006d6df4b3968089c0c9fe8df93fe701ea4",
+   "path": "LICENSE",
+   "note": "Linux x64 build-tool binaries, installed only on Linux and not shipped in the installers."
   }
  },
  "packages": [
@@ -147,6 +154,12 @@
    "name": "jni-sys-macros",
    "version": "0.4.1",
    "entry": "jni-sys"
+  },
+  {
+   "ecosystem": "cargo",
+   "name": "libappindicator-sys",
+   "version": "0.10.0",
+   "entry": "mit-generic"
   },
   {
    "ecosystem": "cargo",
@@ -345,6 +358,42 @@
    "name": "winapi-x86_64-pc-windows-gnu",
    "version": "0.4.0",
    "entry": "winapi-rs"
+  },
+  {
+   "ecosystem": "npm",
+   "name": "@rolldown/binding-linux-x64-gnu",
+   "version": "1.3.4",
+   "entry": "rolldown"
+  },
+  {
+   "ecosystem": "npm",
+   "name": "@rolldown/binding-linux-x64-musl",
+   "version": "1.3.4",
+   "entry": "rolldown"
+  },
+  {
+   "ecosystem": "npm",
+   "name": "@tauri-apps/cli-linux-x64-gnu",
+   "version": "2.13.0",
+   "entry": "tauri"
+  },
+  {
+   "ecosystem": "npm",
+   "name": "@tauri-apps/cli-linux-x64-musl",
+   "version": "2.13.0",
+   "entry": "tauri"
+  },
+  {
+   "ecosystem": "npm",
+   "name": "is-reference",
+   "version": "3.0.3",
+   "entry": "mit-generic"
+  },
+  {
+   "ecosystem": "npm",
+   "name": "locate-character",
+   "version": "3.0.0",
+   "entry": "mit-generic"
   },
   {
    "ecosystem": "npm",
