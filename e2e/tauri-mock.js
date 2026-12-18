@@ -39,7 +39,7 @@
     list_groups: () => [],
     list_print_sets: () => [],
     thumbnail: () => PNG.slice(0),
-    export_preview: () => ({ total: POINTS.length, conflicts: opts.exportConflicts || [], sharedNames: 0 }),
+    export_preview: ({ ids }) => ({ total: ids.length, conflicts: opts.exportConflicts || [], sharedNames: 0 }),
     export_photos: ({ ids, progress }) => {
       const send = callbacks[progress.id];
       ids.forEach((_, i) => send({ index: i, message: { done: i + 1, total: ids.length } }));
