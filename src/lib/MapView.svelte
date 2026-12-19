@@ -12,7 +12,8 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
-  import { EMBED_TOP_CUT, cameraCover, coverShown, leftCut, pageAtRest, pageWidth } from './embedCover';
+  import { DEAD_HINT, EMBED_TOP_CUT, cameraCover, coverShown, googleLinksRow, layersCover, leftCut, pageAtRest, pageWidth } from './embedCover';
+  import { tooltip } from './tooltip';
   import type { Located } from './geo';
   import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
@@ -170,6 +171,17 @@
     if (!page) return false;
     const { dx, dy, scale } = pageShift(page);
     return pageAtRest(dx, dy, scale);
+  }
+
+  /** The page on screen while it sits where it was loaded, or null (see `embedAtRest`). */
+  function restingPage(tick: number): EmbedPage | null {
+    return embedAtRest(tick) ? (embedPages.find((p) => p.ready) ?? null) : null;
+  }
+
+  /** The grey cover over Google's layers button, while the page is at rest and the button shows. */
+  function restingLayers(tick: number) {
+    const page = restingPage(tick);
+    return page ? layersCover(page.cut + 2 * page.gx) : null;
   }
 
   /** After a move while Google is shown: settle on a whole zoom step, then load the page for this view. */
@@ -1204,8 +1216,15 @@
     {#if coverShown(pageWidth(mapWidth)) && embedAtRest(cameraTick)}
       {@const cam = cameraCover(mapWidth)}
       <div
-        class="camera-blur"
+        class="dead-cover"
         style="left: {cam.left}px; bottom: {cam.bottom}px; width: {cam.width}px; height: {cam.height}px;"
+      ></div>
+    {/if}
+    {#if restingLayers(cameraTick)}
+      {@const lay = restingLayers(cameraTick)!}
+      <div
+        class="dead-cover"
+        style="left: {lay.left}px; bottom: {lay.bottom}px; width: {lay.width}px; height: {lay.height}px;"
       ></div>
     {/if}
   </div>
@@ -1219,6 +1238,30 @@
   onpointerovercapture={notePointer}
   onpointermovecapture={notePointer}
 ></div>
+{#if restingPage(cameraTick)}
+  <!-- Above the app's map, so pointing at Google's dead controls shows why they do nothing. -->
+  <div class="dead-hints" aria-hidden="true">
+    {#if coverShown(pageWidth(mapWidth))}
+      {@const cam = cameraCover(mapWidth)}
+      {@const links = googleLinksRow(mapWidth)}
+      <div
+        use:tooltip={DEAD_HINT.camera}
+        style="left: {cam.left}px; bottom: {cam.bottom}px; width: {cam.width}px; height: {cam.height}px;"
+      ></div>
+      <div
+        use:tooltip={DEAD_HINT.links}
+        style="left: {links.left}px; bottom: {links.bottom}px; width: {links.width}px; height: {links.height}px;"
+      ></div>
+    {/if}
+    {#if restingLayers(cameraTick)}
+      {@const lay = restingLayers(cameraTick)!}
+      <div
+        use:tooltip={DEAD_HINT.layers}
+        style="left: {lay.left}px; bottom: {lay.bottom}px; width: {lay.width}px; height: {lay.height}px;"
+      ></div>
+    {/if}
+  </div>
+{/if}
 {#if captureNote}
   <p class="capture-note" role="status">{captureNote}</p>
 {/if}
@@ -1358,21 +1401,32 @@
   }
   /* A plain patch over each dead Google button; the app's map above it still takes the clicks. */
   /* Blurs Google's dead camera button into the imagery around it. */
-  .camera-blur {
+  /* Google's dead buttons look greyed out: washed, grey and a little blurred. */
+  .dead-cover {
     position: absolute;
     border-radius: var(--radius-control);
-    background: color-mix(in srgb, var(--color-card) 15%, transparent);
-    -webkit-backdrop-filter: blur(8px);
-    backdrop-filter: blur(8px);
+    background: color-mix(in srgb, var(--color-card) 55%, transparent);
+    -webkit-backdrop-filter: grayscale(1) blur(2px);
+    backdrop-filter: grayscale(1) blur(2px);
     pointer-events: none;
   }
-  /* Where the system's web view cannot blur, a plain patch hides the button instead. */
+  /* Where the system's web view cannot filter, a plain patch hides the button instead. */
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    .camera-blur {
+    .dead-cover {
       background: var(--color-card);
       border: 1px solid var(--color-border);
       box-sizing: border-box;
     }
+  }
+  .dead-hints {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .dead-hints > div {
+    position: absolute;
+    pointer-events: auto;
   }
   .embed iframe.loading {
     visibility: hidden;

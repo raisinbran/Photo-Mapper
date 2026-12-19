@@ -48,6 +48,28 @@ export function cameraButton(frameWidth: number): Box {
   return { left: frameWidth - 10 - 40, bottom: 24, width: 40, height: 40 };
 }
 
+/**
+ * Tooltips for Google's buttons and links, which look usable but do nothing because the app's own
+ * map sits on top of Google's page. App rule (dev-plan/04-ui-ux.md): such a control is greyed out
+ * and says why in one sentence starting with one word.
+ */
+export const DEAD_HINT = {
+  camera: "Nonfunctional: Google's camera button doesn't work under the app's map; use the app's zoom buttons.",
+  layers: "Nonfunctional: Google's map type button doesn't work under the app's map; choose a map in the app's map list.",
+  links: "Nonfunctional: Google's links can't be opened from under the app's map.",
+} as const;
+
+/**
+ * The grey cover over Google's layers button, in px from the map's left and bottom edges, for a
+ * page `extra` px wider than the map on its left; null when no part of the button is on the map.
+ */
+export function layersCover(extra: number): Box | null {
+  const left = LAYERS_BUTTON.left - extra - 2;
+  const width = LAYERS_BUTTON.width + 4;
+  if (left + width <= 0) return null;
+  return { left, bottom: LAYERS_BUTTON.bottom - 2, width, height: LAYERS_BUTTON.height + 4 };
+}
+
 /** The blur over the camera button: the button plus 2 px on each side. */
 export function cameraCover(frameWidth: number): Box {
   const b = cameraButton(frameWidth);

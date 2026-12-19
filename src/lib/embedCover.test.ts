@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMBED_LEFT_CUT, leftCut, pageAtRest, pageWidth, MIN_CAMERA_CLEARANCE, cameraButton, cameraCover, gapY, LAYERS_BUTTON, MIN_CLEARANCE, MIN_PANEL_WIDTH, coverShown, gapX, googleLinksRow, googleLogo } from './embedCover';
+import { DEAD_HINT, layersCover, EMBED_LEFT_CUT, leftCut, pageAtRest, pageWidth, MIN_CAMERA_CLEARANCE, cameraButton, cameraCover, gapY, LAYERS_BUTTON, MIN_CLEARANCE, MIN_PANEL_WIDTH, coverShown, gapX, googleLinksRow, googleLogo } from './embedCover';
 
 describe('Google\'s dead buttons', () => {
   it('cuts the whole layers button off the map, shadow included', () => {
@@ -69,5 +69,26 @@ describe('patches only while the page is at rest', () => {
     expect(pageAtRest(0, 12, 1)).toBe(false);
     expect(pageAtRest(0, 0, 1.2)).toBe(false);
     expect(pageAtRest(0, 0, 0.5)).toBe(false);
+  });
+});
+
+describe("Google's dead controls are greyed out and say why", () => {
+  it('covers the layers button only where it shows on the map', () => {
+    // A cut map (and any rounding growth) puts the whole button off the map.
+    expect(layersCover(EMBED_LEFT_CUT)).toBeNull();
+    expect(layersCover(EMBED_LEFT_CUT + 100)).toBeNull();
+    const c = layersCover(0)!;
+    expect(c.left).toBeLessThanOrEqual(LAYERS_BUTTON.left);
+    expect(c.left + c.width).toBeGreaterThanOrEqual(LAYERS_BUTTON.left + LAYERS_BUTTON.width);
+    expect(c.bottom + c.height).toBeGreaterThanOrEqual(LAYERS_BUTTON.bottom + LAYERS_BUTTON.height);
+    // Partly off the map: the part still on it is covered.
+    const part = layersCover(30)!;
+    expect(part.left + part.width).toBeGreaterThan(0);
+  });
+
+  it('gives each a one-sentence tooltip that starts with one word saying why', () => {
+    for (const hint of Object.values(DEAD_HINT)) {
+      expect(hint).toMatch(/^[A-Z][a-z]+: [^.]*\.$/);
+    }
   });
 });
