@@ -505,7 +505,7 @@
     return buildPrintRequest(printSettings, area, plottable, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints));
   }
 
-  /** What the map draws now, for publishing a print set; each sheet keeps what is inside its area. */
+  /** What the map draws now, for publishing a sheet set; each sheet keeps what is inside its area. */
   function printContent() {
     const why = printBlocked(fixtures, mapMounted);
     if (why) return why;

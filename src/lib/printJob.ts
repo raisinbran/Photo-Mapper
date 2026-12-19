@@ -44,8 +44,8 @@ export function printExtent(b: Bounds): PrintRequest['extent'] {
  * when the page is made, from the camera at that moment (see `printArea`).
  */
 export function printBlocked(fixtures: boolean, hasMap: boolean): string | null {
-  if (fixtures) return 'Printing is for your photo library, not the fixture points.';
-  if (!hasMap) return 'Nothing is on the map to print.';
+  if (fixtures) return 'Publishing is for your photo library, not the fixture points.';
+  if (!hasMap) return 'Nothing is on the map to publish.';
   return null;
 }
 
@@ -62,7 +62,7 @@ export function printArea(camera: CameraState | null): Bounds | string {
   if (!camera) return 'The map is still loading. Preview the page again in a moment.';
   if (camera.moving) return 'The map is still moving. Preview the page again once it stops.';
   if (Math.abs(camera.bearing) > 1e-9 || Math.abs(camera.pitch) > 1e-9) {
-    return 'The map is turned or tilted, and the page can only be printed north-up and flat.';
+    return 'The map is turned or tilted, and the page can only be published north-up and flat.';
   }
   return camera.bounds;
 }

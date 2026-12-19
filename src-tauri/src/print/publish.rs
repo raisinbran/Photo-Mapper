@@ -73,14 +73,14 @@ pub struct PublishRequest {
 }
 
 fn areas_changed() -> String {
-    "The print set's areas changed since it was shown. Refresh and try again.".into()
+    "The sheet set's areas changed since it was shown. Refresh and try again.".into()
 }
 
 /// The set's included areas, in order, at their current revisions.
 fn included_now(store: &Store, set_id: i64) -> Result<(Vec<PrintArea>, String), String> {
     let set = store.print_set(set_id).map_err(|e| match e {
         StoreError::UnknownId(_) => {
-            "This print set was removed. Refresh and try again.".to_string()
+            "This sheet set was removed. Refresh and try again.".to_string()
         }
         other => other.to_string(),
     })?;
@@ -102,7 +102,7 @@ fn refs(areas: &[PrintArea]) -> Vec<AreaRef> {
 /// left out, added, removed or moved, or the set deleted. Other sets do not matter.
 pub fn still_current(store: &Store, binding: &Binding) -> Result<(), String> {
     let stale = || {
-        "The print set changed after this preview was made. Prepare the pages again, then save."
+        "The sheet set changed after this preview was made. Prepare the pages again, then save."
             .to_string()
     };
     let (included, _) = included_now(store, binding.set_id).map_err(|_| stale())?;

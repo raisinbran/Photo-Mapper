@@ -190,7 +190,7 @@
 <div class="overlay" bind:this={layer}>
   {#if !level}
     <div class="note" role="status">
-      <p>Print areas show only while the map faces north and is flat.</p>
+      <p>Areas show only while the map faces north and is flat.</p>
       <button class="btn" onclick={() => host?.makeLevel()}>Turn north-up</button>
     </div>
   {:else}
@@ -210,7 +210,7 @@
           <button
             class="tag"
             aria-pressed={a.id === selectedId}
-            aria-label={`Print area ${i + 1}, ${a.name}${a.included ? '' : ', left out'}. Arrow keys move it${a.scale === null ? '; Alt with arrow keys resizes it' : ''}.`}
+            aria-label={`Area ${i + 1}, ${a.name}${a.included ? '' : ', left out'}. Arrow keys move it${a.scale === null ? '; Alt with arrow keys resizes it' : ''}.`}
             onpointerdown={(e) => grab(e, a, 'move')}
             onpointermove={follow}
             onpointerup={release}

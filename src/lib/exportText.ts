@@ -79,8 +79,8 @@ export function interruptedNotice(x: InterruptedExport): { text: string; names: 
     parts.push(
       `${plural(names.length, 'file')} in that folder ${one ? 'is named' : 'are named'} like the unfinished copies that export would leave. ` +
         `The app has not touched ${one ? 'it' : 'them'}: a name does not prove this app made a file. ` +
-        'Exports, backups, print and restore all use names like this. ' +
-        `An unfinished copy can hold the same private data as your photos, so once you have checked that ${one ? 'it is' : 'they are'} not needed and no export, backup, print or restore is running, delete ${one ? 'it' : 'them'} yourself.`,
+        'Exports, backups, publishing and restore all use names like this. ' +
+        `An unfinished copy can hold the same private data as your photos, so once you have checked that ${one ? 'it is' : 'they are'} not needed and no export, backup, publish or restore is running, delete ${one ? 'it' : 'them'} yourself.`,
     );
   }
   if (x.checked === 'partly') parts.push('Some files in the folder could not be checked, so this list may be incomplete.');

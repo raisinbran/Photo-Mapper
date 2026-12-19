@@ -305,7 +305,7 @@ pub fn underlay(
         scene.attribution.pop();
         checked.map_err(|e| {
             format!(
-                "Page {} cannot print the {name} credit: {e}. No imagery was downloaded.",
+                "Page {} cannot show the {name} credit: {e}. No imagery was downloaded.",
                 i + 1
             )
         })?;

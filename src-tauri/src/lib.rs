@@ -1132,13 +1132,13 @@ async fn plan_google_print(
                 &r.imagery,
                 print::publish::draft_publish(&*lock(&state)?, r)?,
             ),
-            _ => return Err("Name one print.".to_string()),
+            _ => return Err("Name one PDF.".to_string()),
         };
         let source = choice
             .as_ref()
             .map(|c| c.source.as_str())
             .filter(|s| matches!(*s, "google" | "google-map"))
-            .ok_or("This print is not over Google's map.")?;
+            .ok_or("This PDF is not over Google's map.")?;
         let epoch = state
             .consent
             .begin_all()
@@ -1191,9 +1191,7 @@ fn google_session_fits(
     epoch: u64,
 ) -> CmdResult<()> {
     if Some(session.id()) != choice.capture || session.source() != choice.source {
-        return Err(
-            "Google's map was captured for another print. Make the pages again.".to_string(),
-        );
+        return Err("Google's map was captured for another PDF. Make the pages again.".to_string());
     }
     if session.epoch() != epoch || !consent.allows_all(epoch) {
         return Err(tiles::TileError::NotPermitted.to_string());
@@ -1210,7 +1208,7 @@ fn google_session_current(
 ) -> CmdResult<()> {
     let session = session
         .filter(|s| s.id() == capture.session)
-        .ok_or("This picture is not for the print being made. Make the pages again.")?;
+        .ok_or("This picture is not for the PDF being made. Make the pages again.")?;
     if !consent.allows_all(session.epoch()) {
         return Err(tiles::TileError::NotPermitted.to_string());
     }
@@ -1248,7 +1246,7 @@ async fn capture_google_view(
         google_session_current(&state.consent, slot.as_ref(), &capture)?;
         let session = slot
             .as_mut()
-            .ok_or("No print over Google's map is being made.")?;
+            .ok_or("No PDF over Google's map is being made.")?;
         let frame = *session.frame();
         let (part, credit) = frame.parts(&shot, cfg!(target_os = "macos"))?;
         session.add(capture.page, &part, capture.bounds, credit)
@@ -2198,7 +2196,7 @@ mod tests {
         // Print 1's picture arrives after print 2 replaced it.
         let err =
             google_session_current(&consent, Some(&current), &google_capture(1, map)).unwrap_err();
-        assert!(err.contains("not for the print being made"), "{err}");
+        assert!(err.contains("not for the PDF being made"), "{err}");
         assert!(google_session_current(&consent, None, &google_capture(2, map)).is_err());
         // The window was made wider.
         let wider = [0.0, 0.0, 676.0, 348.0];
@@ -2238,7 +2236,7 @@ mod tests {
             choice("google-map", Some(5)),
         ] {
             let err = google_session_fits(&consent, &session, &wrong, grant).unwrap_err();
-            assert!(err.contains("another print"), "{err}");
+            assert!(err.contains("another PDF"), "{err}");
         }
         // Maps turned off and on between the capture and the print.
         consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();

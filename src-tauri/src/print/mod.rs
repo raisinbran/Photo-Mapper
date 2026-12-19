@@ -221,7 +221,7 @@ pub enum PrintError {
 impl std::fmt::Display for PrintError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PrintError::Invalid(why) => write!(f, "cannot print this page: {why}"),
+            PrintError::Invalid(why) => write!(f, "cannot make this page: {why}"),
         }
     }
 }
@@ -263,7 +263,7 @@ fn validate(s: &Scene) -> Result<(), PrintError> {
     }
     let (lo, hi) = (mercator(e.west, e.south), mercator(e.east, e.north));
     if hi[0] - lo[0] < MIN_PROJECTED_SPAN || hi[1] - lo[1] < MIN_PROJECTED_SPAN {
-        return Err(invalid("the area is too small to print"));
+        return Err(invalid("the area is too small to publish"));
     }
     for t in std::iter::once(&s.title)
         .chain([&s.subtitle])
@@ -275,13 +275,13 @@ fn validate(s: &Scene) -> Result<(), PrintError> {
     }
     if s.attribution.iter().any(|t| !encodable(t)) {
         return Err(invalid(
-            "the attribution has characters this PDF cannot print yet",
+            "the attribution has characters this PDF cannot show yet",
         ));
     }
     if let Some(c) = &s.map_credit {
         let shown = c.name.chars().count() <= MAX_TEXT_CHARS && encodable(&c.name);
         if !shown || !finite(&c.size) || c.size[0] <= 0.0 || c.size[1] <= 0.0 {
-            return Err(invalid("the map's credit cannot be printed"));
+            return Err(invalid("the map's credit cannot be put on the page"));
         }
     }
     if s.attribution.len() > MAX_ATTRIBUTION_LINES {
@@ -919,7 +919,7 @@ where
         summaries.push(summary);
     }
     if pages.is_empty() {
-        return Err(invalid("there is no page to print"));
+        return Err(invalid("there is no page to make"));
     }
     Ok((pdf::document_pages(&pages), summaries))
 }
@@ -1696,7 +1696,7 @@ mod tests {
         s.title = "東京 site walk".into();
         assert!(pdf_text(&s).0.contains("(?? site walk) Tj"));
         s.attribution = vec!["地図データ".into()];
-        assert!(render(&s).unwrap_err().to_string().contains("cannot print"));
+        assert!(render(&s).unwrap_err().to_string().contains("cannot show"));
     }
 
     #[test]

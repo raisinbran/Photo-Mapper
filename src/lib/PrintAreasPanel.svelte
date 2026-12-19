@@ -157,8 +157,8 @@
     } catch (e) {
       const why = e instanceof Error ? e.message : `${e}`;
       error = changed
-        ? `Your change was saved, but the print sets could not be read again (${why}). Reload them before changing anything else.`
-        : `The print sets could not be read (${why}). Reload them before changing anything.`;
+        ? `Your change was saved, but the sheet sets could not be read again (${why}). Reload them before changing anything else.`
+        : `The sheet sets could not be read (${why}). Reload them before changing anything.`;
     }
   }
 
@@ -198,7 +198,7 @@
         s = await api.createPrintSet(newSetName(sets));
         setId = s.id;
       }
-      if (s.areas.length >= MAX_AREAS) throw new Error(`A print set can hold at most ${MAX_AREAS} areas.`);
+      if (s.areas.length >= MAX_AREAS) throw new Error(`A sheet set can hold at most ${MAX_AREAS} areas.`);
       const a = await api.addPrintArea(s.id, { name: newAreaName(s.areas), extent, ...nextPage, included: true });
       areaId = a.id;
     });
@@ -368,11 +368,11 @@
     </div>
 
     {#if !current && !working}
-      <button class="btn" onclick={retryLoad}>Reload print sets</button>
+      <button class="btn" onclick={retryLoad}>Reload sheet sets</button>
     {/if}
     <div class="row">
       <label class="field grow">
-        <span>Print set</span>
+        <span>Sheet set</span>
         <select value={setId} onchange={(e) => (setId = Number(e.currentTarget.value), areaId = null)} disabled={locked || sets.length === 0}>
           {#if sets.length === 0}<option value={null}>No sets yet</option>{/if}
           {#each sets as s (s.id)}
@@ -424,7 +424,7 @@
             <input
               type="checkbox"
               checked={a.included}
-              aria-label={`Print ${a.name}`}
+              aria-label={`Include ${a.name}`}
               onchange={(e) => update(a, { included: e.currentTarget.checked })}
               disabled={locked}
             />
