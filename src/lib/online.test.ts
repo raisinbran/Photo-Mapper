@@ -222,8 +222,8 @@ describe('Google embed', () => {
   });
   it('keeps the address inside the page the security policy allows, with numbers only', () => {
     const url = googleEmbedUrl('google', 89, 540, 30);
-    // The grid corner past 85° is replaced by the next one towards the equator.
-    expect(url).toMatch(/^https:\/\/www\.google\.com\/maps\?ll=84\.99\d{4},-180\.000000&z=20&t=k&output=embed$/);
+    // At 85° the latitude is the nearest corner south of it, or kept when that corner is past 85°.
+    expect(url).toMatch(/^https:\/\/www\.google\.com\/maps\?ll=(85\.000000|84\.99\d{4}),-180\.000000&z=20&t=k&output=embed$/);
     expect(new URL(url).origin + new URL(url).pathname).toBe('https://www.google.com/maps');
     expect(googleEmbedUrl('google', Number.NaN, Infinity, -3)).toBe(
       'https://www.google.com/maps?ll=0.000000,0.000000&z=1&t=k&output=embed',
@@ -293,18 +293,18 @@ describe('embedLat', () => {
     expect(embedLat(-85.05)).toBe(-85);
     expect(embedLat(40.5)).toBe(40.5);
     // The address is built for the same latitude the map is moved back to.
-    expect(googleEmbedUrl('google', embedLat(85.02), 10, 19)).toMatch(/ll=84\.99\d{4},(9\.9999|10\.0000)\d{2}&/);
-    expect(googleEmbedUrl('google', embedLat(-85.02), 10, 19)).toMatch(/ll=-84\.99\d{4},(9\.9999|10\.0000)\d{2}&/);
+    expect(googleEmbedUrl('google', embedLat(85.02), 10, 19)).toMatch(/ll=(85\.000000|84\.99\d{4}),(9\.9999|10\.0000)\d{2}&/);
+    expect(googleEmbedUrl('google', embedLat(-85.02), 10, 19)).toMatch(/ll=(-85\.000000|-84\.99\d{4}),(9\.9999|10\.0000)\d{2}&/);
   });
 });
 
 describe('embedView', () => {
   it("gives the centre Google's address sends, within Google's range and to the digit written (review G6)", () => {
     const v = embedView('google', 85.02, 190.123456789, 19.2);
-    // Past 85° the latitude is moved back and rounded towards the equator; both are written to six decimals.
+    // Past 85° the latitude is moved back to 85° and kept there; the longitude is rounded; both are written to six decimals.
     expect(v.zoom).toBe(19);
     expect(v.lat).toBeLessThanOrEqual(85);
-    expect(v.lat).toBeGreaterThan(84.99);
+    expect(v.lat).toBeGreaterThan(84.999);
     expect(Math.abs(v.lng - -169.876543)).toBeLessThan(0.0002);
     expect(v.lng).toBe(Number(v.lng.toFixed(6)));
     expect(v.src).toBe(`https://www.google.com/maps?ll=${v.lat.toFixed(6)},${v.lng.toFixed(6)}&z=20&t=k&output=embed`);
@@ -358,6 +358,17 @@ describe('snapEmbedCentre', () => {
     const cell = (EMBED_GRID / (512 * 2 ** 19)) * 360 * 111_320;
     expect(cell).toBeGreaterThan(18);
     expect(cell).toBeLessThan(20);
+  });
+
+  it('moves the map at most half a cell near both of Google\'s latitude limits, at every zoom (review P229-NUDGE-1)', () => {
+    for (let z = 0; z <= 19; z++) {
+      for (const lat of [85, 84.9999, 84.99, 84.9, 84.5, 84, -84, -84.5, -84.9, -84.99, -84.9999, -85]) {
+        const n = embedNudge(lat, 10.123, z);
+        expect(Math.abs(n.dx)).toBeLessThanOrEqual(EMBED_GRID / 2 + 1e-6);
+        expect(Math.abs(n.dy)).toBeLessThanOrEqual(EMBED_GRID / 2 + 1e-6);
+        expect(Math.abs(snapEmbedCentre(lat, 10.123, z).lat)).toBeLessThanOrEqual(85);
+      }
+    }
   });
 
   it('never gives a corner past 85°', () => {
