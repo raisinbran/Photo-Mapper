@@ -319,19 +319,48 @@ export function embedLat(lat: number): number {
 export type EmbedView = { src: string; lat: number; lng: number; zoom: number };
 
 /**
+ * The grid, in the app's map pixels at the page's zoom, that the centre sent to Google is rounded
+ * to (owner decision, 2026-12-19). At the closest zoom (19) it is about 19 m at the equator, and
+ * twice that for each step out. The page is drawn larger on its top and left sides to make up
+ * for the rounding, so its bottom and right edges, where Google's credit is, stay on the map's.
+ */
+export const EMBED_GRID = 128;
+
+/**
+ * `lat`, `lng` rounded to the `EMBED_GRID` corner to their north-west at the app's zoom `zoom`
+ * (512-pixel steps, Web Mercator). North-west, so the rounded centre is never right of or below
+ * the place asked for. Where that corner is past `GOOGLE_MAX_LAT`, the latitude is kept as is.
+ */
+export function snapEmbedCentre(lat: number, lng: number, zoom: number): { lat: number; lng: number } {
+  const size = 512 * 2 ** zoom;
+  const x = ((lng + 180) / 360) * size;
+  const rad = (lat * Math.PI) / 180;
+  const y = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * size;
+  const sx = Math.floor(x / EMBED_GRID) * EMBED_GRID;
+  const sy = Math.floor(y / EMBED_GRID) * EMBED_GRID;
+  const snappedLng = (sx / size) * 360 - 180;
+  const snappedLat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * sy) / size))) * 180) / Math.PI;
+  return { lat: snappedLat > GOOGLE_MAX_LAT ? lat : snappedLat, lng: snappedLng };
+}
+
+/**
  * Google's embedded map page centred on `lat`, `lng`, at the app's zoom `zoom`. Google's map pages
  * use 256-pixel steps and the app's map 512-pixel ones, so Google's step is the app's plus one; the
  * app keeps a whole zoom step while Google is shown, so the two line up. `t=k` is satellite and
  * `t=m` the street map. This is Google's plain embed page, which needs no key; its address format
- * is not documented by Google. The centre returned is the one the address sends, kept within
- * Google's range and to the six decimals written, so photos, drawings and printed pictures are
- * placed where Google drew rather than where the map was asked to go.
+ * is not documented by Google. The centre is rounded first (`snapEmbedCentre`), so Google is not
+ * sent the exact place, such as a photo's position after Show on map. The centre returned is the
+ * one the address sends, kept within Google's range and to the six decimals written, so photos,
+ * drawings and printed pictures are placed where Google drew rather than where the map was asked
+ * to go.
  */
 export function embedView(id: 'google' | 'google-map', lat: number, lng: number, zoom: number): EmbedView {
   const finite = (n: number) => (Number.isFinite(n) ? n : 0);
-  const la = embedLat(finite(lat)).toFixed(6);
-  const ln = (((((finite(lng) + 180) % 360) + 360) % 360) - 180).toFixed(6);
   const app = Math.max(0, Math.min(GOOGLE_MAXZOOM, Math.round(finite(zoom))));
+  const wrapped = ((((finite(lng) + 180) % 360) + 360) % 360) - 180;
+  const snapped = snapEmbedCentre(embedLat(finite(lat)), wrapped, app);
+  const la = embedLat(snapped.lat).toFixed(6);
+  const ln = snapped.lng.toFixed(6);
   const t = id === 'google' ? 'k' : 'm';
   return {
     src: `https://www.google.com/maps?ll=${la},${ln}&z=${Math.max(1, app + 1)}&t=${t}&output=embed`,
