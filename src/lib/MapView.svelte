@@ -30,7 +30,7 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, embedLat, embedSettle, embedView, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
+  import { basemapChoices, basemapInfo, embedLat, embedNudge, embedSettle, embedView, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
     tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
   import type { AreaHost } from './printAreas';
@@ -110,7 +110,9 @@
    * page, are never covered or cropped at rest: the page ends exactly at the map's bottom and right
    * edges. A strip along the top is cut off, which hides the page's "Open in Maps" card, and one
    * along the left, which hides its layers button (only on a map wide enough, see `leftCut`); the
-   * map panel itself keeps its size. Each page keeps the left cut it was made for.
+   * map panel itself keeps its size. Each page keeps the left cut it was made for. The page's centre
+   * is a grid corner (`snapEmbedCentre`): after a move the map is nudged onto one, so Google is never
+   * sent the exact place and the page's size never depends on where in the cell the view was.
    */
   type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; ready: boolean };
   let embedPages = $state<EmbedPage[]>([]);
@@ -122,6 +124,8 @@
   let embedTimer: ReturnType<typeof setTimeout> | undefined;
   /** The whole zoom step last asked for after a move, so an unreachable one is asked for once. */
   let embedEase: number | null = null;
+  /** True while the map moves for a nudge onto the grid (see `embedAfterMove`). */
+  let embedNudged = false;
   /** The deepest zoom MapLibre allows by default; restored when Google is no longer shown. */
   const DEFAULT_MAX_ZOOM = 22;
 
@@ -182,6 +186,17 @@
       return;
     }
     embedEase = null;
+    // Put the page's centre on its grid corner, at most half a cell away, so the page Google is sent
+    // is the same for every view in the cell. A nudge that leaves the map short of the corner (it
+    // cannot go that far) is not tried again until the map is moved, and the page then loads as is.
+    const c = map.unproject(embedCentrePx(leftCut(container.clientWidth))).wrap();
+    const { dx, dy } = embedNudge(c.lat, c.lng, Math.round(z));
+    if (Math.hypot(dx, dy) > 0.5 && !embedNudged) {
+      embedNudged = true;
+      map.panBy([dx, dy], { duration: 150 });
+      return;
+    }
+    embedNudged = false;
     clearTimeout(embedTimer);
     embedTimer = setTimeout(loadEmbedPage, 250);
   }
@@ -193,8 +208,9 @@
   function embedFor(which: 'google' | 'google-map', m: MapLibreMap) {
     // The page is centred on the place under its own centre (`embedCentrePx`), not the map's
     // centre, so its clipped top strip leaves Google's logo and copyright on the panel's bottom
-    // edge. The centre is sent exactly. Near the poles `embedView` clamps the latitude and returns
-    // the centre it really asked for, so the page stays aligned (the patches hide while it is shifted).
+    // edge. The map has already been nudged so that place is a grid corner (`embedAfterMove`);
+    // `embedView` rounds to the corner anyway and returns the centre it really asked for, so the
+    // page stays aligned (the patches hide while it is shifted).
     const cut = leftCut(container.clientWidth);
     const c = m.unproject(embedCentrePx(cut)).wrap();
     return { ...embedView(which, c.lat, c.lng, Math.round(m.getZoom())), cut };
