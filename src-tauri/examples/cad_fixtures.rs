@@ -351,7 +351,8 @@ fn dxf_text() -> String {
 
 /// Writes the set into `dir`. Every name is checked first, and each file is then created new
 /// (never through an existing file or link), so a name already taken anywhere in the set leaves
-/// nothing written; a write that fails part-way removes the files this call made.
+/// nothing written. A write that fails part-way removes nothing: deleting by name could remove a file
+/// someone else put at that name in the meantime, so the files this call made are named in the error.
 fn write_set(dir: &Path, items: &[Item]) -> Result<(), String> {
     use std::io::Write;
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make the folder: {e}"))?;
@@ -382,53 +383,21 @@ fn write_set(dir: &Path, items: &[Item]) -> Result<(), String> {
             .create_new(true)
             .open(&path)
             .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
-        let identity = file
-            .metadata()
-            .map_err(|e| format!("cannot read back {}: {e}", path.display()))?;
-        made.push((path.clone(), identity));
+        made.push(path.display().to_string());
         file.write_all(text.as_bytes())
             .and_then(|()| file.sync_all())
             .map_err(|e| format!("cannot write {}: {e}", path.display()))
     });
     if let Err(e) = result {
-        let left = roll_back(&made);
-        if left.is_empty() {
+        if made.is_empty() {
             return Err(e);
         }
-        return Err(format!("{e}; left in place: {}", left.join(", ")));
+        return Err(format!(
+            "{e}; files written before it are left in place (remove them or use an empty folder): {}",
+            made.join(", ")
+        ));
     }
     Ok(())
-}
-
-/// Removes the files this run created, each only while its path still names that very file, so a
-/// file put there since by someone else is kept. Returns the names it left in place.
-fn roll_back(made: &[(std::path::PathBuf, std::fs::Metadata)]) -> Vec<String> {
-    let mut left = Vec::new();
-    for (path, identity) in made {
-        if same_file(path, identity) {
-            if std::fs::remove_file(path).is_err() {
-                left.push(path.display().to_string());
-            }
-        } else {
-            left.push(path.display().to_string());
-        }
-    }
-    left
-}
-
-/// Whether `path` (not following a link) is still the file `identity` was read from.
-#[cfg(unix)]
-fn same_file(path: &Path, identity: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    path.symlink_metadata()
-        .map(|m| m.dev() == identity.dev() && m.ino() == identity.ino())
-        .unwrap_or(false)
-}
-
-/// Elsewhere a file's identity is not readable on stable Rust, so nothing is removed.
-#[cfg(not(unix))]
-fn same_file(_path: &Path, _identity: &std::fs::Metadata) -> bool {
-    false
 }
 
 /// Distance from `p` to the polyline `line`.
@@ -729,27 +698,27 @@ mod tests {
         assert!(Scratch::new_in(&gone, "x").is_err());
     }
 
-    #[cfg(unix)]
     #[test]
-    fn roll_back_keeps_a_file_put_in_place_of_one_it_made() {
-        // Review P232-FILE-2: after this run made a file, someone replaced it; rolling back must
-        // keep the replacement, and still remove a file of its own.
-        let dir = Scratch::new("rollback");
-        let ours = dir.0.join("ours.xml");
-        let theirs = dir.0.join("theirs.xml");
-        std::fs::write(&ours, "made here").unwrap();
-        std::fs::write(&theirs, "made here").unwrap();
-        let made = vec![
-            (ours.clone(), std::fs::metadata(&ours).unwrap()),
-            (theirs.clone(), std::fs::metadata(&theirs).unwrap()),
-        ];
-        let other = dir.0.join("other");
-        std::fs::write(&other, "someone else's").unwrap();
-        std::fs::rename(&other, &theirs).unwrap();
-        let left = roll_back(&made);
-        assert!(!ours.exists());
-        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "someone else's");
-        assert_eq!(left.len(), 1);
+    fn a_write_that_fails_part_way_deletes_nothing_and_names_what_it_left() {
+        // Review P232-FILE-2: no file is removed by name after it was made, so a file put at that
+        // name in the meantime can never be deleted. A name listed twice passes the check before
+        // writing and fails at the second create, after the first file was made.
+        let dir = Scratch::new("partway");
+        let mut items = plan();
+        let first = items.remove(0);
+        let again = Item {
+            name: first.name,
+            kind: ItemKind::Dxf,
+        };
+        let items = vec![first, again];
+        let path = dir.0.join(items[0].name);
+        let err = write_set(&dir.0, &items).unwrap_err();
+        assert!(
+            path.exists(),
+            "the file made before the failure was removed"
+        );
+        assert!(err.contains("left in place"), "{err}");
+        assert!(err.contains(&path.display().to_string()), "{err}");
     }
 
     #[test]
