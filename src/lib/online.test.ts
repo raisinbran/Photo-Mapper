@@ -371,6 +371,27 @@ describe('snapEmbedCentre', () => {
     }
   });
 
+  it('sends Google a rounded latitude near both limits too: 85° itself (review P229-PRIVACY-2)', () => {
+    for (const z of [0, 5, 12, 19]) {
+      const near = [84.99999, 84.9999, 84.999];
+      const urls = near.map((lat) => embedView('google', lat, 10.123, z).src);
+      const south = near.map((lat) => embedView('google', -lat, 10.123, z).src);
+      for (const [i, lat] of near.entries()) {
+        if (Math.abs(snapEmbedCentre(lat, 10.123, z).lat) === 85) {
+          expect(urls[i]).toContain('ll=85.000000,');
+          expect(south[i]).toContain('ll=-85.000000,');
+        } else {
+          // Not within half a cell of the limit at this zoom: an ordinary grid corner.
+          expect(Math.abs(snapEmbedCentre(lat, 10.123, z).lat)).toBeLessThan(85);
+        }
+      }
+    }
+    // At zoom 5 all three are within half a cell of the limit, and Google is sent the same page.
+    const z5 = [84.99999, 84.9999, 84.999].map((lat) => embedView('google', lat, 10.123, 5).src);
+    expect(z5[0]).toContain('ll=85.000000,');
+    expect(new Set(z5).size).toBe(1);
+  });
+
   it('never gives a corner past 85°', () => {
     for (const lat of [84.9999, 85, -85]) {
       expect(Math.abs(snapEmbedCentre(lat, 10, 19).lat)).toBeLessThanOrEqual(85);
