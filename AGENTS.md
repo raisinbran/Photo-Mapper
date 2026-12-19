@@ -8,6 +8,9 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
 
 - Before UI work read the [Scribe design guide](https://github.com/raisinbran/scrb/blob/main/docs/design/scribe-design-guide.md).
   Reuse its tokens and interaction rules, not Scribe's code or architecture.
+- A control that does much less than it seems, or nothing, is greyed out with a one-sentence
+  tooltip that starts with one word saying why ("Placeholder:", "Nonfunctional:"); one with no plan
+  to ever work is removed. See "Controls that do less than they seem" in `dev-plan/04-ui-ux.md`.
 - Colours live only in `src/lib/tokens.css`. `src/lib/theme.test.ts` enforces this, matching
   Light/Dark token names and WCAG AA text contrast.
 - The renderer reaches native code only through `src/lib/api.ts`. A new command needs: the Rust
