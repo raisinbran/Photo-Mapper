@@ -382,17 +382,53 @@ fn write_set(dir: &Path, items: &[Item]) -> Result<(), String> {
             .create_new(true)
             .open(&path)
             .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
-        made.push(path.clone());
+        let identity = file
+            .metadata()
+            .map_err(|e| format!("cannot read back {}: {e}", path.display()))?;
+        made.push((path.clone(), identity));
         file.write_all(text.as_bytes())
             .and_then(|()| file.sync_all())
             .map_err(|e| format!("cannot write {}: {e}", path.display()))
     });
-    if result.is_err() {
-        for path in made {
-            let _ = std::fs::remove_file(path);
+    if let Err(e) = result {
+        let left = roll_back(&made);
+        if left.is_empty() {
+            return Err(e);
+        }
+        return Err(format!("{e}; left in place: {}", left.join(", ")));
+    }
+    Ok(())
+}
+
+/// Removes the files this run created, each only while its path still names that very file, so a
+/// file put there since by someone else is kept. Returns the names it left in place.
+fn roll_back(made: &[(std::path::PathBuf, std::fs::Metadata)]) -> Vec<String> {
+    let mut left = Vec::new();
+    for (path, identity) in made {
+        if same_file(path, identity) {
+            if std::fs::remove_file(path).is_err() {
+                left.push(path.display().to_string());
+            }
+        } else {
+            left.push(path.display().to_string());
         }
     }
-    result
+    left
+}
+
+/// Whether `path` (not following a link) is still the file `identity` was read from.
+#[cfg(unix)]
+fn same_file(path: &Path, identity: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    path.symlink_metadata()
+        .map(|m| m.dev() == identity.dev() && m.ino() == identity.ino())
+        .unwrap_or(false)
+}
+
+/// Elsewhere a file's identity is not readable on stable Rust, so nothing is removed.
+#[cfg(not(unix))]
+fn same_file(_path: &Path, _identity: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// Distance from `p` to the polyline `line`.
@@ -588,7 +624,11 @@ mod tests {
     struct Scratch(std::path::PathBuf);
     impl Scratch {
         fn new(name: &str) -> Scratch {
-            let base = std::env::temp_dir();
+            Scratch::new_in(&std::env::temp_dir(), name).expect("cannot make a test folder")
+        }
+        /// A new folder under `base` with a name no other run uses. Only a name already taken
+        /// is retried; any other error (no permission, no space, no `base`) is returned at once.
+        fn new_in(base: &Path, name: &str) -> std::io::Result<Scratch> {
             for n in 0u32.. {
                 let nanos = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -598,15 +638,19 @@ mod tests {
                     "pm-cad-fixtures-{name}-{}-{nanos}-{n}",
                     std::process::id()
                 ));
-                if let Some(s) = Scratch::at(p) {
-                    return s;
+                if let Some(s) = Scratch::at(p)? {
+                    return Ok(s);
                 }
             }
             unreachable!()
         }
         /// None when `path` exists already: then it is not this test's to remove.
-        fn at(path: std::path::PathBuf) -> Option<Scratch> {
-            std::fs::create_dir(&path).ok().map(|()| Scratch(path))
+        fn at(path: std::path::PathBuf) -> std::io::Result<Option<Scratch>> {
+            match std::fs::create_dir(&path) {
+                Ok(()) => Ok(Some(Scratch(path))),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+                Err(e) => Err(e),
+            }
         }
     }
     impl Drop for Scratch {
@@ -671,11 +715,41 @@ mod tests {
         // Review P232-TEMP-1: a folder that already exists is not this test's and keeps its contents.
         let mine = Scratch::new("existing");
         std::fs::write(mine.0.join("keep.txt"), "keep").unwrap();
-        assert!(Scratch::at(mine.0.clone()).is_none());
+        assert!(Scratch::at(mine.0.clone()).unwrap().is_none());
         assert_eq!(
             std::fs::read_to_string(mine.0.join("keep.txt")).unwrap(),
             "keep"
         );
+    }
+
+    #[test]
+    fn a_scratch_folder_stops_at_once_on_an_error_other_than_a_taken_name() {
+        // Review P232-TEMP-2: a missing parent is not a name collision, so no retry loop.
+        let gone = Scratch::new("parent").0.join("missing");
+        assert!(Scratch::new_in(&gone, "x").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn roll_back_keeps_a_file_put_in_place_of_one_it_made() {
+        // Review P232-FILE-2: after this run made a file, someone replaced it; rolling back must
+        // keep the replacement, and still remove a file of its own.
+        let dir = Scratch::new("rollback");
+        let ours = dir.0.join("ours.xml");
+        let theirs = dir.0.join("theirs.xml");
+        std::fs::write(&ours, "made here").unwrap();
+        std::fs::write(&theirs, "made here").unwrap();
+        let made = vec![
+            (ours.clone(), std::fs::metadata(&ours).unwrap()),
+            (theirs.clone(), std::fs::metadata(&theirs).unwrap()),
+        ];
+        let other = dir.0.join("other");
+        std::fs::write(&other, "someone else's").unwrap();
+        std::fs::rename(&other, &theirs).unwrap();
+        let left = roll_back(&made);
+        assert!(!ours.exists());
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "someone else's");
+        assert_eq!(left.len(), 1);
     }
 
     #[test]
