@@ -30,7 +30,7 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, embedLat, embedSettle, embedView, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
+  import { basemapChoices, basemapInfo, embedLat, embedNudge, embedSettle, embedView, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
     tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
   import type { AreaHost } from './printAreas';
@@ -107,22 +107,11 @@
    * page, are never covered or cropped at rest: the page ends exactly at the map's bottom and right
    * edges. A strip along the top is cut off, which hides the page's "Open in Maps" card, and one
    * along the left, which hides its layers button (only on a map wide enough, see `leftCut`); the
-   * map panel itself keeps its size. Each page keeps the left cut it was made for. The centre sent to
-   * Google is rounded north-west (`snapEmbedCentre`), so the page is also made `gx` and `gy` px
-   * larger on each side and moved up and left by as much: its centre sits on the rounded centre and
-   * its bottom and right edges stay on the map's.
+   * map panel itself keeps its size. Each page keeps the left cut it was made for. The page's centre
+   * is a grid corner (`snapEmbedCentre`): after a move the map is nudged onto one, so Google is never
+   * sent the exact place and the page's size never depends on where in the cell the view was.
    */
-  type EmbedPage = {
-    key: number;
-    src: string;
-    lng: number;
-    lat: number;
-    zoom: number;
-    cut: number;
-    gx: number;
-    gy: number;
-    ready: boolean;
-  };
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; ready: boolean };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
   /** Bumped on every camera change, so each page's position is worked out again. */
@@ -132,6 +121,8 @@
   let embedTimer: ReturnType<typeof setTimeout> | undefined;
   /** The whole zoom step last asked for after a move, so an unreachable one is asked for once. */
   let embedEase: number | null = null;
+  /** True while the map moves for a nudge onto the grid (see `embedAfterMove`). */
+  let embedNudged = false;
   /** The deepest zoom MapLibre allows by default; restored when Google is no longer shown. */
   const DEFAULT_MAX_ZOOM = 22;
 
@@ -150,7 +141,7 @@
     const lng = page.lng + 360 * Math.round((map!.getCenter().lng - page.lng) / 360);
     const p = map!.project([lng, page.lat]);
     const [cx, cy] = embedCentrePx(page.cut);
-    return { dx: p.x - (cx - page.gx), dy: p.y - (cy - page.gy), scale: 2 ** (map!.getZoom() - page.zoom) };
+    return { dx: p.x - cx, dy: p.y - cy, scale: 2 ** (map!.getZoom() - page.zoom) };
   }
 
   function pageStyle(page: EmbedPage, _tick: number): string {
@@ -192,6 +183,17 @@
       return;
     }
     embedEase = null;
+    // Put the page's centre on its grid corner, at most half a cell away, so the page Google is sent
+    // is the same for every view in the cell. A nudge that leaves the map short of the corner (it
+    // cannot go that far) is not tried again until the map is moved, and the page then loads as is.
+    const c = map.unproject(embedCentrePx(leftCut(container.clientWidth))).wrap();
+    const { dx, dy } = embedNudge(c.lat, c.lng, Math.round(z));
+    if (Math.hypot(dx, dy) > 0.5 && !embedNudged) {
+      embedNudged = true;
+      map.panBy([dx, dy], { duration: 150 });
+      return;
+    }
+    embedNudged = false;
     clearTimeout(embedTimer);
     embedTimer = setTimeout(loadEmbedPage, 250);
   }
@@ -203,20 +205,17 @@
   function embedFor(which: 'google' | 'google-map', m: MapLibreMap) {
     // The page is centred on the place under its own centre (`embedCentrePx`), not the map's
     // centre, so its clipped top strip leaves Google's logo and copyright on the panel's bottom
-    // edge. `embedView` rounds that centre north-west and returns the centre it really asked for;
-    // the page grows by how far that is up and left, so it stays aligned and on the map's edges.
+    // edge. The map has already been nudged so that place is a grid corner (`embedAfterMove`);
+    // `embedView` rounds to the corner anyway and returns the centre it really asked for, so the
+    // page stays aligned (the patches hide while it is shifted).
     const cut = leftCut(container.clientWidth);
-    const [wx, wy] = embedCentrePx(cut);
-    const c = m.unproject([wx, wy]);
-    const view = embedView(which, c.wrap().lat, c.wrap().lng, Math.round(m.getZoom()));
-    const lng = view.lng + 360 * Math.round((c.lng - view.lng) / 360);
-    const p = m.project([lng, view.lat]);
-    return { ...view, cut, gx: Math.max(0, wx - p.x), gy: Math.max(0, wy - p.y) };
+    const c = m.unproject(embedCentrePx(cut)).wrap();
+    return { ...embedView(which, c.lat, c.lng, Math.round(m.getZoom())), cut };
   }
 
   function loadEmbedPage() {
     if (!map || !embedShown) return;
-    const { src, lng, lat, zoom, cut, gx, gy } = embedFor(embedShown, map);
+    const { src, lng, lat, zoom, cut } = embedFor(embedShown, map);
     const current = embedPages.find((p) => p.ready);
     if (current?.src === src) {
       embedPages = [current];
@@ -224,7 +223,7 @@
     }
     if (embedPages.some((p) => !p.ready && p.src === src)) return;
     // Keep the page on screen and at most one loading; a newer view replaces a page still loading.
-    embedPages = [...(current ? [current] : []), { key: ++embedKey, src, lng, lat, zoom, cut, gx, gy, ready: false }];
+    embedPages = [...(current ? [current] : []), { key: ++embedKey, src, lng, lat, zoom, cut, ready: false }];
   }
 
   /** A loaded page waits a moment for its imagery to draw, then replaces the one on screen. */
@@ -1194,7 +1193,7 @@
         title="Google map under the photos"
         src={page.src}
         class:loading={!page.ready}
-        style="left: -{page.cut + 2 * page.gx}px; top: -{EMBED_TOP_CUT + 2 * page.gy}px; width: calc(100% + {page.cut + 2 * page.gx}px); height: calc(100% + {EMBED_TOP_CUT + 2 * page.gy}px); {pageStyle(page, cameraTick)}"
+        style="left: -{page.cut}px; top: -{EMBED_TOP_CUT}px; width: calc(100% + {page.cut}px); height: calc(100% + {EMBED_TOP_CUT}px); {pageStyle(page, cameraTick)}"
         sandbox="allow-scripts allow-same-origin"
         referrerpolicy="no-referrer"
         tabindex="-1"
