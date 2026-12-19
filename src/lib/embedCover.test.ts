@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEAD_HINT, layersCover, EMBED_LEFT_CUT, leftCut, pageAtRest, pageWidth, MIN_CAMERA_CLEARANCE, cameraButton, cameraCover, gapY, LAYERS_BUTTON, MIN_CLEARANCE, MIN_PANEL_WIDTH, coverShown, gapX, googleLinksRow, googleLogo } from './embedCover';
 
@@ -90,5 +92,20 @@ describe("Google's dead controls are greyed out and say why", () => {
     for (const hint of Object.values(DEAD_HINT)) {
       expect(hint).toMatch(/^[A-Z][a-z]+: [^.]*\.$/);
     }
+  });
+});
+
+describe("hints over Google's dead controls (review P231-INPUT-1)", () => {
+  // happy-dom has no layout or MapLibre, so the rule that lets drags through is checked in the
+  // component's own style: the hint boxes take no pointer events, and the map opens them by position.
+  const source = readFileSync(join(__dirname, 'MapView.svelte'), 'utf8');
+  it('lets a drag that starts on a hint reach the map', () => {
+    const rule = source.match(/\.dead-hints > div \{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toContain('pointer-events: none');
+    expect(source).not.toMatch(/\.dead-hints > div \{[^}]*pointer-events: auto/);
+  });
+  it('opens a hint from the map\'s own pointer moves', () => {
+    expect(source).toContain('onpointermove={hintPointer}');
+    expect(source).toContain('onpointerdown={hintPointer}');
   });
 });
