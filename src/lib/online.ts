@@ -340,15 +340,16 @@ const fromWorld = (x: number, y: number, size: number) => ({
 /**
  * The `EMBED_GRID` corner nearest `lat`, `lng` at the app's zoom `zoom` (512-pixel steps, Web
  * Mercator), at most half a cell away on each axis. Where the nearest corner is past
- * `GOOGLE_MAX_LAT` (the place is within half a cell of 85°), the latitude is kept as it is and only
- * the longitude rounded: the next corner towards the equator would be up to a whole cell away, and
- * the map cannot go past 85° to reach the one beyond.
+ * `GOOGLE_MAX_LAT` (the place is within half a cell of 85°), the latitude is rounded to 85° itself
+ * instead: the map cannot go past 85° to reach that corner, the next corner towards the equator
+ * would be up to a whole cell away, and 85° lies between the place and the corner, so it is nearer
+ * than half a cell and still tells Google nothing finer than which cell the place is in.
  */
 export function snapEmbedCentre(lat: number, lng: number, zoom: number): { lat: number; lng: number } {
   const size = worldSize(zoom);
   const [x, y] = toWorld(lat, lng, size);
   const snapped = fromWorld(Math.round(x / EMBED_GRID) * EMBED_GRID, Math.round(y / EMBED_GRID) * EMBED_GRID, size);
-  return Math.abs(snapped.lat) > GOOGLE_MAX_LAT ? { lat, lng: snapped.lng } : snapped;
+  return Math.abs(snapped.lat) > GOOGLE_MAX_LAT ? { lat: Math.sign(snapped.lat) * GOOGLE_MAX_LAT, lng: snapped.lng } : snapped;
 }
 
 /**
