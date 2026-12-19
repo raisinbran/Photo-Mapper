@@ -7,7 +7,8 @@
  * picture; it prints one, with Google's name, over the bottom right of the page's map.
  */
 import { api, type GoogleFrame, type GooglePagePlan, type ImageryChoice, type PrintRequest, type PublishRequest } from './api';
-import { GOOGLE_MAXZOOM } from './online';
+import { EMBED_TOP_CUT, leftCut } from './embedCover';
+import { EMBED_GRID, GOOGLE_MAXZOOM } from './online';
 
 /** Most pictures for one page, and for one file (as native code allows). */
 export const PAGE_SHOTS = 36;
@@ -41,7 +42,10 @@ export type Shot = { lng: number; lat: number; zoom: number };
  * page's imagery, or the deepest that keeps within `budget` pictures, and a grid of map centres
  * whose usable parts cover the page's area. `usable` is the usable part's size and `offset` how
  * far its centre sits from the map's centre, both in CSS pixels; `dpr` is device pixels per CSS
- * pixel, which Google's map draws at.
+ * pixel, which Google's map draws at. With `align`, how far Google's page centre sits up and left of
+ * the map's centre, every shot puts the page centre on an `EMBED_GRID` corner, as the map on screen
+ * does, so Google is sent no exact place: shots are a whole number of cells apart and the grid gets
+ * half a cell of spare on each side for the rounding.
  */
 export function planShots(
   page: GooglePagePlan,
@@ -50,6 +54,7 @@ export function planShots(
   dpr: number,
   budget: number,
   maxZoom = GOOGLE_MAXZOOM,
+  align: { x: number; y: number } | null = null,
 ): Shot[] {
   const x0 = mercX(page.west);
   const y0 = mercY(page.north);
@@ -62,19 +67,29 @@ export function planShots(
   let zoom = Math.max(0, Math.min(maxZoom, Math.ceil(Number.isFinite(want) ? want : 0)));
   for (;;) {
     const world = WORLD * 2 ** zoom;
-    const cellX = Math.max(1, usable.width - OVERLAP) / world;
-    const cellY = Math.max(1, usable.height - OVERLAP) / world;
-    const nx = Math.ceil(spanX / cellX - 1e-9);
-    const ny = Math.ceil(spanY / cellY - 1e-9);
+    // On the grid, a cell is a whole number of grid steps, and half a step each side is spare.
+    const step = (px: number) => (align ? Math.max(1, Math.floor(px / EMBED_GRID)) * EMBED_GRID : Math.max(1, px));
+    const spare = align ? EMBED_GRID / world : 0;
+    const cellX = step(usable.width - OVERLAP) / world;
+    const cellY = step(usable.height - OVERLAP) / world;
+    const nx = Math.ceil((spanX + spare) / cellX - 1e-9);
+    const ny = Math.ceil((spanY + spare) / cellY - 1e-9);
     if (nx * ny <= Math.max(1, budget) || zoom === 0) {
       // The grid is centred on the page, so any overhang is shared by both sides.
-      const sx = x0 + (spanX - nx * cellX) / 2;
-      const sy = y0 + (spanY - ny * cellY) / 2;
+      let sx = x0 + (spanX - nx * cellX) / 2 - offset.x / world;
+      let sy = y0 + (spanY - ny * cellY) / 2 - offset.y / world;
+      if (align) {
+        // Move the whole grid at most half a step, so each page centre (the map centre less
+        // `align`) is a grid corner.
+        const snap = (v: number) => (Math.round((v * world) / EMBED_GRID) * EMBED_GRID) / world;
+        sx = snap(sx + cellX / 2 - align.x / world) - cellX / 2 + align.x / world;
+        sy = snap(sy + cellY / 2 - align.y / world) - cellY / 2 + align.y / world;
+      }
       const shots: Shot[] = [];
       for (let j = 0; j < ny; j++) {
         for (let i = 0; i < nx; i++) {
-          const cx = sx + (i + 0.5) * cellX - offset.x / world;
-          const cy = sy + (j + 0.5) * cellY - offset.y / world;
+          const cx = sx + (i + 0.5) * cellX;
+          const cy = sy + (j + 0.5) * cellY;
           shots.push({ lng: lngOf(cx), lat: latOf(Math.max(0, Math.min(1, cy))), zoom });
         }
       }
@@ -137,7 +152,9 @@ export async function captureGoogle(
   const restore = host.keep();
   try {
     for (const [index, page] of pages.entries()) {
-      const shots = planShots(page, usable, offset, host.dpr(), budget);
+      // Google's page centre sits half its cut strips up and left of the map's centre.
+      const align = { x: leftCut(frame.map[2]) / 2, y: EMBED_TOP_CUT / 2 };
+      const shots = planShots(page, usable, offset, host.dpr(), budget, GOOGLE_MAXZOOM, align);
       for (const [k, shot] of shots.entries()) {
         const which = pages.length > 1 ? ` for page ${index + 1} of ${pages.length}` : '';
         host.capturing(`Capturing Google's map${which}, picture ${k + 1} of ${shots.length}. Keep this window open.`);
