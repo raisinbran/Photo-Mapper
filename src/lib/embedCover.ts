@@ -91,6 +91,19 @@ export function googleLinksRow(frameWidth: number): Box {
   return { left: frameWidth - 552, bottom: 0, width: 552, height: 14 };
 }
 
+/**
+ * Where pointing shows why Google's camera button and links do nothing, for a map `mapWidth` px
+ * wide. These boxes draw nothing, so they are kept at every width, unlike the blur. On a page
+ * narrower than `MIN_PANEL_WIDTH` Google's links row was not measured and may be shorter or wrap,
+ * so the links box takes the whole bottom row of the map instead.
+ */
+export function deadHints(mapWidth: number): { camera: Box; links: Box } {
+  const page = pageWidth(mapWidth);
+  const camera = cameraCover(mapWidth);
+  if (coverShown(page)) return { camera, links: googleLinksRow(mapWidth) };
+  return { camera, links: { left: 0, bottom: 0, width: mapWidth, height: 14 } };
+}
+
 /** Narrower pages get no left cut and no blur: Google's links row was only measured at this width. */
 export const MIN_PANEL_WIDTH = 780;
 

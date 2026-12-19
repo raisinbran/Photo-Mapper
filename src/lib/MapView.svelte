@@ -12,7 +12,7 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
-  import { DEAD_HINT, EMBED_TOP_CUT, cameraCover, coverShown, googleLinksRow, layersCover, leftCut, pageAtRest, pageWidth } from './embedCover';
+  import { DEAD_HINT, EMBED_TOP_CUT, cameraCover, coverShown, deadHints, layersCover, leftCut, pageAtRest, pageWidth } from './embedCover';
   import { tooltip } from './tooltip';
   import type { Located } from './geo';
   import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
@@ -1264,20 +1264,17 @@
   onpointerleave={hintPointer}
 ></div>
 {#if restingPage(cameraTick)}
+  {@const hints = deadHints(mapWidth)}
   <!-- Above the app's map, so pointing at Google's dead controls shows why they do nothing. -->
   <div class="dead-hints" aria-hidden="true" bind:this={hintsBox}>
-    {#if coverShown(pageWidth(mapWidth))}
-      {@const cam = cameraCover(mapWidth)}
-      {@const links = googleLinksRow(mapWidth)}
-      <div
-        use:tooltip={DEAD_HINT.camera}
-        style="left: {cam.left}px; bottom: {cam.bottom}px; width: {cam.width}px; height: {cam.height}px;"
-      ></div>
-      <div
-        use:tooltip={DEAD_HINT.links}
-        style="left: {links.left}px; bottom: {links.bottom}px; width: {links.width}px; height: {links.height}px;"
-      ></div>
-    {/if}
+    <div
+      use:tooltip={DEAD_HINT.camera}
+      style="left: {hints.camera.left}px; bottom: {hints.camera.bottom}px; width: {hints.camera.width}px; height: {hints.camera.height}px;"
+    ></div>
+    <div
+      use:tooltip={DEAD_HINT.links}
+      style="left: {hints.links.left}px; bottom: {hints.links.bottom}px; width: {hints.links.width}px; height: {hints.links.height}px;"
+    ></div>
     {#if restingLayers(cameraTick)}
       {@const lay = restingLayers(cameraTick)!}
       <div

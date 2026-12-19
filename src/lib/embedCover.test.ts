@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DEAD_HINT, layersCover, EMBED_LEFT_CUT, leftCut, pageAtRest, pageWidth, MIN_CAMERA_CLEARANCE, cameraButton, cameraCover, gapY, LAYERS_BUTTON, MIN_CLEARANCE, MIN_PANEL_WIDTH, coverShown, gapX, googleLinksRow, googleLogo } from './embedCover';
+import { DEAD_HINT, deadHints, layersCover, EMBED_LEFT_CUT, leftCut, pageAtRest, pageWidth, MIN_CAMERA_CLEARANCE, cameraButton, cameraCover, gapY, LAYERS_BUTTON, MIN_CLEARANCE, MIN_PANEL_WIDTH, coverShown, gapX, googleLinksRow, googleLogo } from './embedCover';
 
 describe('Google\'s dead buttons', () => {
   it('cuts the whole layers button off the map, shadow included', () => {
@@ -103,6 +103,25 @@ describe("hints over Google's dead controls (review P231-INPUT-1)", () => {
     const rule = source.match(/\.dead-hints > div \{([^}]*)\}/)?.[1] ?? '';
     expect(rule).toContain('pointer-events: none');
     expect(source).not.toMatch(/\.dead-hints > div \{[^}]*pointer-events: auto/);
+  });
+  it('explains the camera button and links row on either side of the 724 px breakpoint (review P231-HINT-1)', () => {
+    for (const w of [400, 600, 723, 724, 800, 1200]) {
+      const h = deadHints(w);
+      for (const box of [h.camera, h.links]) {
+        expect(box.width).toBeGreaterThan(0);
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.left + box.width).toBeLessThanOrEqual(w);
+      }
+      // The links row sits along the bottom, right-aligned, so its hint reaches the bottom-right corner.
+      expect(h.links.bottom).toBe(0);
+      expect(h.links.left + h.links.width).toBe(w);
+    }
+    expect(deadHints(723).links).toEqual({ left: 0, bottom: 0, width: 723, height: 14 });
+    expect(deadHints(724).links).toEqual(googleLinksRow(724));
+  });
+  it('draws the hints at every map width, not only where the blur is drawn', () => {
+    const hints = source.slice(source.indexOf('class="dead-hints"'));
+    expect(hints.slice(0, hints.indexOf('</div>\n{/if}'))).not.toContain('coverShown');
   });
   it('opens a hint from the map\'s own pointer moves', () => {
     expect(source).toContain('onpointermove={hintPointer}');
