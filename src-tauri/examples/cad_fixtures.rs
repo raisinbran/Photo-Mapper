@@ -349,15 +349,25 @@ fn dxf_text() -> String {
     s
 }
 
-fn write_set(dir: &Path, items: &[Item]) {
-    std::fs::create_dir_all(dir).expect("cannot make the folder");
+/// Writes the set into `dir`. Every name is checked first, and each file is then created new
+/// (never through an existing file or link), so a name already taken anywhere in the set leaves
+/// nothing written; a write that fails part-way removes the files this call made.
+fn write_set(dir: &Path, items: &[Item]) -> Result<(), String> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot make the folder: {e}"))?;
     for item in items {
         let path = dir.join(item.name);
-        assert!(
-            !path.exists(),
-            "{} already exists; use an empty folder",
-            path.display()
-        );
+        // symlink_metadata sees a link itself, even one pointing nowhere.
+        if path.symlink_metadata().is_ok() {
+            return Err(format!(
+                "{} already exists; use an empty folder",
+                path.display()
+            ));
+        }
+    }
+    let mut made = Vec::new();
+    let result = items.iter().try_for_each(|item| {
+        let path = dir.join(item.name);
         let text = match &item.kind {
             ItemKind::LandXml {
                 units,
@@ -366,8 +376,23 @@ fn write_set(dir: &Path, items: &[Item]) {
             } => landxml_text(*units, *epsg, alignments),
             ItemKind::Dxf => dxf_text(),
         };
-        std::fs::write(&path, text).expect("cannot write");
+        // create_new refuses any existing path, a link included, so nothing is written through one.
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+        made.push(path.clone());
+        file.write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))
+    });
+    if result.is_err() {
+        for path in made {
+            let _ = std::fs::remove_file(path);
+        }
     }
+    result
 }
 
 /// Distance from `p` to the polyline `line`.
@@ -530,7 +555,10 @@ fn main() {
     let dir = Path::new(&dir);
     let items = plan();
     if !check {
-        write_set(dir, &items);
+        if let Err(e) = write_set(dir, &items) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
         println!(
             "wrote {} synthetic drawings to {}",
             items.len(),
@@ -555,13 +583,30 @@ fn main() {
 mod tests {
     use super::*;
 
+    /// A folder this test made itself, under the temp folder, removed when dropped. It is created
+    /// with a name no other run uses, and never takes over a folder that already exists.
     struct Scratch(std::path::PathBuf);
     impl Scratch {
         fn new(name: &str) -> Scratch {
-            let p =
-                std::env::temp_dir().join(format!("pm-cad-fixtures-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&p);
-            Scratch(p)
+            let base = std::env::temp_dir();
+            for n in 0u32.. {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                let p = base.join(format!(
+                    "pm-cad-fixtures-{name}-{}-{nanos}-{n}",
+                    std::process::id()
+                ));
+                if let Some(s) = Scratch::at(p) {
+                    return s;
+                }
+            }
+            unreachable!()
+        }
+        /// None when `path` exists already: then it is not this test's to remove.
+        fn at(path: std::path::PathBuf) -> Option<Scratch> {
+            std::fs::create_dir(&path).ok().map(|()| Scratch(path))
         }
     }
     impl Drop for Scratch {
@@ -574,7 +619,7 @@ mod tests {
     fn the_set_reads_back_as_planned() {
         let dir = Scratch::new("ok");
         let items = plan();
-        write_set(&dir.0, &items);
+        write_set(&dir.0, &items).unwrap();
         let problems = verify(&dir.0, &items);
         assert!(problems.is_empty(), "{problems:?}");
     }
@@ -583,7 +628,7 @@ mod tests {
     fn verify_catches_a_moved_spiral_end() {
         let dir = Scratch::new("moved");
         let items = plan();
-        write_set(&dir.0, &items);
+        write_set(&dir.0, &items).unwrap();
         let path = dir.0.join("c3d-alignments-metric.xml");
         let text = std::fs::read_to_string(&path).unwrap();
         // Rotate the first spiral the other way: the reader must refuse it, and verify notice.
@@ -591,6 +636,46 @@ mod tests {
         assert_ne!(bad, text);
         std::fs::write(&path, bad).unwrap();
         assert!(!verify(&dir.0, &items).is_empty());
+    }
+
+    #[test]
+    fn a_later_name_already_taken_leaves_nothing_written_and_keeps_its_file() {
+        // Review P232-FILE-1: the last file of the set exists; nothing may be written, and the
+        // existing file must keep its contents.
+        let dir = Scratch::new("taken");
+        let items = plan();
+        let last = dir.0.join(items.last().unwrap().name);
+        std::fs::write(&last, "mine").unwrap();
+        assert!(write_set(&dir.0, &items).is_err());
+        assert_eq!(std::fs::read_to_string(&last).unwrap(), "mine");
+        for item in &items[..items.len() - 1] {
+            assert!(!dir.0.join(item.name).exists(), "{} was written", item.name);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_is_never_written_through() {
+        // Review P232-FILE-1: a link to a file that does not exist yet must not create that file.
+        let dir = Scratch::new("link");
+        let outside = Scratch::new("outside");
+        let target = outside.0.join("target.xml");
+        let items = plan();
+        std::os::unix::fs::symlink(&target, dir.0.join(items[0].name)).unwrap();
+        assert!(write_set(&dir.0, &items).is_err());
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn a_scratch_folder_never_takes_over_an_existing_one() {
+        // Review P232-TEMP-1: a folder that already exists is not this test's and keeps its contents.
+        let mine = Scratch::new("existing");
+        std::fs::write(mine.0.join("keep.txt"), "keep").unwrap();
+        assert!(Scratch::at(mine.0.clone()).is_none());
+        assert_eq!(
+            std::fs::read_to_string(mine.0.join("keep.txt")).unwrap(),
+            "keep"
+        );
     }
 
     #[test]
