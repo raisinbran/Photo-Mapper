@@ -10,6 +10,8 @@ import {
   layerIsCurrent,
   embedLat,
   embedView,
+  EMBED_GRID,
+  snapEmbedCentre,
   googleEmbedUrl,
   KEY_REFUSED,
   NO_KEYS,
@@ -211,8 +213,9 @@ describe('Google embed', () => {
     expect(permits('all', 'google')).toBe(true);
   });
   it('builds the plain embed page address, one Google step above the app zoom', () => {
-    expect(googleEmbedUrl('google', 37.5, -122.25, 15)).toBe(
-      'https://www.google.com/maps?ll=37.500000,-122.250000&z=16&t=k&output=embed',
+    // The centre is rounded to the grid (see snapEmbedCentre); a grid corner is sent as it is.
+    expect(googleEmbedUrl('google', 37.5, -122.25, 15)).toMatch(
+      /^https:\/\/www\.google\.com\/maps\?ll=37\.50\d{4},-122\.25\d{4}&z=16&t=k&output=embed$/,
     );
     expect(googleEmbedUrl('google-map', 0, 0, 3)).toBe('https://www.google.com/maps?ll=0.000000,0.000000&z=4&t=m&output=embed');
   });
@@ -288,18 +291,76 @@ describe('embedLat', () => {
     expect(embedLat(-85.05)).toBe(-85);
     expect(embedLat(40.5)).toBe(40.5);
     // The address is built for the same latitude the map is moved back to.
-    expect(googleEmbedUrl('google', embedLat(85.02), 10, 19)).toContain('ll=85.000000,10.000000');
-    expect(googleEmbedUrl('google', embedLat(-85.02), 10, 19)).toContain('ll=-85.000000,10.000000');
+    expect(googleEmbedUrl('google', embedLat(85.02), 10, 19)).toMatch(/ll=85\.000000,9\.9999\d{2}&/);
+    expect(googleEmbedUrl('google', embedLat(-85.02), 10, 19)).toMatch(/ll=-84\.9999\d{2},9\.9999\d{2}&/);
   });
 });
 
 describe('embedView', () => {
   it("gives the centre Google's address sends, within Google's range and to the digit written (review G6)", () => {
     const v = embedView('google', 85.02, 190.123456789, 19.2);
-    expect(v.src).toBe('https://www.google.com/maps?ll=85.000000,-169.876543&z=20&t=k&output=embed');
-    expect(v).toMatchObject({ lat: 85, lng: -169.876543, zoom: 19 });
-    expect(embedView('google-map', -86, 0, 3).lat).toBe(-85);
-    expect(embedView('google', 47.12345678, 8.1, 12).lat).toBe(47.123457);
+    // Past 85° the latitude is kept; the longitude is rounded west to the grid, then written.
+    expect(v).toMatchObject({ lat: 85, zoom: 19 });
+    expect(v.lng).toBeLessThanOrEqual(-169.876543);
+    expect(v.lng).toBe(Number(v.lng.toFixed(6)));
+    expect(v.src).toBe(`https://www.google.com/maps?ll=85.000000,${v.lng.toFixed(6)}&z=20&t=k&output=embed`);
+    // South of -85° the map is moved back to -85°, and the centre rounded north of it.
+    const south = embedView('google-map', -86, 0, 3);
+    expect(south.lat).toBeGreaterThanOrEqual(-85);
+    expect(south.lat).toBeLessThan(-83);
+  });
+
+  it('does not send Google the exact place (owner decision, 2026-12-19)', () => {
+    // A photo's own position, as Show on map would centre it.
+    const v = embedView('google', 47.12345678, 8.1234567, 19);
+    expect(v.lat).not.toBe(47.123457);
+    expect(v.lng).not.toBe(8.123457);
+    // Another place in the same grid cell sends the same centre.
+    expect(embedView('google', v.lat - 0.00001, v.lng + 0.00001, 19).src).toBe(v.src);
+  });
+});
+
+describe('snapEmbedCentre', () => {
+  // App map pixels of a place at zoom z, as MapLibre counts them (512-pixel steps).
+  const px = (lat: number, lng: number, z: number) => {
+    const size = 512 * 2 ** z;
+    const r = (lat * Math.PI) / 180;
+    return [((lng + 180) / 360) * size, ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * size];
+  };
+
+  it('rounds to the grid corner north-west of the place, never past it, at every zoom', () => {
+    const places = [
+      [47.12345678, 8.1234567],
+      [-33.86, 151.21],
+      [0.0001, -0.0001],
+      [-16.8, 179.95],
+      [-16.8, -179.95],
+      [64.1, -21.9],
+    ];
+    for (const z of [0, 3, 10, 15, 19]) {
+      for (const [lat, lng] of places) {
+        const s = snapEmbedCentre(lat, lng, z);
+        const [x, y] = px(lat, lng, z);
+        const [sx, sy] = px(s.lat, s.lng, z);
+        expect(x - sx).toBeGreaterThanOrEqual(-1e-6);
+        expect(x - sx).toBeLessThan(EMBED_GRID);
+        expect(y - sy).toBeGreaterThanOrEqual(-1e-6);
+        expect(y - sy).toBeLessThan(EMBED_GRID);
+        expect(Math.abs((sx / EMBED_GRID) - Math.round(sx / EMBED_GRID))).toBeLessThan(1e-6);
+        expect(s.lng).toBeGreaterThanOrEqual(-180);
+      }
+    }
+  });
+
+  it('is about 19 m at the closest zoom at the equator', () => {
+    const a = snapEmbedCentre(0.00001, 0.00001, 19);
+    const metres = (0.00001 - a.lng) * 111_320;
+    expect(metres).toBeGreaterThan(0);
+    expect(metres).toBeLessThan(20);
+  });
+
+  it('keeps a latitude whose corner is past 85°', () => {
+    expect(snapEmbedCentre(85, 10, 19).lat).toBe(85);
   });
 });
 
