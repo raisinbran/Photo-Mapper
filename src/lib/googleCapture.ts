@@ -156,7 +156,7 @@ export async function captureGoogle(
           Math.abs(mercY(centre.lat) - mercY(shot.lat)) * world,
         );
         if (off > 1) {
-          throw `Google's map could not be moved over all of page ${index + 1}, which reaches too near the top or foot of the map. Print an area nearer the equator.`;
+          throw `Google's map could not be moved over all of page ${index + 1}, which reaches too near the top or foot of the map. Publish an area nearer the equator.`;
         }
         const east = se.lng < nw.lng ? se.lng + 360 : se.lng;
         await api.captureGoogleView({

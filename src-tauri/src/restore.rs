@@ -134,7 +134,7 @@ fn validate(path: &Path) -> Result<i64, String> {
         .map_err(|_| "That backup's drawings are unreadable and it was not used.".to_string())?;
     store
         .print_sets()
-        .map_err(|_| "That backup's print sets are unreadable and it was not used.".to_string())?;
+        .map_err(|_| "That backup's sheet sets are unreadable and it was not used.".to_string())?;
     // Every table the app needs, and no photo pointing at a source folder that is not there.
     let bad_sql =
         |_: rusqlite::Error| "That backup is not a usable Photo Mapper library.".to_string();
@@ -1590,7 +1590,7 @@ mod tests {
             conn.execute(sql, [b]).unwrap();
             drop(conn);
             let err = stage(lib.path(), &broken).unwrap_err();
-            assert!(err.contains("print sets"), "{name}: {err}");
+            assert!(err.contains("sheet sets"), "{name}: {err}");
             assert!(staged(lib.path()).is_none());
         }
     }

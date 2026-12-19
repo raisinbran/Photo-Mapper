@@ -149,7 +149,7 @@
         class="page"
         class:hidden={image === 'failed'}
         src={imageUrl}
-        alt="Preview of the printed page"
+        alt="Preview of the page"
         style:aspect-ratio={`${preview.widthPt} / ${preview.heightPt}`}
         onload={() => (image = 'shown')}
         onerror={() => (image = 'failed')}

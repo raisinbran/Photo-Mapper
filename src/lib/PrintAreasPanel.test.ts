@@ -140,7 +140,7 @@ describe('PrintAreasPanel', () => {
     labelled('Move Area 1 down').click();
     await mounted!.settle();
     expect(m.reorderPrintAreas).toHaveBeenCalledWith(1, [2, 1, 3]);
-    (labelled('Print Area 3') as HTMLInputElement).click();
+    (labelled('Include Area 3') as HTMLInputElement).click();
     await mounted!.settle();
     expect(m.updatePrintArea).toHaveBeenLastCalledWith(3, expect.objectContaining({ included: false }));
     (mounted!.target.querySelectorAll('.areas .name')[0] as HTMLElement).click();
@@ -284,16 +284,16 @@ describe('PrintAreasPanel', () => {
     m.updatePrintArea.mockResolvedValue(area(1, { paper: 'a3' }));
     m.listPrintSets.mockResolvedValueOnce([site]).mockRejectedValueOnce('disk busy');
     await mountPanel();
-    (labelled('Print Area 1') as HTMLInputElement).click();
+    (labelled('Include Area 1') as HTMLInputElement).click();
     await mounted!.settle();
-    expect(text()).toContain('Your change was saved, but the print sets could not be read again (disk busy).');
-    expect((labelled('Print Area 3') as HTMLInputElement).disabled).toBe(true);
+    expect(text()).toContain('Your change was saved, but the sheet sets could not be read again (disk busy).');
+    expect((labelled('Include Area 3') as HTMLInputElement).disabled).toBe(true);
     expect(button('Add current view').disabled).toBe(true);
     expect(button('Preview 3 pages').disabled).toBe(true);
-    (labelled('Print Area 3') as HTMLInputElement).click();
+    (labelled('Include Area 3') as HTMLInputElement).click();
     await mounted!.settle();
     expect(m.updatePrintArea).toHaveBeenCalledOnce();
-    button('Reload print sets').click();
+    button('Reload sheet sets').click();
     await mounted!.settle();
     expect(button('Add current view').disabled).toBe(false);
     expect(mounted!.target.querySelector('[class="error"]')).toBeNull();
@@ -302,9 +302,9 @@ describe('PrintAreasPanel', () => {
   it('offers a reload when the sets cannot be read at first', async () => {
     m.listPrintSets.mockRejectedValueOnce('locked');
     await mountPanel();
-    expect(text()).toContain('The print sets could not be read (locked).');
+    expect(text()).toContain('The sheet sets could not be read (locked).');
     expect(button('Add current view').disabled).toBe(true);
-    button('Reload print sets').click();
+    button('Reload sheet sets').click();
     await mounted!.settle();
     expect(text()).toContain('1. Area 1');
     expect(button('Add current view').disabled).toBe(false);
@@ -367,7 +367,7 @@ describe('PrintAreasPanel', () => {
     button('Add current view').click();
     await mounted!.settle();
     expect(button('Close').disabled).toBe(true);
-    created({ id: 7, name: 'Print set 1', areas: [] });
+    created({ id: 7, name: 'Sheet set 1', areas: [] });
     await mounted!.settle();
     expect(button('Close').disabled).toBe(true);
     added(area(1, { setId: 7 }));
@@ -380,21 +380,21 @@ describe('PrintAreasPanel', () => {
     reread('locked');
     await mounted!.settle();
     expect(button('Close').disabled).toBe(false);
-    expect(text()).toContain('Your change was saved, but the print sets could not be read again (locked).');
-    expect(button('Reload print sets')).toBeTruthy();
+    expect(text()).toContain('Your change was saved, but the sheet sets could not be read again (locked).');
+    expect(button('Reload sheet sets')).toBeTruthy();
     button('Close').click();
     expect(calls.ondismiss).toHaveBeenCalledTimes(1);
   });
 
   it('starts a set with the first area when there is none yet', async () => {
     m.listPrintSets.mockResolvedValue([]);
-    m.createPrintSet.mockResolvedValue({ id: 7, name: 'Print set 1', areas: [] });
+    m.createPrintSet.mockResolvedValue({ id: 7, name: 'Sheet set 1', areas: [] });
     m.addPrintArea.mockResolvedValue(area(1, { setId: 7 }));
     await mountPanel();
     expect(text()).toContain('No sets yet');
     button('Add current view').click();
     await mounted!.settle();
-    expect(m.createPrintSet).toHaveBeenCalledWith('Print set 1');
+    expect(m.createPrintSet).toHaveBeenCalledWith('Sheet set 1');
     expect(m.addPrintArea).toHaveBeenCalledWith(7, expect.objectContaining({ name: 'Area 1' }));
   });
 });

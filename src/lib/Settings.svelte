@@ -221,7 +221,7 @@
       maps are Google's own embedded map page shown under your photos: Google sees the map area
       and your network address and may set its own cookies, and is sent the exact centre of the
       view (after Show on map, that photo's own position), and the map moves in whole zoom steps.
-      Printing over an online map is on by default whenever one is shown ("Include the map imagery"
+      Publishing over an online map is on by default whenever one is shown ("Include the map imagery"
       in the Publish panel): for Google's maps the app captures Google's map from this window, page by
       page, and puts those pictures and Google's credit in the PDF; untick it for pages on white.
       The map stays blank when this is off, and nothing is requested at
@@ -254,8 +254,8 @@
       this app's own settings file on this computer, the same way as your own source below (not in
       the library, so backups and exports never carry it), and the window never sees it again
       after it is saved. Removing a key also deletes that service's cached tiles, and says so if any
-      could not be deleted. Esri's imagery can be printed under a PDF page for your own use.
-      MapTiler's can be printed only if your MapTiler plan includes map printing (Flex or Custom;
+      could not be deleted. Esri's imagery can be put under a PDF page for your own use.
+      MapTiler's can be put under one only if your MapTiler plan includes map printing (Flex or Custom;
       the Free plan does not), on A4 paper.
     </p>
     {#each KEYED as k (k.id)}
