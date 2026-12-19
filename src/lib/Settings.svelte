@@ -9,6 +9,7 @@
   import type { ThemeSetting } from './theme';
   import type { PictureTimingOutcome, Timings } from './pictureBench';
   import { hoverTiming, summarize, type HoverTimes } from './hoverTiming.svelte';
+  import { readyText } from './readyText';
 
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
   type Props = {
@@ -59,13 +60,15 @@
     /** One sentence describing what the library holds. */
     contents: string;
     readyMs: number | null;
+    /** When the map shown now was made, in ms from page start. */
+    readyStartMs?: number | null;
     bench: BenchResult | null;
     benchRunning: boolean;
     onrunbench: () => void;
     pictureTiming: PictureTimingOutcome | null;
     ontimepictures: () => void;
   };
-  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, keys, keyError, keyLeftover = null, keyBusy, onsavekey, onremovekey, onclearleftover = () => {}, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
+  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, keys, keyError, keyLeftover = null, keyBusy, onsavekey, onremovekey, onclearleftover = () => {}, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, readyStartMs = null, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
     $props();
 
   const EXAMPLE = 'https://tiles.example.com/{z}/{x}/{y}.jpg';
@@ -219,9 +222,10 @@
       area you look at and your network address. No photos or photo details are sent, but the view
       is: Show on map centres the view on a photo, so the service can work out where that photo is. The Google
       maps are Google's own embedded map page shown under your photos: Google sees the map area
-      and your network address and may set its own cookies, and is sent the exact centre of the
-      view (after Show on map, that photo's own position), and the map moves in whole zoom steps.
-      Printing over an online map is on by default whenever one is shown ("Include the map imagery"
+      and your network address and may set its own cookies, and is sent the view's centre rounded
+      to a grid (within about 20 m at the closest zoom, more when zoomed out), and the map moves in
+      whole zoom steps.
+      Publishing over an online map is on by default whenever one is shown ("Include the map imagery"
       in the Publish panel): for Google's maps the app captures Google's map from this window, page by
       page, and puts those pictures and Google's credit in the PDF; untick it for pages on white.
       The map stays blank when this is off, and nothing is requested at
@@ -254,8 +258,8 @@
       this app's own settings file on this computer, the same way as your own source below (not in
       the library, so backups and exports never carry it), and the window never sees it again
       after it is saved. Removing a key also deletes that service's cached tiles, and says so if any
-      could not be deleted. Esri's imagery can be printed under a PDF page for your own use.
-      MapTiler's can be printed only if your MapTiler plan includes map printing (Flex or Custom;
+      could not be deleted. Esri's imagery can be put under a PDF page for your own use.
+      MapTiler's can be put under one only if your MapTiler plan includes map printing (Flex or Custom;
       the Free plan does not), on A4 paper.
     </p>
     {#each KEYED as k (k.id)}
@@ -423,7 +427,7 @@
       <dt>Web view</dt>
       <dd class="mono">{navigator.userAgent}</dd>
       <dt>Map usable after</dt>
-      <dd>{readyMs === null ? 'Not ready' : `${Math.round(readyMs)} ms from page start`}</dd>
+      <dd>{readyText(readyMs, readyStartMs)}</dd>
       <dt>Pan and zoom test</dt>
       <dd>
         {#if bench}

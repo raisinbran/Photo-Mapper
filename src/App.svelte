@@ -20,6 +20,7 @@
     type PublishRequest,
   } from './lib/api';
   import FilterBar from './lib/FilterBar.svelte';
+  import { mapReady, mapStarted, type Readiness } from './lib/readyText';
   import { applyFilters, areaFromCamera, cameras, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
   import GroupsScreen from './lib/GroupsScreen.svelte';
   import { SORTS, isSortKey, sortPoints, type SortKey } from './lib/sort';
@@ -128,7 +129,9 @@
   );
   /** The map shown now, as a page can print it under the photos and drawings. */
   const printMap = $derived(printableMap(shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys)), custom));
-  let readyMs = $state<number | null>(null);
+  /** The map shown now: when it was made and first idle (see readyText). */
+  let readiness = $state<Readiness>({ readyMs: null, startedMs: null });
+  const readyMs = $derived(readiness.readyMs);
   let error = $state<string | null>(null);
   let mapView = $state<MapView>();
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
@@ -502,7 +505,7 @@
     return buildPrintRequest(printSettings, area, plottable, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints));
   }
 
-  /** What the map draws now, for publishing a print set; each sheet keeps what is inside its area. */
+  /** What the map draws now, for publishing a sheet set; each sheet keeps what is inside its area. */
   function printContent() {
     const why = printBlocked(fixtures, mapMounted);
     if (why) return why;
@@ -774,8 +777,8 @@
     });
   }
 
-  async function onready(ms: number, rendered: number) {
-    readyMs = ms;
+  async function onready(ms: number, rendered: number, startedMs: number) {
+    readiness = mapReady(readiness, ms, startedMs);
     if (!info?.bench) return;
     // Bench runs: let the first idle settle, then report to the native side's stdout.
     await new Promise((r) => setTimeout(r, 1000));
@@ -849,6 +852,7 @@
               onselect={(id) => (selectedId = id)}
               onbounds={(b) => (bounds = b)}
               {onready}
+              onstart={(ms) => (readiness = mapStarted(ms))}
             />
           {/key}
         {/if}
@@ -1107,6 +1111,7 @@
           ? `${points.length} synthetic fixture points. Nothing imported yet.`
           : libraryLine(counts ?? { total: 0, located: 0, absent: 0, invalid: 0, missing: 0 })}
         {readyMs}
+        readyStartMs={readiness.startedMs}
         {bench}
         {benchRunning}
         onrunbench={() => runBench('settings')}

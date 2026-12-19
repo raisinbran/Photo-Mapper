@@ -79,7 +79,7 @@ pub fn clean_extent(
         return bad("An area's edges must be numbers.");
     }
     if e.east - e.west < MIN_SPAN_DEG || e.north - e.south < MIN_SPAN_DEG {
-        return bad("An area is too small to print.");
+        return bad("An area is too small to publish.");
     }
     if e.east - e.west > 360.0 {
         return bad("An area can be at most once around the world.");
@@ -119,7 +119,7 @@ pub fn clean_extent(
         out.east -= 360.0;
     }
     if !projects_large_enough(out) {
-        return bad("An area is too small to print.");
+        return bad("An area is too small to publish.");
     }
     Ok(out)
 }
@@ -209,7 +209,7 @@ impl Store {
                 Ok(clean) if clean == (name.clone(), key) => {}
                 _ => {
                     return Err(StoreError::InvalidValue(
-                        "A print set name in this library is not valid.",
+                        "A sheet set name in this library is not valid.",
                     ))
                 }
             }
@@ -225,7 +225,7 @@ impl Store {
             "SELECT {AREA_COLUMNS}, position FROM print_area ORDER BY set_id, position, id"
         ))?;
         let rows = stmt.query_map([], read_area_placed)?;
-        let bad = || StoreError::InvalidValue("A print area in this library is not valid.");
+        let bad = || StoreError::InvalidValue("An area in this library is not valid.");
         for row in rows {
             let ((mut area, key, paper), position) = row?;
             area.paper = Paper::parse(&paper).ok_or_else(bad)?;
@@ -242,7 +242,7 @@ impl Store {
                 || areas.len() >= MAX_AREAS_PER_SET
             {
                 return Err(StoreError::InvalidValue(
-                    "A print set in this library has areas out of order or too many areas.",
+                    "A sheet set in this library has areas out of order or too many areas.",
                 ));
             }
             areas.push(area);
@@ -428,7 +428,7 @@ impl Store {
             .optional()?;
         let (mut area, _, paper) = row.ok_or(StoreError::UnknownId(id))?;
         area.paper = Paper::parse(&paper).ok_or(StoreError::InvalidValue(
-            "A print area in this library is not valid.",
+            "An area in this library is not valid.",
         ))?;
         Ok(area)
     }
@@ -493,7 +493,7 @@ fn insert_area(
     )?;
     if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_AREAS_PER_SET {
         return Err(StoreError::InvalidValue(
-            "A print set can hold at most 100 areas.",
+            "A sheet set can hold at most 100 areas.",
         ));
     }
     if tx
@@ -539,7 +539,7 @@ fn insert_area(
 }
 
 fn set_taken() -> StoreError {
-    StoreError::InvalidValue("A print set with that name already exists.")
+    StoreError::InvalidValue("A sheet set with that name already exists.")
 }
 
 fn area_taken() -> StoreError {

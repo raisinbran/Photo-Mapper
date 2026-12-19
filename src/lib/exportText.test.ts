@@ -120,8 +120,8 @@ describe('an export the app was stopped in the middle of', () => {
     expect(one.names).toEqual(['.pm-export-9-1-0.part']);
     expect(one.text).toContain('1 file in that folder is named like the unfinished copies');
     expect(one.text).toContain('The app has not touched it: a name does not prove this app made a file.');
-    expect(one.text).toContain('Exports, backups, print and restore all use names like this.');
-    expect(one.text).toContain('no export, backup, print or restore is running, delete it yourself');
+    expect(one.text).toContain('Exports, backups, publishing and restore all use names like this.');
+    expect(one.text).toContain('no export, backup, publish or restore is running, delete it yourself');
     expect(interruptedNotice(x({ possibleLeftovers: ['a', 'b'] })).text).toContain('2 files in that folder are named');
   });
 

@@ -64,6 +64,30 @@ describe('planShots', () => {
     expect(mercX(plain[0].lng) - mercX(shifted[0].lng)).toBeCloseTo(20 / world, 12);
     expect(mercY(plain[0].lat) - mercY(shifted[0].lat)).toBeCloseTo(30 / world, 10);
   });
+  it('puts every page centre on a grid corner and still covers the whole area (review P229-PRIVACY-1)', () => {
+    const offset = { x: -8, y: 12 };
+    const align = { x: 28, y: 28 };
+    for (const area of [town, { ...town, east: -73.8, south: 40.6, width: 3000, height: 2800 }]) {
+      const shots = planShots(area, usable, offset, 1, 36, 19, align);
+      const world = 512 * 2 ** shots[0].zoom;
+      for (const s of shots) {
+        // Page centre = map centre less `align`, in world pixels: a whole number of grid steps.
+        const px = mercX(s.lng) * world - align.x;
+        const py = mercY(s.lat) * world - align.y;
+        expect(Math.abs(px / 128 - Math.round(px / 128))).toBeLessThan(1e-4);
+        expect(Math.abs(py / 128 - Math.round(py / 128))).toBeLessThan(1e-4);
+      }
+      const inside = (x: number, y: number) =>
+        shots.some(
+          (s) =>
+            Math.abs(mercX(s.lng) + offset.x / world - x) <= usable.width / world / 2 + 1e-12 &&
+            Math.abs(mercY(s.lat) + offset.y / world - y) <= usable.height / world / 2 + 1e-12,
+        );
+      for (const [lng, lat] of [[area.west, area.north], [area.east, area.north], [area.west, area.south], [area.east, area.south]]) {
+        expect(inside(mercX(lng), mercY(lat))).toBe(true);
+      }
+    }
+  });
 });
 
 describe('captureGoogle', () => {

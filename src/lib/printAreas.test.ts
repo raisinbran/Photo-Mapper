@@ -43,7 +43,7 @@ describe('print area names', () => {
     expect(newAreaName([])).toBe('Area 1');
     expect(newAreaName([{ name: 'Area 1' }])).toBe('Area 2');
     expect(newAreaName([{ name: 'north' }, { name: 'AREA 3' }])).toBe('Area 4');
-    expect(newSetName([{ name: 'print set 1' }])).toBe('Print set 2');
+    expect(newSetName([{ name: 'sheet set 1' }])).toBe('Sheet set 2');
   });
 
   it('labels every scale the library offers the way its sheets print it', () => {
