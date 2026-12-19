@@ -21,6 +21,8 @@
   --radius-control: 6px;
   --space-card-gap: var(--space-2);
   --space-card-pad: var(--space-4);
+  /* Room for MapLibre's zoom buttons at the map's top left: a 10 px margin and 29 px of buttons. Panels over the top of the map keep this far in from each side, so they never cover the buttons and stay centred. */
+  --map-controls-inset: 40px;
   --control-height: 30px;
   --caret-size: 6px;
   --caret-image:

@@ -234,10 +234,11 @@
     flex: 1 1 100%;
     min-width: 0;
   }
-  /* From and To share one row, so the open filters stay short. */
+  /* From and To share one row, so the open filters stay short, and each take a row of their own
+     where the panel is too narrow to show a whole date in both (seen cut to "mm/dd/y" at 1000 px). */
   .dates {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
     gap: var(--space-2);
     flex: 1 1 100%;
     min-width: 0;
