@@ -34,3 +34,26 @@ Notes:
 - Use an isolated profile (`PHOTO_MAPPER_PROFILE`), never a real library.
 - `cargo test` runs the generator's tests: each small set is written and verified, and a wrong
   file must be reported.
+
+## Synthetic CAD drawings
+
+Checks that need Civil 3D-style drawings use `src-tauri/examples/cad_fixtures.rs`, not real
+exports, which can hold proprietary work (owner decision, 2026-12-19).
+
+```sh
+cd src-tauri
+cargo run --example cad_fixtures -- <empty folder>            # write the set, then verify it
+cargo run --example cad_fixtures -- <folder> --verify          # re-check an existing folder
+```
+
+| File | What it holds |
+| --- | --- |
+| `c3d-alignments-metric.xml` | LandXML 1.2 in metres, EPSG 32610 hint: two alignments with lines, clothoid spirals (straight to curve and back), circular curves both ways, a reverse curve and a station equation. |
+| `c3d-alignments-ussurveyfeet.xml` | The same layout in US survey feet, EPSG 2227 hint. |
+| `c3d-site-feet.dxf` | ASCII DXF in feet with Civil 3D-style layers: a road centreline with a bulged (arc) segment, a closed property line, a manhole block nested in a structure block (inserted three times) and a contour line. |
+
+Every number is invented; nothing comes from Autodesk software. Verify reads each file with the
+app's own readers and compares the drawn points with the true path worked out in the generator by
+its own integration (within 1 mm), plus units, layers, rings, the arc radius and the bounds.
+`cargo test` runs the generator's tests, including one that breaks a spiral and expects verify to
+notice.
