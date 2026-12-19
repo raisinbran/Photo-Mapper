@@ -13,7 +13,9 @@ with tool checks and how to verify the result, is in
 - Windows: Microsoft C++ Build Tools (MSVC) and the WebView2 runtime.
 - macOS: Xcode Command Line Tools (`xcode-select --install`).
 
-Download each tool from its official site. The Tauri build tool comes with the project, so don't
+Download each tool from its official site, and check its published checksum or vendor signature
+before you run or install it. If that check is missing or doesn't match, stop. This is required by
+the full procedure, which gives the steps. The Tauri build tool comes with the project, so don't
 install it separately.
 
 ## Get the code
@@ -40,8 +42,9 @@ To make installers instead (setup `.exe` and `.msi`):
 npx tauri build --bundles nsis,msi -- --locked
 ```
 
-They land under `src-tauri\target\release\bundle\`. They have been built and inspected, but
-installing from them has not been tested.
+They land under `src-tauri\target\release\bundle\`. The `.msi` has been built, extracted and
+inspected. The setup `.exe` has been built and its installer script read, but its contents have not
+been extracted. Installing from either has not been tested.
 
 ## macOS (Apple chip)
 
