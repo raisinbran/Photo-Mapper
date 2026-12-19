@@ -9,3 +9,16 @@ export function readyText(readyMs: number | null, startedMs: number | null): str
   if (startedMs === null) return fromPage;
   return `${Math.round(Math.max(0, readyMs - startedMs))} ms after the map started, ${fromPage}`;
 }
+
+/** The map shown now: when it was made and when it was first idle, in ms from page start. */
+export type Readiness = { readyMs: number | null; startedMs: number | null };
+
+/** A map was made: nothing is ready yet, so no earlier map's time is shown for it. */
+export function mapStarted(startedMs: number): Readiness {
+  return { readyMs: null, startedMs };
+}
+
+/** A map reports ready. A report from a map that has since been replaced changes nothing. */
+export function mapReady(now: Readiness, readyMs: number, startedMs: number): Readiness {
+  return now.startedMs === startedMs ? { readyMs, startedMs } : now;
+}
