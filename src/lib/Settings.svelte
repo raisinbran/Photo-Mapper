@@ -9,6 +9,7 @@
   import type { ThemeSetting } from './theme';
   import type { PictureTimingOutcome, Timings } from './pictureBench';
   import { hoverTiming, summarize, type HoverTimes } from './hoverTiming.svelte';
+  import { readyText } from './readyText';
 
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
   type Props = {
@@ -59,13 +60,15 @@
     /** One sentence describing what the library holds. */
     contents: string;
     readyMs: number | null;
+    /** When the map shown now was made, in ms from page start. */
+    readyStartMs?: number | null;
     bench: BenchResult | null;
     benchRunning: boolean;
     onrunbench: () => void;
     pictureTiming: PictureTimingOutcome | null;
     ontimepictures: () => void;
   };
-  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, keys, keyError, keyLeftover = null, keyBusy, onsavekey, onremovekey, onclearleftover = () => {}, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
+  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, keys, keyError, keyLeftover = null, keyBusy, onsavekey, onremovekey, onclearleftover = () => {}, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, readyStartMs = null, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
     $props();
 
   const EXAMPLE = 'https://tiles.example.com/{z}/{x}/{y}.jpg';
@@ -423,7 +426,7 @@
       <dt>Web view</dt>
       <dd class="mono">{navigator.userAgent}</dd>
       <dt>Map usable after</dt>
-      <dd>{readyMs === null ? 'Not ready' : `${Math.round(readyMs)} ms from page start`}</dd>
+      <dd>{readyText(readyMs, readyStartMs)}</dd>
       <dt>Pan and zoom test</dt>
       <dd>
         {#if bench}
