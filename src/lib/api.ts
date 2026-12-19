@@ -314,7 +314,7 @@ export type PrintPreview = {
 /** Another page of a prepared file, drawn from the same bytes. */
 export type PrintPagePreview = { svg: string; widthPt: number; heightPt: number; summary: PrintSummary };
 export type Extent = { west: number; south: number; east: number; north: number };
-/** One area of a print set. `scale` is a denominator (1:scale), or null to fit the page. */
+/** One area of a sheet set. `scale` is a denominator (1:scale), or null to fit the page. */
 export type PrintArea = {
   id: number;
   setId: number;
@@ -464,7 +464,7 @@ export const api = {
   preparePrint: (request: PrintRequest) => invoke<PrintPreview>('prepare_print', { request }),
   /** Saves the previewed page through the native dialog; null when the person cancels. */
   savePrint: (token: number) => invoke<PrintSaved | null>('save_print', { token }),
-  /** Every print set with its areas in sheet order, sets in name order. */
+  /** Every sheet set with its areas in sheet order, sets in name order. */
   listPrintSets: () => invoke<PrintSet[]>('list_print_sets'),
   /** Rejects an empty, over-long or already used name (letter case ignored). */
   createPrintSet: (name: string) => invoke<PrintSet>('create_print_set', { name }),

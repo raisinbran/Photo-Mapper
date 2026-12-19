@@ -146,7 +146,7 @@ The PDF shows where your photos were taken, so keep it as private as the photos.
 Like publishing several sheets at once from a CAD program, you can save named areas of the map and print them together, one sheet each, into one PDF.
 
 1. Click **Publish**, then **Publish several areas…**. The panel opens on the right of the map, and each saved area shows on the map as a numbered frame.
-2. Choose a **Print set** or click **New set**. A set is a named list of areas. Sets are separate from your projects and tags and from each other, so unrelated work can keep its own sets. Rename a set in **Set name**; **Delete set** asks first and removes the set and its areas only.
+2. Choose a **Sheet set** or click **New set**. A set is a named list of areas. Sets are separate from your projects and tags and from each other, so unrelated work can keep its own sets. Rename a set in **Set name**; **Delete set** asks first and removes the set and its areas only.
 3. Add areas: click **Draw area** and drag a box on the map (Esc stops), or click **Add current view**. A new area starts with the paper, orientation and scale of the area you chose last.
 4. Click an area in the list or its label on the map to choose it, then set its **Name**, **Paper**, **Orientation** and **Scale**:
    - **Fit to page** fits the area to the page. Drag its corners to resize it.

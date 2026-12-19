@@ -701,7 +701,7 @@ impl Session {
         let plan = *self
             .plans
             .get(page)
-            .ok_or("That page is not part of this print.")?;
+            .ok_or("That page is not part of this PDF.")?;
         if self.captures >= MAX_CAPTURES {
             return Err(format!(
                 "Google's map took more than {MAX_CAPTURES} pictures for this file. Print fewer \

@@ -42,11 +42,11 @@ export function newAreaName(areas: { name: string }[]): string {
   }
 }
 
-/** "Print set 1", or the next number no set uses. */
+/** "Sheet set 1", or the next number no set uses. */
 export function newSetName(sets: { name: string }[]): string {
   const used = new Set(sets.map((s) => s.name.trim().toLowerCase()));
   for (let n = sets.length + 1; ; n++) {
-    const name = `Print set ${n}`;
+    const name = `Sheet set ${n}`;
     if (!used.has(name.toLowerCase())) return name;
   }
 }
@@ -156,7 +156,7 @@ export function includedAreas(set: PrintSet): PrintArea[] {
 
 /** Why the set can't be published now, or null when it can. */
 export function publishBlocked(set: PrintSet | null): string | null {
-  if (!set) return 'Choose or make a print set first.';
+  if (!set) return 'Choose or make a sheet set first.';
   const n = includedAreas(set).length;
   if (n === 0) return 'Include at least one area to publish the set.';
   if (n > MAX_SHEETS) return `A set can publish at most ${MAX_SHEETS} areas at once. Leave some out.`;
