@@ -57,7 +57,10 @@
     onselect: (id: number) => void;
     onbounds: (b: Bounds) => void;
     /** `rendered` counts drawn points and clusters; it is zero if the worker never built tiles. */
-    onready: (ms: number, rendered: number) => void;
+    /** When the map was first idle and when it was made, both in ms from page start. */
+    onready: (ms: number, rendered: number, startedMs: number) => void;
+    /** The map was made, at `startedMs` from page start; it is not ready until `onready`. */
+    onstart?: (startedMs: number) => void;
     /**
      * Which online maps this library agreed to; off unless the person turned them on. With
      * `street` (consent from before the aerial and satellite maps) only the street map shows.
@@ -78,7 +81,7 @@
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, frame, selectedId, onselect, onbounds, onready, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label }: Props =
+  let { points, frame, selectedId, onselect, onbounds, onready, onstart, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label }: Props =
     $props();
   const online = $derived(scope !== 'off');
   /** The map on screen: the pick, or the street map while only that is agreed to. */
@@ -741,6 +744,10 @@
   }
 
   onMount(() => {
+    // The map is made again when the library changes (the sample points give way to imported
+    // photos), so its readiness is also timed from here, not only from page start.
+    const startedMs = performance.now();
+    onstart?.(startedMs);
     try {
       map = new MapLibreMap({
         container,
@@ -830,7 +837,7 @@
       startGuard.loaded();
       emitBounds();
       m.once('idle', () =>
-        onready(performance.now(), m.queryRenderedFeatures({ layers: ['clusters', 'points'] }).length),
+        onready(performance.now(), m.queryRenderedFeatures({ layers: ['clusters', 'points'] }).length, startedMs),
       );
     });
     m.on('movestart', () => {
