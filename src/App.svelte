@@ -129,6 +129,8 @@
   /** The map shown now, as a page can print it under the photos and drawings. */
   const printMap = $derived(printableMap(shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys)), custom));
   let readyMs = $state<number | null>(null);
+  /** When the map shown now was made, in ms from page start. */
+  let readyStartMs = $state<number | null>(null);
   let error = $state<string | null>(null);
   let mapView = $state<MapView>();
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
@@ -774,8 +776,9 @@
     });
   }
 
-  async function onready(ms: number, rendered: number) {
+  async function onready(ms: number, rendered: number, startedMs: number) {
     readyMs = ms;
+    readyStartMs = startedMs;
     if (!info?.bench) return;
     // Bench runs: let the first idle settle, then report to the native side's stdout.
     await new Promise((r) => setTimeout(r, 1000));
@@ -1107,6 +1110,7 @@
           ? `${points.length} synthetic fixture points. Nothing imported yet.`
           : libraryLine(counts ?? { total: 0, located: 0, absent: 0, invalid: 0, missing: 0 })}
         {readyMs}
+        {readyStartMs}
         {bench}
         {benchRunning}
         onrunbench={() => runBench('settings')}
