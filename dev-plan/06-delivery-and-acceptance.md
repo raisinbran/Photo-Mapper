@@ -54,7 +54,7 @@ Set up lint, formatting, typecheck, unit tests, integration tests with real SQLi
 
 ## Release and handoff
 
-Prepare offline/online disclosure, storage/portability instructions, user guide, license notices, build instructions and rollback/recovery guide. Internal installation may need signing or platform permissions; do not instruct users to disable protections as a distribution shortcut. Release only when all mandatory acceptance gates have evidence, and the owner approves the supported platform/provider list. Log open issues and decisions, exact verification results, and next steps in the repository. No automatic update service or crash uploads.
+Prepare offline/online disclosure, storage/portability instructions, user guide, license notices, build instructions and rollback/recovery guide. Internal installation may need signing or platform permissions; do not instruct users to disable protections as a distribution shortcut. Release only when all mandatory acceptance gates have evidence, the owner has looked over the actual installed app's UI by hand (a visual inspection, not screenshots) on the release candidate, and the owner approves the supported platform/provider list. Log open issues and decisions, exact verification results, and next steps in the repository. No automatic update service or crash uploads.
 
 ## Mandatory expenditure gate
 
