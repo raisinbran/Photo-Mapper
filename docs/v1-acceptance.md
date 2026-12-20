@@ -80,6 +80,7 @@ Privacy closeout and photo-management development run in parallel per owner dire
 ### P3 - V1 release verification (R01-R18)
 
 - [ ] Final supported-platform matrix, install/upgrade/recovery as applicable, accessibility, native performance and updated help/limits/acceptance evidence on one candidate. Linux remains planned V1 unless explicitly deferred; Intel Mac and optional codecs are separate support decisions. HEIC/WebP/TIFF feasibility is not integrated support.
+- [ ] Manual UI lookover of the actual installed app by the owner, on the release candidate, before the release PR. A visual inspection by a person, not screenshots; anything it finds is fixed or given an owner-approved disposition first.
 - [ ] Resolve all required behaviors or explicit owner-approved scope dispositions without weakening privacy/zero cost. Required CI, exact-head independent reviews, package provenance, native evidence and owner approval before 1.0.0. No public distribution claim or new purchase.
 
 ## Evidence limitations and review
