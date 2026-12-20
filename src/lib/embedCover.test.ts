@@ -1,13 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DEAD_HINT, deadHints, layersCover, EMBED_LEFT_CUT, leftCut, pageAtRest, pageWidth, MIN_CAMERA_CLEARANCE, cameraButton, cameraCover, gapY, LAYERS_BUTTON, MIN_CLEARANCE, MIN_PANEL_WIDTH, coverShown, gapX, googleLinksRow, googleLogo } from './embedCover';
+import { DEAD_HINT, deadHints, layersCover, LINKS_ROW_WIDTH, EMBED_LEFT_CUT, leftCut, pageAtRest, pageWidth, MIN_CAMERA_CLEARANCE, cameraButton, cameraCover, gapY, LAYERS_BUTTON, MIN_CLEARANCE, MIN_PANEL_WIDTH, coverShown, gapX, googleLinksRow, googleLogo } from './embedCover';
 
 describe('Google\'s dead buttons', () => {
   it('cuts the whole layers button off the map, shadow included', () => {
-    // In the map's own px, the button ends this far left of the map's left edge.
-    const right = LAYERS_BUTTON.left + LAYERS_BUTTON.width - EMBED_LEFT_CUT;
-    expect(right).toBeLessThanOrEqual(-4);
+    // In the map's own px, the button ends this far left of the map's left edge, at every cut.
+    for (let w = 300; w <= 2000; w++) {
+      const cut = leftCut(w);
+      if (cut > 0) expect(LAYERS_BUTTON.left + LAYERS_BUTTON.width - cut).toBeLessThanOrEqual(-4);
+    }
   });
 
   it('leaves Google\'s logo and whole links row inside the map at every width', () => {
@@ -35,8 +37,37 @@ describe('Google\'s dead buttons', () => {
   it('cuts the left strip only where the page is at least the measured width', () => {
     // The review's case: a 300 px map would put a 552 px row 252 px left of the map.
     expect(leftCut(300)).toBe(0);
-    expect(leftCut(MIN_PANEL_WIDTH - EMBED_LEFT_CUT - 1)).toBe(0);
+    expect(leftCut(LINKS_ROW_WIDTH - 1)).toBe(0);
     expect(leftCut(MIN_PANEL_WIDTH - EMBED_LEFT_CUT)).toBe(EMBED_LEFT_CUT);
+    expect(leftCut(4000)).toBe(EMBED_LEFT_CUT);
+  });
+
+  it('gives a map narrower than 724 px the measured 780 px page, so Google\'s row ends on its right edge (issue 182)', () => {
+    // Windows, 2026-12-20: on a 711 px map with a page as narrow as the map, "Terms" was cut to "T".
+    for (let w = LINKS_ROW_WIDTH; w < MIN_PANEL_WIDTH - EMBED_LEFT_CUT; w++) {
+      expect(pageWidth(w)).toBe(MIN_PANEL_WIDTH);
+      const cut = leftCut(w);
+      // The measured row, right-aligned on the page, starts on the map and ends at its right edge.
+      const row = googleLinksRow(pageWidth(w));
+      expect(row.left - cut).toBeGreaterThanOrEqual(0);
+      expect(row.left + row.width - cut).toBe(w);
+      // So the layers button is off the map, as on wider maps, and needs no grey patch.
+      expect(layersCover(cut)).toBeNull();
+    }
+    expect(leftCut(711)).toBe(69);
+  });
+
+  it('keeps the camera blur clear of the logo and the links row on every map it is drawn on', () => {
+    for (let w = 300; w <= 2000; w++) {
+      const cut = leftCut(w);
+      const page = pageWidth(w);
+      if (!coverShown(page)) continue;
+      // All in the map's px: the cover sits on the page's right edge, which is the map's.
+      const c = cameraCover(w);
+      const logo = googleLogo(page);
+      expect(gapX(c, { ...logo, left: logo.left - cut })).toBeGreaterThanOrEqual(MIN_CLEARANCE);
+      expect(gapY(c, googleLinksRow(w))).toBeGreaterThanOrEqual(MIN_CAMERA_CLEARANCE);
+    }
   });
 
   it('blurs the camera button, keeping clear of the logo and the links row', () => {
@@ -105,7 +136,7 @@ describe("hints over Google's dead controls (review P231-INPUT-1)", () => {
     expect(source).not.toMatch(/\.dead-hints > div \{[^}]*pointer-events: auto/);
   });
   it('explains the camera button and links row on either side of the 724 px breakpoint (review P231-HINT-1)', () => {
-    for (const w of [400, 600, 723, 724, 800, 1200]) {
+    for (const w of [400, 551, 552, 600, 723, 724, 800, 1200]) {
       const h = deadHints(w);
       for (const box of [h.camera, h.links]) {
         expect(box.width).toBeGreaterThan(0);
@@ -116,7 +147,9 @@ describe("hints over Google's dead controls (review P231-INPUT-1)", () => {
       expect(h.links.bottom).toBe(0);
       expect(h.links.left + h.links.width).toBe(w);
     }
-    expect(deadHints(723).links).toEqual({ left: 0, bottom: 0, width: 723, height: 14 });
+    // Below the narrowest map with the measured page, the whole bottom row; above it, the measured row.
+    expect(deadHints(551).links).toEqual({ left: 0, bottom: 0, width: 551, height: 14 });
+    expect(deadHints(723).links).toEqual(googleLinksRow(723));
     expect(deadHints(724).links).toEqual(googleLinksRow(724));
   });
   it('draws the hints at every map width, not only where the blur is drawn', () => {
