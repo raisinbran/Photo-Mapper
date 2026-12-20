@@ -4,13 +4,21 @@ PRs #198/#199/#200 are merged; this run executes the "Photo Mapper V1 checks on 
 runbook on the merged main (a30cd7f). Docs only: no app change was made during this run.
 The tested build contains neither #204 (open, not merged) nor #205 (merged after this run).
 
-Unresolved failures in the tested build and their trackers:
-- Google print refused a page that should print: change proposed in #204, not merged.
-- Installed notices file did not match Settings > About: change in #205, merged after this run and not retested here.
+Unresolved failures in the tested build and their trackers, with what the later Windows runs
+([below](#later-windows-runs)) found:
+- Google print refused a page that should print: change proposed in #204, not merged. Later: PASS on
+  main 2cde7f3 (satellite, street and key page over Google, not refused) and cb3d88e (satellite and
+  key page; street not rerun).
+- Installed notices file did not match Settings > About: change in #205, merged after this run and not retested here. Later: not rerun.
 - Export preview counts shared names that NTFS copies separately (café NFC/NFD and STRASSE/STRAßE, under Skip and Keep both): issue #213.
-- Numbered export name exceeds the 200-byte limit: issue #212.
-- Import counts differ from the manifest (truncated JPEGs accepted): issue #214.
-- Blank tiles near 180° were not explained.
+  Later: the café NFC/NFD export PASS on cb3d88e (#215); STRASSE/STRAßE and the Skip and Keep both
+  paths with shared names not rerun.
+- Numbered export name exceeds the 200-byte limit: issue #212. Later: not rerun (the shared
+  generator has no name near 200 bytes).
+- Import counts differ from the manifest (truncated JPEGs accepted): issue #214. Later: owner
+  decision, cut-off JPEGs are refused (#220); PASS on #220's head, b0b8cf7 and cb3d88e.
+- Blank tiles near 180° were not explained. Later: explained on 2cde7f3 (#218): the page-swap delay
+  plus Google's empty open-ocean picture, not a tile failure at the seam.
 
 Environment: Windows build 26300.10253 (Core/26H2), WebView2 159.0.4402.55, node v26.13.0,
 npm 11.20.0, rustc 1.99.1. App 0.8.1, release build `src-tauri\target\release\photo-mapper.exe`
@@ -184,6 +192,115 @@ exactly. The app's real minimum is 960×600 logical pixels; that size was not tr
 | Import banner | NOTE | at 1000×720 the "Import finished" banner covers the map's zoom buttons until dismissed. |
 | Tab order from the file-name search | PASS | File name contains, More filters, All, In current view, Sort, Flagged, Project or tag, Which photos, Add, Remove, Manage…, Export originals…, Remove from library…, then the photo list. |
 | Print areas panel against the online map credit | PASS | at 1296×839 with Google satellite on, the Print areas panel stops above the credit bar; "Map data… Terms Report a map error" stayed visible beside and below it, also with one area added (panel taller, still above the bar). Other window sizes not tried. |
+
+## Later Windows runs
+
+Folded in on 2026-12-20 from three later runs on the same machine (Windows 11 build 26300, x64,
+2560×1440 at 100 percent). Each used isolated profiles under `<temp>` and synthetic photos from the
+shared generator (`docs/test-photos.md`), with online maps on only where a row needs them. Sources:
+the record kept on branch `claude/project-thread-j1k7wy` (never opened as a PR; its separate file
+is replaced by this section) and the run comments on #214 and #182. Results are copied as recorded;
+nothing was rerun for this section.
+
+### Rerun on main 2cde7f3 (2026-12-18)
+
+The rows that failed or were not run above, redone after #204, #205, #207 and #215. WebView2
+159.0.4402.55; app 0.8.1, release exe SHA-256
+`68CD0D32EA7858524110E61362379A45B0770F05C392E6639E4C7D6B426CFF50`. The #214 row was repeated on
+the head of #220 (3c4a8fc, exe SHA-256
+`B32339A3EFEA4B2E4D94CFCD52AB2913F4F483B6B87310F71C88EAA55FB65E61`). The app was driven through its
+WebView2 debugging port for in-page steps and through the native file dialogs for pickers. Two
+generator sets were made for this run, `antimeridian` (4 photos beside 180°) and `truncated`; the
+`truncated` set joins the shared generator in #233, and `antimeridian` stayed on that branch.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Google satellite embed draws; marker aligned | PASS | Show on map on a Paris photo at zoom 16: the marker sits on the Tour Eiffel label. After a far jump the map is covered by a flat panel for about 5 to 13 s before tiles show, at Paris and at the seam alike. |
+| Credit row, map under 724 px (704, 722 and 723.5 px wide) | PASS | Layers thumbnail bottom left and camera button bottom right both visible, no blur patch, logo and links row (Keyboard shortcuts, Map data, Terms) visible; at 723.5 px "Terms" ends just inside the edge. |
+| Credit row, map 780 px or wider (784 to 836 px) | PASS | Layers button cut off, logo and the whole links row visible, blur patch over the camera button. |
+| Map widths from 724 to 779 px | BLOCKED | Not reachable by window size: the side panel layout jumps from a 723.5 px map to a 784 px map. |
+| Own "Google" pill hidden, status messages still show | PASS | No pill over the map; the import banner still shows over it. |
+| One-row, multi-credit printed page (#204) | FAIL | Printed over Google at an area view (key page and sheet pages of a 2-area set): the foot of the map shows the same line "Map data ©2026 Google" about nine times side by side, and at the zoomed-in area the full provider line repeats in tiny type, with the camera button visible at the bottom right. Tracked in #221; confirmed on Windows. |
+| Print over Google satellite at default window (1296×839) | PASS | Paris at eight zoom levels (16 down to 9): "The page shows 1 photo. 735 to 953 KB PDF." Not refused at any level. |
+| Print over Google street map at default window | PASS | Four previews at different zooms: 500 to 574 KB PDF, not refused. |
+| Key page over Google satellite | PASS | Set of 2 areas with key page, imagery ticked: preview of 3 pages, 2.5 MB; saved PDF has 3 pages. Not refused. |
+| Blank tiles near 180° (#218) | PASS (explained) | `antimeridian` set. Satellite at zoom 16 on Taveuni (+179.95 and −179.95): cover for 3 to 6 s, then imagery on both sides with the marker at the centre. Equator ±179.999: Google serves a plain light grey open-ocean picture at zoom 16 on both sides, with the app's 180° grid line beside the marker. OpenStreetMap and the 2016 satellite draw there; the aerial layer says it covers the US only. The blank is the page-swap delay plus Google's empty ocean, not a tile failure at the seam. |
+| Import manifest on main (#214) | FAIL (reproduced) | `truncated` set (5 whole, 5 cut off at 60 percent with EXIF intact, 1 text file named `.jpg`): "Import finished for 11 selected files. 10 new photos added. 1 file could not be imported." Expected 5 added, 6 not imported. |
+| Import manifest on #220 head | PASS | Same set: "5 new photos added. 6 files could not be imported." |
+| Export, `names` set, empty folder | PASS | "13 new files will be copied." then "Export finished: 13 of 13 originals copied."; names and SHA-256 equal the originals. |
+| Export, same folder, Skip | PASS | Preview "0 new files will be copied ... 13 already there with identical contents, left alone."; result "0 of 13 originals copied. 13 photos skipped ..."; folder still 13 files. |
+| Export, same folder, Keep both | PASS | Preview "13 photos already there with identical contents saved again as “name (2)”."; result 13 of 13; 26 files, all 13 "(2)" copies equal their originals, longest name 153 bytes. The read-only original stays read-only; its copy is not. |
+| #149 close and lock release | PASS | Four trials, table below. |
+| #101 restore on schema 12 | PASS | Backup of a 3-photo library ("Saved ... (3 photos, 152 KiB) and checked it."), staged twice; each restart reported "Restored a backup with 3 photos when the app started" and kept `previous-<timestamp>`. |
+
+Not covered: the generator has no NFC/NFD same-name pair and no name near 200 bytes, so the exact
+#213 and #212 shapes were not exercised by the shared sets. Esri and MapTiler need the owner's free
+keys and were skipped. The 500-file import, 1,000 real images and 10,000-file timing rows were not
+rerun.
+
+#149 restore-close retest: close was a real mouse click on the title-bar X (not an accessibility
+invoke); Alt+F4 was the standard shortcut. An observer polled the process and tried an exclusive
+open of `library.lock` every 10 ms. Times run from a timestamp taken just before the input call, so
+they include tool latency.
+
+| Order | Restore staged | Input | Process gone (s) | Lock free (s) | Next start |
+|---|---|---|---:|---:|---|
+| 1 | No | Mouse Close | 0.7 | 0.7 | opened normally |
+| 2 | Yes | Alt+F4 | 0.4 | 0.4 | restore applied, previous library kept |
+| 3 | Yes | Mouse Close | 0.4 | 0.3 | restore applied, previous library kept |
+| 4 | No | Alt+F4 | 0.3 | 0.2 | opened normally |
+
+No process was killed. The earlier ten-second persistence did not recur. One trial per case cannot
+rule out intermittent delays. A first attempt at row 2 had an unusable timestamp (about ten seconds
+of tool delay before the key press) and was repeated.
+
+### Import check on main b0b8cf7 (2026-12-18)
+
+Release build, exe SHA-256 `ce6078ebbc87f1db137567ae13b96cd9f48df1dab3a5d7b23077cd10e1c7cdaa`;
+WebView2 159.0.4402.55; isolated profile; `truncated` set.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Import of the `truncated` set (5 whole, 5 cut off with EXIF, 1 text file named `.jpg`) (#214) | PASS | "Import finished for 11 selected files. 5 new photos added. 6 files could not be imported." The five whole photos are in the library; the cut-off ones and the fake `.jpg` are listed under "Files not imported (6)". |
+
+Not rerun: the 500-file import (480 added, 10 failed), because the shared generator has no set for it.
+
+### Rerun on main cb3d88e (2026-12-20)
+
+App 0.8.1, release exe SHA-256 `ab7bf9b3a1c15d99ff1c8c1b6534ff56ceb948c82b4c24b819cb2f0e7cc55311`,
+WebView2 159.0.4402.72. Includes #220 (truncated JPEGs), #224 (credit dedup) and #229 to #232.
+`import-60` and `names` sets. Map widths are estimated from screen measurements, so treat them as
+plus or minus 5 px.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Google embed shows in WebView2, aligned at world zoom (#182) | PASS | Markers sit on the right coasts and lakes. |
+| Alignment across 180° (#182) | PASS | Pacific-centred world view: imagery continuous at the date line, grid lines line up. |
+| Alignment at street zoom (#182) | PARTIAL | The marker for a rural Tanzania photo sits on a road junction, but there is no known landmark to compare, so only plausibility. |
+| Map about 786 px: layers button cut, logo and whole links row visible, blur patch on camera button (#204) | PASS | |
+| Map about 735 px, the 724 to 779 band, reachable by setting the window width directly (#204) | PASS (as at 780) | Layers button cut, patch on camera button, logo and links row visible. |
+| Map under 724 px (711 and 716 px) (#204) | MIXED | With a street view the credit row is complete ("Keyboard shortcuts", "Map data", "Terms", "Report a map error") and the camera button shows. At 711 px in a world view with the long "Google Imagery, NASA" credit, "Terms" was cut to "T" at the right edge. At 716 px a grey blurred square sat over the layers thumbnail at the bottom left; the tester could not tell whether it was the app's patch or Google's thumbnail. Both are addressed in #234. |
+| App "Google" pill hidden, status banners still show (#204) | PASS | Import and export banners showed over the map. |
+| Frame left cut (#204) | UNEXPLAINED | Once, at about 711 px right after Show on map jumped to a new place, the whole Google frame sat about 50 px right of the map's left edge, with "Open in Maps" visible at the top and the credit row missing. A window resize (set by script) corrected it. Not reproduced on a second try; could be a stale frame position after a zoom jump. |
+| PDF panels in both themes (#204) | PASS | Publish panel, "Publish several areas" panel and the Publish button read correctly in System (dark) and Light. |
+| Google print at default window, satellite | PASS | "The page shows 1 photo. 589.0 KB PDF." Google logo and one credit line in the map's bottom right (the preview is too small to read the text). |
+| Key page over Google, 2 areas | PASS | "Preview 3 pages", 1.8 MB; key page shows both frames, labels, scale bar, north arrow, one credit row; preview only, not saved this time. |
+| Import manifest with #214 | PASS | 10 files chosen, 5 of them cut to 55 percent of their length (derived from generator files): "5 new photos added. 5 files could not be imported." The five good files were added, the five cut files refused. |
+| Export NFC/NFD (#215) | PASS | 16 photos including café NFC and café NFD (separate NTFS names): "16 files will be copied. Nothing in the folder has a matching name.", then "16 of 16 originals copied"; 16 files on disk, both café names present, every SHA-256 equals its original. Keep both and Skip paths not rerun. |
+| Google street print at default window | NOT RUN | |
+| Page-swap flash (#182) | NOT VERIFIED | Screenshots cannot show a one-frame flash. |
+| `map-keys.json` access (#182) | NOT RUN | No key entered, so the file was never created in the profile. |
+| Esri, MapTiler (#182) | BLOCKED | No keys. |
+| Deep-ocean imagery depth, other places (#182) | NOT RUN | |
+
+The one `names` file that failed to import at first was a typing error in the run (the dialog's
+name box turned an NFD name into NFC); picking the file from the dialog list imported it. #149: one
+more real mouse click on the title-bar Close of this build (no restore staged) ended the process
+within the 4 s between tool calls, so it adds no new delay evidence; the table above still stands.
+The full #149 workflow (relink, hash compare) was not repeated.
+
+Each run deleted its temporary profiles, fixture folders, export folders and builds; no screenshots
+were committed.
 
 ## Cleanup
 
