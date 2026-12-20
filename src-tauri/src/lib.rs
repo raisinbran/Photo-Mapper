@@ -698,7 +698,8 @@ fn set_online_maps(state: tauri::State<'_, AppState>, scope: String) -> CmdResul
 }
 
 /// Image bytes of one tile from the named online map source (`osm`, `usgs`, `eox2016`, the keyed
-/// `esri` and `maptiler`, or `custom-<id>`; anything else is refused). A keyed service with no key
+/// Esri and MapTiler maps such as `esri` or `maptiler-topo`, or `custom-<id>`; anything else is
+/// refused). A keyed service with no key
 /// saved is refused. The request is bound to the current consent epoch on entry,
 /// before it can wait anywhere, and checked against it after any wait for a slot, after the
 /// cooldown, and once more immediately before it is handed to the HTTP library. That last check is
@@ -792,7 +793,7 @@ fn remove_custom_imagery(
 /// A keyed map service named by the window (`esri` or `maptiler`); anything else is refused.
 fn keyed_service(service: &str) -> CmdResult<tiles::Source> {
     tiles::Source::parse(service)
-        .filter(|s| s.needs_key())
+        .filter(|s| tiles::Source::KEY_OWNERS.contains(s))
         .ok_or_else(|| "Unknown map service.".to_string())
 }
 
@@ -1016,6 +1017,8 @@ impl print::imagery::TileSource for PrintTiles<'_> {
 enum PrintGrant {
     Tiles {
         source: tiles::Source,
+        /// Labels drawn over the imagery (Esri's hybrid map).
+        labels: Option<tiles::Source>,
         custom_id: Option<String>,
         epoch: u64,
     },
@@ -1023,28 +1026,36 @@ enum PrintGrant {
     Google { epoch: u64 },
 }
 
+/// Whether a print names one of Google's embedded maps, which are captured from the window.
+fn is_google(source: &str) -> bool {
+    matches!(source, "google" | "google-map" | "google-terrain")
+}
+
 fn print_grant(
     consent: &tiles::Consent,
     choice: &print::imagery::ImageryChoice,
 ) -> CmdResult<PrintGrant> {
-    if matches!(choice.source.as_str(), "google" | "google-map") {
+    if is_google(&choice.source) {
         let epoch = consent
             .begin_all()
             .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
         return Ok(PrintGrant::Google { epoch });
     }
-    let (source, custom_id) = match tiles::parse_custom_name(&choice.source) {
-        Some(id) => (tiles::Source::Custom, Some(id.to_string())),
-        None => (
-            tiles::Source::parse(&choice.source).ok_or("Unknown map source.")?,
-            None,
-        ),
+    let (source, labels, custom_id) = match tiles::parse_custom_name(&choice.source) {
+        Some(id) => (tiles::Source::Custom, None, Some(id.to_string())),
+        None => {
+            let (source, labels) =
+                print::imagery::print_layers(&choice.source).ok_or("Unknown map source.")?;
+            (source, labels, None)
+        }
     };
     let epoch = consent
         .begin(source)
+        .filter(|_| labels.is_none_or(|l| consent.begin(l).is_some()))
         .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
     Ok(PrintGrant::Tiles {
         source,
+        labels,
         custom_id,
         epoch,
     })
@@ -1060,16 +1071,17 @@ fn add_imagery(
     grant: PrintGrant,
 ) -> CmdResult<Vec<usize>> {
     use print::imagery;
-    let (source, custom_id, epoch) = match grant {
+    let (source, labels, custom_id, epoch) = match grant {
         PrintGrant::Google { epoch } => return add_google(state, draft, choice, epoch),
         PrintGrant::Tiles {
             source,
+            labels,
             custom_id,
             epoch,
-        } => (source, custom_id, epoch),
+        } => (source, labels, custom_id, epoch),
     };
     let dpi = imagery::PRINT_DPI;
-    if source == tiles::Source::MapTiler {
+    if source.key_owner() == Some(tiles::Source::MapTiler) {
         imagery::maptiler_allows(&draft.scenes, choice.plan_prints, dpi)?;
     }
     if !state.consent.allows(source, epoch) {
@@ -1084,7 +1096,10 @@ fn add_imagery(
                 .ok_or_else(|| tiles::TileError::StaleSource.to_string())?;
             (state.tiles.get_custom(id), info.credit)
         }
-        None => (state.tiles.get(source), imagery::credit(source).to_string()),
+        None => (
+            state.tiles.get(source),
+            imagery::credit(labels.unwrap_or(source)).to_string(),
+        ),
     };
     let tiles = PrintTiles {
         client: client.map_err(|e| e.to_string())?,
@@ -1092,9 +1107,21 @@ fn add_imagery(
         consent: &state.consent,
         epoch,
     };
+    let labels = match labels {
+        Some(l) => Some(PrintTiles {
+            client: state.tiles.get(l).map_err(|e| e.to_string())?,
+            source: l,
+            consent: &state.consent,
+            epoch,
+        }),
+        None => None,
+    };
     imagery::underlay(
         &mut draft.scenes,
         &tiles,
+        labels
+            .as_ref()
+            .map(|l| l as &dyn print::imagery::TileSource),
         dpi,
         imagery::service_name(source),
         &credit,
@@ -1169,7 +1196,7 @@ async fn plan_google_print(
         let source = choice
             .as_ref()
             .map(|c| c.source.as_str())
-            .filter(|s| matches!(*s, "google" | "google-map"))
+            .filter(|s| is_google(s))
             .ok_or("This PDF is not over Google's map.")?;
         let epoch = state
             .consent
@@ -2189,6 +2216,43 @@ mod tests {
         // With maps off, the print is refused when it arrives.
         consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
         assert!(print_grant(&consent, &choice).is_err());
+    }
+
+    #[test]
+    fn a_print_over_esri_hybrid_takes_the_imagery_and_its_labels_and_terrain_is_googles() {
+        let consent = tiles::Consent::new(tiles::Scope::All);
+        let choice = |source: &str| print::imagery::ImageryChoice {
+            source: source.into(),
+            plan_prints: false,
+            capture: None,
+        };
+        match print_grant(&consent, &choice("esri-hybrid")).unwrap() {
+            PrintGrant::Tiles { source, labels, .. } => {
+                assert_eq!(source, tiles::Source::Esri);
+                assert_eq!(labels, Some(tiles::Source::EsriLabels));
+            }
+            PrintGrant::Google { .. } => panic!("a tile grant"),
+        }
+        match print_grant(&consent, &choice("maptiler-topo")).unwrap() {
+            PrintGrant::Tiles { source, labels, .. } => {
+                assert_eq!(source, tiles::Source::MapTilerTopo);
+                assert_eq!(labels, None);
+            }
+            PrintGrant::Google { .. } => panic!("a tile grant"),
+        }
+        assert!(matches!(
+            print_grant(&consent, &choice("google-terrain")).unwrap(),
+            PrintGrant::Google { .. }
+        ));
+        assert!(print_grant(&consent, &choice("esri-labels")).is_err());
+        // Only the two services take a key; their other maps do not.
+        assert_eq!(keyed_service("esri"), Ok(tiles::Source::Esri));
+        assert!(keyed_service("maptiler-topo").is_err());
+        assert!(keyed_service("esri-outdoor").is_err());
+        consent
+            .set(tiles::Scope::Street, || Ok::<(), ()>(()))
+            .unwrap();
+        assert!(print_grant(&consent, &choice("esri-hybrid")).is_err());
     }
 
     fn google_session(id: u64, epoch: u64) -> print::google::Session {

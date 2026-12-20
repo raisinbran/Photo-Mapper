@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  keyedService,
+  labelsUrl,
   printableMap,
   BASEMAPS,
   DEFAULT_BASEMAP,
@@ -54,7 +56,9 @@ describe('parseTileUrl', () => {
   it('round-trips every tile source through its tile address', () => {
     for (const b of BASEMAPS.filter((m) => !m.embed)) {
       const url = tileUrl(b.id).replace('{z}', '3').replace('{x}', '1').replace('{y}', '2');
-      expect(parseTileUrl(url)).toEqual({ source: b.id, z: 3, x: 1, y: 2 });
+      expect(parseTileUrl(url)).toEqual({ source: b.tiles ?? b.id, z: 3, x: 1, y: 2 });
+      const labels = labelsUrl(b.id)?.replace('{z}', '3').replace('{x}', '1').replace('{y}', '2');
+      if (labels) expect(parseTileUrl(labels)).toEqual({ source: b.labels, z: 3, x: 1, y: 2 });
     }
   });
 });
@@ -86,9 +90,15 @@ describe('basemap choice', () => {
       ['eox2016', 14],
       ['google', 19],
       ['esri', 19],
+      ['esri-hybrid', 19],
+      ['esri-outdoor', 19],
       ['maptiler', 19],
+      ['maptiler-hybrid', 19],
+      ['maptiler-topo', 19],
+      ['maptiler-outdoor', 19],
       ['osm', 19],
       ['google-map', 19],
+      ['google-terrain', 14],
     ]);
   });
 });
@@ -118,7 +128,13 @@ describe('tile trouble', () => {
   const missing = 'no map tile here';
 
   it('only the aerial photos and MapTiler have gaps', () => {
-    expect(BASEMAPS.filter((b) => b.gaps).map((b) => b.id)).toEqual(['usgs', 'maptiler']);
+    expect(BASEMAPS.filter((b) => b.gaps).map((b) => b.id)).toEqual([
+      'usgs',
+      'maptiler',
+      'maptiler-hybrid',
+      'maptiler-topo',
+      'maptiler-outdoor',
+    ]);
   });
   it('names the service for a gap in MapTiler and for a turned-down key', () => {
     expect(tileTrouble('maptiler', missing)).toEqual({ kind: 'missing', note: 'MapTiler sent no imagery for part of this view.' });
@@ -154,10 +170,10 @@ describe('own imagery source', () => {
   });
   const own = { host: 'tiles.example.com', credit: 'Example Imagery Co.', id: 'a'.repeat(32) };
   it('is offered only while one is saved, labelled by host, with the credit the person entered', () => {
-    expect(basemapChoices(null).map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map']);
+    expect(basemapChoices(null).map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'google-terrain']);
     const choices = basemapChoices(own);
-    expect(choices.map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'custom']);
-    expect(choices[5]).toMatchObject({ label: 'Own source (tiles.example.com)', maxzoom: 19, credit: own.credit });
+    expect(choices.map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'google-terrain', 'custom']);
+    expect(choices[6]).toMatchObject({ label: 'Own source (tiles.example.com)', maxzoom: 19, credit: own.credit });
     expect(basemapInfo('custom', null).id).toBe('usgs');
   });
   it('addresses tiles by name only, never by a template or host', () => {
@@ -189,26 +205,64 @@ describe('services with your own key', () => {
       'eox2016',
       'google',
       'esri',
+      'esri-hybrid',
+      'esri-outdoor',
       'maptiler',
+      'maptiler-hybrid',
+      'maptiler-topo',
+      'maptiler-outdoor',
       'osm',
       'google-map',
+      'google-terrain',
     ]);
-    expect(basemapChoices(null, { esri: false, maptiler: true }).map((b) => b.id)).not.toContain('esri');
+    const maptilerOnly = basemapChoices(null, { esri: false, maptiler: true }).map((b) => b.id);
+    expect(maptilerOnly.filter((id) => id.startsWith('esri'))).toEqual([]);
+    expect(maptilerOnly).toContain('maptiler-topo');
+    expect(usableBasemap('esri-outdoor', null, { esri: false, maptiler: true })).toBe('usgs');
+    expect(usableBasemap('maptiler-hybrid', null, { esri: false, maptiler: true })).toBe('maptiler-hybrid');
     expect(usableBasemap('esri', null, both)).toBe('esri');
     expect(usableBasemap('esri', null, NO_KEYS)).toBe('usgs');
     expect(usableBasemap('maptiler', null, { esri: true, maptiler: false })).toBe('usgs');
-    expect(BASEMAPS.filter((b) => b.needsKey).map((b) => b.id)).toEqual(['esri', 'maptiler']);
+    expect(BASEMAPS.filter((b) => b.needsKey).map((b) => b.id)).toEqual([
+      'esri',
+      'esri-hybrid',
+      'esri-outdoor',
+      'maptiler',
+      'maptiler-hybrid',
+      'maptiler-topo',
+      'maptiler-outdoor',
+    ]);
+    for (const b of BASEMAPS) expect(keyedService(b.id) !== null).toBe(b.needsKey);
   });
   it('round-trip through tile addresses by name only', () => {
     expect(parseTileUrl('pmtile://esri/19/1/2')).toEqual({ source: 'esri', z: 19, x: 1, y: 2 });
     expect(parseTileUrl('pmtile://maptiler/3/1/2')).toEqual({ source: 'maptiler', z: 3, x: 1, y: 2 });
     expect(parseTileUrl('pmtile://google/3/1/2')).toBeNull();
+    expect(parseTileUrl('pmtile://esri-hybrid/3/1/2')).toBeNull();
+  });
+  it("draw Esri's labels over its imagery for the hybrid map, from 512-pixel tiles", () => {
+    expect(tileUrl('esri-hybrid')).toBe('pmtile://esri/{z}/{x}/{y}');
+    expect(labelsUrl('esri-hybrid')).toBe('pmtile://esri-labels/{z}/{x}/{y}');
+    expect(labelsUrl('esri')).toBeNull();
+    expect(labelsUrl('custom')).toBeNull();
+    expect(basemapInfo('esri-outdoor').tileSize).toBe(512);
+    expect(basemapInfo('esri').tileSize).toBeUndefined();
+  });
+  it("say which Esri maps need Esri's static basemap tiles privilege when the key is turned down", () => {
+    for (const id of ['esri-outdoor', 'esri-hybrid'] as const) {
+      const t = tileTrouble(id, KEY_REFUSED);
+      expect(t?.kind).toBe('key');
+      if (t?.kind === 'key') expect(t.note).toMatch(/Static basemap tiles privilege/);
+    }
+    const t = tileTrouble('maptiler-topo', KEY_REFUSED);
+    if (t?.kind === 'key') expect(t.note).toMatch(/^MapTiler turned down your key/);
+    expect(tileTrouble('maptiler-hybrid', 'no map tile here')?.kind).toBe('missing');
   });
 });
 
 describe('Google embed', () => {
   it('is the only map the window loads itself, and only with consent to every service', () => {
-    expect(BASEMAPS.filter((b) => b.embed).map((b) => b.id)).toEqual(['google', 'google-map']);
+    expect(BASEMAPS.filter((b) => b.embed).map((b) => b.id)).toEqual(['google', 'google-map', 'google-terrain']);
     expect(permits('street', 'google')).toBe(false);
     expect(permits('off', 'google')).toBe(false);
     expect(permits('all', 'google')).toBe(true);
@@ -219,6 +273,12 @@ describe('Google embed', () => {
       /^https:\/\/www\.google\.com\/maps\?ll=37\.50\d{4},-122\.25\d{4}&z=16&t=k&output=embed$/,
     );
     expect(googleEmbedUrl('google-map', 0, 0, 3)).toBe('https://www.google.com/maps?ll=0.000000,0.000000&z=4&t=m&output=embed');
+    expect(googleEmbedUrl('google-terrain', 0, 0, 3)).toBe('https://www.google.com/maps?ll=0.000000,0.000000&z=4&t=p&output=embed');
+  });
+  it('keeps the terrain map at its own deepest step', () => {
+    expect(embedView('google-terrain', 0, 0, 19).zoom).toBe(14);
+    expect(googleEmbedUrl('google-terrain', 0, 0, 19)).toMatch(/&z=15&t=p&/);
+    expect(embedView('google', 0, 0, 19).zoom).toBe(19);
   });
   it('keeps the address inside the page the security policy allows, with numbers only', () => {
     const url = googleEmbedUrl('google', 89, 540, 30);
@@ -237,6 +297,9 @@ describe('printableMap', () => {
     expect(printableMap('usgs', null)).toEqual({ source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false });
     expect(printableMap('esri', null)?.source).toBe('esri');
     expect(printableMap('maptiler', null)?.maptiler).toBe(true);
+    expect(printableMap('maptiler-topo', null)).toMatchObject({ source: 'maptiler-topo', maptiler: true });
+    expect(printableMap('esri-hybrid', null)).toMatchObject({ source: 'esri-hybrid', maptiler: false, google: false });
+    expect(printableMap('google-terrain', null)).toMatchObject({ source: 'google-terrain', google: true });
     expect(printableMap('custom', own)).toEqual({ source: `custom-${own.id}`, label: 'Own source (tiles.example.org)', maptiler: false, google: false });
   });
   it("marks Google's embedded maps, which are captured from the window", () => {

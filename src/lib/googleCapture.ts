@@ -8,7 +8,7 @@
  */
 import { api, type GoogleFrame, type GooglePagePlan, type ImageryChoice, type PrintRequest, type PublishRequest } from './api';
 import { EMBED_TOP_CUT, leftCut } from './embedCover';
-import { EMBED_GRID, GOOGLE_MAXZOOM } from './online';
+import { EMBED_GRID, GOOGLE_MAXZOOM, googleMaxZoom, type GoogleMap } from './online';
 
 /** Most pictures for one page, and for one file (as native code allows). */
 export const PAGE_SHOTS = 36;
@@ -23,7 +23,7 @@ const WORLD = 512;
 
 /** Whether a page's imagery is Google's map, which has to be captured before the page is made. */
 export function needsCapture(choice: ImageryChoice | null): boolean {
-  return choice?.source === 'google' || choice?.source === 'google-map';
+  return choice?.source === 'google' || choice?.source === 'google-map' || choice?.source === 'google-terrain';
 }
 
 const mercX = (lng: number) => (lng + 180) / 360;
@@ -143,6 +143,8 @@ export async function captureGoogle(
   target: { print: PrintRequest } | { publish: PublishRequest },
 ): Promise<void> {
   const frame = frameOf(host);
+  const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
+  const maxZoom = googleMaxZoom((choice?.source ?? 'google') as GoogleMap);
   const started = await api.planGooglePrint({ ...target, frame });
   const { session, pages } = started;
   const [left, top, width, height] = started.usable;
@@ -154,7 +156,7 @@ export async function captureGoogle(
     for (const [index, page] of pages.entries()) {
       // Google's page centre sits half its cut strips up and left of the map's centre.
       const align = { x: leftCut(frame.map[2]) / 2, y: EMBED_TOP_CUT / 2 };
-      const shots = planShots(page, usable, offset, host.dpr(), budget, GOOGLE_MAXZOOM, align);
+      const shots = planShots(page, usable, offset, host.dpr(), budget, maxZoom, align);
       for (const [k, shot] of shots.entries()) {
         const which = pages.length > 1 ? ` for page ${index + 1} of ${pages.length}` : '';
         host.capturing(`Capturing Google's map${which}, picture ${k + 1} of ${shots.length}. Keep this window open.`);

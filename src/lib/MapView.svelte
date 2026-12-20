@@ -31,8 +31,8 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, embedLat, embedNudge, embedSettle, embedView, layerIsCurrent, GOOGLE_MAXZOOM, parseTileUrl, permits, shownBasemap as shownFor,
-    tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type MapKeys, type OnlineScope } from './online';
+  import { basemapChoices, basemapInfo, embedLat, embedNudge, embedSettle, embedView, googleMaxZoom, keyedService, labelsUrl, layerIsCurrent, parseTileUrl, permits, shownBasemap as shownFor,
+    tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type GoogleMap, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
   import type { AreaHost } from './printAreas';
   import type { GoogleHost, Shot } from './googleCapture';
@@ -240,7 +240,7 @@
    * Google's page for the view the map shows now, and the centre and zoom it was made for. Loading
    * the page and printing both use this, so a print waits for the very page the map loads.
    */
-  function embedFor(which: 'google' | 'google-map', m: MapLibreMap) {
+  function embedFor(which: GoogleMap, m: MapLibreMap) {
     // The page is centred on the place under its own centre (`embedCentrePx`), not the map's
     // centre, so its clipped top strip leaves Google's logo and copyright on the panel's bottom
     // edge. The map has already been nudged so that place is a grid corner (`embedAfterMove`);
@@ -324,9 +324,9 @@
   }
 
   /** Which Google map is shown under the app's map, or null. */
-  let embedShown: 'google' | 'google-map' | null = null;
+  let embedShown: GoogleMap | null = null;
 
-  function applyEmbed(which: 'google' | 'google-map' | null) {
+  function applyEmbed(which: GoogleMap | null) {
     if (!map || which === embedShown) return;
     embedShown = which;
     embedEase = null;
@@ -335,7 +335,7 @@
     // The app's own background would hide the page underneath; the map's camera keeps whole
     // zoom steps so the page lines up with the photos and drawings drawn over it.
     map.setPaintProperty('background', 'background-opacity', which ? 0 : 1);
-    map.setMaxZoom(which ? GOOGLE_MAXZOOM : DEFAULT_MAX_ZOOM);
+    map.setMaxZoom(which ? googleMaxZoom(which) : DEFAULT_MAX_ZOOM);
     if (which) embedAfterMove();
   }
 
@@ -621,13 +621,17 @@
 
   function applyOnline(on: boolean, which: Basemap, own: CustomImagery | null, version: number) {
     if (!map) return;
-    const embed = on && basemapInfo(which, own).embed ? (which as 'google' | 'google-map') : null;
+    const embed = on && basemapInfo(which, own).embed ? (which as GoogleMap) : null;
     applyEmbed(embed);
-    if (on && which === 'maptiler') void showMaptilerLogo();
+    if (on && keyedService(which) === 'maptiler') void showMaptilerLogo();
     const want = on && !embed ? which : null;
     const built = { id: shownBasemap, own: shownOwn, keyVersion: shownVersion };
     if (layerIsCurrent(built, { id: want, own, keyVersion: version })) return;
     if (shownBasemap !== null) {
+      if (map.getLayer('online-labels')) {
+        map.removeLayer('online-labels');
+        map.removeSource('online-labels');
+      }
       map.removeLayer('online');
       map.removeSource('online');
     }
@@ -640,11 +644,17 @@
       map.addSource('online', {
         type: 'raster',
         tiles: [tileUrl(want, own)],
-        tileSize: 256,
+        tileSize: info.tileSize ?? 256,
         maxzoom: info.maxzoom,
         attribution: info.credit,
       });
       map.addLayer({ id: 'online', type: 'raster', source: 'online' }, 'graticule');
+      // Esri's imagery labels: 512-pixel tiles drawn over the imagery, under everything else.
+      const labels = labelsUrl(want);
+      if (labels) {
+        map.addSource('online-labels', { type: 'raster', tiles: [labels], tileSize: 512, maxzoom: info.maxzoom });
+        map.addLayer({ id: 'online-labels', type: 'raster', source: 'online-labels' }, 'graticule');
+      }
       shownBasemap = want;
       shownOwn = own;
       shownVersion = version;
@@ -1324,7 +1334,7 @@
           >OpenStreetMap contributors</button
         >
       </p>
-    {:else if shown === 'maptiler'}
+    {:else if keyedService(shown) === 'maptiler'}
       <p class="maptiler">
         <button type="button" class="credit-link" onclick={openMaptiler} aria-label="MapTiler (opens maptiler.com)">
           {#if maptilerLogo}<img src={maptilerLogo} alt="MapTiler" height="18" />{:else}MapTiler{/if}
