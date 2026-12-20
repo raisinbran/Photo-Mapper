@@ -22,12 +22,16 @@ export const LAYERS_BUTTON: Box = { left: 10, bottom: 10, width: 42, height: 43 
 export const EMBED_LEFT_CUT = LAYERS_BUTTON.left + LAYERS_BUTTON.width + 4;
 
 /**
- * The strip cut off the left of Google's page for a map `mapWidth` px wide. None where the page
- * would be narrower than `MIN_PANEL_WIDTH`: Google's links row was only measured that wide and
- * wider, and on a narrower page it may reach the left edge, so the layers button is left showing.
+ * The strip cut off the left of Google's page for a map `mapWidth` px wide. On a map narrower than
+ * `MIN_PANEL_WIDTH - EMBED_LEFT_CUT` the strip is widened so the page is exactly
+ * `MIN_PANEL_WIDTH`, the width Google's links row was measured at: on a page as narrow as the map,
+ * Google's row can be longer than the page and runs off its right edge, cutting "Terms" (issue 182,
+ * a 711 px map). That holds while the whole measured row still fits on the map; on a narrower map
+ * nothing is cut, and the layers button is left showing.
  */
 export function leftCut(mapWidth: number): number {
-  return mapWidth + EMBED_LEFT_CUT >= MIN_PANEL_WIDTH ? EMBED_LEFT_CUT : 0;
+  if (mapWidth + EMBED_LEFT_CUT >= MIN_PANEL_WIDTH) return EMBED_LEFT_CUT;
+  return mapWidth >= LINKS_ROW_WIDTH ? MIN_PANEL_WIDTH - mapWidth : 0;
 }
 
 /** Height in px of the strip cut off the top of Google's page; its "Open in Maps" card is shorter. */
@@ -81,6 +85,9 @@ export function googleLogo(frameWidth: number): Box {
   return { left: frameWidth / 2 - 26, bottom: 0, width: 52, height: 37 };
 }
 
+/** Width in px of Google's links row as measured on a 780 px page (see `googleLinksRow`). */
+export const LINKS_ROW_WIDTH = 552;
+
 /**
  * Google's links row ("Keyboard shortcuts", map data copyright, Terms, Report a map error) is about
  * 552 px wide, 14 px tall and right-aligned (measured at 780 px: it starts at 228). On a narrower
@@ -88,7 +95,7 @@ export function googleLogo(frameWidth: number): Box {
  * `MIN_PANEL_WIDTH`.
  */
 export function googleLinksRow(frameWidth: number): Box {
-  return { left: frameWidth - 552, bottom: 0, width: 552, height: 14 };
+  return { left: frameWidth - LINKS_ROW_WIDTH, bottom: 0, width: LINKS_ROW_WIDTH, height: 14 };
 }
 
 /**
@@ -104,7 +111,7 @@ export function deadHints(mapWidth: number): { camera: Box; links: Box } {
   return { camera, links: { left: 0, bottom: 0, width: mapWidth, height: 14 } };
 }
 
-/** Narrower pages get no left cut and no blur: Google's links row was only measured at this width. */
+/** Narrower pages get no blur: Google's links row was only measured at this width (see `leftCut`). */
 export const MIN_PANEL_WIDTH = 780;
 
 /** The gap in px the blur keeps from the logo, at least. */
