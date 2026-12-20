@@ -6,7 +6,7 @@
 //! cargo run --example b2_fixtures -- <folder> --verify [--set <name>] re-read it with the app's reader
 //! ```
 //!
-//! Sets: `b2` (default, 13 files), `import-60`, `bulk-10000`, `names`, `export-cancel`. Every image
+//! Sets: `b2` (default, 13 files), `import-60`, `bulk-10000`, `names`, `export-cancel`, `truncated`. Every image
 //! is generated here (coloured blocks, invented positions); nothing comes from a real camera. Not
 //! part of the app build.
 
@@ -63,6 +63,8 @@ enum Kind {
     Text(&'static str),
     /// Byte-for-byte copy of another file in the set.
     Copy(String),
+    /// A generated JPEG cut off after this share (in percent) of its bytes, EXIF kept.
+    CutOff(Box<Kind>, usize),
 }
 
 /// What the app's reader must report for an image; `Item::expect` is `None` for a non-image.
@@ -152,7 +154,7 @@ impl Lcg {
 }
 
 fn set_names() -> &'static str {
-    "b2, import-60, bulk-10000, names, export-cancel"
+    "b2, import-60, bulk-10000, names, export-cancel, truncated"
 }
 
 fn plan(set: &str) -> Option<Vec<Item>> {
@@ -328,6 +330,32 @@ fn plan(set: &str) -> Option<Vec<Item>> {
                 ));
             }
         }
+        // 5 whole photos, 5 cut off at 60 percent of their bytes with the EXIF intact, 2 non-images.
+        // The importer refuses the cut-off ones (#214), so 5 are added and 6 fail; the `.txt` is
+        // hidden by the import dialog's filter.
+        "truncated" => {
+            for i in 0..5u8 {
+                items.push(jpeg_item(
+                    &format!("whole-{i}.jpg"),
+                    80 + i * 20,
+                    Some((10.0 + i as f64, 20.0 + i as f64)),
+                    Some(1),
+                ));
+                let mut cut = jpeg_item(
+                    &format!("cut-off-{i}.jpg"),
+                    90 + i * 20,
+                    Some((30.0 + i as f64, 40.0 + i as f64)),
+                    Some(1),
+                );
+                cut.kind = Kind::CutOff(Box::new(cut.kind), 60);
+                items.push(cut);
+            }
+            items.push(not_image(
+                "not-an-image.jpg",
+                "synthetic text, not an image",
+            ));
+            items.push(not_image("notes.txt", "synthetic text"));
+        }
         _ => return None,
     }
     Some(items)
@@ -420,6 +448,11 @@ fn render(kind: &Kind, dir: &Path) -> Vec<u8> {
         }
         Kind::Text(t) => t.as_bytes().to_vec(),
         Kind::Copy(from) => std::fs::read(dir.join(from)).expect("copy source"),
+        Kind::CutOff(inner, percent) => {
+            let mut bytes = render(inner, dir);
+            bytes.truncate(bytes.len() * percent / 100);
+            bytes
+        }
     }
 }
 
@@ -598,7 +631,7 @@ mod tests {
 
     #[test]
     fn small_sets_verify_after_writing() {
-        for set in ["b2", "import-60", "names"] {
+        for set in ["b2", "import-60", "names", "truncated"] {
             let dir = Scratch::new(set);
             let items = plan(set).unwrap();
             write_set(&dir.0, &items);
@@ -704,6 +737,57 @@ mod tests {
         let problems = verify(&dir.0, &items);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("cannot read"));
+    }
+
+    #[test]
+    fn the_importer_refuses_the_cut_off_files_of_the_truncated_set() {
+        // #214 (owner decision): a JPEG cut off part-way is not imported, even with its EXIF
+        // intact. The files are passed as the import dialog would: the `.txt` is filtered out.
+        let src = Scratch::new("truncated-src");
+        let lib = Scratch::new("truncated-lib");
+        let items = plan("truncated").unwrap();
+        write_set(&src.0, &items);
+        let picked: Vec<_> = items
+            .iter()
+            .filter(|i| !i.name.ends_with(".txt"))
+            .map(|i| src.0.join(&i.name))
+            .collect();
+        let r = photo_mapper_lib::import_for_check(&lib.0, &picked).unwrap();
+        assert_eq!((r.added, r.failed), (5, 6), "{:?}", r.refused);
+        for i in 0..5 {
+            let name = format!("cut-off-{i}.jpg");
+            assert!(
+                r.refused.contains(&name),
+                "{name} was imported: {:?}",
+                r.refused
+            );
+        }
+        assert!(r.refused.contains(&"not-an-image.jpg".to_string()));
+        assert!(!r.refused.iter().any(|n| n.starts_with("whole-")));
+    }
+
+    #[test]
+    fn cut_off_files_keep_their_exif_but_not_their_end() {
+        // The point of the set: the app's metadata reader still finds the position, so only the
+        // importer's own check that the picture is whole can refuse them.
+        let dir = Scratch::new("cut");
+        let items = plan("truncated").unwrap();
+        write_set(&dir.0, &items);
+        let cut: Vec<_> = items
+            .iter()
+            .filter(|i| i.name.starts_with("cut-off-"))
+            .collect();
+        assert_eq!(cut.len(), 5);
+        for item in cut {
+            let bytes = std::fs::read(dir.0.join(&item.name)).unwrap();
+            assert!(
+                !bytes.ends_with(&[0xFF, 0xD9]),
+                "{} still ends whole",
+                item.name
+            );
+            let got = photo_mapper_lib::read_back_photo(&dir.0.join(&item.name)).unwrap();
+            assert_eq!(got.gps_state, "located", "{}", item.name);
+        }
     }
 
     #[test]
