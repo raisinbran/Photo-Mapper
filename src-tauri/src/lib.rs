@@ -66,6 +66,38 @@ pub fn read_back_photo(path: &Path) -> std::io::Result<PhotoReadback> {
     })
 }
 
+/// What the app's own importer did with a list of files. Used only by `examples/b2_fixtures.rs`
+/// tests, so a generated set is checked against the real import rules.
+#[doc(hidden)]
+#[derive(Debug, Default, PartialEq)]
+pub struct ImportCheck {
+    pub added: usize,
+    pub failed: usize,
+    /// File names the importer did not add, duplicates excluded (at most the importer's own limit).
+    pub refused: Vec<String>,
+}
+
+/// Imports `files` into a new library in the folder `library`, with the same code the app runs.
+#[doc(hidden)]
+pub fn import_for_check(
+    library: &Path,
+    files: &[std::path::PathBuf],
+) -> Result<ImportCheck, String> {
+    let store = Store::open(&library.join("library.sqlite3")).map_err(|e| e.to_string())?;
+    let store = Mutex::new(store);
+    let report = import::run(&store, files, &AtomicBool::new(false), |_| {});
+    Ok(ImportCheck {
+        added: report.added,
+        failed: report.failed,
+        refused: report
+            .problems
+            .into_iter()
+            .filter(|p| p.reason != import::Reason::Duplicate)
+            .map(|p| p.name)
+            .collect(),
+    })
+}
+
 pub use db::{fixture_anchors, Anchor, Store, StoreError, FIXTURE_COUNT, SCHEMA_VERSION};
 
 struct AppState {
