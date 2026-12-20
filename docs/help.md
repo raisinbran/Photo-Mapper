@@ -136,7 +136,7 @@ Turn the setting off to return to the local background and stop new tile request
 
 On Windows, the app's window is drawn by Microsoft Edge WebView2, which makes some connections of its own even with online maps off; see the known limit in [Release notes and limits](release-notes-and-limits.md#online-maps-and-privacy).
 
-There is no offline tile download or terrain basemap. The map shown can be printed under a PDF page (see below). See [provider evidence](b3-provider-evidence.md) for the source and service constraints.
+There is no offline tile download. The map shown can be printed under a PDF page (see below). See [provider evidence](b3-provider-evidence.md) for the source and service constraints.
 
 ## Publish the map view to PDF
 
