@@ -5,7 +5,7 @@ Run this after the owner has merged pull requests #227 to #232, so the build inc
 ## Rules for the whole run
 
 - Fabricated data only, plus the Windows test backup and its fixture folder if the owner brings them. Never import, copy or describe the owner's real photos or files. Never put user names, machine names, home paths or raw logs in anything you commit or post: write `<profile>`, `<temp>` and `<fixtures>` instead.
-- Every app launch uses an isolated library: set `PHOTO_MAPPER_PROFILE` to a new empty folder under `$TMPDIR` that you created for this run. Never open the app on the normal library. As in earlier Mac runs, you may drive the window through a throwaway `.app` wrapper holding a copy of the release binary.
+- Every app launch uses an isolated library: set `PHOTO_MAPPER_PROFILE` to a folder under `$TMPDIR` that you created for this run. Each new test library gets a new empty folder; relaunching the same library (to check what it kept) reuses that library's folder. Never open the app on the normal library. As in earlier Mac runs, you may drive the window through a throwaway `.app` wrapper holding a copy of the release binary.
 - Never type, read, copy or store an API key or password.
 - Never stop a process you did not start. Quit the app with its own Quit or Cmd+Q.
 - For each check record PASS, FAIL, INCONCLUSIVE or NOT RUN, with a one-line reason for anything not PASS.
@@ -38,7 +38,7 @@ The owner keeps the Windows test backup and its fixture folder from the Windows 
 
 ## 2. Google map on screen (#204)
 
-Online maps on, in the test library only. The three Paris photos of the `places` set.
+Online maps on, in the test library only. Write the `places` set and import it into a new test library; sections 5 and 9b use this same library. Its three Paris photos are used here.
 
 - Window at its default size, then full screen. With Google satellite and then Google street: Google's layers button (bottom left of Google's page) is not visible; the camera button (bottom right) is greyed out, or covered by a plain patch; pointing at it, and at Google's links row, shows a tooltip starting "Nonfunctional:"; Google's logo and the whole links row along the bottom are fully visible and not cut or blurred. Save a screenshot of the map's bottom edge for each.
 - If the window can be made that narrow, set its width so the map is 700, 705, 711, 716, 720 and 723 px wide (the map area, not the window; record each width; if the window stops wider, record the narrowest map width and check there). At each, with Google satellite zoomed out to a world view (the long "Google Imagery, NASA" credit) and then a street view: Google's layers button is not visible and no grey square sits at the bottom left; the camera button is greyed out like at the default size; the links row ends on the map's right edge with "Terms" whole (#234). If the row is longer than the map, record what is hidden at its left end. Pointing at the camera button and at the links row shows a "Nonfunctional:" tooltip. Save a screenshot of the map's bottom edge at 711 and 723 px.
@@ -62,7 +62,7 @@ At 1000×720 and at 960×600, Light, then Dark:
 
 ## 5. Near the 180° meridian (#218, Mac side)
 
-The two Taveuni photos of the `places` set, at +179.95 and −179.95. With Google satellite, Google street and the plain street map: select the +179.95 photo, Show on map, and watch for 30 s. Pan across the meridian at three zooms. Record any blank period, its length, and whether the markers sit on the right side. This tells whether the Windows blank is Windows-only.
+In the section 2 library, the two Taveuni photos of the `places` set, at +179.95 and −179.95. With Google satellite, Google street and the plain street map: select the +179.95 photo, Show on map, and watch for 30 s. Pan across the meridian at three zooms. Record any blank period, its length, and whether the markers sit on the right side. This tells whether the Windows blank is Windows-only.
 
 ## 6. Full workflow (#149)
 
@@ -102,7 +102,7 @@ This needs #241 merged. If `git log --oneline origin/main` shows no commit namin
 
 Owner steps first, which you wait for and never do yourself: in their Esri account the owner turns on the **Basemaps** switch for their Esri API key (it includes the static basemap tiles service the new Esri maps use), then opens **Settings > Online map > Map services with your own key** in this test library and types their own Esri and MapTiler keys. Never look at, read back, copy or store a key. If the owner has no key for a service, record that service's checks NOT RUN.
 
-Online maps on, test library only. The `places` set: the Paris photos, and the Yosemite photo, where relief shows.
+Online maps on, in the section 2 library, which holds the `places` set: the Paris photos, and the Yosemite photo, where relief shows.
 
 - Each new map in the picker: **Esri imagery with labels**, **Esri outdoor**, **MapTiler hybrid**, **MapTiler topo**, **MapTiler outdoor**. For each, at zoom 3, 12, 17 and 19 over Paris (the topo and outdoor maps also at 12 over Yosemite): the map draws with no blank tiles and no "turned down your key" note; the Paris photo's point sits on its place; the credit at the bottom right is recorded word for word; the MapTiler maps show MapTiler's logo. Save one screenshot of each at zoom 12. If a note says the key was turned down, record its words.
 - Esri imagery with labels: the imagery shows through the labels (labels on a clear background, not a grey or white sheet), and at zoom 17 the road names sit on the roads in the imagery, not shifted. Esri outdoor: roads and labels sit where the Esri imagery map shows them at the same view (switch between the two).
@@ -111,7 +111,7 @@ Online maps on, test library only. The `places` set: the Paris photos, and the Y
 
 ## 9c. Rebuild comparison (candidate record)
 
-Following [Rebuild comparison and candidate hashes](build/reproducibility.md): clone this checkout into a new empty folder under `$TMPDIR` (`git clone <checkout> <that folder>`), check out the same commit as step 0.5, and in that clone run `npm ci` and the same build command as step 0.5. Then compare the two builds with `python3 tools/compare_builds.py` (`Photo Mapper.app` and the `.dmg`). Record `RESULT: identical`, or each differing file with its byte ranges, and the SHA-256 lines from `--hash` for the first build. The first build stays the one every other section uses.
+Following [Rebuild comparison and candidate hashes](build/reproducibility.md): clone this checkout into a new empty folder under `$TMPDIR` (`git clone <checkout> <that folder>`), check out the commit recorded in step 0.3 (`git rev-parse HEAD`), the one the first build was made from, and in that clone run `npm ci` and the same build command as step 0.5. Then compare the two builds with `python3 tools/compare_builds.py` (`Photo Mapper.app` and the `.dmg`). Record `RESULT: identical`, or each differing file with its byte ranges, and the SHA-256 lines from `--hash` for the first build. The first build stays the one every other section uses.
 
 ## 10. Report and publish
 
