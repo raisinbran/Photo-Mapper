@@ -80,11 +80,11 @@ export type BasemapInfo = {
 export const GOOGLE_MAXZOOM = 19;
 
 /**
- * Deepest app zoom used with Google's terrain map (Google's step 15). Google's terrain map has not
- * gone as deep as its other maps; deeper, its page could stop short of the app's map and the photos
- * would no longer sit on it. The figure is not yet checked: the final desktop runs check it.
+ * Deepest app zoom used with Google's terrain map (Google's step 13). In the Windows V1 run (PR 244)
+ * Google's terrain page showed relief at app zoom 8 and 10, faintly at 12, and flat land cover with
+ * no relief from 13 on, so the map stops where the terrain still shows.
  */
-export const GOOGLE_TERRAIN_MAXZOOM = 14;
+export const GOOGLE_TERRAIN_MAXZOOM = 12;
 
 /** Deepest app zoom used with one of Google's embedded maps. */
 export function googleMaxZoom(id: GoogleMap): number {
