@@ -67,6 +67,7 @@
   import { tooltip } from './lib/tooltip';
   import {
     NO_KEYS,
+    keyedService,
     printableMap,
     readBasemap,
     readKeys,
@@ -123,7 +124,7 @@
   let basemap = $state<Basemap>(readBasemap(localStorage.getItem('pm.basemap')));
   /** What the map may load: nothing online until the choice it needs (own source, key) is read. */
   const mapScope = $derived<OnlineScope>(
-    (customLoaded || basemap !== 'custom') && (keysLoaded || (basemap !== 'esri' && basemap !== 'maptiler'))
+    (customLoaded || basemap !== 'custom') && (keysLoaded || keyedService(basemap) === null)
       ? onlineScope
       : 'off',
   );

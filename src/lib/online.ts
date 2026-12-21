@@ -6,10 +6,34 @@ export const TILE_SCHEME = 'pmtile';
  * window names it only. The two Google maps are the exception: they are Google's own embedded map
  * page, shown under the app's map, and the window builds that page's address itself.
  */
-export type Basemap = 'usgs' | 'eox2016' | 'osm' | 'google' | 'google-map' | 'esri' | 'maptiler' | 'custom';
+export type Basemap =
+  | 'usgs'
+  | 'eox2016'
+  | 'osm'
+  | 'google'
+  | 'google-map'
+  | 'google-terrain'
+  | 'esri'
+  | 'esri-hybrid'
+  | 'esri-outdoor'
+  | 'maptiler'
+  | 'maptiler-hybrid'
+  | 'maptiler-topo'
+  | 'maptiler-outdoor'
+  | 'custom';
+
+/** Google's embedded maps: satellite, street and terrain. */
+export type GoogleMap = 'google' | 'google-map' | 'google-terrain';
 
 /** The tile services that need the person's own key; native code keeps the key. */
 export type KeyedService = 'esri' | 'maptiler';
+
+/** The service whose key a map uses (Esri or MapTiler), or null for a map that needs none. */
+export function keyedService(id: Basemap | null): KeyedService | null {
+  if (id === 'esri' || id === 'esri-hybrid' || id === 'esri-outdoor') return 'esri';
+  if (id === 'maptiler' || id === 'maptiler-hybrid' || id === 'maptiler-topo' || id === 'maptiler-outdoor') return 'maptiler';
+  return null;
+}
 
 /** Which keyed services have a key saved, as native code reports it (never the keys). */
 export type MapKeys = { esri: boolean; maptiler: boolean };
@@ -41,6 +65,12 @@ export type BasemapInfo = {
   embed: boolean;
   /** Shown only once the person saved their own key for it in Settings. */
   needsKey: boolean;
+  /** Pixel size of the service's tiles, when not 256 (Esri's Static Basemap Tiles are 512). */
+  tileSize?: 512;
+  /** The native source of the map's tiles, when it is not the map's own id. */
+  tiles?: string;
+  /** The native source of labels drawn over the map (Esri's imagery labels). */
+  labels?: string;
 };
 
 /**
@@ -48,6 +78,23 @@ export type BasemapInfo = {
  * serve in many places, so the embed rarely has to stop short of the app's map.
  */
 export const GOOGLE_MAXZOOM = 19;
+
+/**
+ * Deepest app zoom used with Google's terrain map (Google's step 15). Google's terrain map has not
+ * gone as deep as its other maps; deeper, its page could stop short of the app's map and the photos
+ * would no longer sit on it. The figure is not yet checked: the final desktop runs check it.
+ */
+export const GOOGLE_TERRAIN_MAXZOOM = 14;
+
+/** Deepest app zoom used with one of Google's embedded maps. */
+export function googleMaxZoom(id: GoogleMap): number {
+  return id === 'google-terrain' ? GOOGLE_TERRAIN_MAXZOOM : GOOGLE_MAXZOOM;
+}
+
+/** Esri's credit for its Outdoor map and its imagery labels, as its service metadata gives it. */
+const ESRI_MAP_SOURCES = 'Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community';
+const ESRI_IMAGERY = 'Esri, Vantor, Earthstar Geographics, and the GIS User Community';
+const MAPTILER_CREDIT = '© MapTiler © OpenStreetMap contributors';
 
 export const BASEMAPS: readonly BasemapInfo[] = [
   {
@@ -88,17 +135,65 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     label: 'Esri World Imagery (your key)',
     maxzoom: 19,
     // Esri's attribution rules: "Powered by Esri" plus the service's own source credit.
-    credit: 'Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community',
+    credit: `Powered by Esri | ${ESRI_IMAGERY}`,
     gaps: false,
     embed: false,
     needsKey: true,
   },
   {
+    id: 'esri-hybrid',
+    label: 'Esri imagery with labels (your key)',
+    maxzoom: 19,
+    credit: `Powered by Esri | ${ESRI_IMAGERY}; labels: ${ESRI_MAP_SOURCES}`,
+    gaps: false,
+    embed: false,
+    needsKey: true,
+    tiles: 'esri',
+    labels: 'esri-labels',
+  },
+  {
+    id: 'esri-outdoor',
+    label: 'Esri outdoor (your key)',
+    maxzoom: 19,
+    credit: `Powered by Esri | Sources: ${ESRI_MAP_SOURCES}`,
+    gaps: false,
+    embed: false,
+    needsKey: true,
+    tileSize: 512,
+  },
+  {
     id: 'maptiler',
     label: 'MapTiler satellite (your key)',
     maxzoom: 19,
-    credit: '© MapTiler © OpenStreetMap contributors',
+    credit: MAPTILER_CREDIT,
     // MapTiler answers 204 (no content) for a tile it has nothing for.
+    gaps: true,
+    embed: false,
+    needsKey: true,
+  },
+  {
+    id: 'maptiler-hybrid',
+    label: 'MapTiler hybrid (your key)',
+    maxzoom: 19,
+    credit: MAPTILER_CREDIT,
+    gaps: true,
+    embed: false,
+    needsKey: true,
+  },
+  {
+    id: 'maptiler-topo',
+    label: 'MapTiler topo (your key)',
+    maxzoom: 19,
+    credit: MAPTILER_CREDIT,
+    gaps: true,
+    embed: false,
+    needsKey: true,
+  },
+  {
+    id: 'maptiler-outdoor',
+    label: 'MapTiler outdoor (your key)',
+    maxzoom: 19,
+    credit: MAPTILER_CREDIT,
     gaps: true,
     embed: false,
     needsKey: true,
@@ -116,6 +211,15 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     id: 'google-map',
     label: 'Google street map (embedded)',
     maxzoom: GOOGLE_MAXZOOM,
+    credit: 'Google',
+    gaps: false,
+    embed: true,
+    needsKey: false,
+  },
+  {
+    id: 'google-terrain',
+    label: 'Google terrain (embedded)',
+    maxzoom: GOOGLE_TERRAIN_MAXZOOM,
     credit: 'Google',
     gaps: false,
     embed: true,
@@ -147,7 +251,8 @@ export function basemapInfo(id: Basemap, custom: CustomImagery | null = null): B
 
 /** Whether a key is saved for `id`; true for maps that need none. */
 export function hasKey(id: Basemap, keys: MapKeys): boolean {
-  return id === 'esri' ? keys.esri : id === 'maptiler' ? keys.maptiler : true;
+  const service = keyedService(id);
+  return service ? keys[service] : true;
 }
 
 /** Every map the picker offers: keyed services only once their key is saved, the person's own last. */
@@ -200,8 +305,14 @@ export function shownBasemap(scope: OnlineScope, chosen: Basemap): Basemap | nul
  * the current one: native code refuses an id that is no longer current.
  */
 export function tileUrl(id: Basemap, own: CustomImagery | null = null): string {
-  const name = id === 'custom' && own ? `custom-${own.id}` : id;
+  const name = id === 'custom' && own ? `custom-${own.id}` : (basemapInfo(id).tiles ?? id);
   return `${TILE_SCHEME}://${name}/{z}/{x}/{y}`;
+}
+
+/** The tile address template of the labels drawn over a map, or null for a map without them. */
+export function labelsUrl(id: Basemap): string | null {
+  const labels = id === 'custom' ? undefined : basemapInfo(id).labels;
+  return labels ? `${TILE_SCHEME}://${labels}/{z}/{x}/{y}` : null;
 }
 
 /**
@@ -220,7 +331,7 @@ export function printableMap(shown: Basemap | null, custom: CustomImagery | null
   const info = basemapInfo(shown, custom);
   if (shown === 'custom' && !custom) return null;
   const source = shown === 'custom' && custom ? `custom-${custom.id}` : shown;
-  return { source, label: info.label, maptiler: shown === 'maptiler', google: info.embed };
+  return { source, label: info.label, maptiler: keyedService(shown) === 'maptiler', google: info.embed };
 }
 
 /** What the map's online layer was built from: the map, the own source and the key version. */
@@ -234,7 +345,7 @@ export type LayerBuild = { id: Basemap | null; own: CustomImagery | null; keyVer
 export function layerIsCurrent(shown: LayerBuild, want: LayerBuild): boolean {
   if (shown.id !== want.id) return false;
   if (want.id === 'custom' && shown.own !== want.own) return false;
-  if ((want.id === 'esri' || want.id === 'maptiler') && shown.keyVersion !== want.keyVersion) return false;
+  if (keyedService(want.id) && shown.keyVersion !== want.keyVersion) return false;
   return true;
 }
 
@@ -246,7 +357,8 @@ export const KEY_REFUSED = 'the service refused the key, or its free allowance i
 
 /** Source, z, x and y from a `pmtile://source/z/x/y` URL, or null for anything else. */
 export function parseTileUrl(url: string): { source: string; z: number; x: number; y: number } | null {
-  const m = /^pmtile:\/\/(usgs|eox2016|osm|esri|maptiler|custom-[0-9a-f]{32})\/(\d{1,2})\/(\d{1,10})\/(\d{1,10})$/.exec(url);
+  const m =
+    /^pmtile:\/\/(usgs|eox2016|osm|esri|esri-outdoor|esri-labels|maptiler|maptiler-hybrid|maptiler-topo|maptiler-outdoor|custom-[0-9a-f]{32})\/(\d{1,2})\/(\d{1,10})\/(\d{1,10})$/.exec(url);
   if (!m) return null;
   return { source: m[1], z: Number(m[2]), x: Number(m[3]), y: Number(m[4]) };
 }
@@ -269,11 +381,20 @@ export function tileTrouble(
       note: 'The aerial photo service sent no imagery for part of this view. It covers the US only; Satellite (world, 2016) covers everywhere.',
     };
   }
-  if (message.includes(MISSING_TILE) && shown === 'maptiler') {
+  const service = keyedService(shown);
+  if (message.includes(MISSING_TILE) && service === 'maptiler') {
     return { kind: 'missing', note: 'MapTiler sent no imagery for part of this view.' };
   }
-  if (message.includes(KEY_REFUSED) && (shown === 'esri' || shown === 'maptiler')) {
-    const name = shown === 'esri' ? 'Esri' : 'MapTiler';
+  if (message.includes(KEY_REFUSED) && service) {
+    // Esri's outdoor map and its labels come from its Static Basemap Tiles service, which the key
+    // must be allowed to use as well.
+    if (shown === 'esri-outdoor' || shown === 'esri-hybrid') {
+      return {
+        kind: 'key',
+        note: 'Esri turned down your key for this map, or its free allowance is used up. In your Esri account, the key needs Basemaps turned on, which includes the static basemap tiles service.',
+      };
+    }
+    const name = service === 'esri' ? 'Esri' : 'MapTiler';
     return {
       kind: 'key',
       note: `${name} turned down your key, or its free allowance is used up. Check the key in Settings, or pick another map.`,
@@ -367,22 +488,22 @@ export function embedNudge(lat: number, lng: number, zoom: number): { dx: number
 /**
  * Google's embedded map page centred on `lat`, `lng`, at the app's zoom `zoom`. Google's map pages
  * use 256-pixel steps and the app's map 512-pixel ones, so Google's step is the app's plus one; the
- * app keeps a whole zoom step while Google is shown, so the two line up. `t=k` is satellite and
- * `t=m` the street map. This is Google's plain embed page, which needs no key; its address format
+ * app keeps a whole zoom step while Google is shown, so the two line up. `t=k` is satellite,
+ * `t=m` the street map and `t=p` the terrain map. This is Google's plain embed page, which needs no key; its address format
  * is not documented by Google. The centre is rounded to the grid first (`snapEmbedCentre`), so
  * Google is not sent the exact place, such as a photo's position after Show on map. The centre returned is the
  * one the address sends, kept within Google's range and to the six decimals written, so photos,
  * drawings and printed pictures are placed where Google drew rather than where the map was asked
  * to go.
  */
-export function embedView(id: 'google' | 'google-map', lat: number, lng: number, zoom: number): EmbedView {
+export function embedView(id: GoogleMap, lat: number, lng: number, zoom: number): EmbedView {
   const finite = (n: number) => (Number.isFinite(n) ? n : 0);
-  const app = Math.max(0, Math.min(GOOGLE_MAXZOOM, Math.round(finite(zoom))));
+  const app = Math.max(0, Math.min(googleMaxZoom(id), Math.round(finite(zoom))));
   const wrapped = ((((finite(lng) + 180) % 360) + 360) % 360) - 180;
   const snapped = snapEmbedCentre(embedLat(finite(lat)), wrapped, app);
   const la = embedLat(snapped.lat).toFixed(6);
   const ln = (snapped.lng >= 180 ? snapped.lng - 360 : snapped.lng).toFixed(6);
-  const t = id === 'google' ? 'k' : 'm';
+  const t = id === 'google' ? 'k' : id === 'google-terrain' ? 'p' : 'm';
   return {
     src: `https://www.google.com/maps?ll=${la},${ln}&z=${Math.max(1, app + 1)}&t=${t}&output=embed`,
     lat: Number(la),
@@ -392,6 +513,6 @@ export function embedView(id: 'google' | 'google-map', lat: number, lng: number,
 }
 
 /** The address of Google's embedded map page for a view (see `embedView`). */
-export function googleEmbedUrl(id: 'google' | 'google-map', lat: number, lng: number, zoom: number): string {
+export function googleEmbedUrl(id: GoogleMap, lat: number, lng: number, zoom: number): string {
   return embedView(id, lat, lng, zoom).src;
 }

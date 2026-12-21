@@ -1,7 +1,7 @@
 //! The only route for map tiles to leave the app. It fetches tiles for a validated z/x/y from one
 //! of a fixed list of keyless services (OpenStreetMap streets, USGS aerial photos, EOX satellite
-//! 2016), from two optional services that work only with the person's own key (Esri World Imagery,
-//! MapTiler Satellite), or from the person's own source, each from its own fixed host over HTTPS, with no redirects, a bounded response, a
+//! 2016), from two optional services that work only with the person's own key (Esri: World
+//! Imagery, Outdoor and imagery labels; MapTiler: Satellite, Hybrid, Topo and Outdoor), or from the person's own source, each from its own fixed host over HTTPS, with no redirects, a bounded response, a
 //! conservative two requests at once per service, a pause after a service refuses us, and a disk
 //! cache per service that honours `Cache-Control` and revalidates stale tiles with
 //! `ETag`/`Last-Modified`. Callers pass a source name and numbers only; no URL, path or
@@ -17,7 +17,8 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 /// Highest zoom any source serves; each source has its own, no higher.
 pub const MAX_ZOOM: u32 = 19;
 /// Largest tile accepted from the network or from the cache.
-const MAX_TILE_BYTES: u64 = 512 * 1024;
+/// Esri's Outdoor map comes in 512-pixel PNG tiles, the largest any service sends.
+const MAX_TILE_BYTES: u64 = 1024 * 1024;
 /// Our own conservative cap on simultaneous requests; the OSM policy states no figure.
 const MAX_PARALLEL: usize = 2;
 /// Cache lifetime when the response gives none: the policy minimum.
@@ -49,6 +50,8 @@ fn is_svg(bytes: &[u8]) -> bool {
     (text.starts_with("<svg") || text.starts_with("<?xml") || text.starts_with("<!--")) && opens_svg
 }
 const JPEG: &[u8] = b"\xff\xd8\xff";
+/// Esri's Static Basemap Tiles service, version 1, under its host.
+const ESRI_STATIC: &str = "/arcgis/rest/services/static-basemap-tiles-service/v1";
 
 /// The online map services the app can show. Each has one fixed host, its own path layout and
 /// zoom limit, and its own cache folder, so tiles from one never answer for another.
@@ -67,6 +70,18 @@ pub enum Source {
     Esri,
     /// MapTiler Satellite with the person's own key (Free plan: non-commercial use only).
     MapTiler,
+    /// MapTiler's Satellite Hybrid: its imagery with labels, roads and borders. MapTiler key.
+    MapTilerHybrid,
+    /// MapTiler's Topo map, with contour lines and shaded relief. MapTiler key.
+    MapTilerTopo,
+    /// MapTiler's Outdoor map, with terrain and contour lines. MapTiler key.
+    MapTilerOutdoor,
+    /// Esri's Outdoor map from its Static Basemap Tiles service (512-pixel PNG). Esri key, which
+    /// needs Esri's "static basemap tiles" privilege as well.
+    EsriOutdoor,
+    /// Esri's imagery labels from the same service: place names and roads on a clear background,
+    /// drawn over Esri World Imagery for the Esri hybrid map. Esri key, same privilege.
+    EsriLabels,
     /// The one imagery source the person added in Settings. Its template and host live in a
     /// `CustomSource`, not here; every limit below still applies to it.
     Custom,
@@ -76,7 +91,17 @@ impl Source {
     /// The keyless sources with a fixed, built-in host.
     pub const ALL: [Source; 3] = [Source::Osm, Source::UsgsImagery, Source::Eox2016];
     /// The sources with a fixed host that are used only with the person's own key.
-    pub const KEYED: [Source; 2] = [Source::Esri, Source::MapTiler];
+    pub const KEYED: [Source; 7] = [
+        Source::Esri,
+        Source::MapTiler,
+        Source::MapTilerHybrid,
+        Source::MapTilerTopo,
+        Source::MapTilerOutdoor,
+        Source::EsriOutdoor,
+        Source::EsriLabels,
+    ];
+    /// The services a key is saved for: each keyed source uses its service's key.
+    pub const KEY_OWNERS: [Source; 2] = [Source::Esri, Source::MapTiler];
 
     /// The name the window uses; anything else is refused.
     pub fn parse(name: &str) -> Option<Source> {
@@ -86,6 +111,11 @@ impl Source {
             "eox2016" => Some(Source::Eox2016),
             "esri" => Some(Source::Esri),
             "maptiler" => Some(Source::MapTiler),
+            "maptiler-hybrid" => Some(Source::MapTilerHybrid),
+            "maptiler-topo" => Some(Source::MapTilerTopo),
+            "maptiler-outdoor" => Some(Source::MapTilerOutdoor),
+            "esri-outdoor" => Some(Source::EsriOutdoor),
+            "esri-labels" => Some(Source::EsriLabels),
             _ => None,
         }
     }
@@ -102,6 +132,11 @@ impl Source {
             Source::Eox2016 => "tiles-eox-2016",
             Source::Esri => "tiles-esri-imagery",
             Source::MapTiler => "tiles-maptiler-satellite",
+            Source::MapTilerHybrid => "tiles-maptiler-hybrid",
+            Source::MapTilerTopo => "tiles-maptiler-topo",
+            Source::MapTilerOutdoor => "tiles-maptiler-outdoor",
+            Source::EsriOutdoor => "tiles-esri-outdoor",
+            Source::EsriLabels => "tiles-esri-labels",
             // Only the shared prefix: each configuration has its own folder (`custom_dir_name`).
             Source::Custom => "tiles-custom",
         }
@@ -113,7 +148,11 @@ impl Source {
             Source::UsgsImagery => "https://basemap.nationalmap.gov",
             Source::Eox2016 => "https://tiles.maps.eox.at",
             Source::Esri => "https://ibasemaps-api.arcgis.com",
-            Source::MapTiler => "https://api.maptiler.com",
+            Source::MapTiler
+            | Source::MapTilerHybrid
+            | Source::MapTilerTopo
+            | Source::MapTilerOutdoor => "https://api.maptiler.com",
+            Source::EsriOutdoor | Source::EsriLabels => "https://static-map-tiles-api.arcgis.com",
             // Never used: a custom client builds its address from its own template.
             Source::Custom => "",
         }
@@ -127,8 +166,8 @@ impl Source {
             Source::Osm => 19,
             Source::UsgsImagery => 16,
             Source::Eox2016 => 14,
-            Source::Esri | Source::MapTiler => 19,
-            Source::Custom => 19,
+            // Esri, MapTiler and the person's own source: the app's deepest zoom.
+            _ => 19,
         }
     }
 
@@ -149,19 +188,40 @@ impl Source {
             }
             // MapTiler's raster rendering of its Satellite map at 256 pixels, to match the layer.
             Source::MapTiler => format!("/maps/satellite/256/{z}/{x}/{y}.jpg"),
+            // The same raster path for MapTiler's other maps, by the map's id in its catalog.
+            Source::MapTilerHybrid => format!("/maps/hybrid-v4/256/{z}/{x}/{y}.jpg"),
+            Source::MapTilerTopo => format!("/maps/topo-v4/256/{z}/{x}/{y}.png"),
+            Source::MapTilerOutdoor => format!("/maps/outdoor-v4/256/{z}/{x}/{y}.png"),
+            // Esri's Static Basemap Tiles service: 512-pixel tiles on the usual grid, rows first.
+            Source::EsriOutdoor => format!("{ESRI_STATIC}/arcgis/outdoor/static/tile/{z}/{y}/{x}"),
+            Source::EsriLabels => {
+                format!("{ESRI_STATIC}/arcgis/imagery/labels/static/tile/{z}/{y}/{x}")
+            }
             Source::Custom => String::new(),
         }
     }
 
     /// Whether the service is used only with the person's own key.
     pub fn needs_key(self) -> bool {
-        matches!(self, Source::Esri | Source::MapTiler)
+        self.key_owner().is_some()
+    }
+
+    /// The service whose saved key this source uses: Esri or MapTiler.
+    pub fn key_owner(self) -> Option<Source> {
+        match self {
+            Source::Esri | Source::EsriOutdoor | Source::EsriLabels => Some(Source::Esri),
+            Source::MapTiler
+            | Source::MapTilerHybrid
+            | Source::MapTilerTopo
+            | Source::MapTilerOutdoor => Some(Source::MapTiler),
+            _ => None,
+        }
     }
 
     /// The query parameter that carries the key, as each service documents it.
     fn key_param(self) -> &'static str {
-        match self {
-            Source::Esri => "token",
+        match self.key_owner() {
+            Some(Source::Esri) => "token",
             _ => "key",
         }
     }
@@ -174,7 +234,10 @@ impl Source {
     fn missing_status(self, status: u16) -> bool {
         match self {
             Source::UsgsImagery => status == 404,
-            Source::MapTiler => status == 204,
+            Source::MapTiler
+            | Source::MapTilerHybrid
+            | Source::MapTilerTopo
+            | Source::MapTilerOutdoor => status == 204,
             _ => false,
         }
     }
@@ -183,11 +246,7 @@ impl Source {
     fn ext(self) -> &'static str {
         match self {
             Source::Osm => "png",
-            Source::UsgsImagery
-            | Source::Eox2016
-            | Source::Esri
-            | Source::MapTiler
-            | Source::Custom => "img",
+            _ => "img",
         }
     }
 
@@ -196,11 +255,7 @@ impl Source {
         let is = |t: &str| kind.is_none_or(|k| k.eq_ignore_ascii_case(t));
         match self {
             Source::Osm => is("image/png") && bytes.starts_with(PNG),
-            Source::UsgsImagery
-            | Source::Eox2016
-            | Source::Esri
-            | Source::MapTiler
-            | Source::Custom => {
+            _ => {
                 (is("image/png") && bytes.starts_with(PNG))
                     || (is("image/jpeg") && bytes.starts_with(JPEG))
             }
@@ -1343,7 +1398,7 @@ struct CustomEntry {
 
 struct ClientState {
     /// One slot per built-in source, keyless and keyed, by `Source::index`.
-    fixed: [Option<Arc<TileClient>>; 5],
+    fixed: [Option<Arc<TileClient>>; 10],
     custom: Option<CustomEntry>,
     keys: MapKeys,
 }
@@ -1390,7 +1445,7 @@ impl MapKeys {
     }
 
     pub fn get(&self, source: Source) -> Option<&str> {
-        match source {
+        match source.key_owner()? {
             Source::Esri => self.esri.as_deref(),
             Source::MapTiler => self.maptiler.as_deref(),
             _ => None,
@@ -1477,7 +1532,7 @@ impl Clients {
         Clients {
             root: root.to_path_buf(),
             state: Mutex::new(ClientState {
-                fixed: [None, None, None, None, None],
+                fixed: Default::default(),
                 custom: custom.map(|source| CustomEntry {
                     source,
                     client: None,
@@ -1616,8 +1671,12 @@ impl Clients {
             write_private(&file, &json).map_err(|_| "The key could not be saved.")?;
         }
         state.keys = next;
-        if let Some(client) = state.fixed[source.index()].take() {
-            client.retire();
+        for layer in Source::KEYED {
+            if layer.key_owner() == Some(source) {
+                if let Some(client) = state.fixed[layer.index()].take() {
+                    client.retire();
+                }
+            }
         }
         if removed {
             // The key is gone either way; tiles that could not be deleted are reported, and
@@ -1717,19 +1776,25 @@ fn load_custom_file(root: &Path) -> Option<CustomSource> {
 }
 
 fn keyed_name(source: Source) -> &'static str {
-    if source == Source::Esri {
+    if source.key_owner() == Some(Source::Esri) {
         "Esri"
     } else {
         "MapTiler"
     }
 }
 
-/// Deletes a keyed service's cache folder, saying so if any of it stays.
+/// Deletes the cache folders of every map that uses a keyed service's key, saying so if any of
+/// them stays.
 fn delete_tiles(root: &Path, source: Source) -> Result<(), String> {
-    let left = match clear_cache(&root.join(source.dir_name())) {
-        Ok(c) => c.failed,
-        Err(_) => 1,
-    };
+    let mut left = 0;
+    for layer in Source::KEYED {
+        if layer.key_owner() == source.key_owner() {
+            left += match clear_cache(&root.join(layer.dir_name())) {
+                Ok(c) => c.failed,
+                Err(_) => 1,
+            };
+        }
+    }
     if left > 0 {
         return Err(format!(
             "The {} key is removed, but some of its cached map tiles could not be deleted. \
@@ -2681,7 +2746,7 @@ mod tests {
         );
         // The window names its own source `custom-<id>`; the bare word is not a source.
         assert_eq!(Source::parse("custom"), None);
-        assert_eq!(Source::Custom.index(), 5);
+        assert_eq!(Source::Custom.index(), 10);
         assert_eq!(Source::Custom.dir_name(), "tiles-custom");
     }
 
@@ -3816,9 +3881,82 @@ mod tests {
             .map(|s| s.dir_name())
             .chain([Source::Custom.dir_name()])
             .collect();
-        assert_eq!(dirs.len(), 6);
+        assert_eq!(dirs.len(), 11);
         assert!(Scope::All.permits(Source::Esri) && Scope::All.permits(Source::MapTiler));
         assert!(!Scope::Street.permits(Source::Esri) && !Scope::Street.permits(Source::MapTiler));
+    }
+
+    #[test]
+    fn the_other_esri_and_maptiler_maps_use_their_service_key_host_and_path() {
+        let key = TileKey::new(Source::EsriOutdoor, 3, 1, 2).unwrap();
+        for (name, source, owner, base, path) in [
+            ("maptiler-hybrid", Source::MapTilerHybrid, Source::MapTiler, "https://api.maptiler.com", "/maps/hybrid-v4/256/3/1/2.jpg"),
+            ("maptiler-topo", Source::MapTilerTopo, Source::MapTiler, "https://api.maptiler.com", "/maps/topo-v4/256/3/1/2.png"),
+            ("maptiler-outdoor", Source::MapTilerOutdoor, Source::MapTiler, "https://api.maptiler.com", "/maps/outdoor-v4/256/3/1/2.png"),
+            (
+                "esri-outdoor",
+                Source::EsriOutdoor,
+                Source::Esri,
+                "https://static-map-tiles-api.arcgis.com",
+                "/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/outdoor/static/tile/3/2/1",
+            ),
+            (
+                "esri-labels",
+                Source::EsriLabels,
+                Source::Esri,
+                "https://static-map-tiles-api.arcgis.com",
+                "/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/imagery/labels/static/tile/3/2/1",
+            ),
+        ] {
+            assert_eq!(Source::parse(name), Some(source));
+            assert_eq!(source.key_owner(), Some(owner));
+            assert_eq!(source.key_param(), owner.key_param());
+            assert_eq!(source.base(), base);
+            assert_eq!(source.path(key), path);
+            assert_eq!(source.max_zoom(), 19);
+        }
+        for owner in Source::KEY_OWNERS {
+            assert_eq!(owner.key_owner(), Some(owner));
+        }
+        assert!(
+            Source::MapTilerTopo.missing_status(204) && !Source::EsriOutdoor.missing_status(204)
+        );
+        assert_eq!(Source::Osm.key_owner(), None);
+        assert_eq!(Source::Custom.key_owner(), None);
+        let keys = MapKeys {
+            esri: Some("esri-key-1234".into()),
+            maptiler: None,
+        };
+        assert_eq!(keys.get(Source::EsriLabels), Some("esri-key-1234"));
+        assert_eq!(keys.get(Source::MapTilerHybrid), None);
+        assert_eq!(keys.get(Source::Osm), None);
+    }
+
+    #[test]
+    fn removing_a_key_deletes_the_tiles_of_every_map_that_used_it() {
+        let dir = Scratch::new("tiles-key-family");
+        let clients = Clients::new(dir.path());
+        clients
+            .set_key(Source::Esri, Some("esri-key-1234".into()))
+            .unwrap();
+        clients
+            .set_key(Source::MapTiler, Some("maptiler-key-1".into()))
+            .unwrap();
+        for s in Source::KEYED {
+            let folder = dir.path().join(s.dir_name()).join("1").join("0");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("0.img"), b"tile").unwrap();
+        }
+        clients.set_key(Source::Esri, None).unwrap();
+        for s in Source::KEYED {
+            let left = dir.path().join(s.dir_name()).join("1/0/0.img").exists();
+            assert_eq!(left, s.key_owner() == Some(Source::MapTiler), "{s:?}");
+        }
+        assert!(clients.set_key(Source::EsriOutdoor, None).is_err());
+        assert_eq!(
+            clients.get(Source::EsriOutdoor).err(),
+            Some(TileError::NoKey)
+        );
     }
 
     #[test]

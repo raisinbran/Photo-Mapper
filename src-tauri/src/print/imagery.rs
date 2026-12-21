@@ -6,7 +6,7 @@
 
 use super::{map_placement, Jpeg, Paper, Scene};
 use crate::tiles::Source;
-use image::RgbImage;
+use image::{RgbImage, RgbaImage};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -147,13 +147,13 @@ fn at_zoom(z: u32, sw: [f64; 2], ne: [f64; 2], px: [f64; 2], span: f64) -> Plan 
     }
 }
 
-/// One tile as RGB on white, at the map's tile size. Transparent parts (a street map's PNG edges)
-/// show white, as paper does.
-fn decode(bytes: &[u8]) -> Result<RgbImage, String> {
+/// One tile with its transparency, at the map's tile size. Esri's 512-pixel tiles cover the same
+/// ground as a 256-pixel tile with the same numbers, so they are scaled down to it.
+fn decode_rgba(bytes: &[u8]) -> Result<RgbaImage, String> {
     let rgba = image::load_from_memory(bytes)
         .map_err(|e| format!("a tile could not be read ({e})"))?
         .to_rgba8();
-    let rgba = if rgba.dimensions() == (TILE_PX, TILE_PX) {
+    Ok(if rgba.dimensions() == (TILE_PX, TILE_PX) {
         rgba
     } else {
         image::imageops::resize(
@@ -162,22 +162,42 @@ fn decode(bytes: &[u8]) -> Result<RgbImage, String> {
             TILE_PX,
             image::imageops::FilterType::Triangle,
         )
-    };
-    Ok(RgbImage::from_fn(TILE_PX, TILE_PX, |x, y| {
-        let [r, g, b, a] = rgba.get_pixel(x, y).0;
-        let over = |c: u8| {
-            let (c, a) = (u32::from(c), u32::from(a));
-            ((c * a + 255 * (255 - a) + 127) / 255) as u8
-        };
-        image::Rgb([over(r), over(g), over(b)])
-    }))
+    })
 }
 
-/// Every tile of the plan, fetched by a few workers. The first failure stops the rest.
-fn fetch_all(
+/// `rgba` laid over `under`, pixel by pixel.
+fn lay_over(under: &mut RgbImage, rgba: &RgbaImage) {
+    for (x, y, p) in rgba.enumerate_pixels() {
+        let [r, g, b, a] = p.0;
+        let below = under.get_pixel(x, y).0;
+        let mix = |c: u8, d: u8| {
+            let (c, d, a) = (u32::from(c), u32::from(d), u32::from(a));
+            ((c * a + d * (255 - a) + 127) / 255) as u8
+        };
+        under.put_pixel(
+            x,
+            y,
+            image::Rgb([mix(r, below[0]), mix(g, below[1]), mix(b, below[2])]),
+        );
+    }
+}
+
+/// One tile as RGB on white, at the map's tile size. Transparent parts (a street map's PNG edges)
+/// show white, as paper does.
+fn decode(bytes: &[u8]) -> Result<RgbImage, String> {
+    let rgba = decode_rgba(bytes)?;
+    let mut tile = RgbImage::from_pixel(TILE_PX, TILE_PX, image::Rgb(WHITE));
+    lay_over(&mut tile, &rgba);
+    Ok(tile)
+}
+
+/// Every tile of the plan, fetched by a few workers and read with `read`. The first failure stops
+/// the rest.
+fn fetch_all<T: Send>(
     source: &dyn TileSource,
     plan: &Plan,
-) -> Result<HashMap<(u32, u32), RgbImage>, String> {
+    read: fn(&[u8]) -> Result<T, String>,
+) -> Result<HashMap<(u32, u32), T>, String> {
     let wanted = plan.tiles();
     let next = AtomicUsize::new(0);
     let got = Mutex::new(HashMap::new());
@@ -192,7 +212,7 @@ fn fetch_all(
                     return;
                 };
                 let result = match source.fetch(plan.z, x, y) {
-                    Ok(Fetched::Image(bytes)) => decode(&bytes).map(Some).inspect_err(|_| {
+                    Ok(Fetched::Image(bytes)) => read(&bytes).map(Some).inspect_err(|_| {
                         // A damaged tile (cut short, say) must not be served again on a retry.
                         source.forget(plan.z, x, y);
                     }),
@@ -293,6 +313,7 @@ pub fn file_tiles(source: Source) -> usize {
 pub fn underlay(
     scenes: &mut [Scene],
     source: &dyn TileSource,
+    labels: Option<&dyn TileSource>,
     dpi: f64,
     name: &str,
     credit: &str,
@@ -310,15 +331,27 @@ pub fn underlay(
             )
         })?;
     }
-    let budget = page_budget(scenes.len(), file_tiles);
+    // A labels layer fetches as many tiles again, so each layer gets half the allowance.
+    let layers = if labels.is_some() { 2 } else { 1 };
+    let budget = (page_budget(scenes.len(), file_tiles) / layers).max(1);
+    let max_zoom = labels.map_or(source.max_zoom(), |l| source.max_zoom().min(l.max_zoom()));
     for scene in scenes.iter_mut() {
-        let plan = plan(scene, source.max_zoom(), dpi, budget);
-        let tiles = fetch_all(source, &plan).map_err(|e| {
+        let plan = plan(scene, max_zoom, dpi, budget);
+        let failed = |e: String| {
             format!(
                 "The {name} imagery for this page could not be downloaded: {e}. Check the \
                  connection, or untick \"Include the map imagery\" and make the page again."
             )
-        })?;
+        };
+        let mut tiles = fetch_all(source, &plan, decode).map_err(failed)?;
+        if let Some(labels) = labels {
+            for (key, over) in fetch_all(labels, &plan, decode_rgba).map_err(failed)? {
+                let under = tiles
+                    .entry(key)
+                    .or_insert_with(|| RgbImage::from_pixel(TILE_PX, TILE_PX, image::Rgb(WHITE)));
+                lay_over(under, &over);
+            }
+        }
         scene.backdrop = Some(encode(&stitch(&plan, &tiles))?);
         scene.attribution.push(credit.to_string());
     }
@@ -331,8 +364,11 @@ pub fn service_name(source: Source) -> &'static str {
         Source::Osm => "street map",
         Source::UsgsImagery => "aerial photo",
         Source::Eox2016 => "satellite",
-        Source::Esri => "Esri",
-        Source::MapTiler => "MapTiler",
+        Source::Esri | Source::EsriOutdoor | Source::EsriLabels => "Esri",
+        Source::MapTiler
+        | Source::MapTilerHybrid
+        | Source::MapTilerTopo
+        | Source::MapTilerOutdoor => "MapTiler",
         Source::Custom => "own source's",
     }
 }
@@ -357,8 +393,33 @@ pub fn credit(source: Source) -> &'static str {
         Source::Esri => {
             "Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community"
         }
-        Source::MapTiler => "\u{a9} MapTiler \u{a9} OpenStreetMap contributors",
+        Source::MapTiler
+        | Source::MapTilerHybrid
+        | Source::MapTilerTopo
+        | Source::MapTilerOutdoor => "\u{a9} MapTiler \u{a9} OpenStreetMap contributors",
+        Source::EsriOutdoor => ESRI_OUTDOOR_CREDIT,
+        Source::EsriLabels => ESRI_HYBRID_CREDIT,
         Source::Custom => "",
+    }
+}
+
+/// Esri's Outdoor map: "Powered by Esri" and the sources its service metadata names.
+pub const ESRI_OUTDOOR_CREDIT: &str =
+    "Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, \
+     USGS, \u{a9} OpenStreetMap contributors, and the GIS User Community";
+
+/// Esri World Imagery with Esri's imagery labels over it: both layers' sources.
+pub const ESRI_HYBRID_CREDIT: &str = "Powered by Esri | Esri, Vantor, Earthstar Geographics, and \
+     the GIS User Community; labels: Esri, TomTom, Garmin, FAO, NOAA, USGS, \u{a9} OpenStreetMap \
+     contributors, and the GIS User Community";
+
+/// The map a print names, as (imagery, labels over it). `esri-hybrid` is Esri World Imagery with
+/// Esri's imagery labels; any other name is one service (`tiles::Source::parse`).
+pub fn print_layers(name: &str) -> Option<(Source, Option<Source>)> {
+    match name {
+        "esri-hybrid" => Some((Source::Esri, Some(Source::EsriLabels))),
+        "esri-labels" => None,
+        _ => Source::parse(name).map(|s| (s, None)),
     }
 }
 
@@ -525,6 +586,76 @@ mod tests {
         assert_eq!(plan(&world, 19, PRINT_DPI, 1).tiles(), vec![(0, 0)]);
     }
 
+    /// Esri's labels: a 512-pixel tile, clear but for a half-opaque white wash.
+    struct Labels {
+        max: u32,
+        seen: Mutex<Vec<(u32, u32, u32)>>,
+    }
+
+    impl TileSource for Labels {
+        fn max_zoom(&self) -> u32 {
+            self.max
+        }
+        fn fetch(&self, z: u32, x: u32, y: u32) -> Result<Fetched, String> {
+            self.seen.lock().unwrap().push((z, x, y));
+            Ok(Fetched::Image(png([255, 255, 255, 128], 512)))
+        }
+    }
+
+    #[test]
+    fn labels_are_laid_over_the_imagery_from_the_same_tiles_and_zoom() {
+        let mut scenes = vec![scene(town(), Paper::Letter)];
+        let fake = Fake::new(19);
+        let labels = Labels {
+            max: 16,
+            seen: Mutex::new(Vec::new()),
+        };
+        underlay(
+            &mut scenes,
+            &fake,
+            Some(&labels),
+            PRINT_DPI,
+            "Esri",
+            ESRI_HYBRID_CREDIT,
+            MAX_FILE_TILES,
+        )
+        .unwrap();
+        let img = scenes[0].backdrop.as_ref().unwrap();
+        let decoded = image::load_from_memory(&img.bytes).unwrap().to_rgb8();
+        // Green 100 under a half-white wash: about (100 + 255) / 2.
+        let px = decoded.get_pixel(img.width / 2, img.height / 2).0;
+        assert!((i32::from(px[1]) - 178).abs() < 12, "{px:?}");
+        // Both layers come from the same tiles, no deeper than the shallower layer's last zoom.
+        let mut under = fake.seen.lock().unwrap().clone();
+        let mut over = labels.seen.lock().unwrap().clone();
+        under.sort();
+        over.sort();
+        assert_eq!(under, over);
+        assert!(under.iter().all(|t| t.0 <= 16));
+        assert_eq!(scenes[0].attribution, vec![ESRI_HYBRID_CREDIT]);
+    }
+
+    #[test]
+    fn a_print_names_one_map_or_esri_imagery_with_its_labels() {
+        assert_eq!(
+            print_layers("esri-hybrid"),
+            Some((Source::Esri, Some(Source::EsriLabels)))
+        );
+        assert_eq!(
+            print_layers("maptiler-topo"),
+            Some((Source::MapTilerTopo, None))
+        );
+        assert_eq!(
+            print_layers("esri-outdoor"),
+            Some((Source::EsriOutdoor, None))
+        );
+        // The labels alone are not a map to print over.
+        assert_eq!(print_layers("esri-labels"), None);
+        assert_eq!(print_layers("hybrid"), None);
+        assert_eq!(credit(Source::MapTilerHybrid), credit(Source::MapTiler));
+        assert_eq!(service_name(Source::EsriOutdoor), "Esri");
+    }
+
     #[test]
     fn every_page_gets_its_imagery_and_the_credit() {
         let mut scenes = vec![scene(town(), Paper::Letter), scene(town(), Paper::A4)];
@@ -533,6 +664,7 @@ mod tests {
         underlay(
             &mut scenes,
             &fake,
+            None,
             PRINT_DPI,
             "aerial photo",
             "Credit line",
@@ -609,6 +741,7 @@ mod tests {
         let e = underlay(
             &mut scenes,
             &src,
+            None,
             PRINT_DPI,
             "Esri",
             "Credit",
@@ -622,6 +755,7 @@ mod tests {
         underlay(
             &mut scenes,
             &src,
+            None,
             PRINT_DPI,
             "Esri",
             "Credit",
@@ -644,6 +778,7 @@ mod tests {
         let e = underlay(
             &mut scenes,
             &fake,
+            None,
             PRINT_DPI,
             "own source's",
             "\u{5730}\u{56f3} credit",
@@ -665,6 +800,7 @@ mod tests {
         let e = underlay(
             &mut scenes,
             &fake,
+            None,
             PRINT_DPI,
             "Esri",
             "Credit",
@@ -686,7 +822,7 @@ mod tests {
         let p = plan(&s, 16, PRINT_DPI, MAX_PAGE_TILES);
         let first = p.tiles()[0].0;
         fake.missing = Some(first);
-        let tiles = fetch_all(&fake, &p).unwrap();
+        let tiles = fetch_all(&fake, &p, decode).unwrap();
         assert!(!tiles.keys().any(|&(x, _)| x == first));
         let img = stitch(&p, &tiles);
         assert_eq!(img.get_pixel(0, 0).0, WHITE);
@@ -701,6 +837,7 @@ mod tests {
         let e = underlay(
             &mut scenes,
             &fake,
+            None,
             PRINT_DPI,
             "Esri",
             "Credit",

@@ -88,8 +88,8 @@
   /** Typed keys, cleared as soon as one is saved; nothing else in the window keeps them. */
   let keyText = $state<Record<KeyedService, string>>({ esri: '', maptiler: '' });
   const KEYED: { id: KeyedService; name: string; account: string }[] = [
-    { id: 'esri', name: 'Esri World Imagery', account: 'a free ArcGIS Location Platform account (an API key with basemap access)' },
-    { id: 'maptiler', name: 'MapTiler satellite', account: 'a free MapTiler Cloud account (the Free plan, non-commercial use only)' },
+    { id: 'esri', name: 'Esri', account: 'a free ArcGIS Location Platform account (an API key with Basemaps turned on)' },
+    { id: 'maptiler', name: 'MapTiler', account: 'a free MapTiler Cloud account (the Free plan, non-commercial use only)' },
   ];
   async function saveKey(id: KeyedService) {
     if (await onsavekey(id, keyText[id])) keyText[id] = '';
