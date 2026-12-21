@@ -70,6 +70,8 @@ Online maps off throughout. Fresh test library, 40 fabricated photos (30 with GP
 
 Walk through: launch, import (the broken file is refused with a message), preview a photo, pan and filter, export to an empty folder, publish one page to PDF and save it, back up from Settings, restore that backup and restart, relink, quit. Record each step. Hash the originals again: none may change. Export copies match their originals.
 
+Unfinished-export notice (#101): open the section 4 library (1,000 large photos) and export all of them to a new empty folder. About a second in, stop the app you launched with `kill -9 <its pid>`, then relaunch on the same library. On the Map page, the notice that the last export did not finish shows its whole text, with nothing cut off, at the default window size and at 960×600 (the Dec 18 run on 2cde7f3 said it "looked cut off"). Record PASS or FAIL, the notice word for word, and save a screenshot of it at each size.
+
 ## 7. Publishing to PDF (#103)
 
 Online maps on, plain street map, test library only.
