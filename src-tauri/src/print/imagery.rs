@@ -411,7 +411,7 @@ pub const ESRI_OUTDOOR_CREDIT: &str =
 /// Esri World Imagery with Esri's imagery labels over it: both layers' sources.
 pub const ESRI_HYBRID_CREDIT: &str = "Powered by Esri | Esri, Vantor, Earthstar Geographics, and \
      the GIS User Community; labels: Esri, TomTom, Garmin, FAO, NOAA, USGS, \u{a9} OpenStreetMap \
-     contributors";
+     contributors, and the GIS User Community";
 
 /// The map a print names, as (imagery, labels over it). `esri-hybrid` is Esri World Imagery with
 /// Esri's imagery labels; any other name is one service (`tiles::Source::parse`).

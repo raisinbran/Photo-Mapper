@@ -82,7 +82,7 @@ export const GOOGLE_MAXZOOM = 19;
 /**
  * Deepest app zoom used with Google's terrain map (Google's step 15). Google's terrain map has not
  * gone as deep as its other maps; deeper, its page could stop short of the app's map and the photos
- * would no longer sit on it. A desktop check confirms the figure.
+ * would no longer sit on it. The figure is not yet checked: the final desktop runs check it.
  */
 export const GOOGLE_TERRAIN_MAXZOOM = 14;
 
@@ -92,7 +92,7 @@ export function googleMaxZoom(id: GoogleMap): number {
 }
 
 /** Esri's credit for its Outdoor map and its imagery labels, as its service metadata gives it. */
-const ESRI_MAP_SOURCES = 'Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors';
+const ESRI_MAP_SOURCES = 'Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community';
 const ESRI_IMAGERY = 'Esri, Vantor, Earthstar Geographics, and the GIS User Community';
 const MAPTILER_CREDIT = '© MapTiler © OpenStreetMap contributors';
 
@@ -155,7 +155,7 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     id: 'esri-outdoor',
     label: 'Esri outdoor (your key)',
     maxzoom: 19,
-    credit: `Powered by Esri | Sources: ${ESRI_MAP_SOURCES}, and the GIS User Community`,
+    credit: `Powered by Esri | Sources: ${ESRI_MAP_SOURCES}`,
     gaps: false,
     embed: false,
     needsKey: true,
@@ -391,7 +391,7 @@ export function tileTrouble(
     if (shown === 'esri-outdoor' || shown === 'esri-hybrid') {
       return {
         kind: 'key',
-        note: 'Esri turned down your key for this map, or its free allowance is used up. The key needs the Static basemap tiles privilege in your Esri account.',
+        note: 'Esri turned down your key for this map, or its free allowance is used up. In your Esri account, the key needs Basemaps turned on, which includes the static basemap tiles service.',
       };
     }
     const name = service === 'esri' ? 'Esri' : 'MapTiler';

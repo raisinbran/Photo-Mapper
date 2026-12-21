@@ -252,7 +252,7 @@ describe('services with your own key', () => {
     for (const id of ['esri-outdoor', 'esri-hybrid'] as const) {
       const t = tileTrouble(id, KEY_REFUSED);
       expect(t?.kind).toBe('key');
-      if (t?.kind === 'key') expect(t.note).toMatch(/Static basemap tiles privilege/);
+      if (t?.kind === 'key') expect(t.note).toMatch(/needs Basemaps turned on, which includes the static basemap tiles service/);
     }
     const t = tileTrouble('maptiler-topo', KEY_REFUSED);
     if (t?.kind === 'key') expect(t.note).toMatch(/^MapTiler turned down your key/);
