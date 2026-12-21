@@ -585,7 +585,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         let detail = &p.summaries[1];
-        // 1:240 fills the letter page's map box exactly: 756 x 538 points inside quarter-inch
+        // 1:240 fills the letter page's map box exactly: 756 x 520 points inside quarter-inch
         // margins, a 30 point title band and a 26 point footer.
         assert!(
             (detail.map_box[2] - (792.0 - 36.0)).abs() < 1e-6,

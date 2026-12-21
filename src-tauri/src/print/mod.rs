@@ -1344,6 +1344,36 @@ mod tests {
     }
 
     #[test]
+    fn an_area_over_the_antimeridian_grows_on_both_sides_and_keeps_its_photos() {
+        // Taveuni, Fiji: the area runs from 179.85 E to 179.85 W (east past 180).
+        let area = Extent {
+            west: 179.85,
+            south: -16.9,
+            east: 180.15,
+            north: -16.6,
+        };
+        let e = filled_extent(area, letter(true));
+        assert!(e.west < area.west && e.east > 180.15);
+        let mut s = scene();
+        s.page = letter(true);
+        s.extent = e;
+        s.photos = vec![
+            Marker {
+                id: 1,
+                lon: 179.9,
+                lat: -16.8,
+            },
+            Marker {
+                id: 2,
+                lon: -179.9,
+                lat: -16.8,
+            },
+        ];
+        let (_, summary) = render(&s).unwrap();
+        assert_eq!(summary.photos, 2);
+    }
+
+    #[test]
     fn the_bands_hold_their_text_inside_them() {
         // The tallest footer (three credit lines) and both title lines stay out of the map box.
         let mut s = scene();
