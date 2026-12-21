@@ -26,6 +26,9 @@ Run it before blaming the app for a surprising import result.
 | `names` | 13 (12 on macOS) | A 145-character name, spaces, `&`, `#`, parentheses, NFC and NFD accents, CJK, Cyrillic, emoji, `.JPG`, `.jpeg`, and one read-only file. macOS folds NFC and NFD names into one file, so the NFD twin is skipped there. |
 | `truncated` | 12 | 5 whole JPEGs, 5 JPEGs cut off at 60 percent of their bytes with the EXIF intact, one text file named `.jpg`, one `.txt` (hidden by the import dialog's filter). The importer refuses cut-off files (#214), so the 11 files the dialog offers give 5 added and 6 not imported; a test runs the importer on the set. |
 | `export-cancel` | 40 | 4 MiB each (160 MiB), so an import or export can be cancelled part-way. |
+| `places` | 6 | Named places for the desktop checks: three in central Paris, two either side of the 180° meridian at Taveuni (Fiji, +179.95 and −179.95), one in Yosemite Valley. |
+| `town-1000` | 1,000 | Full-size 4000x3000 photos over a town-sized area (about 2 km across), for map readiness during a large import and stopping a large export. About 325 MB; a few minutes to write and verify. |
+| `workflow-40` | 41 | The full-workflow check: 40 photos at 1200x800, 30 with a location, and `broken.jpg`, cut off at 60 percent, which the importer refuses. |
 
 Notes:
 

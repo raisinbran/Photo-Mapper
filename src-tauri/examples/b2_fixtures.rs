@@ -154,7 +154,7 @@ impl Lcg {
 }
 
 fn set_names() -> &'static str {
-    "b2, import-60, bulk-10000, names, export-cancel, truncated"
+    "b2, import-60, bulk-10000, names, export-cancel, truncated, places, town-1000, workflow-40"
 }
 
 fn plan(set: &str) -> Option<Vec<Item>> {
@@ -355,6 +355,64 @@ fn plan(set: &str) -> Option<Vec<Item>> {
                 "synthetic text, not an image",
             ));
             items.push(not_image("notes.txt", "synthetic text"));
+        }
+        // Named places the desktop checks look at: three in central Paris, two either side of the
+        // 180° meridian at Taveuni (Fiji), and one in Yosemite Valley, where relief shows.
+        "places" => {
+            let places = [
+                ("paris-1.jpg", 48.8566, 2.3522),
+                ("paris-2.jpg", 48.8606, 2.3376),
+                ("paris-3.jpg", 48.8530, 2.3499),
+                ("taveuni-east.jpg", -16.85, 179.95),
+                ("taveuni-west.jpg", -16.85, -179.95),
+                ("yosemite.jpg", 37.745, -119.593),
+            ];
+            for (i, (name, lat, lon)) in places.iter().enumerate() {
+                items.push(jpeg_item(
+                    name,
+                    60 + i as u8 * 30,
+                    Some((*lat, *lon)),
+                    Some(1),
+                ));
+            }
+        }
+        // 1,000 full-size photos (4000x3000) spread over a town-sized area, about 2 km across,
+        // for timing the map while a large import runs and for stopping a large export.
+        "town-1000" => {
+            let mut rng = Lcg(1_000);
+            for i in 0..1_000u32 {
+                let gps = (45.0 + rng.unit() * 0.018, 7.0 + rng.unit() * 0.025);
+                items.push(jpeg_full(
+                    &format!("town-{i:04}.jpg"),
+                    (i % 200) as u8 + 20,
+                    Some(gps),
+                    Some(1),
+                    ("Synthetic", "Fixture"),
+                    (4000, 3000),
+                    0,
+                ));
+            }
+        }
+        // The full-workflow check: 40 photos, 30 with a location, and one JPEG cut off part-way
+        // that the importer refuses (#214).
+        "workflow-40" => {
+            let mut rng = Lcg(40);
+            for i in 0..40u32 {
+                let gps =
+                    (i % 4 != 3).then(|| (40.0 + rng.unit() * 0.05, -74.0 + rng.unit() * 0.05));
+                items.push(jpeg_full(
+                    &format!("work-{i:02}.jpg"),
+                    (50 + i * 4) as u8,
+                    gps,
+                    Some(1),
+                    ("Synthetic", "Fixture"),
+                    (1200, 800),
+                    0,
+                ));
+            }
+            let mut cut = jpeg_item("broken.jpg", 210, Some((40.01, -74.01)), Some(1));
+            cut.kind = Kind::CutOff(Box::new(cut.kind), 60);
+            items.push(cut);
         }
         _ => return None,
     }
@@ -631,7 +689,14 @@ mod tests {
 
     #[test]
     fn small_sets_verify_after_writing() {
-        for set in ["b2", "import-60", "names", "truncated"] {
+        for set in [
+            "b2",
+            "import-60",
+            "names",
+            "truncated",
+            "places",
+            "workflow-40",
+        ] {
             let dir = Scratch::new(set);
             let items = plan(set).unwrap();
             write_set(&dir.0, &items);
@@ -665,6 +730,16 @@ mod tests {
         );
         assert_eq!(plan("bulk-10000").unwrap().len(), 10_000);
         assert_eq!(plan("export-cancel").unwrap().len(), 40);
+        assert_eq!((plan("places").unwrap().len(), located("places")), (6, 6));
+        assert_eq!(
+            (plan("workflow-40").unwrap().len(), located("workflow-40")),
+            (41, 31)
+        );
+        let town = plan("town-1000").unwrap();
+        assert_eq!((town.len(), located("town-1000")), (1_000, 1_000));
+        assert!(town
+            .iter()
+            .all(|i| i.expect.as_ref().and_then(|e| e.size) == Some((4000, 3000))));
         assert!(plan("nope").is_none());
     }
 

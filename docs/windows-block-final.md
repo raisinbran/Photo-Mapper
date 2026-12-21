@@ -31,11 +31,11 @@ If the installer refuses (another hooks path or pre-push hook), stop and tell th
 2. Record: Windows edition and build, WebView2 version, `git rev-parse HEAD`, `node --version`, `rustc --version`.
 3. `npm ci`, then `npm run check` and, in `src-tauri`, `cargo test`. Record the counts.
 4. Build once, with the installers: `npx tauri build --bundles nsis,msi -- --locked`. Record the SHA-256 of `src-tauri\target\release\photo-mapper.exe` and of each installer it made. Reuse this build for every section and for any resumed session; do not rebuild.
-5. Write a fixture generator (Python with Pillow) in a folder under `%TEMP%`, outside the repository, and never commit it. It makes JPEG and PNG files with invented EXIF (GPS where asked, a capture date and a camera model), distinct pixels per file, and records the SHA-256 of every file it writes.
+5. Use only the shared photo generator ([test photos](test-photos.md)); never write photos any other way. When a section names a set, write it into a new empty folder under `%TEMP%`: in `src-tauri`, `cargo run --release --example b2_fixtures -- <that folder> --set <name>`. It must end with "0 mismatches". The sets used here are `places` (three photos in central Paris, two either side of the 180° meridian at Taveuni, Fiji, and one in Yosemite Valley), `import-60`, `town-1000` (1,000 photos at 4000×3000 over a town-sized area) and `workflow-40` (40 photos, 30 with a location, plus one cut-off JPEG the importer refuses).
 
 ## 2. Google map on screen (#204)
 
-Online maps on, in the test library only. Three fabricated photos in central Paris.
+Online maps on, in the test library only. The three Paris photos of the `places` set.
 
 - Window at its default size, then maximized. With Google satellite and then Google street: Google's layers button (bottom left of Google's page) is not visible; the camera button (bottom right) is greyed out, or covered by a plain patch; pointing at it, and at Google's links row, shows a tooltip starting "Nonfunctional:"; Google's logo and the whole links row along the bottom ("Keyboard shortcuts", map data, "Terms", "Report a map error") are fully visible and not cut or blurred. Save a screenshot of the map's bottom edge for each.
 - Set the window width so the map is 700, 705, 711, 716, 720 and 723 px wide (the map area, not the window; set it by script and record each width). At each, with Google satellite zoomed out to a world view (the long "Google Imagery, NASA" credit) and then a street view: Google's layers button is not visible and no grey square sits at the bottom left; the camera button is greyed out like at the default size; the links row ends on the map's right edge with "Terms" whole (#234). If the row is longer than the map, record what is hidden at its left end. Pointing at the camera button and at the links row shows a "Nonfunctional:" tooltip. Save a screenshot of the map's bottom edge at 711 and 723 px.
@@ -48,18 +48,18 @@ Online maps on, in the test library only. Three fabricated photos in central Par
 Set the window's client area to 1000×720, then 960×600 (use `SetWindowPos` and read it back with `GetClientRect`). Light, then Dark.
 
 - Map page, More filters open: the From and To boxes each show a whole date (type one in each), side by side or one above the other.
-- Start an import of 20 fabricated photos: the progress and the result banner do not cover the map's + and − buttons. Then open Export originals and Publish: neither covers them.
+- Start an import of the `import-60` set: the progress and the result banner do not cover the map's + and − buttons. Then open Export originals and Publish: neither covers them.
 
 ## 4. Map readiness after an import (#228, #219)
 
 - Fresh test library. Settings > Diagnostics: record "Map usable after".
-- Import 1,000 fabricated JPEGs at 4000×3000 with GPS spread over a town-sized area. While it runs, try to pan the map and switch to Settings and back: record whether the window responds.
+- Import the `town-1000` set. While it runs, try to pan the map and switch to Settings and back: record whether the window responds.
 - After the import, read "Map usable after" again, word for word. Both numbers should show; the "after the map started" number should be about a second, not about a minute.
 - Quit, relaunch on the same library, read it again.
 
 ## 5. Near the 180° meridian (#218)
 
-Two fabricated photos at +179.95 and −179.95 (Taveuni, Fiji).
+The two Taveuni photos of the `places` set, at +179.95 and −179.95.
 
 - Google satellite, then Google street, then the plain street map: select the +179.95 photo and use Show on map. Watch the map for 30 s and record how long it stays blank or grey with each map.
 - Pan across the meridian at three zooms. Record any blank period, its length, and whether the photo markers sit on the right side.
@@ -67,7 +67,7 @@ Two fabricated photos at +179.95 and −179.95 (Taveuni, Fiji).
 
 ## 6. Full workflow and restore-close (#149)
 
-Online maps off throughout. Fresh test library, 40 fabricated photos (30 with GPS) plus one deliberately broken JPEG and one fabricated ASCII DXF. Hash every original first.
+Online maps off throughout. Fresh test library, the `workflow-40` set and `c3d-site-feet.dxf` from the CAD set (section 9). Hash every original first.
 
 - Walk through: launch, import (the broken file is refused with a message), preview a photo, pan and filter, export to an empty folder, publish one page to PDF and save it, back up from Settings, restore that backup and restart, relink, quit. Record each step.
 - Hash the originals again: none may change. Export copies match their originals.
@@ -105,19 +105,23 @@ This needs #241 merged. If `git log --oneline origin/main` shows no commit namin
 
 Owner steps first, which you wait for and never do yourself: in their Esri account the owner turns on the **Basemaps** switch for their Esri API key (it includes the static basemap tiles service the new Esri maps use), then opens **Settings > Online map > Map services with your own key** in this test library and types their own Esri and MapTiler keys. Never look at, read back, copy or store a key. If the owner has no key for a service, record that service's checks NOT RUN.
 
-Online maps on, test library only. Fabricated photos: three in central Paris and one in Yosemite Valley (37.745, -119.593), where relief shows.
+Online maps on, test library only. The `places` set: the Paris photos, and the Yosemite photo, where relief shows.
 
 - Each new map in the picker: **Esri imagery with labels**, **Esri outdoor**, **MapTiler hybrid**, **MapTiler topo**, **MapTiler outdoor**. For each, at zoom 3, 12, 17 and 19 over Paris (the topo and outdoor maps also at 12 over Yosemite): the map draws with no blank tiles and no "turned down your key" note; the Paris photo's point sits on its place; the credit at the bottom right is recorded word for word; the MapTiler maps show MapTiler's logo. Save one screenshot of each at zoom 12. If a note says the key was turned down, record its words.
 - Esri imagery with labels: the imagery shows through the labels (labels on a clear background, not a grey or white sheet), and at zoom 17 the road names sit on the roads in the imagery, not shifted. Esri outdoor: roads and labels sit where the Esri imagery map shows them at the same view (switch between the two).
 - **Google terrain (embedded)**: over Yosemite at zoom 8, 10, 12 and 14, record whether Google's page shows terrain (shaded relief or contour lines) or only a plain street map or nothing. The map's + button stops at zoom 14: record it. At 14, the photo's point sits on its place in Google's page and the page fills the map. Save a screenshot at zoom 12. If Google's page shows no terrain at any zoom, record FAIL with "Google terrain draws no terrain; remove the choice before release".
 - Publish one page each over Esri imagery with labels, Esri outdoor and Google terrain (Letter or A4): each PDF shows its map under the photos, Esri's labels printed over the imagery, and one credit. Publish over MapTiler topo without ticking "My MapTiler plan includes printing": record the message (refusal expected on the Free plan). Do not tick that box.
 
+## 9c. Rebuild comparison (candidate record)
+
+Following [Rebuild comparison and candidate hashes](build/reproducibility.md): clone this checkout into a new empty folder under `%TEMP%` (`git clone <checkout> <that folder>`), check out the same commit as step 1.4, and in that clone run `npm ci` and the same build command as step 1.4. Then compare the two builds with `python3 tools/compare_builds.py` (`photo-mapper.exe` and each installer). Record `RESULT: identical`, or each differing file with its byte ranges, and the SHA-256 lines from `--hash` for the first build. The first build stays the one every other section uses.
+
 ## 10. Report and publish
 
-1. Write `docs/v1-checks-windows-final-2026-12.md`: the build identity and hashes from step 1, then one table per section with each check's result and a short note. No paths, names or logs.
+1. Write `docs/v1-checks-windows-final-2026-12.md`: the build identity and hashes from step 1, then one table per section with each check's result and a short note. Fill the Windows row of the record in `docs/build/reproducibility.md` from section 9c. No paths, names or logs.
 2. Commit it on `native/v1-windows-final` and push: `git push -u origin native/v1-windows-final`. The privacy hook must pass; never bypass it.
 3. Open a draft pull request into main titled "Docs: Windows final V1 checks (2026-12)", with the repository's PR template headings and "Docs only, no app change" under Changes. Do not merge it.
 
 ## 11. Cleanup (last, after every section has a result)
 
-Quit the app. Delete only the test library folders, fixture folders, export and PDF folders, the MSI extraction folder and the generator that this run created under `%TEMP%`. Leave the current build and the checkout.
+Quit the app. Delete only the test library folders, fixture folders, export and PDF folders, the MSI extraction folder and the second clone that this run created under `%TEMP%`. Leave the current build and the checkout.
