@@ -93,7 +93,8 @@ $exe = "src-tauri\target\release\photo-mapper.exe"
 ```
 
 Recorded hashes in the results documents come from different commits and machines. They are not expected
-to match yours, and a rebuild comparison to show reproducibility has not been run.
+to match yours. [Rebuild comparison](build/reproducibility.md) says how to compare two builds of one commit
+and keeps the record for the V1 candidate; it has not been run yet.
 
 ## Notice set for the build
 
