@@ -5,7 +5,8 @@ import os
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 import compare_builds  # noqa: E402
@@ -75,6 +76,22 @@ class CompareBuilds(unittest.TestCase):
         code, out = self.run_main("--hash", self.a)
         self.assertEqual(code, 0)
         self.assertEqual(len(out.strip().splitlines()), 2)
+
+    def test_a_folder_that_cannot_be_opened_is_an_error_not_a_match(self):
+        real = os.scandir
+
+        def refuse_sub(path="."):
+            if os.path.basename(os.fspath(path)) == "sub":
+                raise PermissionError(13, "Permission denied", os.fspath(path))
+            return real(path)
+
+        with mock.patch("os.scandir", refuse_sub), redirect_stderr(io.StringIO()) as err:
+            code, out = self.run_main(self.a, self.b)
+            hashed, _ = self.run_main("--hash", self.a)
+        self.assertEqual(code, 2)
+        self.assertNotIn("RESULT", out)
+        self.assertEqual(hashed, 2)
+        self.assertIn("Permission denied", err.getvalue())
 
     def test_a_missing_path_is_a_usage_error(self):
         code, _ = self.run_main(self.a, os.path.join(self.tmp.name, "nope"))

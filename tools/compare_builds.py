@@ -7,7 +7,7 @@ A folder is compared file by file by relative path (links are not followed and a
 file that differs, the report gives both SHA-256 values and sizes and, when the sizes match, how many
 bytes differ and the first few differing ranges, so an embedded build stamp shows up as a few small
 ranges. Exit status: 0 when everything matches, 1 when anything differs or is missing on one side,
-2 for a usage error or a path that cannot be read. Only standard-library modules are used, and
+2 for a usage error or a file or folder that cannot be read (never a partial report). Only standard-library modules are used, and
 nothing is written.
 """
 
@@ -54,10 +54,16 @@ def diff_ranges(a, b):
     return count, ranges
 
 
+def _stop(error):
+    """`os.walk` skips a folder it cannot open unless told otherwise; a skipped folder would make
+    a partial list look complete, so the walk stops with the error instead (exit 2)."""
+    raise error
+
+
 def files_under(root):
     """Relative paths of the regular files and links under `root`, sorted, with links marked."""
     found = {}
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_stop, followlinks=False):
         dirnames.sort()
         for name in dirnames + filenames:
             full = os.path.join(dirpath, name)

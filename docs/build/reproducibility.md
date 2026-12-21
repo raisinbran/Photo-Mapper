@@ -24,7 +24,7 @@ On one computer, for the candidate commit:
 5. `python3 tools/compare_builds.py --hash <path>` prints the SHA-256 and size of each file for
    the record.
 
-The tool exits with 0 when everything matches and 1 when anything differs. A difference of a few
+The tool exits with 0 when everything matches and 1 when anything differs. It exits with 2, and reports nothing as matching, when a file or folder cannot be read. A difference of a few
 bytes at the same place in each rebuild usually means a value stamped in at build time; name it if
 it can be found, and do not call the build reproducible until it is accounted for. The two folders
 have different paths, so a path compiled into the binary also shows up as a difference.
