@@ -36,7 +36,7 @@ Not run yet. The final Windows and macOS desktop runs fill this in for the V1 ca
 | System | Commit | File | SHA-256 (first build) | Rebuild result |
 | --- | --- | --- | --- | --- |
 | Windows x64 | | `photo-mapper.exe` | | |
-| macOS arm64 | | `Photo Mapper.app` (all files) | | |
+| macOS arm64 | 9777935 | `Photo Mapper.app` (all files) | Executable `221b1919ff6047fbf174d2cc1c64711ea812b6e8b331d60f760fa95a9578d559`; Info.plist `9e6b6868dd1b4e26b1333dc42db92e9154d10fd2b1dba8628182020e84b2b29a`; CodeResources `6e5926f6de5b590af3504f3c11cec428fb2302feb0ee4014c303026f282c3ad6`; icon `941ff523c9755d3400bda080dbbdb1bcc2113c86760336516bc325f42858603f`; licences `abbdd935420261d5a7f9ab3e6e2ed12fc93aefaf18e63a9baf7572a19c5a3708`; notices `4a39c62173eb7fbdbdcbd30660305fcace137a341953767a5dd7e49c72d4fdf9` | Different: only the executable, 48 bytes in 2 ranges: `LC_UUID` (16 B) and the code-signature hash of page 0 (32 B), which covers the UUID. `.dmg` differs too. Cause of the UUID change not determined. |
 
 Earlier hashes in the results documents come from different commits and machines and were never
 compared with a rebuild.
