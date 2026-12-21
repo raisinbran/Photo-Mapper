@@ -1,10 +1,10 @@
 # V1 beta acceptance checklist
 
-Tracking: [#13][b4]. Evidence baseline: [9112b8d3][base] (2026-12-12 Pacific time), app **0.4.0**, library schema **9** ([version history][versions], [schema][db-v9]). This is a documentation inventory, not release approval. Merged changes through #141 are credited; historical links retain their tested build identities. **Privacy update, 2026-12-13:** R10 and the #142 items under P0 were refreshed at [ff52c20][privacy-base], after #138 and #140 merged, and the P1 #143 item now separates R07 scope from optional filters; **Organization update, 2026-12-14:** R07, R08, R11, R17 and the #143 rows reflect merged #146, #151, #152, #157, #158 and the Windows report in #161; every other row still reflects the 9112b8d3 baseline. [#147][p147] also records the owner's 2026-12-13 acceptance of the remaining WebView2 uncertainty; open PR #148 is a native observation, not accepted evidence.
+Tracking: [#13][b4]. Evidence baseline: [549d6df][base20] (2026-12-20 Pacific time), app **0.8.1**, library schema **12** ([version history][versions20], [schema][db-v12]). This is a documentation inventory, not release approval. Merged changes through #236 are credited, with the native reports merged by then: the macOS and Windows V1 checks ([macOS][v1mac], [Windows][v1win], which also folds in the Windows runs of 2026-12-18 and 2026-12-20), the [macOS #149 workflow][wf149mac], the [macOS hover and thumbnail check][hovermac] and the print and map-service reports. Historical links keep their tested build identities. The final Windows and macOS desktop runs (after #227-#234) have not run yet; rows say where they are still needed.
 
 ## How to read the checklist
 
-The 18 rows below correspond exactly to [R01-R18][requirements]. **done** = the stated product behavior is implemented and linked to code/test evidence; **partly** = meaningful implementation exists but part of the requirement or its evidence remains open; **missing** = no integrated implementation of the required behavior found on the baseline. A done row is not a claim that the complete current installed beta passed. Native column: Mac = macOS arm64; Win = Windows x64. "Yes" identifies remaining native checks, not a demand to repeat every previously passing test. Linux is a feasibility/CI platform for beta; final platform scope is unchanged.
+The 18 rows below correspond exactly to [R01-R18][requirements]. **done** = the stated product behavior is implemented and linked to code/test evidence; **partly** = meaningful implementation exists but part of the requirement or its evidence remains open; **missing** = no integrated implementation of the required behavior found on the baseline. A done row is not a claim that the complete current installed beta passed. Native column: Mac = macOS arm64; Win = Windows x64. "Yes" identifies remaining native checks, not a demand to repeat every previously passing test. Linux is deferred past V1 (owner, 2026-12-19); it stays a CI platform.
 
 Apply the [December 4 beta-first decision][beta-decision] and [architecture decision][arch-decision] over the older phase ordering in the [delivery plan][delivery]. Initial beta requires the photo/map workflow, integrity, privacy, eligible online display or honest local fallback, and a runnable package. Full project/tag management, advanced photo workflow, full CAD and printing are not beta blockers merely because their V1 rows remain open. Optional F01-F19 are proposals, not acceptance requirements; no scope is added or waived here. The zero-cost gate applies throughout.
 
@@ -12,92 +12,107 @@ Apply the [December 4 beta-first decision][beta-decision] and [architecture deci
 
 | ID | Requirement | Status | Evidence on baseline and remaining gap | Native Mac/Win check remaining |
 | --- | --- | --- | --- | --- |
-| R01 | Local desktop, no required account, Windows/macOS/Linux and portability | partly | [#12][p12] desktop shell; [#72][p72] real-download launch and [#80][p80] rebuilt bundle/installer notice inspection. Mac arm64 and Win x64 run; Linux feasibility only. Trusted build-tool provenance, current package acceptance and portability not closed. | Yes, both: trusted package launch, chosen install route, upgrade and portability. Linux final acceptance separate. |
-| R02 | Native multi-photo import, per-file outcomes, keep successful files on partial failure | partly | [#18][p18], [import engine][import], [report panel][import-panel]; [B2 Mac][b2m] and [B2 Win][b2w] each imported 12 files: 10 added, one duplicate and one failed. Successes are summarized; detailed skipped/failed names capped at 200. No full per-file result or 500-file mixed native acceptance yet. | Yes, both: representative 500-file import, failed/duplicate/cancel/restart, hashes and truthful outcome counts. |
-| R03 | Local GPS/capture extraction, accurate positions and unlocated photos retained | done | [#17][p17], [metadata tests][metadata] cover full timestamp, offset, invalid/missing/zero GPS and PNG EXIF; [#19][p19], [geo tests][geo-tests] and both [B2 Mac][b2m]/[B2 Win][b2w] show stored zero, signed hemispheres, UTC and unlocated records. JPEG/PNG baseline only; optional codecs not implied. | Yes, both: current package fixture sweep and numeric position error <= 1e-6 degrees against independent controls (rendering/pixel error separate). Prior small native proof exists. |
-| R04 | Eligible map providers and street/satellite/terrain/hybrid layers | partly | [#24][p24]-[#27][p27], [provider evidence][providers], [#105][p105]; OSM street tiles and blank fallback implemented, live street tiles and attribution recorded on [Mac][b3m] and [Win][b3w]. No local raster/pack or approved aerial/terrain/hybrid adapter. [#11 research][imagery] is candidate evidence, not authorization to enable. | Yes, both: street/blank switch, attribution, denial/offline behavior; each new provider only after terms and no-cost eligibility. |
-| R05 | Anchored photo thumbnails and accurate matching thumbnail clusters | partly | [MapView][map-view] has local circle point/cluster layers, exact count labels and expansion; [#23][p23] and [geo tests][geo-tests] handle coincident IDs and wrap. Native B3 shows count bubbles, not anchored photo thumbnails or thumbnail clusters. | Yes, both: actual JPEG/PNG marker/cluster thumbnails, count and membership after pan/zoom/filter, coincident and wrap cases. |
-| R06 | Immediate larger local preview; click/keyboard equivalent; multi-photo cluster preview | partly | [#20][p20], [#23][p23], [#34][p34], [preview][hover-preview], [keyboard list][point-list]. B2 native previews exist; Mac orientation verified, Win orientation test only automated. [B3 Win][b3w] explicitly reports no ordinary cluster hover card; coincident stack lists members. B3 hover uses fixtures without image files, not measured real cached latency. | Yes, both: real cached/uncached image hover, cluster images, click/keyboard/Escape, p95 <= 150 ms cached. |
-| R07 | Photo list, search/sort and location/date/camera filters shared with map | partly | [#19][p19], [#21][p21], [#30][p30], [filter implementation][filters], [filter tests][filter-tests] implement camera, inclusive camera-calendar date and undated filter; [app][app] shares the filtered set, viewport list scope and missing-original toggle. [#151][p151] adds project and tag filters; [#152][p152] adds literal file-name search, stable list sort and a map-area (rectangle) filter. Radius and metadata filters beyond R07 remain unbuilt and need owner approval. Viewport list scope is not a geographic filter. A [Windows run on synthetic photos][win143] ([#161][p161]) checked search, sort, camera/date counts and six correct antimeridian matches; representative real-world data and Mac are not yet checked. | Yes, both: combined real-data filters, counts, keyboard and search/sort/spatial filtering. |
-| R08 | Project/tag CRUD and batch many-to-many assignment without copying originals | partly | [#146][p146] adds the membership store (schema 10); [#151][p151] adds the project and tag UI, batch assignment of the selected or listed photos and the shared filters, without touching originals. Flags are not projects/tags. [Windows][win143] ([#161][p161]) created and assigned groups through the app, drove the controls by keyboard, restarted with a larger seeded group catalog, and kept photo, group and link row digests across a 20,000-photo schema-10 upgrade. Partial evidence: no Mac run, and full membership, backup/restore and frozen-job coverage is open. | Yes, Mac; Windows for the rest: batch membership at 100 of 500 photos, backup/restore and relink, frozen export/print jobs, original hashes. |
-| R09 | Batch original export, progress, collision handling and truthful results | partly | [#54][p54], [#55][p55], [#81][p81], [#93][p93], [#95][p95], [#96][p96], [#104][p104], [#110][p110], [#118][p118] implement hash-verified copies, explicit Replace, partial-file reporting and ordinary permission-bit preservation. Unix replacement temp is restricted while written; Windows inherits folder ACLs; owner/group/ACLs/extended attributes are not preserved. [Export limits][export-limits] documents accepted residual pathname/redirection risks, including non-root-confined first reads and possible change between verification and copy. [Mac][native-mac]/[Win][native-win] reports and [Windows trial][win-data] describe earlier builds, not proof of later fixes. | Yes, both: NTFS/APFS read-only, Unicode/long names, hash/cancel/kill/cleanup, collisions, permissions and redirected sources. |
-| R10 | No unauthorized runtime network requests or photo disclosure | partly | [CSP][config], [command allowlist test][commands], [#25][p25], [#105][p105] restrict OSM and fix queued consent/restore under the accepted logical-admission contract. [Windows B4][b4w] records unexplained TCP/UDP 443 traffic in repeated idle runs and an earlier port-80 observation. Merged [Mac #138][p138] and [Win #140][p140] record positive OSM and restore-off observations on older builds, inconclusive withdrawal and further Windows WebView2 connections with maps off. [Win #147][p147]: a static WebView2 page reproduced both external request categories logged for the app (runtime configuration GETs and component-updater POSTs); that does not show the individual requests were identical or that all app traffic is attributed, and their payloads and any app-derived fields are unknown. After a WebView2 profile was reused, two browser sockets per host (one destination only in the control, one only in the app) remain unattributed; a later pair on 0.7.0 with NetLog on both reused stores found that neither NetLog records those sockets, so the pattern occurs without Photo Mapper but its purpose is still unknown. Open [Mac #148][p148]: with tile traffic slowed, two more tile files appeared after the first off reading in each of the three qualifying runs, sampled counters then stayed unchanged, and no new connection or tile at the earlier zoom level was observed after re-enabling; polling cannot show which requests were running or queued at opt-out. Cache clearing worked. Polling does not establish zero traffic. [#142][privacy] tracks the rest. | Yes: full offline workflow and shutdown under [#149][workflow]. The owner accepted on 2026-12-13 the remaining uncertainty about WebView2's connections, including the unattributed browser sockets whose contents are unknown, as a [stated limitation][limits-webview2], not a measured pass ([decision][webview2-decision]). |
-| R11 | Restart durability and no original deletion or modification on library/project removal | partly | [#16][p16]-[#20][p20], [#53][p53], [#56][p56]-[#57][p57], [#60][p60], [#66][p66]-[#67][p67], [#107][p107], [#109][p109], [#115][p115], [#123][p123], [#139][p139]. Referenced originals, restart, backup/restore, relink, drawing validation, LandXML/schema 8 and schema 9 unit overrides implemented. Restore clears stamps and online consent; folder reapproval not implemented by owner decision (trusted backups only). [Backup limits][backup] and [relink guide][relink] qualify portability. [#157][p157] and [#158][p158] remove photos from the library only, with stale-request protection. The [Windows removal trial][win143] ([#161][p161]) kept all 60 original hashes, relinked mixed photos and a drawing, and a bounded focus rerun passed (Light only; Dark, the rerun executable hash and the rerun original rehash were not recorded). Mac, the native schema round-trip and screen-reader verification of the removal result's accessible name remain open. | Yes, both: earlier-schema upgrade, interrupted restore, source hashes, missing/relinked roots, mixed drawings and overrides, cross-OS portability and removal when supported. |
-| R12 | Comfortable hundreds of photos; 1,000 plotted and 10,000 catalog stress | partly | [B3 Mac][b3m] p95 frame 18 ms; [B3 Win][b3w] 8.7-8.9 ms with synthetic 1k/10k points (target <= 33 ms). [#40][p40] Mac 10k filter-to-list median ~20 ms, map settled ~33-34 ms, not p95; [filter benchmark][filter-bench] is logic only. Real-image import, memory under decode/preview and native warm 10k filter/hover p95 remain unproven. | Yes, both: real-image workload, 500 import, 1k plotted/10k catalog, whole-process-tree memory, p95 filter <= 250 ms and hover <= 150 ms. |
-| R13 | Scribe-derived tonal, accessible UI | partly | [#12][p12], [theme contrast tests][theme-tests], [keyboard list][point-list], [#36][p36], [#108][p108], [#133][p133], [#134][p134]. New component harness and print/picker tests improve coverage but do not test native layout. Earlier B3 checks cover map/list/settings, not all current screens, keyboard equivalence or reduced motion. | Yes, both: 1280x720 and 1000 px wide, real scaling, both themes, keyboard/focus/tooltip/contrast and no overlap. |
-| R14 | Read-only CAD/interchange reference geometry with curves/fills/alignments and reported omissions | partly | [#82][p82], [#83][p83], [#88][p88], [#90][p90], [DXF reader][dxf] support ASCII DXF line/polyline/arc/circle/nested blocks with limits/warnings. [#117][p117], [#122][p122], [#123][p123] add LandXML 1.x lines, curves, clothoids, format/reader version/CRS hint; [#125][p125] adds solid HATCH with holes and SOLID/TRACE, refusing unclear rings and reporting unsupported edges/patterns. Synthetic tests only; actual Civil 3D export, clockwise HATCH arc interpretation and native geometry/render performance unverified. GeoPackage not integrated. Direct DWG/DGN desirable, not mandatory if interchange suffices. | Yes, both: actual host export (Win), independent geometry/holes/curves, original hashes, unsupported recovery and 100k entities plus 1k photos. Verify before further CAD expansion. |
-| R15 | Multiple drawings, layers/styles, CRS/units resolution and control registration | partly | [#84][p84]-[#88][p88], [#98][p98]-[#99][p99], [#108][p108], [#114][p114], [#120][p120], [#135][p135], [#136][p136], [#139][p139]. Known CRS and control placement, layer visibility/opacity, zoom to drawing, photo-assisted suggestions and approximately 2,000 projected systems ([catalog][crs-catalog]); schema 9 unit override clears placement on change. PROJ comparisons are not field-control validation. Datum-equivalence/Helmert approximations disclosed; required-grid and unsupported projections excluded. [Independent controls][crs-controls] cover eight California definitions; wider primary controls and native placement unverified. | Yes, both: wrong zone/unit/axis, independent held-out points, unresolved CRS not plotted, reload/layer/override persistence, <= 0.5 m target where precision and grids permit. No survey-grade claim. |
-| R16 | Current/custom extent map print or PDF with preview, page controls, permitted layers | partly | [#128][p128]-[#132][p132], [#134][p134], [print limits][print-limits], [#141][p141]. Current-view single-page vector PDF, paper/orientation, filtered photo dots and visible CAD, preview from PDF bytes and checked native save implemented. Online map imagery under pages added in the map-imagery changes (tile services downloaded; Google captured from the window), unverified on a desktop; no OS printer integration; fixed orange/light fills rather than live drawing opacity. Native dialogs and preview/output parity unverified. | Yes, both: PDF extent/IDs/geometry, save/replace, errors/collisions and preview parity; custom extent and licensed imagery when built, printer path if required. |
-| R17 | Right-hand All/In View list, consistent filters/map/clusters/previews/print | partly | [app][app], [#111][p111], [geo tests][geo-tests], [#21][p21], [#23][p23], [#36][p36], [#132][p132]. All default and remembered scope, camera/date and missing-original filters, coincident IDs; PDF uses filtered located photos/current view, independent of list scope. The project, tag, search and map-area filters share one predicate set that produces the shown set ([#151][p151], [#152][p152]); sort only reorders the list and does not change map or print membership. Thumbnail/cluster previews still missing. | Yes, both: exact IDs including unlocated/offscreen/edges/dateline/wrap, list scope independent of filters and selection/export/print snapshot consistency. |
-| R18 | Zero incremental spend and lawful no-charge dependencies/services | partly | [#2][p2], [provider evidence][providers], [locked dependency inventory][inventory], [#79][p79]-[#80][p80], [notices][notices], [#136][p136], [packaging audit][license-audit]. OSM no-charge, not guaranteed. EPSG terms accepted by owner Dec 12 and acknowledged separately from PROJ licence, not a legal review. Notice set partial/redacted; pre-execution provenance and actual installer/runtime obligations incomplete. No paid service enabled in documented baseline; spending/quota behavior not independently audited. | Yes, both: actual shipped components/notices, pre-use provenance, provider attribution and mock refusal/quota; no billing exposure. |
+| R01 | Local desktop, no required account, Windows/macOS/Linux and portability | partly | [#12][p12] desktop shell; [#72][p72] real-download launch; [#216][p216] records a Windows NSIS installer and the macOS app and dmg holding both notice files; the [Windows checks][v1win] installed and uninstalled the per-user installer; [build and install][build-install] steps ([#226][p226]); rebuild comparison tool ([#239][p239], pending), not yet run. Mac arm64 and Win x64 run. **Linux deferred past V1** (owner, 2026-12-19: it can't be checked by hand without a Linux desktop). **Intel Mac out of V1** (owner, 2026-12-20): V1 builds and supports Apple silicon Macs only. Candidate package launch, upgrade route, rebuild comparison and portability not closed. | Yes, both: candidate package first open, chosen install and upgrade route, rebuild comparison and candidate SHA-256 record. |
+| R02 | Native multi-photo import, per-file outcomes, keep successful files on partial failure | partly | [#18][p18], [import engine][import], [report panel][import-panel]. Cut-off JPEGs are refused at import ([#220][p220], owner decision on #214, 2026-12-20), checked by a generator test that runs the importer ([#233][p233]). [Windows][v1win]: 500-file import, cancel part-way, quit and relaunch, and originals unchanged all PASS; its count FAIL was the truncated JPEGs, since refused, and the cut-off files were refused natively on b0b8cf7 and cb3d88e. [macOS][v1mac]: 1,000 full-size photos imported. Problem names listed up to 200, the rest counted. | Yes, both: the 500-file mixed import on the candidate (the shared generator has no 500-file set yet), with refused cut-off files. |
+| R03 | Local GPS/capture extraction, accurate positions and unlocated photos retained | done | [#17][p17], [metadata tests][metadata] cover full timestamp, offset, invalid/missing/zero GPS and PNG EXIF; [#19][p19], [geo tests][geo-tests] and both [B2 Mac][b2m]/[B2 Win][b2w] show stored zero, signed hemispheres, UTC and unlocated records. The shared generator's `--verify` reads every set back with the app's own reader ([#208][p208]). JPEG/PNG baseline only; optional codecs not implied. | Yes, both: candidate fixture sweep with `--verify` and numeric position error <= 1e-6 degrees. |
+| R04 | Eligible map providers and street/satellite/terrain/hybrid layers | partly | Keyless USGS aerial (US) and EOX 2016 worldwide satellite ([#174][p174]); your own XYZ source ([#176][p176]); Google satellite and street as Google's own embedded page, and Esri and MapTiler with the owner's own free key ([#181][p181], owner approvals 2026-12-15/16); OSM street and blank fallback. Google's page is sent a rounded centre ([#229][p229]) and its dead controls greyed with a reason ([#231][p231], [#234][p234]). Native: [macOS map services][mapsmac], [Windows checks][v1win] (embed alignment, 180°, credit row). Terrain and hybrid layers are **in V1** (owner, 2026-12-20: "Add it, test on desktop"): MapTiler hybrid, topo and outdoor, Esri outdoor and imagery with labels, and Google terrain, in [#241][p241] (pending). | Yes, both: Esri and MapTiler with real free keys, the terrain and hybrid maps and whether Google terrain draws terrain (final runs, section 9b), page-swap flash, the narrow-map credit row ([#234][p234], deferred by the owner to the final Windows run). |
+| R05 | Anchored photo thumbnails and accurate matching thumbnail clusters | done | Small pictures above single photo dots ([#166][p166]); a hover card for groups with an exact count and previews ([#165][p165]); [#23][p23] and [geo tests][geo-tests] for coincident IDs and wrap. [macOS check][hovermac]: card placement, antimeridian and world copies, both themes, hides on pan/zoom/click/Escape, all PASS. Groups show a count with previews on hover, not a picture mosaic on the map. | Yes, Windows: pictures and group cards with real images; both: count and membership after filters. |
+| R06 | Immediate larger local preview; click/keyboard equivalent; multi-photo cluster preview | done | [#20][p20], [#34][p34], hover a picture for the larger preview and click to select ([#168][p168]), group card ([#165][p165]), [keyboard list][point-list]; hover timing in Settings > Diagnostics ([#200][p200]). Cached hover p95: [macOS][v1mac] 37 ms over 48 cards, [Windows][v1win] 9.9 ms over 90 cards (target <= 150 ms). The read-from-disk path was not exercised on either. | Yes, both: uncached hover timing; Windows orientation check. |
+| R07 | Photo list, search/sort and location/date/camera filters shared with map | partly | [#21][p21], [#30][p30], [#151][p151] (project/tag filters), [#152][p152] (file-name search, sort, map-area filter); filters fold behind **More filters** ([#199][p199]); whole dates in a narrow window ([#227][p227]). Native: [Windows #143 checks][win143], [macOS][v1mac] filters, layout and tab order PASS. A radius filter and metadata filters beyond R07 are **out of V1** (owner, 2026-12-20). | Yes, both: the final narrow-window date check ([#227][p227]). |
+| R08 | Project/tag CRUD and batch many-to-many assignment without copying originals | partly | [#146][p146] membership store (schema 10), [#151][p151] UI and batch assignment, [#157][p157] removal. [Windows][win143] created, assigned and upgraded a 20,000-photo library; [macOS][macv1] layout and keyboard order PASS, and project and tag membership survived backup and restore in the [macOS #149 run][macv1]. Frozen export/print with membership filters not separately checked. | Yes, both: batch membership on 100 of 500 photos with original hashes, on the candidate. |
+| R09 | Batch original export, progress, collision handling and truthful results | partly | Hash-verified copies, preview, Skip, Keep both and opt-in Replace ([#54][p54]-[#118][p118]); cleanup after a stopped export ([#172][p172]); Skip and Keep both follow the preview for names that may be one file, numbered names kept within 200 bytes ([#215][p215], closing #212 and #213); Keep both count fix ([#225][p225]). [macOS][v1mac] APFS export, read-only clash, kill and relaunch PASS; [Windows][v1win] NTFS NFC/NFD export PASS on cb3d88e. [Export limits][export-limits] keeps the accepted residual risks. A leftover temporary file from a real kill was not produced on macOS (INCONCLUSIVE). | Yes, both: STRASSE/STRAßE and Keep both with shared names on NTFS; FAT/exFAT refusal. |
+| R10 | No unauthorized runtime network requests or photo disclosure | partly | [CSP][config], [command allowlist test][commands], [#25][p25], [#105][p105]; Google's frame is the one `frame-src` exception, keyless, no referrer, sandboxed ([#181][p181]), sent a rounded centre ([#229][p229]). [#142][privacy] is closed: [#147][p147] attributed the Windows WebView2 requests to the runtime as far as measured, [#148][p148] recorded macOS withdrawal and cache clearing, and the owner accepted the remaining WebView2 uncertainty as a [stated limitation][limits-webview2] ([decision][webview2-decision]), a disposition, not a measured pass. | Yes: full offline workflow under [#149][workflow]. |
+| R11 | Restart durability and no original deletion or modification on library/project removal | partly | Referenced originals, backup/restore, relink, removal without touching files ([#16][p16]-[#158][p158]). [macOS][v1mac]: upgrade of an old-build library to schema 12 with flags, unit override and controls kept, originals unchanged; [macOS #149][macv1]: backup, restore and relink with photos, drawing, project, tag and flag kept, originals re-hashed unchanged. [Windows][v1win]: restore on schema 12 and the restore-close retest (process and lock gone in 0.2 to 0.7 s) PASS. Cross-OS restore NOT RUN. | Yes: Windows full #149 workflow (relink, hash compare) on the candidate; cross-OS backup restore. |
+| R12 | Comfortable hundreds of photos; 1,000 plotted and 10,000 catalog stress | partly | 1,000 full-size photos: pan/zoom p95 18 ms [macOS][v1mac] and 5.8 ms [Windows][v1win] (target <= 33 ms); picture timing ([#169][p169]) p95 49-50 ms macOS, 11-16 ms Windows; cached hover above; Windows camera and date filters about 0.12-0.15 s, macOS within about 1 s (read from still captures, not timed); memory 366-405 MB macOS, 440-511 MB Windows. "Map usable after" now counts from when the map was made ([#228][p228], closing #219). 10,000-photo catalog not run on the current build. | Yes, both: timed filter p95 <= 250 ms on 1,000 photos, the 10,000-photo catalog, map readiness after a large import. |
+| R13 | Scribe-derived tonal, accessible UI | partly | [theme contrast tests][theme-tests], [#162][p162], [#199][p199], [#227][p227]; controls that do much less than they seem are greyed with a one-word reason (owner rule, [#231][p231], `dev-plan/04-ui-ux.md`). [macOS][v1mac] layout at three sizes in both themes and tab order PASS; [Windows][v1win] 1280x720 and 1000x720 PASS. Screen readers not checked. | Yes, both: the final narrow-window and grey-out checks, and the owner's manual UI lookover on the candidate. |
+| R14 | Read-only CAD/interchange reference geometry with curves/fills/alignments and reported omissions | partly | ASCII DXF and LandXML readers ([#82][p82]-[#125][p125]). Owner decision 2026-12-19: checks use made-up Civil 3D-style drawings, as real exports are partly proprietary; [#232][p232] generates them and reads them back with the app's own readers. GeoPackage not integrated. Direct DWG/DGN desirable, not mandatory. | Yes, both: native import and display of the synthetic set; 100k entities plus 1k photos. |
+| R15 | Multiple drawings, layers/styles, CRS/units resolution and control registration | partly | [#84][p84]-[#139][p139]: known CRS and control placement, layers, opacity, photo-assisted suggestions, about 2,000 projected systems, DXF unit override; [independent controls][crs-controls] for eight California definitions. [macOS #149][macv1]: placement survived backup, restore and relink. Wider primary controls and native placement accuracy unverified. No survey-grade claim. | Yes, both: wrong zone/unit/axis and held-out points on the candidate. |
+| R16 | Current/custom extent map print or PDF with preview, page controls, permitted layers | done | One page or a sheet set of named areas, fit or fixed scale, key page ([#170][p170], [#173][p173], [#189][p189]); imagery under pages, tile services and Google captured from the window ([#184][p184], [#186][p186], [#195][p195]); one Google credit, Print renamed Publish ([#204][p204], [#224][p224], [#230][p230]). [macOS][v1mac] sheet set over USGS, save and replace, Google page with network off PASS; [Windows][v1win] Google satellite and key page PASS on cb3d88e. No OS printer path (PDF only). | Yes, Windows: Google street print on the candidate. |
+| R17 | Right-hand All/In View list, consistent filters/map/clusters/previews/print | done | [app][app], [#111][p111], [geo tests][geo-tests], [#21][p21], [#36][p36], [#132][p132]; one predicate set for project, tag, search and map-area filters ([#151][p151], [#152][p152]); map pictures and group cards follow the same shown set ([#165][p165], [#166][p166]); a sheet prints the photos the map shows now inside its area. | Yes, both: exact IDs at edges, dateline and world copies on the candidate. |
+| R18 | Zero incremental spend and lawful no-charge dependencies/services | partly | [#2][p2], [provider evidence][providers], [locked dependency inventory][inventory]; complete upstream licence texts and the notices file installed with the app ([#205][p205], [#207][p207], [#216][p216]). Every map source is keyless or uses the owner's own free key; Esri and MapTiler never on pay-as-you-go; Google Map Tiles and Azure Maps excluded because they need billing. Pre-execution build-tool provenance not recorded. | Yes, both: notices in the candidate packages; provider credits on screen and in PDFs. |
 
-Summary: 1 done, 17 partly, 0 missing. These are full requirement coverage statuses, not an estimate of beta completion percentage.
+Summary: 5 done, 13 partly, 0 missing. These are full requirement coverage statuses, not an estimate of release completion percentage.
 
-## Phase status (implementation, not gate approval)
+## What stands between main and the V1 release PR
 
-| Phase | State | Remaining exit evidence |
-| --- | --- | --- |
-| 0 - Feasibility | Substantially complete | Actual Civil 3D export, licensed printable imagery and interchange disposition. |
-| 1 / B1 - Foundation | Implemented | [#9][b1] verified target packages, reopen and privacy. |
-| 2 / B2 - Import/catalog | Advanced | [#10][b2] 500-file native proof; native checks of [#143][organization] membership and removal. |
-| 3 / B3 - Map interaction | Advanced | [#11][b3] thumbnail clusters/previews, exact membership and native privacy/performance. |
-| 4 - Filters/export/portability | Advanced | Native checks of search, sort, filters and organization; native recovery and export QA. |
-| 4A - CAD/CRS | Advanced | Actual host exports and independent controls; no indiscriminate catalog expansion. |
-| 4B - Print/PDF | Partly implemented | [#103][print-issue] current PDF verification, custom extent and permitted basemap output. |
-| 5 - Online adapters | Partly implemented | OSM/fallback exists; eligibility or explicit unavailable-layer decision for other layers. |
-| 6 / B4 - Release acceptance | Open | [#13][b4] exact-candidate native acceptance and owner approval. |
+Checked against main [549d6df][base20] on 2026-12-20. Native means a person or a local agent on that machine; the cloud cannot reach the map services or run the app.
 
-B1-B4 tracking issues remain open. Full CAD/printing are not prerequisites for controlled beta. Stay on 0.x until V1 acceptance.
+### Native runs (owner's machines)
 
-## Remaining gaps, in priority order
+- [ ] Final Windows desktop run: `v1-desktop-checks/windows-block-final.md` (Google look, rounding, greys and sheet sets; narrow window and the 552-723 px credit row ([#227][p227], [#234][p234]); the terrain and hybrid maps with the owner's keys and Google terrain ([#241][p241], section 9b); readiness after import; 180°; #149 workflow; #103 printing; notices; synthetic CAD).
+- [ ] Final macOS desktop run: `v1-desktop-checks/mac-block-final.md`, the same sections.
+- [ ] [#149][workflow]: the Windows full workflow (relink and hash compare) on the candidate; the restore-close retest is done.
+- [ ] Candidate packages: build on both systems, record SHA-256 and the rebuild comparison in the reproducibility record that [#239][p239] adds; first open, install and upgrade route, notices present.
+- [ ] Owner's manual UI lookover of the actual installed app on the candidate, before the release PR ([#236][p236]); no screenshots.
 
-Privacy closeout and photo-management development run in parallel per owner direction. P0/P1 native core checks are beta acceptance work; P1 photo organization is wider V1 functionality prioritized now, not a new beta gate. Use synthetic data, isolated profiles, exact commit and package hash, OS/WebView versions and actual results (PASS/FAIL/INCONCLUSIVE/NOT RUN). Do not repeat established tests without a current-candidate or changed-risk reason.
+### Owner decisions
 
-### P0 - Privacy, originals and delivery safety (R09-R11, R18)
+- [x] R04 terrain and hybrid layers in V1 (2026-12-20, "Add it, test on desktop"; built in [#241][p241], checked in the final runs). Intel Mac out of V1; Apple silicon only (D06; owner, 2026-12-20: "you/claude and i had both agreed to remove intel mac compatibility/checks earlier"). Radius filter and metadata filters beyond R07 out of V1 (owner, 2026-12-20: "go with your rec"). Linux deferred past V1 (2026-12-19). Truncated JPEGs refused (2026-12-20). WebView2 egress uncertainty accepted (2026-12-13). CAD checks on synthetic drawings (2026-12-19).
 
-- [x] [#142][privacy]: correct [Mac #138][p138] and [Win #140][p140] report wording without repeating measurements. Both merged with bounded wording.
-- [ ] [#142][privacy]: attribute WebView2 egress with a static WebView2 control and local NetLog ([#147][p147]), and measure controlled withdrawal and cache clearing ([#148][p148], open). The reused-profile pair with NetLog on both hosts has been run ([#147][p147]) and left the browser sockets inconclusive. **Owner decision, 2026-12-13 ([decision][webview2-decision]):** the owner accepted the remaining uncertainty (WebView2's configuration and update requests, and those unattributed browser sockets, whose service, contents and any app-derived data are unknown) as a [stated limitation][limits-webview2] of the Windows privacy commitment. This is a disposition, not a measured pass. No security disable or silent waiver. Remaining: [#148][p148] (Mac withdrawal and cache clearing).
-- [ ] [#149][workflow]: full offline workflow on both platforms (import, preview, filter, export, PDF, backup, restore, relink, CAD) with original hashes, and the Windows close/quit retest with and without a staged restore.
-- [ ] [#101][data-issue]: native NTFS/APFS export/source-root safety for merged #104/#107/#109/#110/#118. Verify hashes, read-only, Unicode/long names, collisions, cleanup/cancel/kill, permissions/ACL limits, redirected sources and no original mutation. Preserve accepted local-race limitations and trusted-backup policy unless new material evidence warrants change.
-- [ ] Schema 9 native backup/restore/relink and earlier-schema upgrade on Mac/Win: DXF/LandXML, placement, units, layers, flags, missing roots, interrupted restore, old database/WAL and exclusive lock, original hashes, rehash after restore and cross-OS portability. [#123][p123]/[#139][p139] have automated migration evidence, not full native proof. Rerun recovery after membership migration.
-- [ ] [Packaging audit][license-audit]: pre-execution build-tool provenance, actual-target applicable notices, EPSG terms/acknowledgement, actual standard-library and installer notices if used. No billable dependencies or overage. No private contact details in Git or silent omission of required notices. [Build procedure][build] and [notices][notices] record remaining obligations.
+### Release PR
 
-### P1 - Core beta verification and parallel V1 photo organization (R01-R08, R11-R13, R17)
-
-- [ ] [#143][organization]: implemented in [#146][p146] (membership store), [#151][p151], [#152][p152] and [#157][p157] (UI, filters, search, sort, map-area filter, safe removal). [Windows synthetic-data checks][win143] passed after #162 (partial; see R07, R08 and R11). Remaining: Mac, full membership/backup/restore and frozen export/print coverage, current-candidate acceptance, the unmeasured cases, and the owner's decision on radius and metadata filters beyond R07. Do not repeat the Windows campaign just to refresh this list.
-- [ ] Complete local thumbnail markers and bounded multi-photo cluster previews; exact matching counts, coincident selection, wrap deduplication and keyboard equivalents. No uploads.
-- [ ] Native Mac arm64/Win x64 package on a frozen candidate: verified build, first launch, reopen and chosen upgrade route. [Real-download results][downloads] show prompts, not notarization/public distribution. Inspect/install/uninstall installers only where used. Owner feedback on running beta, supported platform/provider acceptance.
-- [ ] 500 representative fabricated JPEG/PNG files: malformed, duplicate, missing, zero/signed GPS, timestamp/offset, corrupt/oversize, permission/disk-full and cancel/restart. Every outcome/count, position <= 1e-6 degrees, oriented previews, original SHA-256 and no egress. Prior small B2 tests are not the large test.
-- [ ] 1,000 plotted photos and 10,000 catalog entries with representative actual image files. Pan/zoom p95 <= 33 ms, warm filter-to-list/count p95 <= 250 ms, cached hover p95 <= 150 ms; record startup, whole-process-tree memory, cold/warm state and media sizes. Old synthetic frame results and filter medians are partial evidence.
-- [ ] [#4 oracle][oracle]: exact matching/offscreen/unlocated IDs, project/tag/date/camera/spatial filters, coincident/dateline/world copies, pan/zoom/resize, All/In View and export/print consistency. Keyboard/focus, both themes, reduced motion, 1280x720 and 1000 px width, actual scaling. Verify OSM attribution, cache/denial and blank fallback; no billing-enabled key, prefetch or unapproved calls.
-
-### P2 - CAD verification, eligible imagery and remaining print work (R04, R14-R16)
-
-- [ ] [#102][cad-issue] and [#3][cad-host]: real Civil 3D lines/arcs/spirals and DXF fills/holes (asymmetric clockwise HATCH arc); independent controls, units and reload, original hashes, unsupported recovery, 100k entities + 1k photos. Verify existing LandXML/fills/worldwide catalog before expansion. [#5][crs-followup] remains the controls/missing-grid workstream; retain datum warnings. GeoPackage/other unproven formats require implementation or explicit scope disposition.
-- [ ] [#11][imagery] and [provider audit][imagery-audit]: service-specific no-cost/cache/quota/attribution before enabling USGS or regional imagery; local licensed raster alternative. Record unavailable coverage if none qualifies. No global satellite guarantee, unlicensed offline archive or billable fallback.
-- [ ] [#103][print-issue]: verify merged current-view PDF on both native OSes: preview, save/replace, collision, cancel/errors, clipping, selected IDs and privacy. Complete custom extent, permitted photo/CAD styling, eligible basemap output and OS print parity where required. [Print limits][print-limits] records fixed styling, no basemap and one-page scope; no unknown reproduction rights.
-
-### P3 - V1 release verification (R01-R18)
-
-- [ ] Final supported-platform matrix, install/upgrade/recovery as applicable, accessibility, native performance and updated help/limits/acceptance evidence on one candidate. Linux remains planned V1 unless explicitly deferred; Intel Mac and optional codecs are separate support decisions. HEIC/WebP/TIFF feasibility is not integrated support.
-- [ ] Manual UI lookover of the actual installed app by the owner, on the release candidate, before the release PR. A visual inspection by a person, not screenshots; anything it finds is fixed or given an owner-approved disposition first.
-- [ ] Resolve all required behaviors or explicit owner-approved scope dispositions without weakening privacy/zero cost. Required CI, exact-head independent reviews, package provenance, native evidence and owner approval before 1.0.0. No public distribution claim or new purchase.
+- [ ] Resolve all required behaviors or explicit owner-approved scope dispositions without weakening privacy/zero cost. Required CI, exact-head independent reviews, package provenance, native evidence and owner approval before 1.0.0. The version is not bumped until the real app is next installed on a computer (owner, 2026-12-19). No public distribution claim or new purchase.
 
 ## Evidence limitations and review
 
-This is a source and historical-evidence inventory. No new application build, Rust/npm execution, native Mac/Win run, egress capture, provider request, CAD/print run or spending audit was performed for this update. #92/#94 have merged but report older tested builds. #138/#140 merged as bounded observations; #147/#148 are open; none is privacy acceptance. #143 reference checks are model tests only. No application or controlling-plan changes. Recheck at the actual candidate; green CI alone is not installed-app approval.
+This is a source and evidence inventory written in the cloud at [549d6df][base20]. No app build, native run, egress capture, provider request or CAD/print run was performed for it. Results quoted from the native reports keep their own tested commits, which are older than this baseline. Green CI alone is not installed-app approval.
+
+[base20]: https://github.com/raisinbran/Photo-Mapper/commit/549d6df
+[versions20]: versioning.md
+[db-v12]: ../src-tauri/src/db.rs
+[v1mac]: v1-checks-macos-2026-12.md
+[v1win]: v1-checks-windows-2026-12.md
+[wf149mac]: native-workflow-149-macos.md
+[macv1]: native-checks-macos-v1-2026-12.md
+[hovermac]: hover-thumbnails-macos-2026-12.md
+[mapsmac]: map-services-macos-2026-12.md
+[build-install]: build/build-and-install.md
+[p165]: https://github.com/raisinbran/Photo-Mapper/pull/165
+[p166]: https://github.com/raisinbran/Photo-Mapper/pull/166
+[p168]: https://github.com/raisinbran/Photo-Mapper/pull/168
+[p169]: https://github.com/raisinbran/Photo-Mapper/pull/169
+[p170]: https://github.com/raisinbran/Photo-Mapper/pull/170
+[p172]: https://github.com/raisinbran/Photo-Mapper/pull/172
+[p173]: https://github.com/raisinbran/Photo-Mapper/pull/173
+[p174]: https://github.com/raisinbran/Photo-Mapper/pull/174
+[p176]: https://github.com/raisinbran/Photo-Mapper/pull/176
+[p181]: https://github.com/raisinbran/Photo-Mapper/pull/181
+[p184]: https://github.com/raisinbran/Photo-Mapper/pull/184
+[p186]: https://github.com/raisinbran/Photo-Mapper/pull/186
+[p189]: https://github.com/raisinbran/Photo-Mapper/pull/189
+[p195]: https://github.com/raisinbran/Photo-Mapper/pull/195
+[p199]: https://github.com/raisinbran/Photo-Mapper/pull/199
+[p200]: https://github.com/raisinbran/Photo-Mapper/pull/200
+[p204]: https://github.com/raisinbran/Photo-Mapper/pull/204
+[p205]: https://github.com/raisinbran/Photo-Mapper/pull/205
+[p207]: https://github.com/raisinbran/Photo-Mapper/pull/207
+[p208]: https://github.com/raisinbran/Photo-Mapper/pull/208
+[p215]: https://github.com/raisinbran/Photo-Mapper/pull/215
+[p216]: https://github.com/raisinbran/Photo-Mapper/pull/216
+[p220]: https://github.com/raisinbran/Photo-Mapper/pull/220
+[p224]: https://github.com/raisinbran/Photo-Mapper/pull/224
+[p225]: https://github.com/raisinbran/Photo-Mapper/pull/225
+[p226]: https://github.com/raisinbran/Photo-Mapper/pull/226
+[p227]: https://github.com/raisinbran/Photo-Mapper/pull/227
+[p228]: https://github.com/raisinbran/Photo-Mapper/pull/228
+[p229]: https://github.com/raisinbran/Photo-Mapper/pull/229
+[p230]: https://github.com/raisinbran/Photo-Mapper/pull/230
+[p231]: https://github.com/raisinbran/Photo-Mapper/pull/231
+[p232]: https://github.com/raisinbran/Photo-Mapper/pull/232
+[p233]: https://github.com/raisinbran/Photo-Mapper/pull/233
+[p234]: https://github.com/raisinbran/Photo-Mapper/pull/234
+[p236]: https://github.com/raisinbran/Photo-Mapper/pull/236
+[p239]: https://github.com/raisinbran/Photo-Mapper/pull/239
+[p241]: https://github.com/raisinbran/Photo-Mapper/pull/241
+[p162]: https://github.com/raisinbran/Photo-Mapper/pull/162
 
 [b4]: https://github.com/raisinbran/Photo-Mapper/issues/13
-[base]: https://github.com/raisinbran/Photo-Mapper/commit/9112b8d3b45414d4b0a27ce7532d3ef106b729fa
-[versions]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/docs/versioning.md
-[db-v9]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/src-tauri/src/db.rs
 [requirements]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/dev-plan/01-product-requirements.md
 [beta-decision]: https://github.com/raisinbran/Photo-Mapper/issues/6#issuecomment-7423119412
 [arch-decision]: https://github.com/raisinbran/Photo-Mapper/issues/6#issuecomment-7430683575
 [delivery]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/dev-plan/06-delivery-and-acceptance.md
 [p12]: https://github.com/raisinbran/Photo-Mapper/pull/12
 [p72]: https://github.com/raisinbran/Photo-Mapper/pull/72
-[p80]: https://github.com/raisinbran/Photo-Mapper/pull/80
 [p18]: https://github.com/raisinbran/Photo-Mapper/pull/18
 [import]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/src-tauri/src/import.rs
 [import-panel]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/src/lib/ImportPanel.svelte
@@ -107,115 +122,42 @@ This is a source and historical-evidence inventory. No new application build, Ru
 [metadata]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/src-tauri/src/metadata.rs
 [p19]: https://github.com/raisinbran/Photo-Mapper/pull/19
 [geo-tests]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/src/lib/geo.test.ts
-[p24]: https://github.com/raisinbran/Photo-Mapper/pull/24
-[p27]: https://github.com/raisinbran/Photo-Mapper/pull/27
 [providers]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/docs/b3-provider-evidence.md
 [p105]: https://github.com/raisinbran/Photo-Mapper/pull/105
-[b3m]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/docs/b3-macos-results.md
-[b3w]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/docs/b3-windows-results.md
-[imagery]: https://github.com/raisinbran/Photo-Mapper/issues/11#issuecomment-7559205084
-[map-view]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/src/lib/MapView.svelte
 [p23]: https://github.com/raisinbran/Photo-Mapper/pull/23
 [p20]: https://github.com/raisinbran/Photo-Mapper/pull/20
 [p34]: https://github.com/raisinbran/Photo-Mapper/pull/34
-[hover-preview]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/src/lib/HoverPreview.svelte
 [point-list]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/src/lib/PointList.svelte
 [p21]: https://github.com/raisinbran/Photo-Mapper/pull/21
 [p30]: https://github.com/raisinbran/Photo-Mapper/pull/30
-[filters]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/src/lib/filters.ts
-[filter-tests]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/src/lib/filters.test.ts
 [app]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/src/App.svelte
-[organization]: https://github.com/raisinbran/Photo-Mapper/issues/143
 [p54]: https://github.com/raisinbran/Photo-Mapper/pull/54
-[p55]: https://github.com/raisinbran/Photo-Mapper/pull/55
-[p81]: https://github.com/raisinbran/Photo-Mapper/pull/81
-[p93]: https://github.com/raisinbran/Photo-Mapper/pull/93
-[p95]: https://github.com/raisinbran/Photo-Mapper/pull/95
-[p96]: https://github.com/raisinbran/Photo-Mapper/pull/96
-[p104]: https://github.com/raisinbran/Photo-Mapper/pull/104
-[p110]: https://github.com/raisinbran/Photo-Mapper/pull/110
 [p118]: https://github.com/raisinbran/Photo-Mapper/pull/118
 [export-limits]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/docs/export-limits.md
-[native-mac]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/docs/native-checks-macos-2026-12.md
-[native-win]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/docs/native-checks-windows-2026-12.md
-[win-data]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/docs/windows-export-backup-restore-trial.md
 [config]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/src-tauri/tauri.conf.json
 [commands]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/src-tauri/tests/command_allowlist.rs
 [p25]: https://github.com/raisinbran/Photo-Mapper/pull/25
-[b4w]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/docs/b4-windows-results.md
-[p138]: https://github.com/raisinbran/Photo-Mapper/pull/138
-[p140]: https://github.com/raisinbran/Photo-Mapper/pull/140
 [privacy]: https://github.com/raisinbran/Photo-Mapper/issues/142
 [webview2-decision]: https://github.com/raisinbran/Photo-Mapper/issues/142#issuecomment-7684678094
 [limits-webview2]: release-notes-and-limits.md#online-maps-and-privacy
-[privacy-base]: https://github.com/raisinbran/Photo-Mapper/commit/ff52c20b6311c6917fd3b16606dd6ae84bf41517
 [p147]: https://github.com/raisinbran/Photo-Mapper/pull/147
 [p146]: https://github.com/raisinbran/Photo-Mapper/pull/146
 [p151]: https://github.com/raisinbran/Photo-Mapper/pull/151
 [p152]: https://github.com/raisinbran/Photo-Mapper/pull/152
 [p157]: https://github.com/raisinbran/Photo-Mapper/pull/157
 [p158]: https://github.com/raisinbran/Photo-Mapper/pull/158
-[p161]: https://github.com/raisinbran/Photo-Mapper/pull/161
 [win143]: native-checks-143-windows.md
 [p148]: https://github.com/raisinbran/Photo-Mapper/pull/148
 [workflow]: https://github.com/raisinbran/Photo-Mapper/issues/149
 [p16]: https://github.com/raisinbran/Photo-Mapper/pull/16
-[p53]: https://github.com/raisinbran/Photo-Mapper/pull/53
-[p56]: https://github.com/raisinbran/Photo-Mapper/pull/56
-[p57]: https://github.com/raisinbran/Photo-Mapper/pull/57
-[p60]: https://github.com/raisinbran/Photo-Mapper/pull/60
-[p66]: https://github.com/raisinbran/Photo-Mapper/pull/66
-[p67]: https://github.com/raisinbran/Photo-Mapper/pull/67
-[p107]: https://github.com/raisinbran/Photo-Mapper/pull/107
-[p109]: https://github.com/raisinbran/Photo-Mapper/pull/109
-[p115]: https://github.com/raisinbran/Photo-Mapper/pull/115
-[p123]: https://github.com/raisinbran/Photo-Mapper/pull/123
 [p139]: https://github.com/raisinbran/Photo-Mapper/pull/139
-[backup]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/docs/library-backup.md
-[relink]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/docs/relink-source-folders.md
-[p40]: https://github.com/raisinbran/Photo-Mapper/pull/40
-[filter-bench]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/src/lib/filterBench.test.ts
 [theme-tests]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/src/lib/theme.test.ts
 [p36]: https://github.com/raisinbran/Photo-Mapper/pull/36
-[p108]: https://github.com/raisinbran/Photo-Mapper/pull/108
-[p133]: https://github.com/raisinbran/Photo-Mapper/pull/133
-[p134]: https://github.com/raisinbran/Photo-Mapper/pull/134
 [p82]: https://github.com/raisinbran/Photo-Mapper/pull/82
-[p83]: https://github.com/raisinbran/Photo-Mapper/pull/83
-[p88]: https://github.com/raisinbran/Photo-Mapper/pull/88
-[p90]: https://github.com/raisinbran/Photo-Mapper/pull/90
-[dxf]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/src-tauri/src/cad/dxf.rs
-[p117]: https://github.com/raisinbran/Photo-Mapper/pull/117
-[p122]: https://github.com/raisinbran/Photo-Mapper/pull/122
 [p125]: https://github.com/raisinbran/Photo-Mapper/pull/125
 [p84]: https://github.com/raisinbran/Photo-Mapper/pull/84
-[p98]: https://github.com/raisinbran/Photo-Mapper/pull/98
-[p99]: https://github.com/raisinbran/Photo-Mapper/pull/99
-[p114]: https://github.com/raisinbran/Photo-Mapper/pull/114
-[p120]: https://github.com/raisinbran/Photo-Mapper/pull/120
-[p135]: https://github.com/raisinbran/Photo-Mapper/pull/135
-[p136]: https://github.com/raisinbran/Photo-Mapper/pull/136
-[crs-catalog]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/src-tauri/src/cad/crs_catalog.tsv
 [crs-controls]: https://github.com/raisinbran/Photo-Mapper/issues/5#issuecomment-7597234706
-[p128]: https://github.com/raisinbran/Photo-Mapper/pull/128
 [p132]: https://github.com/raisinbran/Photo-Mapper/pull/132
-[print-limits]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/docs/print-limits.md
-[p141]: https://github.com/raisinbran/Photo-Mapper/pull/141
 [p111]: https://github.com/raisinbran/Photo-Mapper/pull/111
 [p2]: https://github.com/raisinbran/Photo-Mapper/pull/2
 [inventory]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/docs/b4-dependency-inventory.md
-[p79]: https://github.com/raisinbran/Photo-Mapper/pull/79
-[notices]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/THIRD_PARTY_NOTICES.md
-[license-audit]: https://github.com/raisinbran/Photo-Mapper/issues/13#issuecomment-7597334109
-[b1]: https://github.com/raisinbran/Photo-Mapper/issues/9
-[b2]: https://github.com/raisinbran/Photo-Mapper/issues/10
-[b3]: https://github.com/raisinbran/Photo-Mapper/issues/11
-[print-issue]: https://github.com/raisinbran/Photo-Mapper/issues/103
-[data-issue]: https://github.com/raisinbran/Photo-Mapper/issues/101
-[build]: https://github.com/raisinbran/Photo-Mapper/blob/9112b8d3b45414d4b0a27ce7532d3ef106b729fa/docs/b4-build-procedure.md
-[downloads]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/docs/b4-real-download-results.md
-[oracle]: https://github.com/raisinbran/Photo-Mapper/issues/4#issuecomment-7394426617
-[cad-issue]: https://github.com/raisinbran/Photo-Mapper/issues/102
-[cad-host]: https://github.com/raisinbran/Photo-Mapper/issues/3
-[crs-followup]: https://github.com/raisinbran/Photo-Mapper/issues/5#issuecomment-7559206015
-[imagery-audit]: https://github.com/raisinbran/Photo-Mapper/issues/11#issuecomment-7597333169

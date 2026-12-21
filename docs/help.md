@@ -4,6 +4,15 @@ Photo Mapper is an internal, local-first photo map. It reads locations and other
 
 For exact limits and outstanding checks, see [Release notes and limits](release-notes-and-limits.md).
 
+## Open the app for the first time
+
+The app is not signed with a paid certificate, so a copy downloaded from elsewhere is held back the first time it opens. A copy you built yourself opens directly.
+
+- **macOS:** the system says **"Photo Mapper" Not Opened**. Click **Done** (not **Move to Trash**), then go to **System Settings > Privacy & Security**, click **Open Anyway** next to Photo Mapper and enter your password.
+- **Windows:** Microsoft Defender SmartScreen says **Windows protected your PC**. Click **More info**, check that the app is `photo-mapper.exe`, then click **Run anyway**.
+
+This is needed once per copy. Never turn off Gatekeeper, SmartScreen or your antivirus to open the app.
+
 ## Import photos
 
 1. Keep your originals in a folder you intend to keep. Choose **Import** in the sidebar and select JPEG (`.jpg` or `.jpeg`) or PNG files in the file picker.
@@ -125,7 +134,9 @@ A library that had the online map turned on before the aerial and satellite maps
 
 Turn the setting off to return to the local background and stop new tile requests. Previously cached tiles remain on disk but are not shown while disabled. Use **Clear cached map tiles** to remove the local tile cache for all the maps, your own source included; while the online map is on, the map in view caches tiles again as it loads them. Turning the setting off stops new requests, but it cannot recall data already sent. A request the app had already admitted before you turned it off may still open its connection and finish afterwards; there is no way to cancel it at the network level. Restoring a backup always turns online maps off, whatever the backup held, so turn it on again in Settings if you want it. If the service is unavailable or sends something unusable, the map says online tiles are unavailable and photos remain visible on the local map. Each map shows its credit in the bottom-right corner; the OpenStreetMap credit links to its copyright information in the browser when you choose it.
 
-There is no offline tile download or terrain basemap. The map shown can be printed under a PDF page (see below). See [provider evidence](b3-provider-evidence.md) for the source and service constraints.
+On Windows, the app's window is drawn by Microsoft Edge WebView2, which makes some connections of its own even with online maps off; see the known limit in [Release notes and limits](release-notes-and-limits.md#online-maps-and-privacy).
+
+There is no offline tile download. The map shown can be printed under a PDF page (see below). See [provider evidence](b3-provider-evidence.md) for the source and service constraints.
 
 ## Publish the map view to PDF
 
