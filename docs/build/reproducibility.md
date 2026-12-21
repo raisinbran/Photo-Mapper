@@ -35,7 +35,7 @@ Not run yet. The final Windows and macOS desktop runs fill this in for the V1 ca
 
 | System | Commit | File | SHA-256 (first build) | Rebuild result |
 | --- | --- | --- | --- | --- |
-| Windows x64 | | `photo-mapper.exe` | | |
+| Windows x64 | `9777935` | `photo-mapper.exe` | `a6e5f22d1fa9418ddb40e8c0d9a736513f178ce7d9c422d4c5c4afe3ecdb0f2e` | RESULT: different (see the Windows final checks record; cause not identified) |
 | macOS arm64 | | `Photo Mapper.app` (all files) | | |
 
 Earlier hashes in the results documents come from different commits and machines and were never
