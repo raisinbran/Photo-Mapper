@@ -10,7 +10,9 @@
 //! the name never holds a partial file and nothing is replaced without the person's confirmation.
 
 use super::imagery::ImageryChoice;
-use super::{render_pages, Extent, Marker, Page, Paper, Path as ScenePath, Scene, Summary};
+use super::{
+    filled_extent, render_pages, Extent, Marker, Page, Paper, Path as ScenePath, Scene, Summary,
+};
 use crate::cad::{Feature, Fill};
 use crate::db::Store;
 use crate::export::{
@@ -155,16 +157,18 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         .unchecked_transaction()
         .map_err(|e| e.to_string())?;
     let (photos, drawings) = freeze_content(store, &request.photos, &request.drawings, budget)?;
+    let page = Page {
+        paper: request.paper,
+        landscape: request.landscape,
+        margin_pt: request.margin_pt,
+    };
     Ok(Scene {
         title: request.title.clone(),
         subtitle: request.subtitle.clone(),
         attribution: Vec::new(),
-        page: Page {
-            paper: request.paper,
-            landscape: request.landscape,
-            margin_pt: request.margin_pt,
-        },
-        extent: request.extent,
+        page,
+        // The map's view, with more map around it to fill the page's map box.
+        extent: filled_extent(request.extent, page),
         photos,
         drawings,
         backdrop: None,

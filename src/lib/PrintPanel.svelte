@@ -17,6 +17,7 @@
 
   let {
     settings = $bindable(),
+    orientationPicked = $bindable(false),
     map,
     imagery = $bindable(),
     planPrints = $bindable(),
@@ -26,6 +27,8 @@
     ondismiss,
   }: {
     settings: PrintSettings;
+    /** Whether the person has picked the orientation; until then it follows the map's view. */
+    orientationPicked?: boolean;
     /** The map shown now as a page can print it, or null. */
     map: PrintableMap | null;
     /** Whether to print that map under the page. */
@@ -133,8 +136,14 @@
       </label>
       <fieldset class="field" disabled={busy}>
         <legend>Orientation</legend>
-        <label class="opt"><input type="radio" bind:group={settings.landscape} value={true} /> Landscape</label>
-        <label class="opt"><input type="radio" bind:group={settings.landscape} value={false} /> Portrait</label>
+        <label class="opt">
+          <input type="radio" bind:group={settings.landscape} value={true} onchange={() => (orientationPicked = true)} />
+          Landscape
+        </label>
+        <label class="opt">
+          <input type="radio" bind:group={settings.landscape} value={false} onchange={() => (orientationPicked = true)} />
+          Portrait
+        </label>
       </fieldset>
     </div>
     <div class="row">

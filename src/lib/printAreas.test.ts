@@ -6,6 +6,7 @@ import {
   extentOf,
   moved,
   newAreaName,
+  newAreaPage,
   newSetName,
   pageName,
   publishBlocked,
@@ -147,5 +148,19 @@ describe('publishing a set', () => {
     expect(pageName(2, areas, true)).toBe('Sheet 2: South');
     expect(pageName(0, areas, false)).toBe('Sheet 1: North');
     expect(pageName(5, areas, false)).toBe('Page 6');
+  });
+});
+
+describe('newAreaPage', () => {
+  const tall = { west: 2.3, south: 48.84, east: 2.36, north: 48.8825 };
+  const wide = { west: 2.3, south: 48.84, east: 2.4, north: 48.86 };
+  it('starts a fitted area in its own orientation, keeping the paper', () => {
+    const next = { paper: 'a3' as const, landscape: true, scale: null };
+    expect(newAreaPage(next, tall)).toEqual({ paper: 'a3', landscape: false, scale: null });
+    expect(newAreaPage({ ...next, landscape: false }, wide)).toEqual({ paper: 'a3', landscape: true, scale: null });
+  });
+  it('keeps the orientation chosen last for a fixed-scale area, whose box is made in its page’s shape', () => {
+    const next = { paper: 'letter' as const, landscape: false, scale: 240 };
+    expect(newAreaPage(next, wide)).toEqual(next);
   });
 });

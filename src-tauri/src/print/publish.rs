@@ -18,8 +18,8 @@ use super::job::{
 };
 use super::pdf::{fit_text, text_width};
 use super::{
-    subtitle_room, Extent, Marker, Outline, Page, Paper, Path as ScenePath, Scene, MAX_LAT,
-    SUBTITLE_PT,
+    filled_extent, subtitle_room, Extent, Marker, Outline, Page, Paper, Path as ScenePath, Scene,
+    MAX_LAT, SUBTITLE_PT,
 };
 use crate::cad::Fill;
 use crate::db::{Store, StoreError};
@@ -344,21 +344,38 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
         let how = a
             .scale
             .map_or_else(|| "fit to page".to_string(), scale_label);
+        // A fitted area gets more map around it to fill the page's map box, with its own frame
+        // drawn so the sheet still shows which area it is. A fixed-scale area already has the
+        // box's shape and fills it.
+        let extent = filled_extent(extents[i], pages[i]);
+        let outlines = if extent == extents[i] {
+            Vec::new()
+        } else {
+            vec![Outline {
+                number: i + 1,
+                name: a.name.clone(),
+                extent: extents[i],
+            }]
+        };
         Scene {
             title: request.title.clone(),
             subtitle: sheet_subtitle(i + 1, count, &a.name, &how, pages[i]),
             attribution: Vec::new(),
             page: pages[i],
-            extent: extents[i],
+            extent,
             photos: Vec::new(),
             drawings: Vec::new(),
             backdrop: None,
             map_credit: None,
-            outlines: Vec::new(),
+            outlines,
         }
     };
     let key = request.key_page.map(|choice| {
-        let extent = key_extent(&extents);
+        let page = Page {
+            paper: choice.paper,
+            landscape: choice.landscape,
+            margin_pt: SHEET_MARGIN_PT,
+        };
         Scene {
             title: request.title.clone(),
             subtitle: format!(
@@ -366,12 +383,8 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
                 if count == 1 { "sheet" } else { "sheets" }
             ),
             attribution: Vec::new(),
-            page: Page {
-                paper: choice.paper,
-                landscape: choice.landscape,
-                margin_pt: SHEET_MARGIN_PT,
-            },
-            extent,
+            page,
+            extent: filled_extent(key_extent(&extents), page),
             photos: Vec::new(),
             drawings: Vec::new(),
             backdrop: None,
@@ -572,9 +585,13 @@ pub(crate) mod tests {
         )
         .unwrap();
         let detail = &p.summaries[1];
-        // 1:240 fills the letter page's map box exactly: 720 x 468 points.
-        assert!((detail.map_box[2] - 720.0).abs() < 1e-6, "{detail:?}");
-        assert!((detail.map_box[3] - (612.0 - 72.0 - 72.0)).abs() < 1e-6);
+        // 1:240 fills the letter page's map box exactly: 756 x 538 points inside quarter-inch
+        // margins, a 30 point title band and a 26 point footer.
+        assert!(
+            (detail.map_box[2] - (792.0 - 36.0)).abs() < 1e-6,
+            "{detail:?}"
+        );
+        assert!((detail.map_box[3] - (612.0 - 36.0 - 30.0 - 26.0)).abs() < 1e-6);
     }
 
     #[test]

@@ -11,6 +11,7 @@ import {
   printBlocked,
   printExtent,
   imageryChoice,
+  landscapeFor,
   PRINT_MARGIN_PT,
   savedLines,
 } from './printJob';
@@ -168,5 +169,18 @@ describe('checkPagesLine', () => {
     expect(checkPagesLine([])).toBeNull();
     expect(checkPagesLine([3])).toMatch(/part of page 3\. .*Check that page before saving/);
     expect(checkPagesLine([1, 2, 5])).toMatch(/pages 1, 2 and 5\. .*Check those pages/);
+  });
+});
+
+describe('landscapeFor', () => {
+  it('measures the shape as the page draws it, in Web Mercator', () => {
+    // A square in degrees is taller than wide on the map away from the equator.
+    expect(landscapeFor({ west: 0, south: 50, east: 1, north: 51 })).toBe(false);
+    expect(landscapeFor({ west: 0, south: 50, east: 1.6, north: 51 })).toBe(true);
+    // At the equator a degree is about as tall as it is wide.
+    expect(landscapeFor({ west: 0, south: -0.5, east: 1.001, north: 0.5 })).toBe(true);
+    expect(landscapeFor({ west: 0, south: -0.5, east: 0.999, north: 0.5 })).toBe(false);
+    // The Paris view from the Mac run: a little taller than wide.
+    expect(landscapeFor({ west: 2.3, south: 48.84, east: 2.36, north: 48.8825 })).toBe(false);
   });
 });

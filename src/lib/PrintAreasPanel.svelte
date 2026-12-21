@@ -12,6 +12,7 @@
     newAreaName,
     newSetName,
     pageName,
+    newAreaPage,
     pageOf,
     publishBlocked,
     SCALES,
@@ -199,7 +200,7 @@
         setId = s.id;
       }
       if (s.areas.length >= MAX_AREAS) throw new Error(`A sheet set can hold at most ${MAX_AREAS} areas.`);
-      const a = await api.addPrintArea(s.id, { name: newAreaName(s.areas), extent, ...nextPage, included: true });
+      const a = await api.addPrintArea(s.id, { name: newAreaName(s.areas), extent, ...newAreaPage(nextPage, extent), included: true });
       areaId = a.id;
     });
   }

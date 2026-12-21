@@ -93,7 +93,7 @@ describe('PrintAreasPanel', () => {
     expect((mounted!.target.querySelector('input[type=text]') as HTMLInputElement).value).toBe('Site');
   });
 
-  it('adds the map’s current view with the page settings of the area chosen last', async () => {
+  it('adds the map’s current view with the paper and scale of the area chosen last, in the view’s own orientation', async () => {
     m.addPrintArea.mockResolvedValue(area(4));
     await mountPanel();
     (mounted!.target.querySelectorAll('.areas .name')[0] as HTMLElement).click();
@@ -104,7 +104,8 @@ describe('PrintAreasPanel', () => {
       name: 'Area 4',
       extent: { west: 10, south: 20, east: 11, north: 21 },
       paper: 'letter',
-      landscape: true,
+      // A degree of latitude at 20° N is taller on the map than a degree of longitude is wide.
+      landscape: false,
       scale: null,
       included: true,
     });

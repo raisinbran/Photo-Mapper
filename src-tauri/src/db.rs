@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::tiles::Scope;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -305,6 +305,11 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
          UNIQUE (set_id, name_key)
      );
      CREATE INDEX print_area_set ON print_area (set_id, position);",
+    // v13: published pages got quarter-inch margins and thinner title and footer bands, so the
+    // map's box on a page grew. A fixed-scale area's stored box is the page's map box at its
+    // scale, so each one is resized around its centre in code (`print::areas::resize_fixed_boxes`,
+    // run by `migrate` in this step's transaction). The tables do not change.
+    "SELECT 1;",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.
@@ -335,6 +340,9 @@ impl Store {
         for (target, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
             let tx = self.conn.transaction()?;
             tx.execute_batch(sql)?;
+            if target == 12 {
+                crate::print::areas::resize_fixed_boxes(&tx)?;
+            }
             tx.pragma_update(None, "user_version", target as i64 + 1)?;
             tx.commit()?;
         }

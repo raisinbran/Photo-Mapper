@@ -13,10 +13,12 @@ use serde::{Deserialize, Serialize};
 
 /// Most areas one set holds.
 pub const MAX_AREAS_PER_SET: usize = 100;
-/// The margin of every published sheet and key page, the one the print panel uses. A
-/// fixed-scale area is sized for its page with this margin when it is saved, so the box that is
-/// stored, shown and printed is one box.
-pub const SHEET_MARGIN_PT: f64 = 36.0;
+/// The margin of every published sheet and key page, the one the print panel uses: a quarter of
+/// an inch, which office and plotter printers print inside. A fixed-scale area is sized for its
+/// page with this margin when it is saved, so the box that is stored, shown and printed is one
+/// box. Schema v13 resized the boxes saved with the earlier half-inch margin and taller bands
+/// (`resize_fixed_boxes`).
+pub const SHEET_MARGIN_PT: f64 = 18.0;
 /// How far, in degrees, a stored fixed-scale box may differ from the box its centre, page and
 /// scale give, and still be that box: about a millimetre, far below anything a page shows,
 /// and far above the rounding of storing and recomputing it.
@@ -122,6 +124,53 @@ pub fn clean_extent(
         return bad("An area is too small to publish.");
     }
     Ok(out)
+}
+
+/// Schema v13: resizes every stored fixed-scale box to the page's map box at its scale around
+/// the box's own centre, now that pages have quarter-inch margins and thinner bands. An area
+/// whose larger box would reach past the map's latitude limit keeps its box and fits it to the
+/// page instead, so the library still opens. Each changed area's revision goes up, so a publish
+/// prepared before the change is refused.
+pub(crate) fn resize_fixed_boxes(conn: &rusqlite::Connection) -> Result<()> {
+    let rows: Vec<(i64, Extent, String, bool, u32)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, west, south, east, north, paper, landscape, scale FROM print_area
+             WHERE scale IS NOT NULL ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                Extent {
+                    west: r.get(1)?,
+                    south: r.get(2)?,
+                    east: r.get(3)?,
+                    north: r.get(4)?,
+                },
+                r.get(5)?,
+                r.get::<_, i64>(6)? == 1,
+                r.get(7)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (id, extent, paper, landscape, scale) in rows {
+        // An unknown paper is left for the library's own check to refuse, as before.
+        let Some(paper) = Paper::parse(&paper) else {
+            continue;
+        };
+        match clean_extent(extent, paper, landscape, Some(scale)) {
+            Ok(e) => conn.execute(
+                "UPDATE print_area SET west = ?1, south = ?2, east = ?3, north = ?4,
+                 revision = revision + 1 WHERE id = ?5",
+                params![e.west, e.south, e.east, e.north, id],
+            )?,
+            Err(_) => conn.execute(
+                "UPDATE print_area SET scale = NULL, revision = revision + 1 WHERE id = ?1",
+                params![id],
+            )?,
+        };
+    }
+    Ok(())
 }
 
 /// Whether a stored box is the one its scale, page and centre give, within [`SAME_BOX_DEG`].
@@ -854,5 +903,87 @@ mod tests {
             .execute("UPDATE print_area SET scale = NULL WHERE id = ?1", [a.id])
             .unwrap();
         assert!(s.print_sets().is_ok());
+    }
+
+    #[test]
+    fn a_v12_library_resizes_its_fixed_scale_boxes_to_the_larger_map_box() {
+        let dir = Scratch::new("areas-v12");
+        let path = dir.path().join("library.sqlite3");
+        let (scaled, near_limit, fitted) = (
+            Extent {
+                west: -122.401,
+                south: 37.769,
+                east: -122.399,
+                north: 37.771,
+            },
+            Extent {
+                west: 10.0,
+                south: 85.0500,
+                east: 10.002,
+                north: 85.0510,
+            },
+            Extent {
+                west: 2.30,
+                south: 48.84,
+                east: 2.36,
+                north: 48.88,
+            },
+        );
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "foreign_keys", true).unwrap();
+            for step in &MIGRATIONS[..12] {
+                conn.execute_batch(step).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 12).unwrap();
+            conn.execute(
+                "INSERT INTO print_set (id, name, name_key) VALUES (1, 'Sheets', 'sheets')",
+                [],
+            )
+            .unwrap();
+            for (i, (name, e, scale)) in [
+                ("Scaled", scaled, Some(240)),
+                ("Polar", near_limit, Some(1000)),
+                ("Fitted", fitted, None),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                conn.execute(
+                    "INSERT INTO print_area (set_id, position, name, name_key, west, south, east,
+                     north, paper, landscape, scale) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                     'letter', 1, ?8)",
+                    rusqlite::params![
+                        i as i64,
+                        name,
+                        name.to_lowercase(),
+                        e.west,
+                        e.south,
+                        e.east,
+                        e.north,
+                        scale
+                    ],
+                )
+                .unwrap();
+            }
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.schema_version().unwrap(), crate::db::SCHEMA_VERSION);
+        let areas = s.print_set(1).unwrap().areas;
+        let page = Page {
+            paper: Paper::Letter,
+            landscape: true,
+            margin_pt: SHEET_MARGIN_PT,
+        };
+        // Resized around the same centre at the same scale, and moved on a revision.
+        let (lon, lat) = centre(scaled);
+        assert_eq!(areas[0].scale, Some(240));
+        assert_eq!(areas[0].extent, fixed_extent(lon, lat, page, 240).unwrap());
+        assert_eq!(areas[0].revision, 2);
+        // One that would now reach past the latitude limit keeps its box, fitted to the page.
+        assert_eq!((areas[1].scale, areas[1].extent), (None, near_limit));
+        assert_eq!(areas[1].revision, 2);
+        // A fitted area is left alone.
+        assert_eq!((areas[2].extent, areas[2].revision), (fitted, 1));
     }
 }

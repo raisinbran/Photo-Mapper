@@ -1,4 +1,5 @@
 import type { AreaInput, Extent, Paper, PrintArea, PrintRequest, PrintSet, PublishRequest } from './api';
+import { landscapeFor } from './printJob';
 
 /** The fixed scales the app offers, as 1:denominator, with the label the sheets print. */
 export const SCALES: { value: number; label: string }[] = [
@@ -31,6 +32,16 @@ export const DEFAULT_PAGE: PageSettings = { paper: 'letter', landscape: true, sc
 
 export function pageOf(a: PageSettings): PageSettings {
   return { paper: a.paper, landscape: a.landscape, scale: a.scale };
+}
+
+/**
+ * The page a new area starts with: the paper and scale of the area last chosen and, for an area
+ * fitted to its page, the orientation of its own shape, so its map fills the most paper. A
+ * fixed-scale area's box is made in its page's shape, so it keeps the orientation chosen last.
+ * Either way the person can change it on the area, and that choice stays.
+ */
+export function newAreaPage(next: PageSettings, extent: Extent): PageSettings {
+  return { ...next, landscape: next.scale === null ? landscapeFor(extent) : next.landscape };
 }
 
 /** "Area 1", or the next number no area of the set uses (letter case ignored, as the library does). */

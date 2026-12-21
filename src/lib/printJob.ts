@@ -21,10 +21,25 @@ export const PAPERS: { value: Paper; label: string }[] = [
   { value: 'a3', label: 'A3 (297 × 420 mm)' },
 ];
 
-/** Half an inch on every side. */
-export const PRINT_MARGIN_PT = 36;
+/** A quarter of an inch on every side, the same as published sheets. */
+export const PRINT_MARGIN_PT = 18;
 /** The composer's limit for the title and the subtitle, in characters. */
 export const PRINT_TEXT_MAX = 300;
+
+/**
+ * Whether an area is at least as wide as it is tall on the map (Web Mercator, as the page draws
+ * it), so a page in landscape suits it. The page's orientation starts from this until the person
+ * picks one; their pick always wins.
+ */
+export function landscapeFor(e: { west: number; south: number; east: number; north: number }): boolean {
+  const y = (lat: number) => {
+    const phi = (Math.max(-85.0511, Math.min(85.0511, lat)) * Math.PI) / 180;
+    return Math.log(Math.tan(Math.PI / 4 + phi / 2));
+  };
+  const w = ((e.east - e.west) * Math.PI) / 180;
+  const h = y(e.north) - y(e.south);
+  return !(h > w);
+}
 
 /**
  * The map's view as the area to print. The map can report longitudes past ±180 when the view
