@@ -1016,8 +1016,9 @@
             />
           {/if}
           <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} />
-          <InterruptedExportNote found={info?.interruptedExport ?? null} />
         </header>
+        <!-- Outside the header, which scrolls and gives up height to the list: the note keeps its whole height. -->
+        <InterruptedExportNote found={info?.interruptedExport ?? null} />
         {#if visible.length > 0}
           <PointList
             items={visible}

@@ -93,11 +93,12 @@ Online maps on, plain street map, test library only.
 
 Real Civil 3D exports are not used (owner decision). In `src-tauri`, write the synthetic set into a new empty folder under `%TEMP%`: `cargo run --example cad_fixtures -- <that folder>`. It must end with "0 mismatches".
 
-- Import the three drawings on the Drawings page. Record each one's message and whether it lists warnings (none expected).
-- Units shown: metres, US survey feet and feet respectively.
-- Use the coordinate-system suggestions to place each LandXML file (the files hint EPSG 32610 and 2227); place the DXF with the same system as the feet LandXML file. Record what the app suggests.
+- Import the four drawings on the Drawings page. Record each one's message and whether it lists warnings (none expected).
+- Units shown: metres, US survey feet, feet and unknown respectively.
+- Use the coordinate-system suggestions to place each LandXML file (the files hint EPSG 32610 and 2227); place both DXFs with the same system as the feet LandXML file (the unitless one after its unit is set below). Record what the app suggests.
 - On the map: each alignment is one smooth line; the spirals ease into and out of the curves with no kinks or gaps; the reverse curve bends both ways. The DXF shows the road centreline with its arc, the property outline, three manhole circles and the contour line. Save one screenshot per drawing.
-- Turn layers off and on, change the unit on the metric file and back, take each off the map and put it back. Record anything odd.
+- DXF unit override: only a DXF that does not name its unit offers it, so the other three files have none (by design). On `c3d-site-unitless.dxf`, set **DXF unit override** to **International feet**: it then draws like `c3d-site-feet.dxf`. Set it to **No override** and back to **International feet**, confirming when the app says the change removes the placement. Record each message.
+- Turn layers off and on, take each drawing off the map and put it back. Record anything odd.
 
 ## 9b. Terrain and hybrid maps (#241)
 

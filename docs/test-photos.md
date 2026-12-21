@@ -55,6 +55,7 @@ cargo run --example cad_fixtures -- <folder> --verify          # re-check an exi
 | `c3d-alignments-metric.xml` | LandXML 1.2 in metres, EPSG 32610 hint: two alignments with lines, clothoid spirals (straight to curve and back), circular curves both ways, a reverse curve and a station equation. |
 | `c3d-alignments-ussurveyfeet.xml` | The same layout in US survey feet, EPSG 2227 hint. |
 | `c3d-site-feet.dxf` | ASCII DXF in feet with Civil 3D-style layers: a road centreline with a bulged (arc) segment, a closed property line, a manhole block nested in a structure block (inserted three times) and a contour line. |
+| `c3d-site-unitless.dxf` | The same plan with no unit in its header, so the app reads it as unitless and offers its DXF unit override. |
 
 Every number is invented; nothing comes from Autodesk software. Verify reads each file with the
 app's own readers and compares the drawn points with the true path worked out in the generator by
