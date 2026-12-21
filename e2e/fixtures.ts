@@ -33,4 +33,6 @@ export type MockOptions = {
   failures?: Record<string, string>;
   /** Folder conflicts the export preview reports. */
   exportConflicts?: { id: number; name: string; kind: 'different'; existingBytes: number; newBytes: number }[];
+  /** An export the app was stopped in the middle of, as app_info reports it at start. */
+  interruptedExport?: { folder: string | null; checked: string; possibleLeftovers: string[] };
 };

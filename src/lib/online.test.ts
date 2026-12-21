@@ -98,7 +98,7 @@ describe('basemap choice', () => {
       ['maptiler-outdoor', 19],
       ['osm', 19],
       ['google-map', 19],
-      ['google-terrain', 14],
+      ['google-terrain', 12],
     ]);
   });
 });
@@ -276,8 +276,8 @@ describe('Google embed', () => {
     expect(googleEmbedUrl('google-terrain', 0, 0, 3)).toBe('https://www.google.com/maps?ll=0.000000,0.000000&z=4&t=p&output=embed');
   });
   it('keeps the terrain map at its own deepest step', () => {
-    expect(embedView('google-terrain', 0, 0, 19).zoom).toBe(14);
-    expect(googleEmbedUrl('google-terrain', 0, 0, 19)).toMatch(/&z=15&t=p&/);
+    expect(embedView('google-terrain', 0, 0, 19).zoom).toBe(12);
+    expect(googleEmbedUrl('google-terrain', 0, 0, 19)).toMatch(/&z=13&t=p&/);
     expect(embedView('google', 0, 0, 19).zoom).toBe(19);
   });
   it('keeps the address inside the page the security policy allows, with numbers only', () => {
