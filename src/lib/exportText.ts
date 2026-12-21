@@ -67,20 +67,18 @@ export function tempLeftNotice(r: ExportReport): { text: string; names: string[]
  */
 export function interruptedNotice(x: InterruptedExport): { text: string; names: string[] } {
   const where = x.folder ? `, to ${x.folder},` : '';
+  // Kept short for the side panel; Help ("If an export was stopped") explains why.
   const parts = [
-    `The last export${where} did not finish because the app stopped while it ran.`,
-    'Each copy it finished was checked before it got its name, but the app cannot tell which copies those were. ' +
-      'To finish, export again, review the name conflicts it shows, and check the skipped and failed photos in the result: ' +
-      'skipping protects a file already in the folder, which may be a different photo with the same name.',
+    `The last export${where} did not finish because the app stopped.`,
+    'Export again, then check the name conflicts and the skipped and failed photos in the result.',
   ];
   const names = x.possibleLeftovers;
   if (names.length) {
     const one = names.length === 1;
     parts.push(
-      `${plural(names.length, 'file')} in that folder ${one ? 'is named' : 'are named'} like the unfinished copies that export would leave. ` +
-        `The app has not touched ${one ? 'it' : 'them'}: a name does not prove this app made a file. ` +
-        'Exports, backups, publishing and restore all use names like this. ' +
-        `An unfinished copy can hold the same private data as your photos, so once you have checked that ${one ? 'it is' : 'they are'} not needed and no export, backup, publish or restore is running, delete ${one ? 'it' : 'them'} yourself.`,
+      `${plural(names.length, 'file')} in that folder ${one ? 'is named' : 'are named'} like unfinished copies. ` +
+        `The app has not touched ${one ? 'it' : 'them'}, as a name does not prove the app made a file. ` +
+        `${one ? 'It may hold' : 'They may hold'} private photo data: when no export, backup, publish or restore is running, check and delete ${one ? 'it' : 'them'} yourself.`,
     );
   }
   if (x.checked === 'partly') parts.push('Some files in the folder could not be checked, so this list may be incomplete.');
