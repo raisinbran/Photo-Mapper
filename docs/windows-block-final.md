@@ -114,7 +114,7 @@ Online maps on, in the section 2 library, which holds the `places` set: the Pari
 
 ## 9c. Rebuild comparison (candidate record)
 
-Following [Rebuild comparison and candidate hashes](build/reproducibility.md): clone this checkout into a new empty folder under `%TEMP%` (`git clone <checkout> <that folder>`), check out the commit recorded in step 1.2 (`git rev-parse HEAD`), the one the first build was made from, and in that clone run `npm ci` and the same build command as step 1.4. Then compare the two builds with `python3 tools/compare_builds.py` (`photo-mapper.exe` and each installer). Record `RESULT: identical`, or each differing file with its byte ranges, and the SHA-256 lines from `--hash` for the first build. The first build stays the one every other section uses.
+Following [Rebuild comparison and candidate hashes](build/reproducibility.md): clone this checkout into a new empty folder under `%TEMP%` (`git clone <checkout> <that folder>`), check out the commit recorded in step 1.2 (`git rev-parse HEAD`), the one the first build was made from, and in that clone run `npm ci` and the same build command as step 1.4. Then compare the two builds with `python tools/compare_builds.py` (`photo-mapper.exe` and each installer). Record `RESULT: identical`, or each differing file with its byte ranges, and the SHA-256 lines from `--hash` for the first build. The first build stays the one every other section uses.
 
 ## 10. Report and publish
 
