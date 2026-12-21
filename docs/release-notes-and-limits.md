@@ -1,19 +1,20 @@
 # Internal beta release notes and limits
 
-Scope: implementation on main at `802221e5d6234ebf326e02239eada6ba343f48db` (2026-12-10), updated at `8c2cae464a9108326614ddb8c7505952e70ad3d4` (version 0.4.0) for print to PDF and the DXF unit override only. The other sections were not inspected again at that commit.
+Scope: implementation on main at `802221e5d6234ebf326e02239eada6ba343f48db` (2026-12-10), updated at `8c2cae464a9108326614ddb8c7505952e70ad3d4` (version 0.4.0) for print to PDF and the DXF unit override, and at `549d6df` (version 0.8.1, 2026-12-20) for the list of included features, publishing, online maps and first open. The other sections were not inspected again at those commits.
 The version shown in Settings > About follows [Version numbering](versioning.md); these notes are a feature summary, not a declaration that the beta acceptance gate has passed or that a public release exists. See [Help](help.md) for instructions. Code and earlier test records were inspected; no new native, build, performance or live-service tests were run for these notes. **Unverified** means the stated evidence does not establish the behavior on the relevant system or current revision.
 
 ## Included in this beta
 
 - Local JPEG/PNG catalog with GPS, camera and capture metadata; duplicate detection, missing-original state, local previews and flags.
-- Interactive map with clustered markers, a photo list, All/In current view scopes, and shared camera/date filters including undated photos.
+- Interactive map with clustered markers, small photo pictures above single photos, a hover card for groups with a count and previews, a photo list, All/In current view scopes, and shared camera/date filters including undated photos.
+- Projects and tags with batch assignment, file-name search, list sort, a map-area filter, and removing photos from the library without touching their files.
 - Export of unchanged originals from a fixed snapshot of the filtered list, with a name-conflict preview, skip, keep both, opt-in replace and cancellation.
 - Checked library backup, staged restore on restart, preservation of the previous library, and source-folder relinking for photos and drawings.
 - Read-only ASCII DXF and LandXML alignment linework overlays, placement by a limited coordinate-system list or matched control points, visibility, opacity and layer controls, and a unit choice for a DXF that declares none.
-- Print of the current map view to a one-page PDF (photos and drawings as vectors, over the shown online map's imagery or white), with a preview read back from the PDF itself.
+- **Publish** to PDF: the current map view on one page, or a saved sheet set of named areas, one sheet each, fit to page or at a fixed scale, with an optional key page; photos and drawings as vectors over the shown online map's imagery or white, with a preview read back from the PDF itself.
 - Optional online maps with no account or key: USGS aerial photos for the US, EOX's 2016 worldwide satellite map (about 10 m per pixel), Google's embedded satellite and street maps, and OpenStreetMap street tiles, with a local tile cache and a clear-cache control. Esri World Imagery and MapTiler satellite are optional extras for an owner who saves their own free key. Local map display is the default.
 
-Not included: direct DWG/DGN or binary DXF import, full CAD drawing/editing, general coordinate-system support, terrain or sharper worldwide imagery, bulk offline tile downloads, and printing more than one page at a time. The app is for internal use; no automatic updater or public distribution is claimed.
+Not included: direct DWG/DGN or binary DXF import, full CAD drawing/editing, general coordinate-system support, terrain or sharper worldwide imagery, bulk offline tile downloads, and printing straight to a printer. The app is for internal use; no automatic updater or public distribution is claimed.
 
 ## Photo and map limits
 
@@ -131,16 +132,17 @@ Sources: [drawing store](../src-tauri/src/drawing_store.rs), [db.rs](../src-taur
 - Changing the unit changes the drawing's revision. A placed drawing is taken off the map after a confirmation: a known-system placement is cleared, and control points are kept as a proposal to check and save again.
 - Unverified: native display and placement after a unit change, and restoring a library with an override on another operating system.
 
-## Print to PDF limits
+## Publish to PDF limits
 
 Sources: [Print to PDF: known limits](print-limits.md), the [print module](../src-tauri/src/print/) and [PrintPanel.svelte](../src/lib/PrintPanel.svelte).
 
-- One page at a time, on Letter, Legal, Tabloid, A4 or A3, landscape or portrait, with half-inch margins. The page prints the map's current area as read from the map when **Preview page** is pressed; it is refused while the map is loading, moving, turned or tilted. A view wider than one world is printed as one world.
+- A single page, or a sheet set: named areas stored in the library, one sheet each, at most 50 published at once and 100 per set, with an optional key page. A set is refused at preview and again at saving if an included area changed since the preview.
+- Each page on Letter, Legal, Tabloid, A4 or A3, landscape or portrait, with half-inch margins. The page prints the map's current area as read from the map when **Preview page** is pressed; it is refused while the map is loading, moving, turned or tilted. A view wider than one world is printed as one world.
 - Vector drawing of photos and drawings only: each photo is its own dot, drawings are orange with light fills whatever their map opacity, and the page shows the shown online map's imagery under them (Google's embedded maps captured from the window) or white.
 - A page holds at most 100,000 drawing lines and 2,000,000 drawing points in all; a larger page is refused.
 - The page is rebuilt from the library and refused if a photo or drawing no longer matches what the map showed. The preview is read back from the PDF bytes that Save writes, and Save is offered only once the preview has been shown.
 - Saving uses a hard link like export, so FAT, exFAT and some network shares are refused. An existing file is replaced only after the app's own confirmation and only while it is still that exact file.
-- Unverified: native save and replace dialogs on Windows and macOS, and that the preview matches the saved file on those systems.
+- Native save and replace were checked on macOS (a sheet set saved, then replaced after the app's own confirmation) and Google printing on both systems ([macOS checks](v1-checks-macos-2026-12.md), [Windows checks](v1-checks-windows-2026-12.md)); that the preview matches the saved file is not separately verified.
 
 ## Online maps and privacy
 
@@ -167,7 +169,7 @@ The cache honors cache-control and revalidates stale tiles; redirects are refuse
 
 ## Distribution and third-party notices
 
-The app is for trusted internal testing, not an approved public release. Use the [local build procedure](b4-build-procedure.md); do not disable system security. macOS builds are ad-hoc signed, not notarized, and Windows builds are unsigned. The [real-download trial](b4-real-download-results.md) observed first-open security blocks/prompts on the tested Mac and Windows executable. Other OS versions, reputation/security policies, actual installer install/uninstall and current exact-head packages are unverified. A cross-built Intel Mac executable was not run. Older than macOS 14, an isolated test profile uses the shared WebKit store; full UI-preference isolation is unverified there.
+The app is for trusted internal testing, not an approved public release. Use the [local build procedure](b4-build-procedure.md); do not disable system security. macOS builds are ad-hoc signed, not notarized, and Windows builds are unsigned. The [real-download trial](b4-real-download-results.md) observed first-open security blocks/prompts on the tested Mac and Windows executable: macOS Gatekeeper's "Photo Mapper" Not Opened, opened through System Settings > Privacy & Security > Open Anyway; Windows SmartScreen's "Windows protected your PC", opened through More info > Run anyway ([Help](help.md#open-the-app-for-the-first-time)). Other OS versions, reputation/security policies, actual installer install/uninstall and current exact-head packages are unverified. A cross-built Intel Mac executable was not run. Older than macOS 14, an isolated test profile uses the shared WebKit store; full UI-preference isolation is unverified there.
 
 See [Third-party notices](../THIRD_PARTY_NOTICES.md), [generated licence review copy](../THIRD_PARTY_LICENSES.txt), [dependency inventory](b4-dependency-inventory.md), and [build procedure](b4-build-procedure.md). The following records describe notice coverage, not a licensing clearance:
 
