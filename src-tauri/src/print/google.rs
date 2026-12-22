@@ -265,6 +265,15 @@ fn covers(rects: &[[u32; 4]], w: u32, h: u32) -> bool {
     })
 }
 
+/// Whether the foot of the map carries Google's credit bar, which Google's map always shows there,
+/// over open water too: at least three items of dark text on pale boxes (as in the data credit,
+/// terms and report), one of them as long as a data credit. A page that did not load (as with no
+/// network) or has not drawn yet is flat there, or shows placeholder artwork without that row.
+fn shows_credit(bar: &RgbImage) -> bool {
+    let items = bar_items(bar);
+    items.len() >= 3 && items.iter().any(|(a, b)| b - a >= 4 * bar.height())
+}
+
 /// Whether a picture is nearly one colour, as Google's map is when it has not drawn (or shows an
 /// error or a blank page), and as open water or empty land can also be. Such pages are flagged for
 /// the person to check, not refused.
@@ -349,6 +358,23 @@ fn text_mask(strip: &RgbImage) -> Vec<bool> {
 /// right; otherwise the whole bar is kept, so that a link is never printed in its place.
 fn data_credit(bar: &RgbImage) -> (RgbImage, bool) {
     let (w, h) = bar.dimensions();
+    let items = bar_items(bar);
+    let widest = (0..items.len()).max_by_key(|&i| items[i].1 - items[i].0);
+    match widest {
+        Some(i) if i + 3 == items.len() => {
+            let pad = h * 5 / 14;
+            let left = items[i].0.saturating_sub(pad);
+            let right = (items[i].1 + pad + 1).min(w);
+            let line = image::imageops::crop_imm(bar, left, 0, right - left, h).to_image();
+            (line, true)
+        }
+        _ => (bar.clone(), false),
+    }
+}
+
+/// Where each item's text in Google's credit bar starts and ends, left to right.
+fn bar_items(bar: &RgbImage) -> Vec<(u32, u32)> {
+    let (w, h) = bar.dimensions();
     let mask = text_mask(bar);
     // Word spaces are narrower than this; the padding between two items is wider.
     let max_space = h / 2;
@@ -380,17 +406,7 @@ fn data_credit(bar: &RgbImage) -> (RgbImage, bool) {
             _ => items.push((x, x)),
         }
     }
-    let widest = (0..items.len()).max_by_key(|&i| items[i].1 - items[i].0);
-    match widest {
-        Some(i) if i + 3 == items.len() => {
-            let pad = h * 5 / 14;
-            let left = items[i].0.saturating_sub(pad);
-            let right = (items[i].1 + pad + 1).min(w);
-            let line = image::imageops::crop_imm(bar, left, 0, right - left, h).to_image();
-            (line, true)
-        }
-        _ => (bar.clone(), false),
-    }
+    items
 }
 
 /// Google's credit bar alone: the pale box at the right of the strip, without the imagery beside
@@ -701,8 +717,9 @@ impl Session {
     /// `credit` Google's credit line from the same picture. The different lines a page's
     /// pictures show are all printed, as one credit (see `combine`). A page's pictures come together:
     /// moving on to another page finishes the one before. Refused when the place does not match
-    /// the part of the window kept, misses the page, or shows what another place already showed
-    /// (Google's map was then showing something else, such as a consent or error page).
+    /// the part of the window kept, misses the page, has nothing written at its foot (see `shows_credit`),
+    /// or shows what another place already showed (Google's map was then showing something else,
+    /// such as a consent or error page).
     pub fn add(
         &mut self,
         page: usize,
@@ -730,6 +747,13 @@ impl Session {
                         Keep the map facing north and flat, then try again."
                     .into(),
             );
+        }
+        if !shows_credit(&credit.0) {
+            return Err(format!(
+                "Google's map did not load for page {}, so no PDF was made. Check the network \
+                 connection and that Google's map shows in the window, then try again.",
+                page + 1
+            ));
         }
         let blank = looks_blank(shot);
         let thumb = thumbnail(shot);
@@ -961,13 +985,56 @@ mod tests {
     }
 
     fn plain() -> Credit {
-        credit(&[])
+        (
+            bar(&[(90, 2), (180, 3), (41, 1), (101, 4)], [50, 60, 40]),
+            1.0,
+        )
     }
 
     fn backdrop(scene: &Scene) -> RgbImage {
         image::load_from_memory(&scene.backdrop.as_ref().unwrap().bytes)
             .unwrap()
             .to_rgb8()
+    }
+
+    #[test]
+    fn a_picture_without_googles_credit_is_refused() {
+        // With no network the map is an error page: nothing like Google's bar along its foot.
+        let flat = || RgbImage::from_pixel(476, 14, image::Rgb([229, 227, 223]));
+        let dark = image::Rgb([35, 36, 40]);
+        // The dark window behind the map's rounded corners.
+        let mut corners = flat();
+        for k in 0..8 {
+            for x in 0..8 - k {
+                for x in [x, 475 - x] {
+                    corners.put_pixel(x, 13 - k, dark);
+                }
+            }
+        }
+        // Placeholder artwork: one small dark patch, then one repeated along the foot.
+        let patches = |lefts: &[u32]| {
+            let mut strip = flat();
+            for &left in lefts {
+                for x in left..left + 4 {
+                    for y in 8..12 {
+                        strip.put_pixel(x, y, dark);
+                    }
+                }
+            }
+            strip
+        };
+        let one = patches(&[200]);
+        let many = patches(&[40, 160, 280, 400]);
+        // Patches so close that they read as one long item.
+        let dense: Vec<u32> = (10..460).step_by(8).collect();
+        for strip in [flat(), corners, one, many, patches(&dense)] {
+            let mut scenes = vec![scene(strip_area())];
+            let mut s = session(plans(&scenes, 50.0, 4000));
+            let [west, _] = halves();
+            let err = s.add(0, &textured(1), west, (strip, 1.0)).unwrap_err();
+            assert!(err.contains("did not load"), "{err}");
+            assert!(s.finish(&mut scenes, 50.0, 4000).is_err());
+        }
     }
 
     #[test]
@@ -999,8 +1066,9 @@ mod tests {
         assert!(corner[2] > 150 && corner[0] < 60, "{corner:?}");
         let credit = scenes[0].map_credit.as_ref().unwrap();
         assert_eq!(credit.name, "Google");
-        // A blank 120 by 10 CSS pixel line, kept whole, at three quarters of its screen size.
-        assert_eq!(credit.size, [67.5, 5.625]);
+        // The data credit cut out of the 14 pixel bar, at three quarters of its screen size.
+        let wide = f64::from(data_credit(&plain().0).0.width());
+        assert_eq!(credit.size, [wide * 0.5625, 7.875]);
     }
 
     #[test]
@@ -1215,8 +1283,6 @@ mod tests {
 
     #[test]
     fn a_line_seen_slightly_differently_in_each_picture_is_printed_once() {
-        let mut one = vec![scene(strip_area())];
-        let single = credit_of(&[3], &mut one);
         // Every picture's bar is a pixel off and smoothed differently; still one line.
         let mut s = vec![scene(strip_area())];
         let mut sess = session(plans(&s, 50.0, 4000));
@@ -1232,14 +1298,21 @@ mod tests {
                 &[(90, 2), (180, 3), (41, 1), (101, 4)],
                 [50 + 9 * k as u8, 60, 40],
             );
+            // Drawn at three pixels per CSS pixel, so that smoothing leaves the text readable.
+            let b = image::imageops::resize(
+                &b,
+                b.width() * 3,
+                b.height() * 3,
+                image::imageops::FilterType::Nearest,
+            );
             let mut off =
                 RgbImage::from_pixel(b.width() + 1, b.height(), image::Rgb([240, 240, 242]));
             image::imageops::replace(&mut off, &b, i64::from(k as u32 % 2), 0);
-            let off = image::imageops::blur(&off, 0.5 + 0.4 * k as f32);
-            sess.add(0, &textured(k as u32), at, (off, 1.0)).unwrap();
+            let off = image::imageops::blur(&off, 0.5 + 0.1 * k as f32);
+            sess.add(0, &textured(k as u32), at, (off, 3.0)).unwrap();
         }
+        assert_eq!(sess.current.as_ref().unwrap().lines.len(), 1);
         sess.finish(&mut s, 50.0, 4000).unwrap();
-        assert_eq!(s[0].map_credit.as_ref().unwrap().size, single.size);
     }
 
     #[test]
