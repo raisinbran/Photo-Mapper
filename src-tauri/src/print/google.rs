@@ -267,9 +267,13 @@ fn covers(rects: &[[u32; 4]], w: u32, h: u32) -> bool {
 
 /// Whether anything is written along the foot of the map: some pixels much darker than the
 /// lightest there. Google's map always shows its credit at the foot, over open water too, while a
-/// page that did not load (as with no network) or has not drawn yet is flat there.
+/// page that did not load (as with no network) or has not drawn yet is flat there. The ends are
+/// left out: the map's rounded corners show the app's own dark window there.
 fn shows_credit(bar: &RgbImage) -> bool {
-    let grey = image::imageops::grayscale(bar);
+    let (w, h) = bar.dimensions();
+    let end = h.min(w / 4);
+    let inner = image::imageops::crop_imm(bar, end, 0, w - 2 * end, h).to_image();
+    let grey = image::imageops::grayscale(&inner);
     let lightest = grey.pixels().map(|p| p.0[0]).max().unwrap_or(0);
     let dark = grey.pixels().filter(|p| lightest - p.0[0] >= 70).count();
     dark >= bar.height() as usize
@@ -980,7 +984,15 @@ mod tests {
         // With no network the map is a flat error page: no credit text along its foot.
         let mut s = session(plans(&[scene(strip_area())], 50.0, 4000));
         let [west, _] = halves();
-        let grey = RgbImage::from_pixel(120, 10, image::Rgb([229, 227, 223]));
+        let mut grey = RgbImage::from_pixel(120, 10, image::Rgb([229, 227, 223]));
+        // The dark window behind the map's rounded corners is not writing.
+        for k in 0..8 {
+            for x in 0..8 - k {
+                for x in [x, 119 - x] {
+                    grey.put_pixel(x, 9 - k, image::Rgb([35, 36, 40]));
+                }
+            }
+        }
         let err = s.add(0, &textured(1), west, (grey, 1.0)).unwrap_err();
         assert!(err.contains("did not load"), "{err}");
     }
