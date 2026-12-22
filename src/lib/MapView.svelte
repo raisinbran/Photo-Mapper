@@ -115,7 +115,7 @@
    * is a grid corner (`snapEmbedCentre`): after a move the map is nudged onto one, so Google is never
    * sent the exact place and the page's size never depends on where in the cell the view was.
    */
-  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; ready: boolean };
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; size: string; ready: boolean };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
   /** Bumped on every camera change, so each page's position is worked out again. */
@@ -250,20 +250,33 @@
     // page stays aligned (the patches hide while it is shifted).
     const cut = leftCut(container.clientWidth);
     const c = m.unproject(embedCentrePx(cut)).wrap();
-    return { ...embedView(which, c.lat, c.lng, Math.round(m.getZoom())), cut };
+    return { ...embedView(which, c.lat, c.lng, Math.round(m.getZoom())), cut, size: mapSize() };
+  }
+
+  function mapSize(): string {
+    return `${container.clientWidth}x${container.clientHeight}`;
+  }
+
+  /**
+   * Whether a page was made for this view. A resize can leave the address unchanged, so the page
+   * also has to match the strip cut off it and the map it is drawn for.
+   */
+  function samePage(p: EmbedPage, want: Pick<EmbedPage, 'src' | 'cut' | 'size'>): boolean {
+    return p.src === want.src && p.cut === want.cut && p.size === want.size;
   }
 
   function loadEmbedPage() {
     if (!map || !embedShown) return;
-    const { src, lng, lat, zoom, cut } = embedFor(embedShown, map);
+    const want = embedFor(embedShown, map);
+    const same = (p: EmbedPage) => samePage(p, want);
     const current = embedPages.find((p) => p.ready);
-    if (current?.src === src) {
+    if (current && same(current)) {
       embedPages = [current];
       return;
     }
-    if (embedPages.some((p) => !p.ready && p.src === src)) return;
+    if (embedPages.some((p) => !p.ready && same(p))) return;
     // Keep the page on screen and at most one loading; a newer view replaces a page still loading.
-    embedPages = [...(current ? [current] : []), { key: ++embedKey, src, lng, lat, zoom, cut, ready: false }];
+    embedPages = [...(current ? [current] : []), { key: ++embedKey, ...want, ready: false }];
   }
 
   /** A loaded page waits a moment for its imagery to draw, then replaces the one on screen. */
@@ -284,11 +297,12 @@
   async function showGoogle(shot: Shot): Promise<boolean> {
     if (!map || !embedShown) return false;
     map.jumpTo({ center: [shot.lng, shot.lat], zoom: shot.zoom, bearing: 0, pitch: 0 });
-    const want = embedFor(embedShown, map).src;
-    const shown = () => embedPages.some((p) => p.ready && p.src === want);
+    const want = embedFor(embedShown, map);
+    const shown = () => embedPages.some((p) => p.ready && samePage(p, want));
     const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const end = performance.now() + EMBED_WAIT_MS;
-    while (performance.now() < end) {
+    // A map resized meanwhile will never show this page; give up at once (the caller says why).
+    while (performance.now() < end && mapSize() === want.size) {
       if (shown()) {
         await pause(EMBED_SETTLE_MS);
         return shown();

@@ -94,6 +94,9 @@ describe('patches only while the page is at rest', () => {
   it('draws them for a page in place', () => {
     expect(pageAtRest(0, 0, 1)).toBe(true);
     expect(pageAtRest(0.2, -0.3, 1 + 1e-6)).toBe(true);
+    // Seen in WebView2 on a map 788.8 px wide: the covers stayed off a page that had not moved.
+    expect(pageAtRest(-0.51, 0, 1)).toBe(true);
+    expect(pageAtRest(1.5, 0, 1)).toBe(false);
   });
 
   it('hides them while the page is panned, or zoomed, or an old page is displaced', () => {

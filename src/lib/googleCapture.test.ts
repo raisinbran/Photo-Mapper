@@ -184,6 +184,16 @@ describe('captureGoogle', () => {
     expect(capture).toHaveBeenCalledTimes(1);
   });
 
+  it('gives the resize, not the connection, when a resize keeps the page from loading', async () => {
+    plan.mockResolvedValue(started([town]));
+    const { h, resize } = host();
+    h.show = async () => {
+      resize(1200);
+      return false;
+    };
+    await expect(captureGoogle(h, { print: req() })).rejects.toBe(FRAME_CHANGED);
+  });
+
   it("stops when the map cannot be moved where a picture needs it (review G2)", async () => {
     plan.mockResolvedValue(started([town]));
     const { h, pin } = host();
