@@ -1,4 +1,5 @@
-import type { AreaInput, Extent, Paper, PrintArea, PrintRequest, PrintSet, PublishRequest } from './api';
+import type { AreaInput, Extent, Margin, Paper, PrintArea, PrintRequest, PrintSet, PublishRequest } from './api';
+import { DEFAULT_MARGIN, landscapeFor } from './printJob';
 
 /** The fixed scales the app offers, as 1:denominator, with the label the sheets print. */
 export const SCALES: { value: number; label: string }[] = [
@@ -26,11 +27,21 @@ const LAT_LIMIT = 85.0511;
 export const MIN_DRAW_PX = 8;
 
 /** The page settings a new area starts with: those of the area last chosen, or Letter landscape fit. */
-export type PageSettings = Pick<AreaInput, 'paper' | 'landscape' | 'scale'>;
-export const DEFAULT_PAGE: PageSettings = { paper: 'letter', landscape: true, scale: null };
+export type PageSettings = Pick<AreaInput, 'paper' | 'landscape' | 'margin' | 'scale'>;
+export const DEFAULT_PAGE: PageSettings = { paper: 'letter', landscape: true, margin: DEFAULT_MARGIN, scale: null };
 
 export function pageOf(a: PageSettings): PageSettings {
-  return { paper: a.paper, landscape: a.landscape, scale: a.scale };
+  return { paper: a.paper, landscape: a.landscape, margin: a.margin, scale: a.scale };
+}
+
+/**
+ * The page a new area starts with: the paper and scale of the area last chosen and, for an area
+ * fitted to its page, the orientation of its own shape, so its map fills the most paper. A
+ * fixed-scale area's box is made in its page's shape, so it keeps the orientation chosen last.
+ * Either way the person can change it on the area, and that choice stays.
+ */
+export function newAreaPage(next: PageSettings, extent: Extent): PageSettings {
+  return { ...next, landscape: next.scale === null ? landscapeFor(extent) : next.landscape };
 }
 
 /** "Area 1", or the next number no area of the set uses (letter case ignored, as the library does). */
@@ -58,6 +69,7 @@ export function withChanges(a: PrintArea, changes: Partial<AreaInput>): AreaInpu
     extent: a.extent,
     paper: a.paper,
     landscape: a.landscape,
+    margin: a.margin,
     scale: a.scale,
     included: a.included,
     ...changes,
@@ -167,7 +179,7 @@ export function publishBlocked(set: PrintSet | null): string | null {
 export function buildPublishRequest(
   set: PrintSet,
   title: string,
-  keyPage: { paper: Paper; landscape: boolean } | null,
+  keyPage: { paper: Paper; landscape: boolean; margin: Margin } | null,
   photos: PrintRequest['photos'],
   drawings: PrintRequest['drawings'],
   imagery: PublishRequest['imagery'] = null,

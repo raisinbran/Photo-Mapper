@@ -2498,6 +2498,7 @@ mod tests {
                 north: 10.1,
             },
             paper: print::Paper::A4,
+            margin: print::areas::DEFAULT_MARGIN,
             landscape: false,
             scale: None,
             included,

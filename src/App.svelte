@@ -53,7 +53,7 @@
   import ExportPanel from './lib/ExportPanel.svelte';
   import PrintPanel from './lib/PrintPanel.svelte';
   import PrintAreasPanel from './lib/PrintAreasPanel.svelte';
-  import { buildPrintRequest, defaultPrintSettings, imageryChoice, printArea, printBlocked } from './lib/printJob';
+  import { buildPrintRequest, defaultPrintSettings, imageryChoice, landscapeFor, printArea, printBlocked } from './lib/printJob';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
   import { createPlacementGuards, drawingFrame, holdsMap, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
@@ -184,6 +184,8 @@
   let reloadProblem = $state<string | null>(null);
   // Kept while the app is open, so the next page starts from the last title and paper.
   let printSettings = $state(defaultPrintSettings());
+  /** Whether the person picked the page's orientation; until then each opening follows the view. */
+  let printOrientationPicked = $state(false);
 
   /** Photos without a usable location are listed but cannot be drawn. */
   /** Photos whose original is missing are shown unless the person hides them. */
@@ -490,6 +492,9 @@
     screen = 'map';
     // A finished import banner would overlap the print panel's own messages.
     if (!importing) importReport = null;
+    // The page starts in the orientation of the map's view, so the map fills the most paper.
+    const camera = mapView?.camera();
+    if (!printOrientationPicked && camera) printSettings.landscape = landscapeFor(camera.bounds);
     printOpen = true;
   }
 
@@ -894,6 +899,7 @@
           {#if printMode === 'view'}
             <PrintPanel
               bind:settings={printSettings}
+              bind:orientationPicked={printOrientationPicked}
               map={printMap}
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
