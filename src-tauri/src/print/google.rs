@@ -265,6 +265,16 @@ fn covers(rects: &[[u32; 4]], w: u32, h: u32) -> bool {
     })
 }
 
+/// Whether anything is written along the foot of the map: some pixels much darker than the
+/// lightest there. Google's map always shows its credit at the foot, over open water too, while a
+/// page that did not load (as with no network) or has not drawn yet is flat there.
+fn shows_credit(bar: &RgbImage) -> bool {
+    let grey = image::imageops::grayscale(bar);
+    let lightest = grey.pixels().map(|p| p.0[0]).max().unwrap_or(0);
+    let dark = grey.pixels().filter(|p| lightest - p.0[0] >= 70).count();
+    dark >= bar.height() as usize
+}
+
 /// Whether a picture is nearly one colour, as Google's map is when it has not drawn (or shows an
 /// error or a blank page), and as open water or empty land can also be. Such pages are flagged for
 /// the person to check, not refused.
@@ -688,8 +698,9 @@ impl Session {
     /// `credit` Google's credit line from the same picture. The different lines a page's
     /// pictures show are all printed, as one credit (see `combine`). A page's pictures come together:
     /// moving on to another page finishes the one before. Refused when the place does not match
-    /// the part of the window kept, misses the page, or shows what another place already showed
-    /// (Google's map was then showing something else, such as a consent or error page).
+    /// the part of the window kept, misses the page, has nothing written at its foot (see `shows_credit`),
+    /// or shows what another place already showed (Google's map was then showing something else,
+    /// such as a consent or error page).
     pub fn add(
         &mut self,
         page: usize,
@@ -717,6 +728,13 @@ impl Session {
                         Keep the map facing north and flat, then try again."
                     .into(),
             );
+        }
+        if !shows_credit(&credit.0) {
+            return Err(format!(
+                "Google's map did not load for page {}, so no PDF was made. Check the network \
+                 connection and that Google's map shows in the window, then try again.",
+                page + 1
+            ));
         }
         let blank = looks_blank(shot);
         let thumb = thumbnail(shot);
@@ -948,13 +966,23 @@ mod tests {
     }
 
     fn plain() -> Credit {
-        credit(&[])
+        credit(&[50])
     }
 
     fn backdrop(scene: &Scene) -> RgbImage {
         image::load_from_memory(&scene.backdrop.as_ref().unwrap().bytes)
             .unwrap()
             .to_rgb8()
+    }
+
+    #[test]
+    fn a_picture_without_googles_credit_is_refused() {
+        // With no network the map is a flat error page: no credit text along its foot.
+        let mut s = session(plans(&[scene(strip_area())], 50.0, 4000));
+        let [west, _] = halves();
+        let grey = RgbImage::from_pixel(120, 10, image::Rgb([229, 227, 223]));
+        let err = s.add(0, &textured(1), west, (grey, 1.0)).unwrap_err();
+        assert!(err.contains("did not load"), "{err}");
     }
 
     #[test]
