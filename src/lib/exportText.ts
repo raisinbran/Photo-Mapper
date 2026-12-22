@@ -65,7 +65,7 @@ export function tempLeftNotice(r: ExportReport): { text: string; names: string[]
  * a different photo. A matching temporary name does not prove the export made a file, so the app
  * lists those files and never deletes them.
  */
-export function interruptedNotice(x: InterruptedExport): { text: string; names: string[] } {
+export function interruptedNotice(x: InterruptedExport): { summary: string; text: string; names: string[] } {
   const where = x.folder ? `, to ${x.folder},` : '';
   // Kept short for the side panel; Help ("If an export was stopped") explains why.
   const parts = [
@@ -84,5 +84,11 @@ export function interruptedNotice(x: InterruptedExport): { text: string; names: 
   if (x.checked === 'partly') parts.push('Some files in the folder could not be checked, so this list may be incomplete.');
   if (x.checked === 'folderUnavailable') parts.push('The folder could not be opened to check for unfinished copies.');
   if (x.checked === 'markerUnreadable') parts.push('The app could not read which folder it was, so it could not check for unfinished copies.');
-  return { text: parts.join(' '), names };
+  // Shown before the whole text is asked for, so it keeps the panel's controls on screen.
+  const summary = names.length
+    ? `The last export did not finish. ${plural(names.length, 'leftover file')} may hold private photo data.`
+    : x.checked === 'done'
+      ? 'The last export did not finish.'
+      : 'The last export did not finish. Its folder was not fully checked.';
+  return { summary, text: parts.join(' '), names };
 }
