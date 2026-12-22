@@ -1,16 +1,20 @@
-import type { ImageryChoice, Paper, Point, PrintPreview, PrintRequest, PrintSaved } from './api';
+import type { ImageryChoice, Margin, Paper, Point, PrintPreview, PrintRequest, PrintSaved } from './api';
 import type { MapDrawing } from './drawings';
 import type { Bounds } from './geo';
 import type { PrintableMap } from './online';
 
 /** What the person sets in the print panel. Everything else comes from what the map shows. */
-export type PrintSettings = { title: string; subtitle: string; paper: Paper; landscape: boolean };
+export type PrintSettings = { title: string; subtitle: string; paper: Paper; landscape: boolean; margin: Margin };
+
+/** Half an inch, which every office and plotter printer prints inside. */
+export const DEFAULT_MARGIN: Margin = '0.5in';
 
 export const defaultPrintSettings = (): PrintSettings => ({
   title: 'Photo map',
   subtitle: '',
   paper: 'letter',
   landscape: true,
+  margin: DEFAULT_MARGIN,
 });
 
 export const PAPERS: { value: Paper; label: string }[] = [
@@ -21,8 +25,11 @@ export const PAPERS: { value: Paper; label: string }[] = [
   { value: 'a3', label: 'A3 (297 × 420 mm)' },
 ];
 
-/** A quarter of an inch on every side, the same as published sheets. */
-export const PRINT_MARGIN_PT = 18;
+/** The margins on offer: inch steps, then their nearest whole millimetres. */
+export const MARGINS: { value: Margin; label: string }[] = [
+  ...[0.25, 0.5, 0.75, 1, 1.25].map((i) => ({ value: `${i}in` as Margin, label: `${i} in` })),
+  ...[6, 13, 19, 25, 32].map((m) => ({ value: `${m}mm` as Margin, label: `${m} mm` })),
+];
 /** The composer's limit for the title and the subtitle, in characters. */
 export const PRINT_TEXT_MAX = 300;
 
@@ -130,7 +137,7 @@ export function buildPrintRequest(
     subtitle: settings.subtitle.trim(),
     paper: settings.paper,
     landscape: settings.landscape,
-    marginPt: PRINT_MARGIN_PT,
+    margin: settings.margin,
     extent: printExtent(bounds),
     photos: photos.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
     drawings: drawings.map((d) => ({ id: d.id, display: d.display })),

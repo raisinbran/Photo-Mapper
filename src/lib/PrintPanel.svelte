@@ -3,6 +3,7 @@
   import {
     canSavePreview,
     checkPagesLine,
+    MARGINS,
     PAPERS,
     PREVIEW_FAILED,
     PRINT_TEXT_MAX,
@@ -131,6 +132,14 @@
         <select bind:value={settings.paper} disabled={busy}>
           {#each PAPERS as p (p.value)}
             <option value={p.value}>{p.label}</option>
+          {/each}
+        </select>
+      </label>
+      <label class="field">
+        <span>Margins</span>
+        <select bind:value={settings.margin} disabled={busy}>
+          {#each MARGINS as m (m.value)}
+            <option value={m.value}>{m.label}</option>
           {/each}
         </select>
       </label>

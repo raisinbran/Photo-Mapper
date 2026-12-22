@@ -96,6 +96,84 @@ impl Paper {
     }
 }
 
+/// The page margins a person can choose: the usual inch steps and their nearest whole millimetres.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Margin {
+    #[serde(rename = "0.25in")]
+    In025,
+    #[serde(rename = "0.5in")]
+    In050,
+    #[serde(rename = "0.75in")]
+    In075,
+    #[serde(rename = "1in")]
+    In100,
+    #[serde(rename = "1.25in")]
+    In125,
+    #[serde(rename = "6mm")]
+    Mm6,
+    #[serde(rename = "13mm")]
+    Mm13,
+    #[serde(rename = "19mm")]
+    Mm19,
+    #[serde(rename = "25mm")]
+    Mm25,
+    #[serde(rename = "32mm")]
+    Mm32,
+}
+
+impl Margin {
+    pub const ALL: [Margin; 10] = [
+        Margin::In025,
+        Margin::In050,
+        Margin::In075,
+        Margin::In100,
+        Margin::In125,
+        Margin::Mm6,
+        Margin::Mm13,
+        Margin::Mm19,
+        Margin::Mm25,
+        Margin::Mm32,
+    ];
+
+    /// The name stored in the library, the same as the serialised one.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Margin::In025 => "0.25in",
+            Margin::In050 => "0.5in",
+            Margin::In075 => "0.75in",
+            Margin::In100 => "1in",
+            Margin::In125 => "1.25in",
+            Margin::Mm6 => "6mm",
+            Margin::Mm13 => "13mm",
+            Margin::Mm19 => "19mm",
+            Margin::Mm25 => "25mm",
+            Margin::Mm32 => "32mm",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Margin> {
+        Margin::ALL.into_iter().find(|m| m.as_str() == s)
+    }
+
+    /// The margin in points.
+    pub fn pt(self) -> f64 {
+        let inch = |i: f64| i * 72.0;
+        let mm = |m: f64| m * 72.0 / 25.4;
+        match self {
+            Margin::In025 => inch(0.25),
+            Margin::In050 => inch(0.5),
+            Margin::In075 => inch(0.75),
+            Margin::In100 => inch(1.0),
+            Margin::In125 => inch(1.25),
+            Margin::Mm6 => mm(6.0),
+            Margin::Mm13 => mm(13.0),
+            Margin::Mm19 => mm(19.0),
+            Margin::Mm25 => mm(25.0),
+            Margin::Mm32 => mm(32.0),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Page {
     pub paper: Paper,

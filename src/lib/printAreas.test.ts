@@ -25,6 +25,7 @@ const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
   extent: { west: 0, south: 0, east: 1, north: 1 },
   paper: 'letter',
   landscape: true,
+  margin: '0.5in',
   scale: null,
   included: true,
   revision: id * 10,
@@ -63,6 +64,7 @@ describe('editing areas', () => {
       extent: a.extent,
       paper: 'a3',
       landscape: true,
+      margin: '0.5in',
       scale: 480,
       included: false,
     });
@@ -155,12 +157,12 @@ describe('newAreaPage', () => {
   const tall = { west: 2.3, south: 48.84, east: 2.36, north: 48.8825 };
   const wide = { west: 2.3, south: 48.84, east: 2.4, north: 48.86 };
   it('starts a fitted area in its own orientation, keeping the paper', () => {
-    const next = { paper: 'a3' as const, landscape: true, scale: null };
-    expect(newAreaPage(next, tall)).toEqual({ paper: 'a3', landscape: false, scale: null });
-    expect(newAreaPage({ ...next, landscape: false }, wide)).toEqual({ paper: 'a3', landscape: true, scale: null });
+    const next = { paper: 'a3' as const, landscape: true, margin: '19mm' as const, scale: null };
+    expect(newAreaPage(next, tall)).toEqual({ ...next, landscape: false });
+    expect(newAreaPage({ ...next, landscape: false }, wide)).toEqual({ ...next, landscape: true });
   });
   it('keeps the orientation chosen last for a fixed-scale area, whose box is made in its page’s shape', () => {
-    const next = { paper: 'letter' as const, landscape: false, scale: 240 };
+    const next = { paper: 'letter' as const, landscape: false, margin: '1in' as const, scale: 240 };
     expect(newAreaPage(next, wide)).toEqual(next);
   });
 });

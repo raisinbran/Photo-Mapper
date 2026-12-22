@@ -4,7 +4,7 @@
 //! its own sets side by side.
 
 use super::{
-    centre, fixed_extent, projects_large_enough, Extent, Page, Paper, FIXED_SCALES, MAX_LAT,
+    centre, fixed_extent, projects_large_enough, Extent, Margin, Page, Paper, FIXED_SCALES, MAX_LAT,
 };
 use crate::db::{Result, Store, StoreError};
 use crate::organize::{clean_name, MAX_NAME_CHARS};
@@ -13,12 +13,12 @@ use serde::{Deserialize, Serialize};
 
 /// Most areas one set holds.
 pub const MAX_AREAS_PER_SET: usize = 100;
-/// The margin of every published sheet and key page, the one the print panel uses: a quarter of
-/// an inch, which office and plotter printers print inside. A fixed-scale area is sized for its
-/// page with this margin when it is saved, so the box that is stored, shown and printed is one
-/// box. Schema v13 resized the boxes saved with the earlier half-inch margin and taller bands
-/// (`resize_fixed_boxes`).
-pub const SHEET_MARGIN_PT: f64 = 18.0;
+/// The margin an area or a page starts with: half an inch, which every office and plotter
+/// printer prints inside. Each area keeps its own margin, and a fixed-scale area is sized for its
+/// page with that margin when it is saved, so the box that is stored, shown and printed is one
+/// box. Schema v13 gave every stored area this margin and resized the fixed-scale boxes for the
+/// thinner title and footer bands (`resize_fixed_boxes`).
+pub const DEFAULT_MARGIN: Margin = Margin::In050;
 /// How far, in degrees, a stored fixed-scale box may differ from the box its centre, page and
 /// scale give, and still be that box: about a millimetre, far below anything a page shows,
 /// and far above the rounding of storing and recomputing it.
@@ -44,6 +44,7 @@ pub struct PrintArea {
     pub extent: Extent,
     pub paper: Paper,
     pub landscape: bool,
+    pub margin: Margin,
     /// The scale as a denominator (1:`scale`), or `None` to fit the area to the page.
     pub scale: Option<u32>,
     /// Whether the area is printed when the set is.
@@ -60,19 +61,37 @@ pub struct AreaInput {
     pub extent: Extent,
     pub paper: Paper,
     pub landscape: bool,
+    pub margin: Margin,
     pub scale: Option<u32>,
     pub included: bool,
+}
+
+impl AreaInput {
+    /// The page the area prints on.
+    pub fn page(&self) -> Page {
+        Page {
+            paper: self.paper,
+            landscape: self.landscape,
+            margin_pt: self.margin.pt(),
+        }
+    }
+}
+
+impl PrintArea {
+    /// The page the area prints on.
+    pub fn page(&self) -> Page {
+        Page {
+            paper: self.paper,
+            landscape: self.landscape,
+            margin_pt: self.margin.pt(),
+        }
+    }
 }
 
 /// The extent as stored: west moved into [-180, 180) by whole turns, inside the map's latitude
 /// limit, at least about a metre each way. A fixed-scale area is sized for its page around the
 /// centre it was given, so the stored box is the one that prints.
-pub fn clean_extent(
-    e: Extent,
-    paper: Paper,
-    landscape: bool,
-    scale: Option<u32>,
-) -> Result<Extent> {
+pub fn clean_extent(e: Extent, page: Page, scale: Option<u32>) -> Result<Extent> {
     let bad = |why| Err(StoreError::InvalidValue(why));
     if ![e.west, e.south, e.east, e.north]
         .iter()
@@ -96,11 +115,6 @@ pub fn clean_extent(
                 return bad("That scale is not one the app offers.");
             }
             let (lon, lat) = centre(e);
-            let page = Page {
-                paper,
-                landscape,
-                margin_pt: SHEET_MARGIN_PT,
-            };
             fixed_extent(lon, lat, page, s).map_err(|_| {
                 StoreError::InvalidValue("At that scale the area reaches beyond the map's limit.")
             })?
@@ -133,6 +147,7 @@ pub fn clean_extent(
 /// prepared before the change is refused.
 pub(crate) fn resize_fixed_boxes(conn: &rusqlite::Connection) -> Result<()> {
     let rows: Vec<(i64, Extent, String, bool, u32)> = {
+        // Every row has the default margin here: the column was added in this step.
         let mut stmt = conn.prepare(
             "SELECT id, west, south, east, north, paper, landscape, scale FROM print_area
              WHERE scale IS NOT NULL ORDER BY id",
@@ -158,7 +173,12 @@ pub(crate) fn resize_fixed_boxes(conn: &rusqlite::Connection) -> Result<()> {
         let Some(paper) = Paper::parse(&paper) else {
             continue;
         };
-        match clean_extent(extent, paper, landscape, Some(scale)) {
+        let page = Page {
+            paper,
+            landscape,
+            margin_pt: DEFAULT_MARGIN.pt(),
+        };
+        match clean_extent(extent, page, Some(scale)) {
             Ok(e) => conn.execute(
                 "UPDATE print_area SET west = ?1, south = ?2, east = ?3, north = ?4,
                  revision = revision + 1 WHERE id = ?5",
@@ -178,7 +198,7 @@ fn fits_its_scale(a: &PrintArea) -> bool {
     let Some(scale) = a.scale else {
         return true;
     };
-    clean_extent(a.extent, a.paper, a.landscape, Some(scale)).is_ok_and(|e| {
+    clean_extent(a.extent, a.page(), Some(scale)).is_ok_and(|e| {
         [
             (e.west, a.extent.west),
             (e.south, a.extent.south),
@@ -206,6 +226,16 @@ fn read_area(r: &Row<'_>) -> rusqlite::Result<(PrintArea, String, String)> {
             // Set from the stored name by the caller, which refuses one it does not know.
             paper: Paper::Letter,
             landscape: r.get::<_, i64>(8)? == 1,
+            margin: {
+                let stored: String = r.get(13)?;
+                Margin::parse(&stored).ok_or_else(|| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        13,
+                        rusqlite::types::Type::Text,
+                        "an area's margin is not one the app offers".into(),
+                    )
+                })?
+            },
             scale: scale.and_then(|s| u32::try_from(s).ok()),
             included: r.get::<_, i64>(10)? == 1,
             revision: r.get(11)?,
@@ -217,11 +247,11 @@ fn read_area(r: &Row<'_>) -> rusqlite::Result<(PrintArea, String, String)> {
 
 /// Every area row in set order with its stored place, for the read check.
 fn read_area_placed(r: &Row<'_>) -> rusqlite::Result<((PrintArea, String, String), i64)> {
-    Ok((read_area(r)?, r.get(13)?))
+    Ok((read_area(r)?, r.get(14)?))
 }
 
 const AREA_COLUMNS: &str = "id, set_id, name, west, south, east, north, paper, landscape, \
-                            scale, included, revision, name_key";
+                            scale, included, revision, name_key, margin";
 
 /// The name with " copy", or " copy 2" and up, cut so the whole stays within the name limit.
 fn copy_name(name: &str, n: usize) -> String {
@@ -279,8 +309,8 @@ impl Store {
             let ((mut area, key, paper), position) = row?;
             area.paper = Paper::parse(&paper).ok_or_else(bad)?;
             let name_ok = matches!(clean_name(&area.name), Ok(c) if c == (area.name.clone(), key));
-            let extent_ok = clean_extent(area.extent, area.paper, area.landscape, None)
-                .is_ok_and(|e| e == area.extent);
+            let extent_ok =
+                clean_extent(area.extent, area.page(), None).is_ok_and(|e| e == area.extent);
             let scale_ok = area.scale.is_none_or(|s| FIXED_SCALES.contains(&s));
             if !name_ok || !extent_ok || !scale_ok || !fits_its_scale(&area) {
                 return Err(bad());
@@ -351,7 +381,7 @@ impl Store {
     /// Adds an area at the end of the set.
     pub fn add_print_area(&mut self, set_id: i64, input: &AreaInput) -> Result<PrintArea> {
         let (name, key) = clean_name(&input.name)?;
-        let extent = clean_extent(input.extent, input.paper, input.landscape, input.scale)?;
+        let extent = clean_extent(input.extent, input.page(), input.scale)?;
         let tx = self.conn_mut().transaction()?;
         let id = insert_area(&tx, set_id, None, &name, &key, extent, input)?;
         tx.commit()?;
@@ -361,14 +391,14 @@ impl Store {
     /// Changes every setting of an area and moves its revision on.
     pub fn update_print_area(&self, id: i64, input: &AreaInput) -> Result<PrintArea> {
         let (name, key) = clean_name(&input.name)?;
-        let extent = clean_extent(input.extent, input.paper, input.landscape, input.scale)?;
+        let extent = clean_extent(input.extent, input.page(), input.scale)?;
         let set_id = self.print_area(id)?.set_id;
         if self.area_name_in_use(set_id, &key, Some(id))? {
             return Err(area_taken());
         }
         self.conn().execute(
             "UPDATE print_area SET name = ?2, name_key = ?3, west = ?4, south = ?5, east = ?6,
-             north = ?7, paper = ?8, landscape = ?9, scale = ?10, included = ?11,
+             north = ?7, paper = ?8, landscape = ?9, scale = ?10, included = ?11, margin = ?12,
              revision = revision + 1
              WHERE id = ?1",
             params![
@@ -383,6 +413,7 @@ impl Store {
                 i64::from(input.landscape),
                 input.scale,
                 i64::from(input.included),
+                input.margin.as_str(),
             ],
         )?;
         self.print_area(id)
@@ -421,6 +452,7 @@ impl Store {
             extent: original.extent,
             paper: original.paper,
             landscape: original.landscape,
+            margin: original.margin,
             scale: original.scale,
             included: original.included,
         };
@@ -567,8 +599,8 @@ fn insert_area(
     }
     tx.execute(
         "INSERT INTO print_area (set_id, position, name, name_key, west, south, east, north,
-         paper, landscape, scale, included)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+         paper, landscape, scale, included, margin)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             set_id,
             place,
@@ -582,6 +614,7 @@ fn insert_area(
             i64::from(input.landscape),
             input.scale,
             i64::from(input.included),
+            input.margin.as_str(),
         ],
     )?;
     Ok(tx.last_insert_rowid())
@@ -617,8 +650,17 @@ mod tests {
             },
             paper: Paper::Letter,
             landscape: true,
+            margin: DEFAULT_MARGIN,
             scale: None,
             included: true,
+        }
+    }
+
+    fn page(paper: Paper, landscape: bool) -> Page {
+        Page {
+            paper,
+            landscape,
+            margin_pt: DEFAULT_MARGIN.pt(),
         }
     }
 
@@ -758,9 +800,9 @@ mod tests {
             north,
         };
         // Panned two turns east: same place, west back in [-180, 180).
-        let moved = clean_extent(e(530.0, 1.0, 531.0, 2.0), p, false, None).unwrap();
+        let moved = clean_extent(e(530.0, 1.0, 531.0, 2.0), page(p, false), None).unwrap();
         assert!((moved.west - 170.0).abs() < 1e-9 && (moved.east - 171.0).abs() < 1e-9);
-        let across = clean_extent(e(179.5, 1.0, 180.5, 2.0), p, false, None).unwrap();
+        let across = clean_extent(e(179.5, 1.0, 180.5, 2.0), page(p, false), None).unwrap();
         assert_eq!((across.west, across.east), (179.5, 180.5));
         for bad in [
             e(0.0, 1.0, 0.0, 2.0),
@@ -769,9 +811,9 @@ mod tests {
             e(0.0, 80.0, 1.0, 86.0),
             e(f64::NAN, 1.0, 1.0, 2.0),
         ] {
-            assert!(clean_extent(bad, p, false, None).is_err(), "{bad:?}");
+            assert!(clean_extent(bad, page(p, false), None).is_err(), "{bad:?}");
         }
-        assert!(clean_extent(e(0.0, 1.0, 1.0, 2.0), p, false, Some(250)).is_err());
+        assert!(clean_extent(e(0.0, 1.0, 1.0, 2.0), page(p, false), Some(250)).is_err());
     }
 
     #[test]
@@ -788,7 +830,7 @@ mod tests {
         let page = Page {
             paper: Paper::Letter,
             landscape: true,
-            margin_pt: SHEET_MARGIN_PT,
+            margin_pt: DEFAULT_MARGIN.pt(),
         };
         assert_eq!(a.extent, fixed_extent(was_lon, was_lat, page, 240).unwrap());
         // Read back as saved, which a restored library is checked against.
@@ -973,7 +1015,7 @@ mod tests {
         let page = Page {
             paper: Paper::Letter,
             landscape: true,
-            margin_pt: SHEET_MARGIN_PT,
+            margin_pt: DEFAULT_MARGIN.pt(),
         };
         // Resized around the same centre at the same scale, and moved on a revision.
         let (lon, lat) = centre(scaled);
@@ -985,5 +1027,46 @@ mod tests {
         assert_eq!(areas[1].revision, 2);
         // A fitted area is left alone.
         assert_eq!((areas[2].extent, areas[2].revision), (fitted, 1));
+    }
+
+    #[test]
+    fn each_area_keeps_its_margin_and_a_fixed_scale_box_is_sized_inside_it() {
+        let dir = Scratch::new("areas-margin");
+        let mut s = store(&dir);
+        let set = s.create_print_set("Sheets").unwrap().id;
+        let mut input = area("Scaled", 10.0);
+        input.scale = Some(500);
+        let half = s.add_print_area(set, &input).unwrap();
+        assert_eq!(half.margin, DEFAULT_MARGIN);
+        input.margin = Margin::Mm32;
+        let wide = s.update_print_area(half.id, &input).unwrap();
+        assert_eq!(wide.margin, Margin::Mm32);
+        // A wider margin leaves a smaller box at the same scale, around the same centre.
+        assert!(wide.extent.east - wide.extent.west < half.extent.east - half.extent.west);
+        let (lon, lat) = centre(input.extent);
+        assert_eq!(
+            wide.extent,
+            fixed_extent(lon, lat, wide.page(), 500).unwrap()
+        );
+        // Read back as saved, and copied with the area.
+        assert_eq!(s.print_sets().unwrap()[0].areas[0], wide);
+        assert_eq!(
+            s.duplicate_print_area(wide.id).unwrap().margin,
+            Margin::Mm32
+        );
+        // The table refuses a margin the app does not offer.
+        assert!(s
+            .conn()
+            .execute(
+                "UPDATE print_area SET margin = '2in' WHERE id = ?1",
+                [wide.id]
+            )
+            .is_err());
+        // Every margin the app offers is one the table takes, and back.
+        for m in Margin::ALL {
+            assert_eq!(Margin::parse(m.as_str()), Some(m));
+            input.margin = m;
+            assert_eq!(s.update_print_area(wide.id, &input).unwrap().margin, m);
+        }
     }
 }

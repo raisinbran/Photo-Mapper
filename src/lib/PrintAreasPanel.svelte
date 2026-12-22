@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type Extent, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type PublishRequest } from './api';
+  import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type PublishRequest } from './api';
   import AreaOverlay from './AreaOverlay.svelte';
   import {
     buildPublishRequest,
@@ -20,7 +20,7 @@
     type AreaHost,
     type PageSettings,
   } from './printAreas';
-  import { canSavePreview, checkPagesLine, PAPERS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
+  import { canSavePreview, checkPagesLine, DEFAULT_MARGIN, MARGINS, PAPERS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
   import type { PrintableMap } from './online';
@@ -78,6 +78,7 @@
   let keyPage = $state(true);
   let keyPaper = $state<Paper>('letter');
   let keyLandscape = $state(true);
+  let keyMargin = $state<Margin>(DEFAULT_MARGIN);
 
   let stage = $state<'edit' | 'preparing' | 'preview' | 'saving' | 'done'>('edit');
   let preview = $state.raw<PrintPreview | null>(null);
@@ -261,7 +262,7 @@
     drawing = false;
     confirming = null;
     stage = 'preparing';
-    const key = keyPage ? { paper: keyPaper, landscape: keyLandscape } : null;
+    const key = keyPage ? { paper: keyPaper, landscape: keyLandscape, margin: keyMargin } : null;
     const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery);
     try {
       if (before) await before(request);
@@ -472,15 +473,25 @@
             </select>
           </label>
         </div>
-        <label class="field">
-          <span>Scale</span>
-          <select value={area.scale ?? 'fit'} onchange={(e) => update(area, { scale: e.currentTarget.value === 'fit' ? null : Number(e.currentTarget.value) })}>
-            <option value="fit">Fit to page</option>
-            {#each SCALES as s (s.value)}
-              <option value={s.value}>{s.label}</option>
-            {/each}
-          </select>
-        </label>
+        <div class="row">
+          <label class="field grow">
+            <span>Scale</span>
+            <select value={area.scale ?? 'fit'} onchange={(e) => update(area, { scale: e.currentTarget.value === 'fit' ? null : Number(e.currentTarget.value) })}>
+              <option value="fit">Fit to page</option>
+              {#each SCALES as s (s.value)}
+                <option value={s.value}>{s.label}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="field">
+            <span>Margins</span>
+            <select value={area.margin} onchange={(e) => update(area, { margin: e.currentTarget.value as Margin })}>
+              {#each MARGINS as m (m.value)}
+                <option value={m.value}>{m.label}</option>
+              {/each}
+            </select>
+          </label>
+        </div>
         <p class="muted">
           {area.scale === null ? 'Drag the frame on the map to move or resize it.' : 'Drag the frame on the map to move it.'}
         </p>
@@ -512,6 +523,14 @@
               <select bind:value={keyLandscape}>
                 <option value={true}>Landscape</option>
                 <option value={false}>Portrait</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Margins</span>
+              <select bind:value={keyMargin}>
+                {#each MARGINS as m (m.value)}
+                  <option value={m.value}>{m.label}</option>
+                {/each}
               </select>
             </label>
           </div>

@@ -1,5 +1,5 @@
-import type { AreaInput, Extent, Paper, PrintArea, PrintRequest, PrintSet, PublishRequest } from './api';
-import { landscapeFor } from './printJob';
+import type { AreaInput, Extent, Margin, Paper, PrintArea, PrintRequest, PrintSet, PublishRequest } from './api';
+import { DEFAULT_MARGIN, landscapeFor } from './printJob';
 
 /** The fixed scales the app offers, as 1:denominator, with the label the sheets print. */
 export const SCALES: { value: number; label: string }[] = [
@@ -27,11 +27,11 @@ const LAT_LIMIT = 85.0511;
 export const MIN_DRAW_PX = 8;
 
 /** The page settings a new area starts with: those of the area last chosen, or Letter landscape fit. */
-export type PageSettings = Pick<AreaInput, 'paper' | 'landscape' | 'scale'>;
-export const DEFAULT_PAGE: PageSettings = { paper: 'letter', landscape: true, scale: null };
+export type PageSettings = Pick<AreaInput, 'paper' | 'landscape' | 'margin' | 'scale'>;
+export const DEFAULT_PAGE: PageSettings = { paper: 'letter', landscape: true, margin: DEFAULT_MARGIN, scale: null };
 
 export function pageOf(a: PageSettings): PageSettings {
-  return { paper: a.paper, landscape: a.landscape, scale: a.scale };
+  return { paper: a.paper, landscape: a.landscape, margin: a.margin, scale: a.scale };
 }
 
 /**
@@ -69,6 +69,7 @@ export function withChanges(a: PrintArea, changes: Partial<AreaInput>): AreaInpu
     extent: a.extent,
     paper: a.paper,
     landscape: a.landscape,
+    margin: a.margin,
     scale: a.scale,
     included: a.included,
     ...changes,
@@ -178,7 +179,7 @@ export function publishBlocked(set: PrintSet | null): string | null {
 export function buildPublishRequest(
   set: PrintSet,
   title: string,
-  keyPage: { paper: Paper; landscape: boolean } | null,
+  keyPage: { paper: Paper; landscape: boolean; margin: Margin } | null,
   photos: PrintRequest['photos'],
   drawings: PrintRequest['drawings'],
   imagery: PublishRequest['imagery'] = null,

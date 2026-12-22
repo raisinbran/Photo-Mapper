@@ -30,6 +30,7 @@ const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
   extent: { west: 0, south: 0, east: 1, north: 1 },
   paper: 'letter',
   landscape: true,
+  margin: '0.5in',
   scale: null,
   included: true,
   revision: id * 10,
@@ -106,6 +107,7 @@ describe('PrintAreasPanel', () => {
       paper: 'letter',
       // A degree of latitude at 20° N is taller on the map than a degree of longitude is wide.
       landscape: false,
+      margin: '0.5in',
       scale: null,
       included: true,
     });
@@ -135,7 +137,7 @@ describe('PrintAreasPanel', () => {
     expect(m.deletePrintSet).toHaveBeenCalledWith(1);
   });
 
-  it('reorders, leaves out and changes the scale of an area', async () => {
+  it('reorders, leaves out and changes the scale and margins of an area', async () => {
     m.updatePrintArea.mockImplementation(async (id, a) => ({ ...area(id), ...a }));
     await mountPanel();
     labelled('Move Area 1 down').click();
@@ -151,6 +153,11 @@ describe('PrintAreasPanel', () => {
     scale.dispatchEvent(new Event('change', { bubbles: true }));
     await mounted!.settle();
     expect(m.updatePrintArea).toHaveBeenLastCalledWith(1, expect.objectContaining({ scale: 480 }));
+    const margins = [...mounted!.target.querySelectorAll('select')].find((s) => s.querySelector('option[value="25mm"]'))!;
+    margins.value = '25mm';
+    margins.dispatchEvent(new Event('change', { bubbles: true }));
+    await mounted!.settle();
+    expect(m.updatePrintArea).toHaveBeenLastCalledWith(1, expect.objectContaining({ margin: '25mm' }));
   });
 
   it('publishes the included areas, pages through the file and saves the file it showed', async () => {
@@ -163,7 +170,7 @@ describe('PrintAreasPanel', () => {
     expect(m.preparePublish).toHaveBeenCalledWith({
       setId: 1,
       title: 'Site',
-      keyPage: { paper: 'letter', landscape: true },
+      keyPage: { paper: 'letter', landscape: true, margin: '0.5in' },
       areas: [
         { id: 1, revision: 10 },
         { id: 3, revision: 30 },

@@ -18,12 +18,12 @@ use super::job::{
 };
 use super::pdf::{fit_text, text_width};
 use super::{
-    filled_extent, subtitle_room, Extent, Marker, Outline, Page, Paper, Path as ScenePath, Scene,
-    MAX_LAT, SUBTITLE_PT,
+    filled_extent, subtitle_room, Extent, Margin, Marker, Outline, Page, Paper, Path as ScenePath,
+    Scene, MAX_LAT, SUBTITLE_PT,
 };
 use crate::cad::Fill;
 use crate::db::{Store, StoreError};
-use crate::print::areas::{PrintArea, SHEET_MARGIN_PT};
+use crate::print::areas::PrintArea;
 use serde::Deserialize;
 
 /// Most sheets one file holds, not counting the key page.
@@ -39,12 +39,13 @@ pub struct AreaRef {
     pub revision: i64,
 }
 
-/// Paper and orientation for the key page.
+/// Paper, orientation and margin for the key page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PageChoice {
     pub paper: Paper,
     pub landscape: bool,
+    pub margin: Margin,
 }
 
 /// The set and the included areas, in order and at their revisions, that a prepared file was
@@ -329,14 +330,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
     let (photos, drawings) =
         freeze_content(store, &request.photos, &request.drawings, PAGE_BUDGET)?;
 
-    let pages: Vec<Page> = included
-        .iter()
-        .map(|a| Page {
-            paper: a.paper,
-            landscape: a.landscape,
-            margin_pt: SHEET_MARGIN_PT,
-        })
-        .collect();
+    let pages: Vec<Page> = included.iter().map(PrintArea::page).collect();
     let extents: Vec<Extent> = included.iter().map(|a| a.extent).collect();
     let count = included.len();
     let sheet = |i: usize| {
@@ -374,7 +368,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
         let page = Page {
             paper: choice.paper,
             landscape: choice.landscape,
-            margin_pt: SHEET_MARGIN_PT,
+            margin_pt: choice.margin.pt(),
         };
         Scene {
             title: request.title.clone(),
@@ -421,7 +415,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::print::areas::AreaInput;
+    use crate::print::areas::{AreaInput, DEFAULT_MARGIN};
     use crate::print::job::tests::{library, request};
     use crate::print::preview::preview_page;
     use crate::print::render;
@@ -438,6 +432,7 @@ pub(crate) mod tests {
             },
             paper: Paper::Letter,
             landscape: true,
+            margin: DEFAULT_MARGIN,
             scale,
             included,
         }
@@ -471,6 +466,7 @@ pub(crate) mod tests {
             key_page: Some(PageChoice {
                 paper: Paper::Tabloid,
                 landscape: true,
+                margin: DEFAULT_MARGIN,
             }),
             areas,
             photos: single.photos,
@@ -585,13 +581,55 @@ pub(crate) mod tests {
         )
         .unwrap();
         let detail = &p.summaries[1];
-        // 1:240 fills the letter page's map box exactly: 756 x 520 points inside quarter-inch
+        // 1:240 fills the letter page's map box exactly: 720 x 484 points inside half-inch
         // margins, a 30 point title band and a 26 point footer.
         assert!(
-            (detail.map_box[2] - (792.0 - 36.0)).abs() < 1e-6,
+            (detail.map_box[2] - (792.0 - 72.0)).abs() < 1e-6,
             "{detail:?}"
         );
-        assert!((detail.map_box[3] - (612.0 - 36.0 - 30.0 - 26.0)).abs() < 1e-6);
+        assert!((detail.map_box[3] - (612.0 - 72.0 - 30.0 - 26.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn each_sheet_and_the_key_page_use_their_own_margin() {
+        let dir = Scratch::new("publish-margin");
+        let (s, mut r) = set_up(&dir);
+        let set = s.print_set(r.set_id).unwrap();
+        // The fitted sheet gets a quarter inch, the 1:240 sheet 25 mm, the key page an inch.
+        for a in set.areas.iter().filter(|a| a.included) {
+            let mut changed = input(&a.name, a.scale, a.included);
+            changed.margin = if a.scale.is_some() {
+                Margin::Mm25
+            } else {
+                Margin::In025
+            };
+            s.update_print_area(a.id, &changed).unwrap();
+        }
+        r.areas = s
+            .print_set(r.set_id)
+            .unwrap()
+            .areas
+            .iter()
+            .filter(|a| a.included)
+            .map(|a| AreaRef {
+                id: a.id,
+                revision: a.revision,
+            })
+            .collect();
+        r.key_page = Some(PageChoice {
+            paper: Paper::Letter,
+            landscape: true,
+            margin: Margin::In100,
+        });
+        let p = prepare_publish(&s, &r).unwrap();
+        // Each map box starts at its page's margin and fills the width inside it.
+        for (summary, m) in p.summaries.iter().zip([72.0, 18.0, 25.0 * 72.0 / 25.4]) {
+            assert!((summary.map_box[0] - m).abs() < 1e-6, "{summary:?}");
+            assert!(
+                (summary.map_box[2] - (792.0 - 2.0 * m)).abs() < 1e-6,
+                "{summary:?}"
+            );
+        }
     }
 
     #[test]
@@ -819,6 +857,7 @@ pub(crate) mod tests {
             key_page: Some(PageChoice {
                 paper: Paper::Tabloid,
                 landscape: true,
+                margin: DEFAULT_MARGIN,
             }),
             areas,
             photos: vec![],
@@ -1000,7 +1039,7 @@ pub(crate) mod tests {
                 page: Page {
                     paper: Paper::Letter,
                     landscape: true,
-                    margin_pt: SHEET_MARGIN_PT,
+                    margin_pt: DEFAULT_MARGIN.pt(),
                 },
                 extent,
                 photos,
@@ -1027,7 +1066,7 @@ pub(crate) mod tests {
         let page = Page {
             paper: Paper::Letter,
             landscape: false,
-            margin_pt: SHEET_MARGIN_PT,
+            margin_pt: DEFAULT_MARGIN.pt(),
         };
         let name = "N".repeat(crate::organize::MAX_NAME_CHARS);
         let label = scale_label(1200);

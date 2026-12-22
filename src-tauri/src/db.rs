@@ -305,11 +305,13 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
          UNIQUE (set_id, name_key)
      );
      CREATE INDEX print_area_set ON print_area (set_id, position);",
-    // v13: published pages got quarter-inch margins and thinner title and footer bands, so the
-    // map's box on a page grew. A fixed-scale area's stored box is the page's map box at its
-    // scale, so each one is resized around its centre in code (`print::areas::resize_fixed_boxes`,
-    // run by `migrate` in this step's transaction). The tables do not change.
-    "SELECT 1;",
+    // v13: each print area keeps its own page margin, from the inch and millimetre steps the app
+    // offers; existing areas get half an inch, the margin they had. Pages also got thinner title
+    // and footer bands, so the map's box on a page grew. A fixed-scale area's stored box is the
+    // page's map box at its scale, so each one is resized around its centre in code
+    // (`print::areas::resize_fixed_boxes`, run by `migrate` in this step's transaction).
+    "ALTER TABLE print_area ADD COLUMN margin TEXT NOT NULL DEFAULT '0.5in' CHECK (margin IN
+         ('0.25in', '0.5in', '0.75in', '1in', '1.25in', '6mm', '13mm', '19mm', '25mm', '32mm'));",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.

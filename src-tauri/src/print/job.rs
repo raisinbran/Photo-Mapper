@@ -11,7 +11,8 @@
 
 use super::imagery::ImageryChoice;
 use super::{
-    filled_extent, render_pages, Extent, Marker, Page, Paper, Path as ScenePath, Scene, Summary,
+    filled_extent, render_pages, Extent, Margin, Marker, Page, Paper, Path as ScenePath, Scene,
+    Summary,
 };
 use crate::cad::{Feature, Fill};
 use crate::db::Store;
@@ -57,7 +58,7 @@ pub struct PrintRequest {
     pub subtitle: String,
     pub paper: Paper,
     pub landscape: bool,
-    pub margin_pt: f64,
+    pub margin: Margin,
     pub extent: Extent,
     pub photos: Vec<PhotoRef>,
     pub drawings: Vec<DrawingRef>,
@@ -160,7 +161,7 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
     let page = Page {
         paper: request.paper,
         landscape: request.landscape,
-        margin_pt: request.margin_pt,
+        margin_pt: request.margin.pt(),
     };
     Ok(Scene {
         title: request.title.clone(),
@@ -723,7 +724,7 @@ pub(crate) mod tests {
             subtitle: String::new(),
             paper: Paper::Letter,
             landscape: true,
-            margin_pt: 36.0,
+            margin: Margin::In050,
             extent: Extent {
                 west: -73.91,
                 south: 40.69,
@@ -742,7 +743,7 @@ pub(crate) mod tests {
     #[test]
     fn the_request_is_typed_and_refuses_extra_fields() {
         let json = r#"{"title":"T","subtitle":"","paper":"tabloid","landscape":true,
-            "marginPt":36,"extent":{"west":0,"south":0,"east":1,"north":1},
+            "margin":"0.5in","extent":{"west":0,"south":0,"east":1,"north":1},
             "photos":[{"id":1,"lon":-73.9,"lat":40.7}],"drawings":[{"id":3,"display":"k"}]}"#;
         let r: PrintRequest = serde_json::from_str(json).unwrap();
         assert_eq!(r.paper, Paper::Tabloid);
@@ -990,7 +991,7 @@ pub(crate) mod tests {
             subtitle: String::new(),
             paper: Paper::Letter,
             landscape: true,
-            margin_pt: 36.0,
+            margin: Margin::In050,
             extent: Extent {
                 west: 179.995,
                 south: 9.995,
