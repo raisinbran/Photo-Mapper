@@ -22,6 +22,7 @@ Run it before blaming the app for a surprising import result.
 | --- | --- | --- |
 | `b2` | 13 | The original import check: four hemispheres, 0,0, a rotated photo, a PNG, a duplicate, a fake `.jpg`, a `.txt`. Counts in `docs/b2-native-verification.md`. |
 | `import-60` | 60 | 50 with a location, 10 without; two camera models; 600x400 pictures. |
+| `import-500` | 500 | The mixed 500-file import: 438 photos with a location, 32 without, 10 unusual names (spaces, accents, CJK, Cyrillic, emoji, mixed-case extensions), 10 exact duplicates, 5 JPEGs cut off at 60 percent and 5 text files named `.jpg`. Into an empty library: 480 added (448 with a location), 10 duplicates skipped, 10 not imported. 3000x2000 pictures, so an import can be cancelled part-way; use `--release`. |
 | `bulk-10000` | 10,000 | Three cameras, random positions, tiny pictures. About 15 seconds to write and verify on a laptop. |
 | `names` | 13 (12 on macOS) | A 145-character name, spaces, `&`, `#`, parentheses, NFC and NFD accents, CJK, Cyrillic, emoji, `.JPG`, `.jpeg`, and one read-only file. macOS folds NFC and NFD names into one file, so the NFD twin is skipped there. |
 | `truncated` | 12 | 5 whole JPEGs, 5 JPEGs cut off at 60 percent of their bytes with the EXIF intact, one text file named `.jpg`, one `.txt` (hidden by the import dialog's filter). The importer refuses cut-off files (#214), so the 11 files the dialog offers give 5 added and 6 not imported; a test runs the importer on the set. |

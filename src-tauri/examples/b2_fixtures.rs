@@ -6,7 +6,7 @@
 //! cargo run --example b2_fixtures -- <folder> --verify [--set <name>] re-read it with the app's reader
 //! ```
 //!
-//! Sets: `b2` (default, 13 files), `import-60`, `bulk-10000`, `names`, `export-cancel`, `truncated`. Every image
+//! Sets: `b2` (default, 13 files), `import-60`, `bulk-10000`, `names`, `export-cancel`, `truncated`, `import-500`. Every image
 //! is generated here (coloured blocks, invented positions); nothing comes from a real camera. Not
 //! part of the app build.
 
@@ -154,7 +154,7 @@ impl Lcg {
 }
 
 fn set_names() -> &'static str {
-    "b2, import-60, bulk-10000, names, export-cancel, truncated, places, town-1000, workflow-40"
+    "b2, import-60, bulk-10000, names, export-cancel, truncated, places, town-1000, workflow-40, import-500"
 }
 
 fn plan(set: &str) -> Option<Vec<Item>> {
@@ -414,9 +414,100 @@ fn plan(set: &str) -> Option<Vec<Item>> {
             cut.kind = Kind::CutOff(Box::new(cut.kind), 60);
             items.push(cut);
         }
+        "import-500" => return Some(import_500((3000, 2000))),
         _ => return None,
     }
     Some(items)
+}
+
+/// The 500-file mixed import: 438 located photos, 32 without a location, 10 unusual names, 10
+/// exact duplicates, 5 JPEGs cut off part-way and 5 text files. Every name ends in a photo
+/// extension, so the import dialog offers all 500. The importer adds 480 (448 with a location),
+/// skips 10 duplicates and refuses 10. `size` is large enough by default that an import can be
+/// cancelled part-way; tests pass a small one.
+fn import_500(size: (u32, u32)) -> Vec<Item> {
+    let mut items = Vec::new();
+    let mut rng = Lcg(500);
+    let camera = ("Synthetic", "Fixture");
+    let mut place = || (rng.unit() * 120.0 - 50.0, rng.unit() * 340.0 - 170.0);
+    for i in 0..438u32 {
+        items.push(jpeg_full(
+            &format!("photo-{i:03}.jpg"),
+            (i % 200) as u8 + 20,
+            Some(place()),
+            Some(1),
+            camera,
+            size,
+            0,
+        ));
+    }
+    // Nothing but the picture tells these apart, so each gets its own shade.
+    for i in 0..32u8 {
+        items.push(jpeg_full(
+            &format!("no-location-{i:02}.jpg"),
+            20 + i * 7,
+            None,
+            Some(1),
+            camera,
+            size,
+            0,
+        ));
+    }
+    let unusual = [
+        "with spaces & (parens) #1.jpg",
+        "caf\u{e9}-accent.jpg",
+        "\u{dc}n\u{ef}c\u{f6}d\u{e9}-\u{f1}.jpg",
+        "\u{65e5}\u{672c}\u{8a9e}-\u{5199}\u{771f}.jpg",
+        "\u{43a}\u{438}\u{440}\u{438}\u{43b}\u{43b}\u{438}\u{446}\u{430}.jpg",
+        "emoji-\u{1f30d}.jpg",
+        "UPPER-CASE.JPG",
+        "Mixed-Case.Jpg",
+        "long-extension.jpeg",
+        "dots.in.name.v2.JPEG",
+    ];
+    for (i, name) in unusual.iter().enumerate() {
+        items.push(jpeg_full(
+            name,
+            40 + i as u8 * 20,
+            Some(place()),
+            Some(1),
+            camera,
+            size,
+            0,
+        ));
+    }
+    for i in 0..10 {
+        let from = format!("photo-{:03}.jpg", i * 40);
+        let original = items
+            .iter()
+            .find(|item| item.name == from)
+            .expect("duplicate source");
+        let copy = Item {
+            name: format!("zz-duplicate-{i}.jpg"),
+            kind: Kind::Copy(from),
+            readonly: false,
+            expect: original.expect.clone(),
+        };
+        items.push(copy);
+    }
+    for i in 0..5u8 {
+        let mut cut = jpeg_full(
+            &format!("cut-off-{i}.jpg"),
+            60 + i * 30,
+            Some(place()),
+            Some(1),
+            camera,
+            size,
+            0,
+        );
+        cut.kind = Kind::CutOff(Box::new(cut.kind), 60);
+        items.push(cut);
+        items.push(not_image(
+            &format!("not-an-image-{i}.jpg"),
+            "synthetic text, not an image",
+        ));
+    }
+    items
 }
 
 fn picture(shade: u8, (w, h): (u32, u32)) -> RgbImage {
@@ -740,6 +831,11 @@ mod tests {
         assert!(town
             .iter()
             .all(|i| i.expect.as_ref().and_then(|e| e.size) == Some((4000, 3000))));
+        assert_eq!(
+            (plan("import-500").unwrap().len(), located("import-500")),
+            // 448 photos the importer adds, their 10 copies and the 5 cut-off files.
+            (500, 463)
+        );
         assert!(plan("nope").is_none());
     }
 
@@ -839,6 +935,26 @@ mod tests {
         }
         assert!(r.refused.contains(&"not-an-image.jpg".to_string()));
         assert!(!r.refused.iter().any(|n| n.starts_with("whole-")));
+    }
+
+    #[test]
+    fn the_importer_gives_the_stated_counts_for_the_500_file_set() {
+        // Small pictures: the counts do not depend on the size, and the full set is slow in a
+        // debug build.
+        let src = Scratch::new("500-src");
+        let lib = Scratch::new("500-lib");
+        let items = import_500((96, 64));
+        write_set(&src.0, &items);
+        let problems = verify(&src.0, &items);
+        assert!(problems.is_empty(), "{problems:?}");
+        let picked: Vec<_> = items.iter().map(|i| src.0.join(&i.name)).collect();
+        let r = photo_mapper_lib::import_for_check(&lib.0, &picked).unwrap();
+        assert_eq!(
+            (picked.len(), r.added, r.duplicates, r.failed),
+            (500, 480, 10, 10),
+            "{:?}",
+            r.refused
+        );
     }
 
     #[test]

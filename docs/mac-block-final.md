@@ -25,7 +25,7 @@ Run this after the owner has merged pull requests #227 to #232, so the build inc
 3. Record: macOS version, chip, WebKit version, `git rev-parse HEAD`.
 4. `npm ci`, `npm run check`, and in `src-tauri` `cargo test`. Record the counts.
 5. Build once: `npx tauri build --bundles app,dmg -- --locked`. Record the SHA-256 of the executable inside `Photo Mapper.app` and of the `.dmg`. Reuse this build for every section and any resumed session; do not rebuild.
-6. Use only the shared photo generator ([test photos](test-photos.md)); never write photos any other way. When a section names a set, write it into a new empty folder under `$TMPDIR`: in `src-tauri`, `cargo run --release --example b2_fixtures -- <that folder> --set <name>`. It must end with "0 mismatches". The sets used here are `places` (three photos in central Paris, two either side of the 180° meridian at Taveuni, Fiji, and one in Yosemite Valley), `import-60`, `town-1000` (1,000 photos at 4000×3000 over a town-sized area) and `workflow-40` (40 photos, 30 with a location, plus one cut-off JPEG the importer refuses).
+6. Use only the shared photo generator ([test photos](test-photos.md)); never write photos any other way. When a section names a set, write it into a new empty folder under `$TMPDIR`: in `src-tauri`, `cargo run --release --example b2_fixtures -- <that folder> --set <name>`. It must end with "0 mismatches". The sets used here are `places` (three photos in central Paris, two either side of the 180° meridian at Taveuni, Fiji, and one in Yosemite Valley), `import-60`, `import-500`, `town-1000` (1,000 photos at 4000×3000 over a town-sized area) and `workflow-40` (40 photos, 30 with a location, plus one cut-off JPEG the importer refuses).
 
 ## 1. Restore a Windows backup (cross-OS portability, R11)
 
@@ -59,6 +59,7 @@ At 1000×720 and at 960×600, Light, then Dark:
 - Import the `town-1000` set, online maps off. While it runs, try to pan the map and switch to Settings and back: record whether the window responds.
 - After the import, read "Map usable after" again, word for word. Both numbers should show; the "after the map started" number should be about a second, not about a minute.
 - Quit, relaunch on the same library, read it again.
+- Mixed import (R02): fresh test library, the `import-500` set. Select the whole folder (Cmd+A in the file picker) and cancel part-way: record the message. Import the whole folder again, then quit and relaunch: the library must hold 480 photos, 448 with a location. A third import of the folder into the same library must add nothing. For the first-time counts (480 added, 10 duplicates skipped, 10 files not imported), import the folder once more into another fresh library without cancelling.
 
 ## 5. Near the 180° meridian (#218, Mac side)
 
