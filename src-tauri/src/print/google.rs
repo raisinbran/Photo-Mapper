@@ -366,16 +366,29 @@ fn data_credit(bar: &RgbImage) -> (RgbImage, bool) {
     let mask = text_mask(bar);
     // Word spaces are narrower than this; the padding between two items is wider.
     let max_space = h / 2;
+    // Text never reaches as high as h / 8, where a box is pale: a darker column there is the
+    // imagery in the gap between two boxes.
+    let columns: Vec<u32> = (0..w)
+        .filter(|&x| {
+            let [r, g, b] = bar.get_pixel(x, h / 8).0.map(u32::from);
+            (r * 299 + g * 587 + b * 114) / 1000 >= 170
+                && (0..h).any(|y| mask[(y * w + x) as usize])
+        })
+        .collect();
+    // Imagery in such a gap can be pale that high and dark below, which would join a link to the
+    // credit. It shows as a sliver with a box's padding, wider than a word space, on both sides;
+    // no letter of the credit stands that alone.
+    let runs: Vec<&[u32]> = columns.chunk_by(|a, b| b - a == 1).collect();
+    let alone = |i: usize| {
+        let (run, apart) = (runs[i], h / 4);
+        run.len() as u32 <= h / 7
+            && i > 0
+            && i + 1 < runs.len()
+            && run[0] - runs[i - 1][runs[i - 1].len() - 1] > apart
+            && runs[i + 1][0] - run[run.len() - 1] > apart
+    };
     let mut items: Vec<(u32, u32)> = Vec::new();
-    for x in 0..w {
-        // Text never reaches this high, where a box is pale: a darker column there is the imagery
-        // in the gap between two boxes.
-        let [r, g, b] = bar.get_pixel(x, h / 8).0.map(u32::from);
-        let text = (r * 299 + g * 587 + b * 114) / 1000 >= 170
-            && (0..h).any(|y| mask[(y * w + x) as usize]);
-        if !text {
-            continue;
-        }
+    for &x in (0..runs.len()).filter(|&i| !alone(i)).flat_map(|i| runs[i]) {
         match items.last_mut() {
             Some((_, end)) if x - *end <= max_space => *end = x,
             _ => items.push((x, x)),
@@ -1436,8 +1449,8 @@ mod tests {
     fn only_the_data_credit_is_kept_from_the_bar() {
         let items = [(90, 2), (301, 8), (41, 1), (101, 4)];
         // Gaps over dark imagery, over imagery as pale as the boxes, and over imagery that is
-        // lighter at the top of the gap than below it.
-        for (top, gap) in [(50, 50), (200, 200), (148, 60)] {
+        // lighter at the top of the gap than below it, pale enough there to look like a box.
+        for (top, gap) in [(50, 50), (200, 200), (148, 60), (200, 60)] {
             let mut whole = bar(&items, [gap; 3]);
             for x in [90, 392, 434] {
                 for y in 0..4 {
