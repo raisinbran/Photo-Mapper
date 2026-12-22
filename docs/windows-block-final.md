@@ -31,7 +31,7 @@ If the installer refuses (another hooks path or pre-push hook), stop and tell th
 2. Record: Windows edition and build, WebView2 version, `git rev-parse HEAD`, `node --version`, `rustc --version`.
 3. `npm ci`, then `npm run check` and, in `src-tauri`, `cargo test`. Record the counts.
 4. Build once, with the installers: `npx tauri build --bundles nsis,msi -- --locked`. Record the SHA-256 of `src-tauri\target\release\photo-mapper.exe` and of each installer it made. Reuse this build for every section and for any resumed session; do not rebuild.
-5. Use only the shared photo generator ([test photos](test-photos.md)); never write photos any other way. When a section names a set, write it into a new empty folder under `%TEMP%`: in `src-tauri`, `cargo run --release --example b2_fixtures -- <that folder> --set <name>`. It must end with "0 mismatches". The sets used here are `places` (three photos in central Paris, two either side of the 180° meridian at Taveuni, Fiji, and one in Yosemite Valley), `import-60`, `town-1000` (1,000 photos at 4000×3000 over a town-sized area) and `workflow-40` (40 photos, 30 with a location, plus one cut-off JPEG the importer refuses).
+5. Use only the shared photo generator ([test photos](test-photos.md)); never write photos any other way. When a section names a set, write it into a new empty folder under `%TEMP%`: in `src-tauri`, `cargo run --release --example b2_fixtures -- <that folder> --set <name>`. It must end with "0 mismatches". The sets used here are `places` (three photos in central Paris, two either side of the 180° meridian at Taveuni, Fiji, and one in Yosemite Valley), `import-60`, `import-500`, `town-1000` (1,000 photos at 4000×3000 over a town-sized area) and `workflow-40` (40 photos, 30 with a location, plus one cut-off JPEG the importer refuses).
 
 ## 2. Google map on screen (#204)
 
@@ -56,6 +56,7 @@ Set the window's client area to 1000×720, then 960×600 (use `SetWindowPos` and
 - Import the `town-1000` set. While it runs, try to pan the map and switch to Settings and back: record whether the window responds.
 - After the import, read "Map usable after" again, word for word. Both numbers should show; the "after the map started" number should be about a second, not about a minute.
 - Quit, relaunch on the same library, read it again.
+- Mixed import (R02): fresh test library, the `import-500` set. Select the whole folder (Ctrl+A in the file picker) and cancel part-way: record the message. Import the whole folder again, then quit and relaunch: the library must hold 480 photos, 448 with a location. A third import of the folder into the same library must add nothing. For the first-time counts (480 added, 10 duplicates skipped, 10 files not imported), import the folder once more into another fresh library without cancelling.
 
 ## 5. Near the 180° meridian (#218)
 

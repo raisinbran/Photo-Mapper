@@ -12,9 +12,9 @@ The version shown in Settings > About follows [Version numbering](versioning.md)
 - Checked library backup, staged restore on restart, preservation of the previous library, and source-folder relinking for photos and drawings.
 - Read-only ASCII DXF and LandXML alignment linework overlays, placement by a limited coordinate-system list or matched control points, visibility, opacity and layer controls, and a unit choice for a DXF that declares none.
 - **Publish** to PDF: the current map view on one page, or a saved sheet set of named areas, one sheet each, fit to page or at a fixed scale, with an optional key page; photos and drawings as vectors over the shown online map's imagery or white, with a preview read back from the PDF itself.
-- Optional online maps with no account or key: USGS aerial photos for the US, EOX's 2016 worldwide satellite map (about 10 m per pixel), Google's embedded satellite and street maps, and OpenStreetMap street tiles, with a local tile cache and a clear-cache control. Esri World Imagery and MapTiler satellite are optional extras for an owner who saves their own free key. Local map display is the default.
+- Optional online maps with no account or key: USGS aerial photos for the US, EOX's 2016 worldwide satellite map (about 10 m per pixel), Google's embedded satellite and street maps, and OpenStreetMap street tiles, with a local tile cache and a clear-cache control. Google's embedded terrain map needs no key either. Esri (imagery, imagery with labels, outdoor) and MapTiler (satellite, hybrid, topo, outdoor) maps are optional extras for an owner who saves their own free key. Local map display is the default.
 
-Not included: direct DWG/DGN or binary DXF import, full CAD drawing/editing, general coordinate-system support, terrain or sharper worldwide imagery, bulk offline tile downloads, and printing straight to a printer. The app is for internal use; no automatic updater or public distribution is claimed.
+Not included: direct DWG/DGN or binary DXF import, full CAD drawing/editing, general coordinate-system support, sharper worldwide imagery, bulk offline tile downloads, and printing straight to a printer. The app is for internal use; no automatic updater or public distribution is claimed.
 
 ## Photo and map limits
 

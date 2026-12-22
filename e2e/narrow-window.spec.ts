@@ -66,3 +66,13 @@ test('the note about a stopped export leaves the filters on screen and opens who
   expect(fits.scrolls).toBe(false);
   await expect(page.getByRole('button', { name: 'Dismiss' })).toBeInViewport();
 });
+
+test('the paper name stays readable on the publish panel in a 960 x 600 window', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await openApp(page);
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  const paper = page.getByLabel('Paper');
+  await expect(paper).toBeVisible();
+  const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+  expect((await box(paper)).width).toBeGreaterThanOrEqual(10 * rem);
+});
