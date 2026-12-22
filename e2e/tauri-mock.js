@@ -30,7 +30,7 @@
     check_files: () => answers.list_points().counts,
     set_flag: ({ id, flagged: on }) => void (on ? flagged.add(id) : flagged.delete(id)),
     report_metrics: () => null,
-    online_maps: () => 'off',
+    online_maps: () => opts.onlineMaps || 'off',
     custom_imagery: () => null,
     map_keys: () => ({ esri: false, maptiler: false }),
     restore_state: () => ({ staged: null, applied: null }),

@@ -115,7 +115,7 @@
    * is a grid corner (`snapEmbedCentre`): after a move the map is nudged onto one, so Google is never
    * sent the exact place and the page's size never depends on where in the cell the view was.
    */
-  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; ready: boolean };
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; size: string; ready: boolean };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
   /** Bumped on every camera change, so each page's position is worked out again. */
@@ -256,14 +256,17 @@
   function loadEmbedPage() {
     if (!map || !embedShown) return;
     const { src, lng, lat, zoom, cut } = embedFor(embedShown, map);
+    // A resize can leave the address unchanged: the page also has to match the map it is drawn for.
+    const size = `${container.clientWidth}x${container.clientHeight}`;
+    const same = (p: EmbedPage) => p.src === src && p.cut === cut && p.size === size;
     const current = embedPages.find((p) => p.ready);
-    if (current?.src === src) {
+    if (current && same(current)) {
       embedPages = [current];
       return;
     }
-    if (embedPages.some((p) => !p.ready && p.src === src)) return;
+    if (embedPages.some((p) => !p.ready && same(p))) return;
     // Keep the page on screen and at most one loading; a newer view replaces a page still loading.
-    embedPages = [...(current ? [current] : []), { key: ++embedKey, src, lng, lat, zoom, cut, ready: false }];
+    embedPages = [...(current ? [current] : []), { key: ++embedKey, src, lng, lat, zoom, cut, size, ready: false }];
   }
 
   /** A loaded page waits a moment for its imagery to draw, then replaces the one on screen. */
