@@ -126,8 +126,8 @@
       <span>Subtitle</span>
       <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={settings.subtitle} placeholder="Optional" disabled={busy} />
     </label>
-    <div class="row">
-      <label class="field grow">
+    <div class="row page-setup">
+      <label class="field grow paper">
         <span>Paper</span>
         <select bind:value={settings.paper} disabled={busy}>
           {#each PAPERS as p (p.value)}
@@ -226,6 +226,13 @@
   .grow {
     flex: 1;
     min-width: 0;
+  }
+  .page-setup {
+    flex-wrap: wrap;
+  }
+  /* A narrow window wraps Margins and Orientation rather than cutting the paper name to "L.". */
+  .paper {
+    min-width: 12em;
   }
   h2 {
     margin: 0;

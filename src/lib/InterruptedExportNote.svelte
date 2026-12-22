@@ -9,20 +9,24 @@
   let { found }: Props = $props();
 
   let dismissed = $state(false);
+  let open = $state(false);
   let notice = $derived(found ? interruptedNotice(found) : null);
 </script>
 
 {#if notice && !dismissed}
   <div class="interrupted" class:problem={notice.names.length > 0} role={notice.names.length ? 'alert' : 'status'}>
-    <p>{notice.text}</p>
-    {#if notice.names.length}
+    <p>{open ? notice.text : notice.summary}</p>
+    {#if open && notice.names.length}
       <ul>
         {#each notice.names as name (name)}
           <li>{name}</li>
         {/each}
       </ul>
     {/if}
-    <button onclick={() => (dismissed = true)}>Dismiss</button>
+    <div class="actions">
+      <button aria-expanded={open} onclick={() => (open = !open)}>{open ? 'Hide details' : 'Show details'}</button>
+      <button onclick={() => (dismissed = true)}>Dismiss</button>
+    </div>
   </div>
 {/if}
 
@@ -47,6 +51,12 @@
   }
   ul {
     padding-left: var(--space-3);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    max-width: 100%;
   }
   button {
     height: var(--control-height);
