@@ -36,7 +36,7 @@ test('a panel over the top of the map leaves the zoom buttons uncovered', async 
   expect(apart, `panel ${JSON.stringify(panel)} zoom ${JSON.stringify(zoom)}`).toBe(true);
 });
 
-test('the note about a stopped export shows its whole text in a 960 x 600 window', async ({ page }) => {
+test('the note about a stopped export leaves the filters on screen and opens whole at 960 x 600', async ({ page }) => {
   // The Mac V1 run (#245) saw this note cut off mid-sentence, and a thin sliver at 960 x 600.
   await page.setViewportSize({ width: 960, height: 600 });
   await openApp(page, {
@@ -44,6 +44,15 @@ test('the note about a stopped export shows its whole text in a 960 x 600 window
   });
   const note = page.locator('.interrupted');
   await expect(note).toBeVisible();
+  // Closed, it must not push the controls at the top of the photo panel away.
+  await expect(page.getByRole('button', { name: 'More filters' })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'All', exact: true })).toBeInViewport({ ratio: 1 });
+  const head = page.locator('.list-head');
+  expect(await head.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(200);
+  await head.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(page.getByRole('button', { name: /Export originals/ })).toBeInViewport({ ratio: 1 });
+  await head.evaluate((el) => (el.scrollTop = 0));
+  await page.getByRole('button', { name: 'Show details' }).click();
   const fits = await note.evaluate((el) => {
     const card = el.closest('.list-card')!.getBoundingClientRect();
     const r = el.getBoundingClientRect();
