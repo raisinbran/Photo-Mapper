@@ -141,3 +141,76 @@ PE analysis of the two executables (same size, 8,359,424 bytes): the 24 differin
 
 The build is not byte-for-byte reproducible as built; the only differences found are the link timestamp and the PDB GUID. A reproducible-build linker setting was not tried.
 
+
+## Last checks (2026-12-21)
+
+This pass replaces the NOT RUN rows above for Esri and MapTiler, the NSIS install, Alt+F4 with a
+restore staged, and publishing with the network off. It used a newer build than the tables above.
+The map was moved by script through the WebView debugging port, in an isolated test library.
+
+| Item | Value |
+| --- | --- |
+| Commit | `407a189` (main, includes #247) |
+| `photo-mapper.exe` (8,372,736 bytes) | `1620aae62644a6c2ce83cd32561b6d669090f512ba2cf0b90f9741c463d069a6` |
+| NSIS setup (0.8.1) | `3eccf04fa4328735ea5bb326837b2b4e8b86216fa4ae513acff1f19a40417221` |
+| MSI (0.8.1) | `f54c3a6524643a8149212d715163b8a2852d8803bc0d2f3433c8fe95fa9cabaa` |
+
+`npm run check`, `cargo test` and the rebuild comparison were not repeated on this commit.
+
+### 9b. Esri, MapTiler and Google terrain
+
+The owner entered their own keys. No key was read back or recorded.
+
+| Check | Result | Note |
+| --- | --- | --- |
+| Esri imagery with labels, Paris at zoom 3, 12, 17, 19 | PASS | drew at every zoom, labels over the imagery, road names on the roads at 17 (judged by eye), no "turned down your key" note |
+| Esri outdoor, Paris at zoom 3, 12, 17, 19; Yosemite at 12 | PASS | drew, contours and relief over Yosemite |
+| MapTiler hybrid, Paris at zoom 3, 12, 17, 19 | PASS | drew, MapTiler logo shown |
+| MapTiler topo and outdoor, Paris at zoom 3, 12, 17, 19; Yosemite at 12 | PASS | drew, contours over Yosemite, MapTiler logo shown |
+| Google terrain over Yosemite at zoom 12, and the + limit | PASS | faint shaded relief; + stops at 12, which is the limit this build sets (zoom 14 in the runbook is out of date) |
+| Publish over Esri imagery with labels, Esri outdoor, Google terrain | PASS | each saved PDF has its map under the photos and one credit |
+| Publish over MapTiler topo without the printing box | PASS (refused as designed) | "MapTiler's Free plan does not include printing its maps. If your MapTiler plan includes map printing (Flex or Custom), tick that box and make the page again; otherwise pick another map to print over." |
+
+Credits, word for word:
+
+- Esri imagery with labels: "Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community; labels: Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community"
+- Esri outdoor: "Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community"
+- MapTiler maps: MapTiler logo and "© MapTiler © OpenStreetMap contributors"
+
+### 6 (last). Closing with Alt+F4 (real key presses)
+
+| Check | Result | Note |
+| --- | --- | --- |
+| Restore staged, Alt+F4 | PASS | the process exited after 170 ms; the library reopened with 6 of 6 photos, the previous library kept as a `previous-…` folder, online maps off (documented for a restore) |
+| No restore staged, Alt+F4 | PASS | exited within 0.2 s each time |
+
+### 7. Publishing to PDF (#103)
+
+| Check | Result | Note |
+| --- | --- | --- |
+| Street map, map dragged while the page was being made | PASS (recorded) | the map moved, the page was made and showed the 3 photos with the OpenStreetMap credit, with no message |
+| Google satellite, Cancel partway | NOT OFFERED | Cancel is greyed out while Google's map is captured; a second publish works |
+| Google satellite, one Google credit | **FAIL** | three data credit lines side by side along the bottom of the map; this build does not include #251 |
+| Street map preview against the saved PDF | NOT RUN | the preview showed one OpenStreetMap credit; the PDF was not saved and compared |
+| Network off after the map had drawn, publish over Google satellite | **FAIL** | after about 45 s the preview was a grey page tiled with the web view's broken-page picture and no Google credit. The only message was "Google's map looked blank in part of page 1. It may not have finished drawing, or it may be open water or empty land there. Check that page before saving." It does not say the network is unreachable, and Save PDF stays available |
+| Network off, street map over an area not viewed before | PASS | "Online map tiles unavailable right now. Photos still show." |
+| Network off, publish over the street map | PASS (refused) | "The street map imagery for this page could not be downloaded: the map service could not be reached: paused for a few minutes after the map service refused or failed. Check the connection, or untick "Include the map imagery" and make the page again." |
+
+### 8 (last). Installed app and notices (R18)
+
+| Check | Result | Note |
+| --- | --- | --- |
+| NSIS setup for the current user, over an installed 0.1.0 | PASS | screens: "Welcome to Photo Mapper Setup"; "Already Installed" ("Uninstall before installing" preselected, "Do not uninstall" chosen); "Choose Install Location"; "Installation Complete"; "Completing Photo Mapper Setup" |
+| Launch from the Start menu shortcut with a new isolated profile; Settings > About | PASS | "Photo Mapper 0.8.1 + 36 changes (407a189), last updated 2026-12-21" |
+| Notices in the install folder and in the extracted MSI | PASS | `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY_LICENSES.txt` match the checkout by SHA-256 |
+| Uninstall, "Delete the application data" unticked | PASS | run from the install folder's uninstaller (the command Settings > Apps runs). Left behind: the empty install folder and the `HKCU\Software\photomapper` key (install path, installer language). App data unchanged |
+
+The installed `photo-mapper.exe` has the same size as the built one but a different SHA-256
+(`d4493cb0…`); the difference was not analysed. The previously installed 0.1.0 and its data were
+backed up first, and restored and compared by hash afterwards.
+
+### Seen along the way
+
+- A second import request while the file dialog was open left the message "Photos could not be
+  imported: An import is already running." on the map with no way to dismiss it, until the app was
+  restarted. It covers part of the bottom of the map, including part of Google's logo.
