@@ -29,6 +29,23 @@ bytes at the same place in each rebuild usually means a value stamped in at buil
 it can be found, and do not call the build reproducible until it is accounted for. The two folders
 have different paths, so a path compiled into the binary also shows up as a difference.
 
+### What keeps rebuilds the same, and what never is
+
+`src-tauri/.cargo/config.toml` gives the linker two settings (added after the 2026-12-21 runs, in
+which both systems' rebuilds differed):
+
+- **Windows:** `/Brepro`, so `link.exe` writes a hash of the output where it would write the build
+  time and a random debug GUID. The Windows comparison differed at the PE header's time stamp
+  (offset 0x100) and in a 16-byte range near the debug record.
+- **macOS:** `-oso_prefix .`, so `ld64` records the object-file paths of its debug map relative to
+  the build folder. Those paths go into the hash `ld64` uses for `LC_UUID`, the only part of the
+  executable that differed (with the signature's hash of the page that holds it).
+
+Neither setting has been checked by a rebuild comparison yet; the next run of section 9c checks
+them. The installers can still differ when the app inside them is the same, because installer
+formats store build times and, for the MSI, identifiers made new on every build. Compare the executable and the `.app` folder for the record, and list the installers'
+result beside them.
+
 ## Record
 
 Not run yet. The final Windows and macOS desktop runs fill this in for the V1 candidate commit.

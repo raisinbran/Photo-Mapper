@@ -63,7 +63,8 @@ enum ItemKind {
         epsg: u32,
         alignments: Vec<Alignment>,
     },
-    Dxf,
+    /// The site plan; `declared` says whether its header names the unit (feet).
+    Dxf { declared: bool },
 }
 
 fn plan() -> Vec<Item> {
@@ -151,7 +152,13 @@ fn plan() -> Vec<Item> {
         },
         Item {
             name: "c3d-site-feet.dxf",
-            kind: ItemKind::Dxf,
+            kind: ItemKind::Dxf { declared: true },
+        },
+        // The same plan with no unit in its header, as many exports leave it: the app reads it as
+        // unitless and offers its DXF unit override, which only such a file gets.
+        Item {
+            name: "c3d-site-unitless.dxf",
+            kind: ItemKind::Dxf { declared: false },
         },
     ]
 }
@@ -321,10 +328,12 @@ fn landxml_text(units: Units, epsg: u32, alignments: &[Alignment]) -> String {
 /// A DXF in feet laid out like a Civil 3D site plan: a road centreline with a bulged (arc)
 /// segment, a closed property line, a block of a manhole inside a block of a structure, inserted
 /// three times, and a plain line on a contour layer.
-fn dxf_text() -> String {
-    let mut s = String::from(
-        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n2\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n",
-    );
+fn dxf_text(declared: bool) -> String {
+    let mut s = String::from(if declared {
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n2\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n"
+    } else {
+        "0\nSECTION\n2\nBLOCKS\n"
+    });
     s.push_str(
         "0\nBLOCK\n2\nMH\n70\n0\n10\n0\n20\n0\n0\nCIRCLE\n8\n0\n10\n0\n20\n0\n40\n2\n0\nENDBLK\n",
     );
@@ -375,7 +384,7 @@ fn write_set(dir: &Path, items: &[Item]) -> Result<(), String> {
                 epsg,
                 alignments,
             } => landxml_text(*units, *epsg, alignments),
-            ItemKind::Dxf => dxf_text(),
+            ItemKind::Dxf { declared } => dxf_text(*declared),
         };
         // create_new refuses any existing path, a link included, so nothing is written through one.
         let mut file = std::fs::OpenOptions::new()
@@ -466,9 +475,14 @@ fn check_alignments(
     }
 }
 
-fn check_dxf(name: &str, d: &Drawing, problems: &mut Vec<String>) {
-    if d.units != Units::Feet {
-        problems.push(format!("{name}: units {:?}, expected Feet", d.units));
+fn check_dxf(name: &str, d: &Drawing, declared: bool, problems: &mut Vec<String>) {
+    let want = if declared {
+        Units::Feet
+    } else {
+        Units::Unitless
+    };
+    if d.units != want {
+        problems.push(format!("{name}: units {:?}, expected {want:?}", d.units));
     }
     if !d.warnings.is_empty() {
         problems.push(format!("{name}: warnings {:?}", d.warnings));
@@ -532,8 +546,8 @@ fn verify(dir: &Path, items: &[Item]) -> Vec<String> {
                 }
                 Err(e) => problems.push(format!("{}: cannot read: {e}", item.name)),
             },
-            ItemKind::Dxf => match dxf::read_file(&path, TOLERANCE) {
-                Ok(d) => check_dxf(item.name, &d, &mut problems),
+            ItemKind::Dxf { declared } => match dxf::read_file(&path, TOLERANCE) {
+                Ok(d) => check_dxf(item.name, &d, *declared, &mut problems),
                 Err(e) => problems.push(format!("{}: cannot read: {e}", item.name)),
             },
         }
@@ -708,7 +722,7 @@ mod tests {
         let first = items.remove(0);
         let again = Item {
             name: first.name,
-            kind: ItemKind::Dxf,
+            kind: ItemKind::Dxf { declared: true },
         };
         let items = vec![first, again];
         let path = dir.0.join(items[0].name);

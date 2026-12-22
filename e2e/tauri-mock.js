@@ -18,7 +18,7 @@
   ).buffer;
 
   const answers = {
-    app_info: () => ({ appVersion: '0.0.0-e2e', sqliteVersion: 'mock', schemaVersion: 0, isolatedProfile: true, bench: false, backendReadyMs: 1, interruptedExport: null }),
+    app_info: () => ({ appVersion: '0.0.0-e2e', sqliteVersion: 'mock', schemaVersion: 0, isolatedProfile: true, bench: false, backendReadyMs: 1, interruptedExport: opts.interruptedExport ?? null }),
     list_points: () => {
       const located = POINTS.filter((p) => p.lon !== null).length;
       return {

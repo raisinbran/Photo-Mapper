@@ -152,11 +152,11 @@ describe('captureGoogle', () => {
     const r = { title: 'T', imagery: { source: 'google-terrain', planPrints: false } } as unknown as PrintRequest;
     await captureGoogle(h, { print: r });
     expect(shown.length).toBeGreaterThan(0);
-    expect(shown.every((s) => s.zoom <= 14)).toBe(true);
+    expect(shown.every((s) => s.zoom <= 12)).toBe(true);
     // The same page over Google's satellite map goes deeper.
     const sat = host();
     await captureGoogle(sat.h, { print: req() });
-    expect(Math.max(...sat.shown.map((s) => s.zoom))).toBeGreaterThan(14);
+    expect(Math.max(...sat.shown.map((s) => s.zoom))).toBeGreaterThan(12);
   });
 
   it("stops with a message when Google's map does not load, and still puts the window back", async () => {

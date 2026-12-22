@@ -11,7 +11,8 @@ import {
   printBlocked,
   printExtent,
   imageryChoice,
-  PRINT_MARGIN_PT,
+  landscapeFor,
+  MARGINS,
   savedLines,
 } from './printJob';
 
@@ -111,7 +112,7 @@ describe('canSavePreview', () => {
 describe('buildPrintRequest', () => {
   it('sends ids and shown positions only, with each drawing as the map drew it', () => {
     const r = buildPrintRequest(
-      { title: '  Site walk ', subtitle: ' North lot ', paper: 'tabloid', landscape: false },
+      { title: '  Site walk ', subtitle: ' North lot ', paper: 'tabloid', landscape: false, margin: '13mm' },
       { west: -190, south: 1, east: -170, north: 2 },
       [pt(3, 1.5, 2.5), pt(9, -1, -2)],
       [layer(4, 'shown-4')],
@@ -121,7 +122,7 @@ describe('buildPrintRequest', () => {
       subtitle: 'North lot',
       paper: 'tabloid',
       landscape: false,
-      marginPt: PRINT_MARGIN_PT,
+      margin: '13mm',
       extent: { west: 170, south: 1, east: 190, north: 2 },
       photos: [
         { id: 3, lon: 1.5, lat: 2.5 },
@@ -134,7 +135,11 @@ describe('buildPrintRequest', () => {
     expect(JSON.stringify(r)).not.toContain('p3');
   });
   it('starts from a landscape letter page titled "Photo map"', () => {
-    expect(defaultPrintSettings()).toEqual({ title: 'Photo map', subtitle: '', paper: 'letter', landscape: true });
+    expect(defaultPrintSettings()).toEqual({ title: 'Photo map', subtitle: '', paper: 'letter', landscape: true, margin: '0.5in' });
+  });
+  it('offers the inch steps and their nearest whole millimetres', () => {
+    expect(MARGINS.map((m) => m.label)).toEqual(['0.25 in', '0.5 in', '0.75 in', '1 in', '1.25 in', '6 mm', '13 mm', '19 mm', '25 mm', '32 mm']);
+    expect(MARGINS.map((m) => m.value)).toEqual(['0.25in', '0.5in', '0.75in', '1in', '1.25in', '6mm', '13mm', '19mm', '25mm', '32mm']);
   });
 });
 
@@ -168,5 +173,18 @@ describe('checkPagesLine', () => {
     expect(checkPagesLine([])).toBeNull();
     expect(checkPagesLine([3])).toMatch(/part of page 3\. .*Check that page before saving/);
     expect(checkPagesLine([1, 2, 5])).toMatch(/pages 1, 2 and 5\. .*Check those pages/);
+  });
+});
+
+describe('landscapeFor', () => {
+  it('measures the shape as the page draws it, in Web Mercator', () => {
+    // A square in degrees is taller than wide on the map away from the equator.
+    expect(landscapeFor({ west: 0, south: 50, east: 1, north: 51 })).toBe(false);
+    expect(landscapeFor({ west: 0, south: 50, east: 1.6, north: 51 })).toBe(true);
+    // At the equator a degree is about as tall as it is wide.
+    expect(landscapeFor({ west: 0, south: -0.5, east: 1.001, north: 0.5 })).toBe(true);
+    expect(landscapeFor({ west: 0, south: -0.5, east: 0.999, north: 0.5 })).toBe(false);
+    // The Paris view from the Mac run: a little taller than wide.
+    expect(landscapeFor({ west: 2.3, south: 48.84, east: 2.36, north: 48.8825 })).toBe(false);
   });
 });

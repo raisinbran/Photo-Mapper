@@ -1545,6 +1545,7 @@ mod tests {
             },
             paper: Paper::Letter,
             landscape: true,
+            margin: crate::print::areas::DEFAULT_MARGIN,
             scale: None,
             included: true,
         };

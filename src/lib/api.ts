@@ -270,13 +270,15 @@ export type Relinked = {
 };
 
 export type Paper = 'letter' | 'legal' | 'tabloid' | 'a4' | 'a3';
+/** The page margins the app offers: inch steps and their nearest whole millimetres. */
+export type Margin = '0.25in' | '0.5in' | '0.75in' | '1in' | '1.25in' | '6mm' | '13mm' | '19mm' | '25mm' | '32mm';
 /** What the window asks to print: typed settings, and what it showed. Never a path. */
 export type PrintRequest = {
   title: string;
   subtitle: string;
   paper: Paper;
   landscape: boolean;
-  marginPt: number;
+  margin: Margin;
   /** Degrees; `east` may pass 180 when the area crosses the antimeridian. */
   extent: { west: number; south: number; east: number; north: number };
   /** Each photo at the position the map showed it. */
@@ -322,6 +324,7 @@ export type PrintArea = {
   extent: Extent;
   paper: Paper;
   landscape: boolean;
+  margin: Margin;
   scale: number | null;
   /** Whether the area is printed when the set is. */
   included: boolean;
@@ -337,7 +340,7 @@ export type PublishRequest = {
   setId: number;
   title: string;
   /** The key page's paper, or null for no key page. */
-  keyPage: { paper: Paper; landscape: boolean } | null;
+  keyPage: { paper: Paper; landscape: boolean; margin: Margin } | null;
   areas: { id: number; revision: number }[];
   photos: PrintRequest['photos'];
   drawings: PrintRequest['drawings'];

@@ -90,11 +90,12 @@ Online maps on, plain street map, test library only.
 
 Real Civil 3D exports are not used (owner decision). In `src-tauri`, write the synthetic set into a new empty folder under `$TMPDIR`: `cargo run --example cad_fixtures -- <that folder>`. It must end with "0 mismatches".
 
-- Import the three drawings on the Drawings page. Record each one's message and whether it lists warnings (none expected).
-- Units shown: metres, US survey feet and feet respectively.
-- Use the coordinate-system suggestions to place each LandXML file (the files hint EPSG 32610 and 2227); place the DXF with the same system as the feet LandXML file. Record what the app suggests.
+- Import the four drawings on the Drawings page. Record each one's message and whether it lists warnings (none expected).
+- Units shown: metres, US survey feet, feet and unknown respectively.
+- Use the coordinate-system suggestions to place each LandXML file (the files hint EPSG 32610 and 2227); place both DXFs with the same system as the feet LandXML file (the unitless one after its unit is set below). Record what the app suggests.
 - On the map: each alignment is one smooth line; the spirals ease into and out of the curves with no kinks or gaps; the reverse curve bends both ways. The DXF shows the road centreline with its arc, the property outline, three manhole circles and the contour line. Save one screenshot per drawing.
-- Turn layers off and on, change the unit on the metric file and back, take each off the map and put it back. Record anything odd.
+- DXF unit override: only a DXF that does not name its unit offers it, so the other three files have none (by design). On `c3d-site-unitless.dxf`, set **DXF unit override** to **International feet**: it then draws like `c3d-site-feet.dxf`. Set it to **No override** and back to **International feet**, confirming when the app says the change removes the placement. Record each message.
+- Turn layers off and on, take each drawing off the map and put it back. Record anything odd.
 
 ## 9b. Terrain and hybrid maps (#241)
 
@@ -106,7 +107,7 @@ Online maps on, in the section 2 library, which holds the `places` set: the Pari
 
 - Each new map in the picker: **Esri imagery with labels**, **Esri outdoor**, **MapTiler hybrid**, **MapTiler topo**, **MapTiler outdoor**. For each, at zoom 3, 12, 17 and 19 over Paris (the topo and outdoor maps also at 12 over Yosemite): the map draws with no blank tiles and no "turned down your key" note; the Paris photo's point sits on its place; the credit at the bottom right is recorded word for word; the MapTiler maps show MapTiler's logo. Save one screenshot of each at zoom 12. If a note says the key was turned down, record its words.
 - Esri imagery with labels: the imagery shows through the labels (labels on a clear background, not a grey or white sheet), and at zoom 17 the road names sit on the roads in the imagery, not shifted. Esri outdoor: roads and labels sit where the Esri imagery map shows them at the same view (switch between the two).
-- **Google terrain (embedded)**: over Yosemite at zoom 8, 10, 12 and 14, record whether Google's page shows terrain (shaded relief or contour lines) or only a plain street map or nothing. The map's + button stops at zoom 14: record it. At 14, the photo's point sits on its place in Google's page and the page fills the map. Save a screenshot at zoom 12. If Google's page shows no terrain at any zoom, record FAIL with "Google terrain draws no terrain; remove the choice before release".
+- **Google terrain (embedded)**: over Yosemite at zoom 8, 10 and 12, record whether Google's page shows terrain (shaded relief or contour lines) or only a plain street map or nothing. The map's + button stops at zoom 12: record it. At 12, the photo's point sits on its place in Google's page and the page fills the map. Save a screenshot at zoom 12. If Google's page shows no terrain at any zoom, record FAIL with "Google terrain draws no terrain; remove the choice before release".
 - Publish one page each over Esri imagery with labels, Esri outdoor and Google terrain (Letter or A4): each PDF shows its map under the photos, Esri's labels printed over the imagery, and one credit. Publish over MapTiler topo without ticking "My MapTiler plan includes printing": record the message (refusal expected on the Free plan). Do not tick that box.
 
 ## 9c. Rebuild comparison (candidate record)
