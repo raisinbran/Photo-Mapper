@@ -120,6 +120,8 @@
   let embedKey = 0;
   /** Bumped on every camera change, so each page's position is worked out again. */
   let cameraTick = $state(0);
+  /** Waits for a window resize to settle before Google's page is reloaded for the new size. */
+  let embedResizeTimer: ReturnType<typeof setTimeout> | undefined;
   /** The map's width, for the blur over Google's camera button. */
   let mapWidth = $state(0);
   let embedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -906,6 +908,14 @@
       closeStack();
       tracker.leave();
       clusterTracker.leave();
+      // Google's page was made for the old size: it no longer sits at rest, so its covers and hints
+      // hide, and a wider map can show a strip it never drew. Once the size settles, load the page
+      // for the new size (Mac V1 run, PR 245), as after a move.
+      if (embedShown) {
+        cameraTick++;
+        clearTimeout(embedResizeTimer);
+        embedResizeTimer = setTimeout(embedAfterMove, 200);
+      }
     });
     for (const layer of ['clusters', 'points']) {
       m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
@@ -967,6 +977,7 @@
       retireThumbs();
       thumbs.clear();
       clearTimeout(embedTimer);
+      clearTimeout(embedResizeTimer);
       if (maptilerLogo) URL.revokeObjectURL(maptilerLogo);
       m.remove();
       map = undefined;

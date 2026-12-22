@@ -38,8 +38,11 @@ pub(crate) const MIN_PROJECTED_SPAN: f64 = 1e-7;
 pub(crate) const MAX_LAT: f64 = 85.051_128_78;
 /// Height kept above the map for the title and below it for the scale bar and attribution: one
 /// inch in total, as in the #103 layout reference.
-const TITLE_PT: f64 = 40.0;
-const FOOTER_PT: f64 = 32.0;
+/// The bands above and below the map, in points: the title and subtitle with the north arrow, and
+/// the photo count, scale bar and credits. Kept just tall enough for their text, so the map gets
+/// the rest of the page (PR 247: the map is the page's centrepiece).
+const TITLE_PT: f64 = 30.0;
+const FOOTER_PT: f64 = 26.0;
 /// WGS 84 semi-major axis and first eccentricity squared, for the scale bar.
 const WGS84_A: f64 = 6_378_137.0;
 const WGS84_E2: f64 = 0.006_694_379_990_14;
@@ -89,6 +92,84 @@ impl Paper {
             Paper::Tabloid => (792.0, 1224.0),
             Paper::A4 => (595.28, 841.89),
             Paper::A3 => (841.89, 1190.55),
+        }
+    }
+}
+
+/// The page margins a person can choose: the usual inch steps and their nearest whole millimetres.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Margin {
+    #[serde(rename = "0.25in")]
+    In025,
+    #[serde(rename = "0.5in")]
+    In050,
+    #[serde(rename = "0.75in")]
+    In075,
+    #[serde(rename = "1in")]
+    In100,
+    #[serde(rename = "1.25in")]
+    In125,
+    #[serde(rename = "6mm")]
+    Mm6,
+    #[serde(rename = "13mm")]
+    Mm13,
+    #[serde(rename = "19mm")]
+    Mm19,
+    #[serde(rename = "25mm")]
+    Mm25,
+    #[serde(rename = "32mm")]
+    Mm32,
+}
+
+impl Margin {
+    pub const ALL: [Margin; 10] = [
+        Margin::In025,
+        Margin::In050,
+        Margin::In075,
+        Margin::In100,
+        Margin::In125,
+        Margin::Mm6,
+        Margin::Mm13,
+        Margin::Mm19,
+        Margin::Mm25,
+        Margin::Mm32,
+    ];
+
+    /// The name stored in the library, the same as the serialised one.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Margin::In025 => "0.25in",
+            Margin::In050 => "0.5in",
+            Margin::In075 => "0.75in",
+            Margin::In100 => "1in",
+            Margin::In125 => "1.25in",
+            Margin::Mm6 => "6mm",
+            Margin::Mm13 => "13mm",
+            Margin::Mm19 => "19mm",
+            Margin::Mm25 => "25mm",
+            Margin::Mm32 => "32mm",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Margin> {
+        Margin::ALL.into_iter().find(|m| m.as_str() == s)
+    }
+
+    /// The margin in points.
+    pub fn pt(self) -> f64 {
+        let inch = |i: f64| i * 72.0;
+        let mm = |m: f64| m * 72.0 / 25.4;
+        match self {
+            Margin::In025 => inch(0.25),
+            Margin::In050 => inch(0.5),
+            Margin::In075 => inch(0.75),
+            Margin::In100 => inch(1.0),
+            Margin::In125 => inch(1.25),
+            Margin::Mm6 => mm(6.0),
+            Margin::Mm13 => mm(13.0),
+            Margin::Mm19 => mm(19.0),
+            Margin::Mm25 => mm(25.0),
+            Margin::Mm32 => mm(32.0),
         }
     }
 }
@@ -472,6 +553,53 @@ pub fn fixed_extent(lon: f64, lat: f64, page: Page, scale: u32) -> Result<Extent
     })
 }
 
+/// The area grown, around its middle, to the shape of the page's map box, so a fitted map fills
+/// the box instead of leaving blank bands beside or above it. Only the shorter side grows, so the
+/// whole area still shows at the same size. The growth stops at one world's width and at the
+/// map's latitude limit (moving the box away from the limit first); past those the map is
+/// letterboxed as before. An area that already has the box's shape, such as a fixed-scale one,
+/// comes back as it was.
+pub fn filled_extent(e: Extent, page: Page) -> Extent {
+    let [_, _, fw, fh] = map_frame(page);
+    let (lo, hi) = (mercator(e.west, e.south), mercator(e.east, e.north));
+    let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+    if !(fw > 0.0 && fh > 0.0 && w > 0.0 && h > 0.0) || !finite(&[w, h]) {
+        return e;
+    }
+    let shape = fw / fh;
+    // A relative tolerance, so rounding never moves an area that already fits.
+    if (w / h - shape).abs() <= shape * 1e-9 {
+        return e;
+    }
+    if w / h < shape {
+        let grown = (h * shape).min(std::f64::consts::TAU);
+        let half = (grown - w).to_degrees() / 2.0;
+        Extent {
+            west: e.west - half,
+            east: e.east + half,
+            ..e
+        }
+    } else {
+        let limit = mercator(0.0, MAX_LAT)[1];
+        let grown = (w / shape).min(2.0 * limit);
+        let mid = (lo[1] + hi[1]) / 2.0;
+        let (mut bottom, mut top) = (mid - grown / 2.0, mid + grown / 2.0);
+        if top > limit {
+            bottom -= top - limit;
+            top = limit;
+        }
+        if bottom < -limit {
+            top += -limit - bottom;
+            bottom = -limit;
+        }
+        Extent {
+            south: unmercator(bottom).max(-MAX_LAT).min(e.south),
+            north: unmercator(top).min(MAX_LAT).max(e.north),
+            ..e
+        }
+    }
+}
+
 /// The largest box with the extent's shape that fits the frame, centred in it (letterboxing).
 /// Returns the box and the scale in points per projected unit.
 fn fit(frame: [f64; 4], extent_w: f64, extent_h: f64) -> ([f64; 4], f64) {
@@ -787,6 +915,8 @@ const LEGEND_SIZE: f64 = 8.0;
 const CREDIT_SIZE: f64 = 7.0;
 const NOTE_SIZE: f64 = 6.5;
 const FOOTER_GAP: f64 = 12.0;
+/// Distance between the baselines of the credit lines, in points.
+const CREDIT_LEADING: f64 = 8.0;
 
 /// The footer, measured before anything is drawn: a left column (photo count, scale bar, the
 /// latitude note) and the credits, wrapped to the width left beside it.
@@ -841,13 +971,13 @@ fn draw_footer(c: &mut Canvas, f: &Footer, photos: usize, m: f64, page_w: f64) {
     c.fill_rgb(MARKER_COLOUR);
     c.stroke_rgb([255, 255, 255]);
     c.line_width(0.75);
-    c.circle([m + 3.0, m + 26.0], 3.0);
+    c.circle([m + 3.0, m + 20.0], 3.0);
     c.fill_nonzero(true);
     c.fill_rgb(TEXT_BLACK);
     let noun = if photos == 1 { "photo" } else { "photos" };
-    c.text(m + 10.0, m + 23.0, LEGEND_SIZE, &format!("{photos} {noun}"));
+    c.text(m + 10.0, m + 17.0, LEGEND_SIZE, &format!("{photos} {noun}"));
     // Scale bar with a middle tick, then its label and the latitude it holds at.
-    let (x, y, len) = (m, m + 10.0, f.bar_len);
+    let (x, y, len) = (m, m + 9.0, f.bar_len);
     c.stroke_rgb(TEXT_BLACK);
     c.line_width(1.0);
     c.subpath(
@@ -860,7 +990,7 @@ fn draw_footer(c: &mut Canvas, f: &Footer, photos: usize, m: f64, page_w: f64) {
     c.text(x, m + 1.0, NOTE_SIZE, &f.note);
     // Credits, right-aligned in their own column, bottom line on the margin.
     for (i, line) in f.credits.iter().enumerate() {
-        let y = m + 1.0 + 9.0 * (f.credits.len() - 1 - i) as f64;
+        let y = m + 1.0 + CREDIT_LEADING * (f.credits.len() - 1 - i) as f64;
         // Wrapping keeps each line inside the column, so this never moves a line left of it.
         let x = (page_w - m - text_width(line, CREDIT_SIZE)).max(f.credit_x);
         c.text(x, y, CREDIT_SIZE, line);
@@ -979,12 +1109,12 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
     c.fill_rgb(TEXT_BLACK);
     let title_w = subtitle_room(scene.page);
     if !scene.title.is_empty() {
-        c.text(m, top - 16.0, 16.0, &fit_text(&scene.title, 16.0, title_w));
+        c.text(m, top - 14.0, 16.0, &fit_text(&scene.title, 16.0, title_w));
     }
     if !scene.subtitle.is_empty() {
         c.text(
             m,
-            top - 31.0,
+            top - 26.0,
             SUBTITLE_PT,
             &fit_text(&scene.subtitle, SUBTITLE_PT, title_w),
         );
@@ -1156,30 +1286,202 @@ mod tests {
 
     #[test]
     fn the_layout_reference_letterboxes_without_cropping() {
-        // #103: tabloid landscape, 0.5 in margins and a 1 in title/footer reserve give a 16x9 in
-        // frame; 2:1, 1:2 and 16:9 extents fill 16x8, 4.5x9 and 16x9 in of it.
-        let (w, h) = Page {
+        // #103, with the bands and margins of PR 247: tabloid landscape, quarter-inch margins,
+        // a 30 pt title band and a 26 pt footer give a 1188 x 700 pt frame; 2:1, 1:2 and
+        // 1188:700 extents fill 1188 x 594, 350 x 700 and all of it.
+        let page = Page {
             paper: Paper::Tabloid,
             landscape: true,
-            margin_pt: 36.0,
-        }
-        .size();
-        let frame = [
-            36.0,
-            36.0 + FOOTER_PT,
-            w - 72.0,
-            h - 72.0 - TITLE_PT - FOOTER_PT,
-        ];
-        assert_eq!((frame[2] / INCH, frame[3] / INCH), (16.0, 9.0));
+            margin_pt: 18.0,
+        };
+        let (w, h) = page.size();
+        let frame = map_frame(page);
+        assert_eq!(frame, [18.0, 18.0 + 26.0, w - 36.0, h - 36.0 - 30.0 - 26.0]);
+        assert_eq!((frame[2], frame[3]), (1188.0, 700.0));
         for (ew, eh, want) in [
-            (2.0, 1.0, (16.0, 8.0)),
-            (1.0, 2.0, (4.5, 9.0)),
-            (16.0, 9.0, (16.0, 9.0)),
+            (2.0, 1.0, (1188.0, 594.0)),
+            (1.0, 2.0, (350.0, 700.0)),
+            (1188.0, 700.0, (1188.0, 700.0)),
         ] {
             let ([x, y, bw, bh], _) = fit(frame, ew, eh);
-            assert!((bw / INCH - want.0).abs() < 1e-9 && (bh / INCH - want.1).abs() < 1e-9);
+            assert!((bw - want.0).abs() < 1e-9 && (bh - want.1).abs() < 1e-9);
             assert!(x >= frame[0] && y >= frame[1]);
             assert!(x + bw <= frame[0] + frame[2] + 1e-9 && y + bh <= frame[1] + frame[3] + 1e-9);
+        }
+    }
+
+    fn letter(landscape: bool) -> Page {
+        Page {
+            paper: Paper::Letter,
+            landscape,
+            margin_pt: 18.0,
+        }
+    }
+
+    /// The extent's width over its height on the map, in Web Mercator.
+    fn shape(e: Extent) -> f64 {
+        let (lo, hi) = (mercator(e.west, e.south), mercator(e.east, e.north));
+        (hi[0] - lo[0]) / (hi[1] - lo[1])
+    }
+
+    fn frame_shape(page: Page) -> f64 {
+        let [_, _, w, h] = map_frame(page);
+        w / h
+    }
+
+    fn contains(outer: Extent, inner: Extent) -> bool {
+        outer.west <= inner.west
+            && outer.east >= inner.east
+            && outer.south <= inner.south
+            && outer.north >= inner.north
+    }
+
+    #[test]
+    fn a_fitted_area_grows_to_fill_the_map_box_around_its_middle() {
+        // About the shape of the Paris view printed in the Mac run: a little taller than wide.
+        let area = Extent {
+            west: 2.30,
+            south: 48.840,
+            east: 2.36,
+            north: 48.8825,
+        };
+        for page in [letter(true), letter(false)] {
+            let e = filled_extent(area, page);
+            assert!((shape(e) / frame_shape(page) - 1.0).abs() < 1e-9, "{e:?}");
+            assert!(contains(e, area));
+            // Grown evenly either side, so the area stays in the middle.
+            assert!(((e.west + e.east) - (area.west + area.east)).abs() < 1e-9);
+            let mid = |e: Extent| mercator(0.0, e.south)[1] + mercator(0.0, e.north)[1];
+            assert!((mid(e) - mid(area)).abs() < 1e-9);
+            // The map fills the frame: no blank band either side.
+            let mut s = scene();
+            s.page = page;
+            s.extent = e;
+            let (map_box, _, _) = map_placement(&s);
+            let frame = map_frame(page);
+            for i in 0..4 {
+                assert!(
+                    (map_box[i] - frame[i]).abs() < 1e-6,
+                    "{map_box:?} {frame:?}"
+                );
+            }
+        }
+        // On a landscape page the width grows; on a portrait page the height does.
+        let wide = filled_extent(area, letter(true));
+        assert!(wide.east - wide.west > area.east - area.west);
+        assert_eq!((wide.south, wide.north), (area.south, area.north));
+        let tall = filled_extent(area, letter(false));
+        assert_eq!((tall.west, tall.east), (area.west, area.east));
+    }
+
+    #[test]
+    fn an_area_with_the_box_s_shape_is_left_as_it_is() {
+        let page = letter(true);
+        let fixed = fixed_extent(2.33, 48.86, page, 1200).unwrap();
+        assert_eq!(filled_extent(fixed, page), fixed);
+    }
+
+    #[test]
+    fn growth_stops_at_one_world_and_at_the_latitude_limit() {
+        // A thin, tall strip on a landscape page would need more than one world's width.
+        let strip = Extent {
+            west: 10.0,
+            south: -80.0,
+            east: 10.5,
+            north: 80.0,
+        };
+        let e = filled_extent(strip, letter(true));
+        assert!((e.east - e.west - 360.0).abs() < 1e-9);
+        assert_eq!((e.south, e.north), (strip.south, strip.north));
+        // A wide band next to the latitude limit grows away from the limit.
+        let band = Extent {
+            west: -60.0,
+            south: 84.0,
+            east: 60.0,
+            north: 85.0,
+        };
+        let e = filled_extent(band, letter(false));
+        assert!(e.north <= MAX_LAT && e.north >= band.north);
+        assert!(e.south < band.south);
+        assert!((shape(e) / frame_shape(letter(false)) - 1.0).abs() < 1e-6);
+        // The whole world on a portrait page is as tall as the map goes, and no taller.
+        let world = Extent {
+            west: -180.0,
+            south: -10.0,
+            east: 180.0,
+            north: 10.0,
+        };
+        let e = filled_extent(world, letter(false));
+        assert!((e.south + MAX_LAT).abs() < 1e-9 && (e.north - MAX_LAT).abs() < 1e-9);
+        assert!(render(&Scene {
+            extent: e,
+            page: letter(false),
+            ..scene()
+        })
+        .is_ok());
+    }
+
+    #[test]
+    fn an_area_over_the_antimeridian_grows_on_both_sides_and_keeps_its_photos() {
+        // Taveuni, Fiji: the area runs from 179.85 E to 179.85 W (east past 180).
+        let area = Extent {
+            west: 179.85,
+            south: -16.9,
+            east: 180.15,
+            north: -16.6,
+        };
+        let e = filled_extent(area, letter(true));
+        assert!(e.west < area.west && e.east > 180.15);
+        let mut s = scene();
+        s.page = letter(true);
+        s.extent = e;
+        s.photos = vec![
+            Marker {
+                id: 1,
+                lon: 179.9,
+                lat: -16.8,
+            },
+            Marker {
+                id: 2,
+                lon: -179.9,
+                lat: -16.8,
+            },
+        ];
+        let (_, summary) = render(&s).unwrap();
+        assert_eq!(summary.photos, 2);
+    }
+
+    #[test]
+    fn the_bands_hold_their_text_inside_them() {
+        // The tallest footer (three credit lines) and both title lines stay out of the map box.
+        let mut s = scene();
+        s.page = letter(true);
+        s.attribution = vec![
+            "First credit line for a synthetic test page".into(),
+            "Second credit line for a synthetic test page".into(),
+            "Third credit line for a synthetic test page".into(),
+        ];
+        let (pdf, summary) = pdf_text(&s);
+        let [_, by, _, bh] = summary.map_box;
+        let (_, h) = s.page.size();
+        // Text baselines written by the composer: "x y Td" after "BT".
+        let ys: Vec<f64> = pdf
+            .split("BT")
+            .skip(1)
+            .filter_map(|t| {
+                let td = t.find(" Td")?;
+                t[..td].split_whitespace().nth_back(0)?.parse().ok()
+            })
+            .collect();
+        assert!(ys.len() >= 6, "{ys:?}");
+        for y in ys {
+            let below = y + 8.0 <= by;
+            let above = y - 3.0 >= by + bh && y + 12.0 <= h - 18.0;
+            assert!(
+                below || above,
+                "text at {y} meets the map box {by}..{}",
+                by + bh
+            );
         }
     }
 

@@ -63,7 +63,9 @@ The 48 bytes are exactly: range 1 is the 16 `LC_UUID` bytes; range 2 is the 32-b
 contains the UUID. The CDHash differs as a consequence. No other difference exists in the executable.
 Why the linker UUID changed is not determined (hypothesis: it depends on build path or inputs).
 
-## Findings (to file as separate issues)
+## Findings
+
+All three were addressed on `main` after this run by #246; none has been re-checked on macOS.
 
 - A. The unfinished-export notice is cut off at default size and nearly invisible at 960×600.
 - B. After a window resize the Google camera-button cover is not re-applied until the next map move.

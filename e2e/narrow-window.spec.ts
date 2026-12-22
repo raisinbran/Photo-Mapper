@@ -35,3 +35,25 @@ test('a panel over the top of the map leaves the zoom buttons uncovered', async 
     panel.y + panel.height <= zoom.y;
   expect(apart, `panel ${JSON.stringify(panel)} zoom ${JSON.stringify(zoom)}`).toBe(true);
 });
+
+test('the note about a stopped export shows its whole text in a 960 x 600 window', async ({ page }) => {
+  // The Mac V1 run (#245) saw this note cut off mid-sentence, and a thin sliver at 960 x 600.
+  await page.setViewportSize({ width: 960, height: 600 });
+  await openApp(page, {
+    interruptedExport: { folder: '/Volumes/Card/Out', checked: 'done', possibleLeftovers: ['.pm-export-9-1-0.part'] },
+  });
+  const note = page.locator('.interrupted');
+  await expect(note).toBeVisible();
+  const fits = await note.evaluate((el) => {
+    const card = el.closest('.list-card')!.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const inside = [...el.querySelectorAll('p, li, button')].every((c) => {
+      const b = c.getBoundingClientRect();
+      return b.height > 0 && b.top >= card.top - 0.5 && b.bottom <= card.bottom + 0.5;
+    });
+    return { inside, scrolls: el.scrollHeight > el.clientHeight + 1, height: r.height };
+  });
+  expect(fits.inside, JSON.stringify(fits)).toBe(true);
+  expect(fits.scrolls).toBe(false);
+  await expect(page.getByRole('button', { name: 'Dismiss' })).toBeInViewport();
+});

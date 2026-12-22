@@ -31,6 +31,7 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
+    flex: none;
     gap: var(--space-1);
     font-size: var(--text-sm);
     color: var(--color-text-muted);

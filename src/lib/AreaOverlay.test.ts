@@ -16,6 +16,7 @@ const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
   extent: { west: 1, south: -2, east: 3, north: -1 },
   paper: 'letter',
   landscape: true,
+  margin: '0.5in',
   scale: null,
   included: true,
   revision: 1,
