@@ -20,7 +20,7 @@ Other file hashes are in the macOS row of `docs/build/reproducibility.md`.
 
 | § | Check | Result | Note |
 |---|---|---|---|
-| 1 | Windows backup restore | NOT RUN | Needs the owner's backup and fixtures |
+| 1 | Windows backup restore | PASS | Run later on a build of `407a189` (0.8.1), not the build above, with a made-up Windows backup and fixtures. 40 photos (30 located, 1 flagged), 1 project, 1 tag, 1 drawing with 3 controls. Relink found 40 photos and 1 drawing with identical content. Fixtures unchanged. Online maps came back off, as designed. Minor: the drawings folder row says "(0 photos)" and its chooser says "these photos". |
 | 2 | Google maps at default size (satellite, street): camera greyed with tooltip, logo and links whole | PASS | |
 | 2 | Google full screen, links row incl. "Report a map error" | PASS | |
 | 2 | Show on map up to closest zoom (Paris) | PASS | Page fills the map |
