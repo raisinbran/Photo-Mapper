@@ -33,8 +33,18 @@ Native run on Windows 11, 150% display, app 0.8.1, main `54a7d04`, isolated prof
 | Workflow (#149), online maps as off by default: import, preview, export, publish, back up, restore, relink | PASS | 40 added, cut-off file refused; 40 exported copies match the originals; a flag set after the backup was gone after restore; 40 relinked; originals unchanged by hash. |
 | Close with and without a restore staged | PASS | Process gone within 2 s both times. Closed by window message, not a mouse click or Alt+F4. |
 
+## Added later the same day
+
+| Check | Result | Notes |
+|---|---|---|
+| Zoom to drawing with Google satellite selected | **FAIL**, fixed in PR 264 | The camera did not move. The street map zoomed correctly. |
+| The same, on the PR 264 build (54a7d04 plus the fix), Google satellite and street | PASS | Window resizing still reloads Google's map. |
+| Maximized window, Google satellite | PASS | Logo, credit and "Terms" whole. |
+| Drawing hide and show, layers off and on, remove, add again and place | PASS | Seen on the Google map, PR 264 build. |
+| Close with a restore staged, by the close-button message and by the Alt+F4 message | PASS | Posted to the app's window, not real mouse or keyboard input. Gone within 2 s each time. |
+
 Also seen: the import banner covers the map picker until dismissed.
 
 ## Not run
 
-True full screen; drawing layer toggles and remove and re-add; restore-close by real mouse click and Alt+F4; installers, installed notices and the rebuild comparison (candidate-package stage).
+Full screen without a title bar (maximized was checked); closing by real mouse click or keypress; installers, installed notices and the rebuild comparison (candidate-package stage). The frozen commit for packages must include PR 264.
