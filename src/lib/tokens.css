@@ -50,12 +50,15 @@
   --color-control-hover: #e2e5ea;
   --color-text: #1f2328;
   --color-text-muted: #4e5560;
-  --color-accent: #4149b8;
+  /* The app icon's bright blue (#20b8f0) is too light for text and lines on a light surface. */
+  --color-accent: #0077b6;
+  /* Links and pressed tags: a shade darker, to reach AA as text on the grey surfaces too. */
+  --color-accent-text: #0070ad;
   --color-on-accent: #ffffff;
   /* A printed page is white in either theme, so its preview is too. */
   --color-paper: #ffffff;
   --color-drawing: #d9480f;
-  --color-focus: #4149b8;
+  --color-focus: #0077b6;
   --color-ok: #16703b;
   --color-warning: #8a5a00;
   --color-danger: #b42020;
@@ -78,11 +81,12 @@
   --color-control-hover: #27292d;
   --color-text: #f2f3f5;
   --color-text-muted: #b5bac1;
-  --color-accent: #9aa1f7;
+  --color-accent: #20b8f0;
+  --color-accent-text: #20b8f0;
   --color-on-accent: #16171a;
   --color-paper: #ffffff;
   --color-drawing: #d9480f;
-  --color-focus: #a5abf8;
+  --color-focus: #20b8f0;
   --color-ok: #57c98a;
   --color-warning: #f0b232;
   --color-danger: #f58585;
@@ -127,6 +131,12 @@ select {
 
 h1[tabindex='-1']:focus-visible {
   outline: none;
+}
+
+/* Main (accent-filled) buttons are semibold, as in Scribe; other buttons keep the normal weight. The
+   extra :root keeps this above each component's own `font: inherit`. */
+:root button.primary {
+  font-weight: 600;
 }
 
 /* The one dropdown look: no native arrow, the shared caret on the right, and the text cut with an
