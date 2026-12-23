@@ -119,7 +119,7 @@ describe('PrintAreasPanel', () => {
     button('Add current view').click();
     await mounted!.settle();
     expect(m.addPrintArea).not.toHaveBeenCalled();
-    expect(text()).toContain('The map is still moving. Try again once it stops.');
+    expect(text()).toContain('The map is still moving.');
   });
 
   it('asks before deleting a set, and keeps it on Keep', async () => {

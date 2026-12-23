@@ -10,6 +10,8 @@ import { api, type GoogleFrame, type GooglePagePlan, type ImageryChoice, type Pr
 import { EMBED_TOP_CUT, leftCut } from './embedCover';
 import { EMBED_GRID, GOOGLE_MAXZOOM, googleMaxZoom, type GoogleMap } from './online';
 
+/** Most pictures for a page of the live preview: about the map as it is on screen, in seconds. */
+export const DRAFT_SHOTS = 4;
 /** Most pictures for one page, and for one file (as native code allows). */
 export const PAGE_SHOTS = 36;
 export const FILE_SHOTS = 600;
@@ -145,12 +147,14 @@ export const FRAME_CHANGED =
 /**
  * Captures Google's map under every page of the print `target` names, before it is prepared, and
  * names the capture in the print's imagery choice so the print uses these pictures and no others.
+ * `pageShots` is the most pictures for a page; fewer make a coarser page sooner.
  * Stops if the window changes size or the map cannot be moved where a picture needs it. Throws a
  * message the person can act on.
  */
 export async function captureGoogle(
   host: GoogleHost,
   target: { print: PrintRequest } | { publish: PublishRequest },
+  pageShots = PAGE_SHOTS,
 ): Promise<void> {
   const frame = frameOf(host);
   const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
@@ -160,7 +164,7 @@ export async function captureGoogle(
   const [left, top, width, height] = started.usable;
   const usable = { width, height };
   const offset = { x: left + width / 2 - frame.map[2] / 2, y: top + height / 2 - frame.map[3] / 2 };
-  const budget = Math.max(1, Math.min(PAGE_SHOTS, Math.floor(FILE_SHOTS / Math.max(1, pages.length))));
+  const budget = Math.max(1, Math.min(pageShots, Math.floor(FILE_SHOTS / Math.max(1, pages.length))));
   const restore = host.keep();
   try {
     // Google's page centre sits half its cut strips up and left of the map's centre.

@@ -75,14 +75,14 @@ export function printBlocked(fixtures: boolean, hasMap: boolean): string | null 
 export type CameraState = { moving: boolean; bearing: number; pitch: number; bounds: Bounds };
 
 /**
- * The area to print, from the camera at the moment the person asks for a preview, or why there is
+ * The area to print, from the camera at the moment a page is made, or why there is
  * none. A map that has not loaded yet (including one just replaced) or is still moving (dragging,
  * zooming, or flying to a photo or a drawing) is refused rather than printed from an older view.
  * The page is drawn north-up and flat, so a turned or tilted camera is refused too.
  */
 export function printArea(camera: CameraState | null): Bounds | string {
-  if (!camera) return 'The map is still loading. Preview the page again in a moment.';
-  if (camera.moving) return 'The map is still moving. Preview the page again once it stops.';
+  if (!camera) return 'The map is still loading.';
+  if (camera.moving) return 'The map is still moving.';
   if (Math.abs(camera.bearing) > 1e-9 || Math.abs(camera.pitch) > 1e-9) {
     return 'The map is turned or tilted, and the page can only be published north-up and flat.';
   }
@@ -110,15 +110,54 @@ export function checkPagesLine(pages: number[]): string | null {
   const list =
     pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.slice(0, -1).join(', ')} and ${pages[pages.length - 1]}`;
   const which = pages.length === 1 ? 'that page' : 'those pages';
-  return `Google's map looked blank in part of ${list}. It may not have finished drawing, or it may be open water or empty land there. Check ${which} before saving.`;
+  return `Google's map looks blank in part of ${list}. Check ${which} before saving.`;
 }
 
 export function canSavePreview(image: PreviewImage): boolean {
   return image === 'shown';
 }
 
-export const PREVIEW_FAILED =
-  'The preview could not be shown, so this page cannot be saved. Choose Change settings and make the preview again.';
+export const PREVIEW_FAILED = 'The preview could not be shown.';
+
+/** How long the settings and the map must stay unchanged before the live preview is made again. */
+export const PREVIEW_DELAY_MS = 500;
+
+/** Longitudes and latitudes closer than this (about 0.1 mm) are the same view. */
+const SAME_DEG = 1e-9;
+
+/**
+ * `r` with the last request's extent when both show the same view. A camera moved away and back
+ * (as a capture of Google's map does) can differ in the last digits, and that is no new page.
+ */
+export function steady(r: PrintRequest, last: PrintRequest | null): PrintRequest {
+  if (!last) return r;
+  const a = r.extent;
+  const b = last.extent;
+  const same = (['west', 'south', 'east', 'north'] as const).every((k) => Math.abs(a[k] - b[k]) < SAME_DEG);
+  return same ? { ...r, extent: b } : r;
+}
+
+/** What a page is made from; two requests with the same key make the same page. */
+export function pageKey(r: PrintRequest): string {
+  return JSON.stringify({ ...r, imagery: r.imagery && { ...r.imagery, capture: undefined } });
+}
+
+/** What pictures of Google's map are taken for: the map box, whatever is drawn or written over it. */
+export function captureKey(r: PrintRequest): string {
+  return JSON.stringify([r.imagery?.source, r.paper, r.landscape, r.margin, r.extent]);
+}
+
+let last: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs print work one piece at a time, across both publish panels: native code refuses a page
+ * while another is being made, and a panel can close while its page still is.
+ */
+export function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const run = last.then(work);
+  last = run.catch(() => {});
+  return run;
+}
 
 /**
  * The request for the page the map shows now: each photo at the position it is drawn, and each
@@ -152,7 +191,7 @@ export function previewLine(p: PrintPreview): string {
   const { photos, paths } = p.summary;
   const parts = [plural(photos, 'photo', 'photos')];
   if (paths > 0) parts.push(plural(paths, 'drawing line or area', 'drawing lines and areas'));
-  return `The page shows ${parts.join(' and ')}.`;
+  return `${parts.join(', ')}.`;
 }
 
 /** What saving did, in a sentence, and a note when a temporary copy was left behind. */

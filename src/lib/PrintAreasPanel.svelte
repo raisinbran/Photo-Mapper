@@ -20,7 +20,7 @@
     type AreaHost,
     type PageSettings,
   } from './printAreas';
-  import { canSavePreview, checkPagesLine, DEFAULT_MARGIN, MARGINS, PAPERS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
+  import { canSavePreview, checkPagesLine, DEFAULT_MARGIN, inTurn, MARGINS, PAPERS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
   import type { PrintableMap } from './online';
@@ -209,7 +209,7 @@
   function addView() {
     const b = printArea(camera());
     if (typeof b === 'string') {
-      error = b.replace('Preview the page again', 'Try again');
+      error = b;
       return;
     }
     void add(printExtent(b));
@@ -265,8 +265,10 @@
     const key = keyPage ? { paper: keyPaper, landscape: keyLandscape, margin: keyMargin } : null;
     const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery);
     try {
-      if (before) await before(request);
-      const p = await api.preparePublish(request);
+      const p = await inTurn(async () => {
+        if (before) await before(request);
+        return api.preparePublish(request);
+      });
       preview = p;
       previewAreas = includedAreas(set);
       previewKey = key !== null;
@@ -572,7 +574,7 @@
     {/if}
     {#if image === 'failed'}
       <p class="error" role="alert">
-        This page could not be shown, so the file cannot be saved from here.
+        This page could not be shown.
         <button class="btn" onclick={() => showPage(pageIndex)} disabled={working}>Try this page again</button>
       </p>
     {/if}

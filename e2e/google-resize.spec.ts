@@ -56,13 +56,11 @@ test('a print started while Google’s page reloads after a resize waits for the
     const pm = (window as unknown as { __pm: { googlePages: unknown[] } }).__pm;
     pm.googlePages = [{ west: lngOf(x - half), east: lngOf(x + half), north: latOf(y - half), south: latOf(y + half), width: 100, height: 100 }];
   }, src);
-  await page.getByRole('button', { name: 'Publish' }).click();
-
   // A height-only resize keeps the address, so the replacement differs only in the size it is for.
   held = new Promise((done) => (release = done));
   await page.setViewportSize({ width: 1280, height: 740 });
   await expect(page.locator('.embed iframe.loading')).toHaveAttribute('src', src);
-  await page.getByRole('button', { name: 'Preview page' }).click();
+  await page.getByRole('button', { name: 'Publish' }).click();
   await page.waitForTimeout(3000);
   expect(await calls(page, 'capture_google_view'), 'captured the old page').toEqual([]);
 

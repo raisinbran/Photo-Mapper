@@ -55,7 +55,6 @@ test('a page loaded for a print keeps Google’s whole row, and the live map ret
   // What each picture would show is read from the page on screen when it is asked for.
   const whole = page.frameLocator('.embed iframe:not(.loading):not([name])');
   await page.getByRole('button', { name: 'Publish' }).click();
-  await page.getByRole('button', { name: 'Preview page' }).click();
   await expect(whole.getByText('Raccourcis clavier')).toHaveCSS('display', /inline|block/, { timeout: 15_000 });
   expect(await whole.locator('.gm-style-cc, .gm-inset-map, gmp-internal-camera-control').evaluateAll((all) => all.map((e) => getComputedStyle(e).display))).not.toContain('none');
   await expect.poll(async () => (await calls(page, 'capture_google_view')).length, { timeout: 20_000 }).toBeGreaterThan(0);

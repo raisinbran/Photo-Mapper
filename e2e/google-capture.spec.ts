@@ -49,7 +49,6 @@ test('a capture loads pages ahead, unseen, and shows each one alone for its own 
     };
   }, PICTURES);
   await page.getByRole('button', { name: 'Publish' }).click();
-  await page.getByRole('button', { name: 'Preview page' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'captured' })).toBeVisible({ timeout: 40_000 });
 
   const { shots, most } = await page.evaluate(() => {
@@ -71,6 +70,9 @@ test('a capture loads pages ahead, unseen, and shows each one alone for its own 
   // The waits overlap: one after another they take over 2 s a picture.
   const each = (shots[PICTURES - 1].at - shots[0].at) / (PICTURES - 1);
   expect(each).toBeLessThan(1500);
+  // The map going back where it was does not start the failed capture again.
+  await page.waitForTimeout(1500);
+  expect(await calls(page, 'plan_google_print')).toHaveLength(1);
   // Nothing loaded ahead stays behind.
   await expect(page.locator('.embed iframe')).toHaveCount(1);
 });

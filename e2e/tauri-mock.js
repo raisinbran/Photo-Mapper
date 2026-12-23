@@ -38,6 +38,16 @@
     list_drawings: () => [],
     list_groups: () => [],
     list_print_sets: () => [],
+    prepare_print: ({ request }) => {
+      const [w, h] = request.landscape ? [792, 612] : [612, 792];
+      return {
+        token: calls.filter((c) => c.cmd === 'prepare_print').length,
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="#fff"/><rect x="36" y="80" width="${w - 72}" height="${h - 150}" fill="#dde6ea" stroke="#333"/><text x="36" y="60" font-size="20">${request.title}</text></svg>`,
+        widthPt: w, heightPt: h, summary: { photos: request.photos.length, paths: 0, mapBox: [0, 0, 1, 1], scaleBarM: 100 },
+        suggestedName: 'map.pdf', bytes: 2048, pages: 1, checkPages: [],
+      };
+    },
+    save_print: () => ({ fileName: 'map.pdf', bytes: 2048, replaced: false, tempLeft: null }),
     // The test sets window.__pm.googlePages to the pages a print over Google's map is captured for.
     plan_google_print: ({ request }) => ({
       session: 1,
