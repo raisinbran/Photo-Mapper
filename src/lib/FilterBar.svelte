@@ -110,6 +110,7 @@
           From
           <input
             type="date"
+            class:unset={!filters.from}
             bind:value={filters.from}
             max={filters.to || undefined}
             disabled={filters.undated === 'only'}
@@ -119,6 +120,7 @@
           To
           <input
             type="date"
+            class:unset={!filters.to}
             bind:value={filters.to}
             min={filters.from || undefined}
             disabled={filters.undated === 'only'}
@@ -240,6 +242,13 @@
     gap: var(--space-2);
     flex: 1 1 100%;
     min-width: 0;
+  }
+  /* macOS shows today as an empty box's hint, and after a screen switch draws it in the full text
+     colour, so it looked like a set date. Keep the hint faint until the box is being filled in. */
+  .dates input.unset:not(:focus-within)::-webkit-datetime-edit-year-field,
+  .dates input.unset:not(:focus-within)::-webkit-datetime-edit-month-field,
+  .dates input.unset:not(:focus-within)::-webkit-datetime-edit-day-field {
+    color: color-mix(in srgb, var(--color-text) 45%, transparent);
   }
   /* Many tags scroll inside about two rows, so the photo list stays in reach. */
   .area {
