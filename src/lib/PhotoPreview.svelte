@@ -45,6 +45,8 @@
     display: grid;
     place-items: center;
     height: 180px;
+    /* The panel above the list scrolls; without this the preview is squeezed to a line. */
+    flex-shrink: 0;
     border-radius: var(--radius-control);
     background: var(--color-card-inset);
     overflow: hidden;

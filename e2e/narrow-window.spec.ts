@@ -76,3 +76,11 @@ test('the paper name stays readable on the publish panel in a 960 x 600 window',
   const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
   expect((await box(paper)).width).toBeGreaterThanOrEqual(10 * rem);
 });
+
+test('the selected photo keeps a full-height preview at 960 x 600', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await openApp(page);
+  await page.getByText('SYN_0001.jpg').first().click();
+  const preview = page.locator('.list-card .preview');
+  expect((await box(preview)).height).toBeCloseTo(180, 0);
+});

@@ -1383,6 +1383,7 @@
   /* Holds the preview's space before a photo is selected, so the list does not jump. */
   .preview-slot {
     height: 180px;
+    flex-shrink: 0;
     border-radius: var(--radius-control);
     background: var(--color-card-inset);
   }
