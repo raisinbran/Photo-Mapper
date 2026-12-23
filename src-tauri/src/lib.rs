@@ -1531,7 +1531,7 @@ async fn save_print(
     .map_err(|e| format!("Saving the page stopped unexpectedly: {e}"))?
 }
 
-/// The library's source folders with how many photos each holds and how many are missing.
+/// The library's source folders with how many photos and drawings each holds and how many are missing.
 #[tauri::command]
 fn list_roots(state: tauri::State<'_, AppState>) -> CmdResult<Vec<catalog::RootInfo>> {
     lock(&state)?.roots().map_err(|e| e.to_string())
@@ -1551,7 +1551,7 @@ async fn relink_root(
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("Choose the folder these photos moved to")
+            .set_title("Choose the folder these files moved to")
             .blocking_pick_folder()
         else {
             return Ok(None);

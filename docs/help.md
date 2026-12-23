@@ -100,13 +100,13 @@ Go to **Settings > Library > Back up library…**, choose a folder and check the
 3. Quit and reopen Photo Mapper. The app checks the staged copy again and keeps the previous library and its database side files in a `previous-<UTC time>` folder. Read the restore result in Settings. It does not delete the previous library automatically.
 4. If original files are missing, make the files available and relink the folders as needed. Do not manually overwrite a live catalog with the backup. If startup reports that a restore cannot resume, keep the library and previous-library folders intact and investigate the message before making changes.
 
-Only one app instance can open a given library at a time. Moving a library between operating systems and recovery after power loss remain unverified. See [Library backup](library-backup.md) for technical details.
+Only one app instance can open a given library at a time. A Windows backup has been restored on a Mac; the other direction and recovery after power loss remain unverified. See [Library backup](library-backup.md) for technical details.
 
 ### Relink moved source folders
 
 Go to **Settings > Library > Source folders**. For the relevant folder, click **Choose new folder…** and select its new location. Keep the same relative file names and contents. The app checks the original bytes against its catalog for both photos and CAD drawings. If any matching-name file differs, or none matches, nothing is changed. Files absent from the new location remain missing. You can choose the same folder again to check files copied there later. A location already used by a different source folder is refused. Relinking neither moves nor copies originals and cannot merge folders. It can take time and cannot be cancelled.
 
-The current native relinking workflow is unverified on macOS and Windows. See [Relinking source folders](relink-source-folders.md) for technical details.
+See [Relinking source folders](relink-source-folders.md) for technical details.
 
 ## Add a CAD overlay
 

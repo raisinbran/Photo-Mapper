@@ -50,4 +50,6 @@ test('an unreadable library shows the error and no list', async ({ page }) => {
   await openApp(page, { failures: { app_info: 'disk unreadable' } }).catch(() => undefined);
   await expect(page.getByRole('alert')).toContainText('The library could not be opened: disk unreadable');
   await expect(page.getByRole('listbox', { name: 'Photos' }).getByRole('option')).toHaveCount(0);
+  // Nothing else explains the empty map, so this note has no Dismiss button.
+  await expect(page.getByRole('alert').getByRole('button', { name: 'Dismiss' })).toHaveCount(0);
 });

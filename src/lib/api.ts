@@ -149,7 +149,7 @@ export type RestoreState = {
   applied: { photos: number; previous: string | null } | null;
 };
 
-export type RootInfo = { id: number; label: string; path: string; photos: number; missing: number };
+export type RootInfo = { id: number; label: string; path: string; photos: number; drawings: number; missing: number };
 
 export type DrawingWarning = { code: string; subject: string; count: number };
 export type DrawingLayer = { name: string; visible: boolean };
