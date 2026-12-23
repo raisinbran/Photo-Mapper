@@ -277,7 +277,7 @@
   }
   .tag[aria-pressed='true'] {
     border-color: var(--color-accent);
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
   .hint {
     margin: 0;
