@@ -109,7 +109,7 @@ export function relinkLine(r: Relinked): string {
 /** One folder's line in the list. */
 export function rootLine(r: RootInfo): string {
   const missing = r.missing > 0 ? `, ${r.missing} missing` : '';
-  return `${r.path} (${photos(r.photos)}${missing})`;
+  return `${r.path} (${files(r.photos + r.drawings, r.drawings)}${missing})`;
 }
 
 /** What to say when the list has no folders: only a successful read means the library is empty. */

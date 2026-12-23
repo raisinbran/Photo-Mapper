@@ -133,6 +133,9 @@
   /** The map shown now: when it was made and first idle (see readyText). */
   let readiness = $state<Readiness>({ readyMs: null, startedMs: null });
   const readyMs = $derived(readiness.readyMs);
+  /** The library could not be opened: stays on screen, since nothing else explains the empty map. */
+  let openError = $state<string | null>(null);
+  /** The last failed action, until it is dismissed or an import or export starts. */
   let error = $state<string | null>(null);
   let mapView = $state<MapView>();
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
@@ -253,7 +256,7 @@
       info = await api.appInfo();
       await loadPoints();
     } catch (e) {
-      error = `The library could not be opened: ${e}`;
+      openError = `The library could not be opened: ${e}`;
       return;
     }
     try {
@@ -421,6 +424,7 @@
     cancelling = false;
     importProgress = null;
     importReport = null;
+    error = null;
     try {
       const report = await api.importPhotos((p) => (importProgress = p));
       if (report) {
@@ -545,6 +549,7 @@
     exportProgress = null;
     exportReport = null;
     exportPreview = null;
+    error = null;
     try {
       const preview = await api.exportPreview(exportSnapshot.items.map((i) => i.id));
       exportPreview = preview;
@@ -863,7 +868,7 @@
             />
           {/key}
         {/if}
-        {#if info && !mapMounted && !error}
+        {#if info && !mapMounted && !openError && !error}
           <p class="empty map-empty">
             {#if counts && counts.total > 0 && points.some(isLocated)}
               The photos with a location all have a missing original, and those are hidden.
@@ -923,8 +928,13 @@
             />
           {/if}
         {/if}
-        {#if error}
-          <div class="error" role="alert">{error}</div>
+        {#if openError || error}
+          <div class="error" role="alert">
+            <span>{openError ?? error}</span>
+            {#if !openError}
+              <button onclick={() => (error = null)}>Dismiss</button>
+            {/if}
+          </div>
         {/if}
       </section>
 
@@ -1209,11 +1219,28 @@
     bottom: var(--space-card-pad);
     transform: translateX(-50%);
     max-width: 640px;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
     padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-control);
     background: var(--color-surface-raised);
     box-shadow: var(--shadow-overlay);
     color: var(--color-danger);
+  }
+  .error span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .error button {
+    flex: none;
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+    cursor: pointer;
   }
   .map-empty {
     position: absolute;

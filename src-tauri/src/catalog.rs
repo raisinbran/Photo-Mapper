@@ -137,6 +137,8 @@ pub struct RootInfo {
     pub label: String,
     pub path: String,
     pub photos: i64,
+    pub drawings: i64,
+    /// Missing photos and drawings together.
     pub missing: i64,
 }
 
@@ -188,13 +190,17 @@ impl Store {
         )?)
     }
 
-    /// Every source folder with how many photos it holds and how many of those are missing.
+    /// Every source folder with how many photos and drawings it holds and how many are missing.
     pub fn roots(&self) -> Result<Vec<RootInfo>> {
         let mut stmt = self.conn().prepare(
-            "SELECT r.id, r.label, r.path, count(p.id),
-                    coalesce(sum(p.file_state = 'missing'), 0)
-             FROM source_root r LEFT JOIN photo p ON p.root_id = r.id
-             GROUP BY r.id ORDER BY r.id",
+            "SELECT r.id, r.label, r.path,
+                    (SELECT count(*) FROM photo p WHERE p.root_id = r.id),
+                    (SELECT count(*) FROM drawing d WHERE d.root_id = r.id),
+                    (SELECT count(*) FROM photo p
+                      WHERE p.root_id = r.id AND p.file_state = 'missing')
+                    + (SELECT count(*) FROM drawing d
+                        WHERE d.root_id = r.id AND d.file_state = 'missing')
+             FROM source_root r ORDER BY r.id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(RootInfo {
@@ -202,7 +208,8 @@ impl Store {
                 label: r.get(1)?,
                 path: r.get(2)?,
                 photos: r.get(3)?,
-                missing: r.get(4)?,
+                drawings: r.get(4)?,
+                missing: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
