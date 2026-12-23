@@ -488,7 +488,7 @@ export const api = {
   planGooglePrint: (target: ({ print: PrintRequest } | { publish: PublishRequest }) & { frame: GoogleFrame }) =>
     invoke<GooglePrintStarted>('plan_google_print', { request: target }),
   /** Takes a picture of the window and keeps the map's part for one page of that print. */
-  captureGoogleView: (capture: GoogleCapture) => invoke<void>('capture_google_view', { capture }),
+  captureGoogleView: (capture: GoogleCapture) => invoke<boolean>('capture_google_view', { capture }),
   /** Page `page` (from 0) of the file `token` names. */
   printPagePreview: (token: number, page: number) =>
     invoke<PrintPagePreview>('print_page_preview', { token, page }),

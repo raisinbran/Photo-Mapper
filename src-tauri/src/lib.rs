@@ -1280,15 +1280,15 @@ fn google_session_current(
 }
 
 /// Takes a picture of the window and keeps the map's part of it, and Google's credit line, for one
-/// page of the print that `plan_google_print` started. The picture itself never leaves native
-/// code. Checked again once the picture is taken, so a print started, ended or turned off
+/// page of the print that `plan_google_print` started. Says false, keeping nothing, while Google's
+/// map is still drawing: the window then asks again. The picture itself never leaves native code. Checked again once the picture is taken, so a print started, ended or turned off
 /// meanwhile never gets it.
 #[tauri::command]
 async fn capture_google_view(
     app: tauri::AppHandle,
     webview: tauri::Webview,
     capture: GoogleCapture,
-) -> CmdResult<()> {
+) -> CmdResult<bool> {
     {
         let state = app.state::<AppState>();
         let slot = state
@@ -1310,7 +1310,11 @@ async fn capture_google_view(
             .ok_or("No PDF over Google's map is being made.")?;
         let frame = *session.frame();
         let (part, credit) = frame.parts(&shot, cfg!(target_os = "macos"))?;
-        session.add(capture.page, &part, capture.bounds, credit)
+        if !session.settled(capture.page, &part, capture.bounds, &credit) {
+            return Ok(false);
+        }
+        session.add(capture.page, &part, capture.bounds, credit)?;
+        Ok(true)
     })
     .await
     .map_err(|e| format!("Capturing the map stopped unexpectedly: {e}"))?
