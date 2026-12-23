@@ -59,7 +59,7 @@
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
-  import { captureGoogle, needsCapture } from './lib/googleCapture';
+  import { captureGoogle, DRAFT_SHOTS, needsCapture } from './lib/googleCapture';
   import PhotoPreview from './lib/PhotoPreview.svelte';
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
@@ -499,11 +499,12 @@
   }
 
   /**
-   * The page for the map's view at the moment the person asks for a preview. The area is read
-   * from the map's camera now, never from the last view it reported, which can be out of date
-   * while the camera moves or after the map is replaced.
+   * The page for the map's view now. The area is read from the map's camera, never from the last
+   * view it reported, which can be out of date while the camera moves or after the map is replaced.
+   * Reading `bounds` makes the live preview follow the map each time it stops.
    */
   function printRequest() {
+    void bounds;
     const why = printBlocked(fixtures, mapMounted);
     if (why) return why;
     const area = printArea(mapView?.camera() ?? null);
@@ -523,12 +524,12 @@
   }
 
   /** Captures Google's map for the pages first, when Google's map is what they print over. */
-  async function beforePrint(target: { print: PrintRequest } | { publish: PublishRequest }) {
+  async function beforePrint(target: { print: PrintRequest } | { publish: PublishRequest }, draft = false) {
     const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
     if (!needsCapture(choice)) return;
     const host = mapView?.googleHost();
     if (!host) throw "Google's map is not shown on the map now. Show it, or untick \"Include the map imagery\".";
-    await captureGoogle(host, target);
+    await captureGoogle(host, target, draft ? DRAFT_SHOTS : undefined);
   }
 
   function closePrint() {
@@ -819,7 +820,7 @@
     <button
       class="nav"
       disabled={printWhyNot !== null || printOpen || exportStage !== null}
-      use:tooltip={printWhyNot ?? 'Make a PDF of the map as it is shown now.'}
+      use:tooltip={printWhyNot ?? 'Make a PDF of this map.'}
       onclick={openPrint}
     >
       <Icon name="publish" /> Publish
@@ -904,7 +905,7 @@
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
               request={printRequest}
-              before={(r) => beforePrint({ print: r })}
+              before={(r, draft) => beforePrint({ print: r }, draft)}
               onareas={() => (printMode = 'areas')}
               ondismiss={closePrint}
             />

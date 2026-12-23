@@ -156,9 +156,9 @@ describe('print text', () => {
     checkPages: [],
   });
   it('says what the page holds', () => {
-    expect(previewLine(preview(1, 0))).toBe('The page shows 1 photo.');
-    expect(previewLine(preview(0, 1))).toBe('The page shows 0 photos and 1 drawing line or area.');
-    expect(previewLine(preview(12, 30))).toBe('The page shows 12 photos and 30 drawing lines and areas.');
+    expect(previewLine(preview(1, 0))).toBe('1 photo.');
+    expect(previewLine(preview(0, 1))).toBe('0 photos, 1 drawing line or area.');
+    expect(previewLine(preview(12, 30))).toBe('12 photos, 30 drawing lines and areas.');
   });
   it('says what saving did, and names a temporary copy left behind', () => {
     expect(savedLines({ fileName: 'a.pdf', bytes: 1, replaced: false, tempLeft: null })).toEqual({ text: 'Saved a.pdf.', left: null });

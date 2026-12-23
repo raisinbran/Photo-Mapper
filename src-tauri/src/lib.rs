@@ -140,7 +140,7 @@ struct AppState {
     /// `print_admit`).
     print_busy: AtomicBool,
     /// The pages of a print over Google's map and the window pictures taken for them so far,
-    /// from `plan_google_print` until `prepare_print` or `prepare_publish` uses them.
+    /// from `plan_google_print` until the next print over Google's map starts.
     google_print: Mutex<Option<print::google::Session>>,
     /// The number of the last print over Google's map that was started.
     google_sessions: std::sync::atomic::AtomicU64,
@@ -1141,13 +1141,14 @@ fn add_google(
     choice: &print::imagery::ImageryChoice,
     epoch: u64,
 ) -> CmdResult<Vec<usize>> {
-    let session = state
+    let mut slot = state
         .google_print
         .lock()
-        .map_err(|_| "Google's map could not be used.".to_string())?
-        .take()
+        .map_err(|_| "Google's map could not be used.".to_string())?;
+    let session = slot
+        .as_mut()
         .ok_or("Google's map was not captured for these pages. Make the pages again.")?;
-    google_session_fits(&state.consent, &session, choice, epoch)?;
+    google_session_fits(&state.consent, session, choice, epoch)?;
     session.finish(
         &mut draft.scenes,
         print::imagery::PRINT_DPI,

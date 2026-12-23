@@ -874,9 +874,10 @@ impl Session {
 
     /// Puts the captured imagery under each page, with Google's credit over it, and returns the pages
     /// (from 0) with a picture that may not show Google's map, for the person to check. Refused
-    /// when the pages are no longer the ones captured, or a page is not wholly covered.
+    /// when the pages are no longer the ones captured, or a page is not wholly covered. The imagery
+    /// stays in the session, so the same pages with another title can be made without new pictures.
     pub fn finish(
-        mut self,
+        &mut self,
         scenes: &mut [Scene],
         dpi: f64,
         max_side: u32,
@@ -888,15 +889,15 @@ impl Session {
             );
         }
         self.finish_current()?;
-        for (scene, done) in scenes.iter_mut().zip(self.done) {
-            let (jpeg, lines) = done.ok_or(
+        for (scene, done) in scenes.iter_mut().zip(&self.done) {
+            let (jpeg, lines) = done.as_ref().ok_or(
                 "Google's map was not captured for every page. Make the pages again, and keep the \
                  map on screen until it is done.",
             )?;
-            scene.map_credit = combine(&lines)?;
-            scene.backdrop = Some(jpeg);
+            scene.map_credit = combine(lines)?;
+            scene.backdrop = Some(jpeg.clone());
         }
-        let mut uncertain = self.uncertain;
+        let mut uncertain = self.uncertain.clone();
         uncertain.sort_unstable();
         Ok(uncertain)
     }
@@ -1140,6 +1141,17 @@ mod tests {
         s.add(0, &solid([200, 0, 0]), west, plain()).unwrap();
         s.add(0, &solid([0, 0, 200]), east, plain()).unwrap();
         s.finish(&mut scenes, 50.0, 4000).unwrap();
+        // The same page under another title is made from the same pictures; another page is not.
+        let mut again = vec![scene(strip_area())];
+        again[0].title = "Another title".into();
+        s.finish(&mut again, 50.0, 4000).unwrap();
+        assert_eq!(
+            again[0].backdrop.as_ref().unwrap().bytes,
+            scenes[0].backdrop.as_ref().unwrap().bytes
+        );
+        let mut other = vec![scene(strip_area())];
+        other[0].page.margin_pt = 72.0;
+        assert!(s.finish(&mut other, 50.0, 4000).is_err());
         let img = backdrop(&scenes[0]);
         let (w, h) = img.dimensions();
         let left = img.get_pixel(w / 4, h / 2).0;
@@ -1474,9 +1486,9 @@ mod tests {
         s.add(1, &textured(3), west, plain()).unwrap();
         // Page 0 was finished when page 1 began; it cannot be added to again.
         assert!(s.add(0, &textured(5), west, plain()).is_err());
-        let one = session(plans2.clone());
+        let mut one = session(plans2.clone());
         assert!(one.finish(&mut scenes, 50.0, 4000).is_err());
-        let changed = session(plans2);
+        let mut changed = session(plans2);
         scenes[1].extent.east += 0.01;
         let err = changed.finish(&mut scenes, 50.0, 4000).unwrap_err();
         assert!(err.contains("changed"), "{err}");
