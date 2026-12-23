@@ -270,7 +270,7 @@
     border: 2px solid var(--color-text-muted);
   }
   .frame.chosen {
-    border-color: var(--color-accent-strong);
+    border-color: var(--color-accent);
     border-width: 3px;
   }
   .frame.left-out {
@@ -336,7 +336,7 @@
     position: absolute;
     width: 12px;
     height: 12px;
-    border: 2px solid var(--color-accent-strong);
+    border: 2px solid var(--color-accent);
     background: var(--color-surface-raised);
     pointer-events: auto;
   }

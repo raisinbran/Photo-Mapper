@@ -224,7 +224,7 @@
     flex: 1 1 100%;
   }
   .more[aria-expanded='true'] {
-    border-color: var(--color-accent-strong);
+    border-color: var(--color-accent);
   }
   .more-filters {
     display: flex;
@@ -278,8 +278,8 @@
     flex-shrink: 0;
   }
   .tag[aria-pressed='true'] {
-    border-color: var(--color-accent-strong);
-    color: var(--color-accent-strong);
+    border-color: var(--color-accent);
+    color: var(--color-accent);
   }
   .hint {
     margin: 0;

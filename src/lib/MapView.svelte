@@ -595,8 +595,7 @@
   function applyPalette() {
     if (!map) return;
     const accent = cssVar('--color-accent');
-    // Dark in both themes: the bright markers need it to stand out on light map tiles.
-    const ring = cssVar('--color-on-accent');
+    const ring = cssVar('--color-card');
     map.setPaintProperty('background', 'background-color', cssVar('--color-card-inset'));
     map.setPaintProperty('graticule', 'line-color', cssVar('--color-border'));
     for (const id of ['clusters', 'points']) {
@@ -1563,7 +1562,7 @@
     background: var(--color-card);
   }
   :global(.pm-thumb.selected) {
-    border-color: var(--color-accent-strong);
+    border-color: var(--color-accent);
     border-width: 2px;
   }
   :global(.pm-thumb img) {

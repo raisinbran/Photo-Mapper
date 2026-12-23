@@ -241,7 +241,7 @@
   button.link {
     border: none;
     background: none;
-    color: var(--color-accent-strong);
+    color: var(--color-accent);
     padding: 0;
     height: auto;
   }

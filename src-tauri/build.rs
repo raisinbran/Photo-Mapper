@@ -99,7 +99,7 @@ fn write_if_changed(path: &Path, bytes: &[u8]) {
     }
 }
 
-/// A rounded blue tile (the light theme's `--color-accent`) with a white map pin dot, drawn per pixel.
+/// A rounded blue tile (the dark theme's `--color-accent`) with a white map pin dot, drawn per pixel.
 fn icon_png(size: u32) -> Vec<u8> {
     let s = size as f32;
     let mut raw = Vec::with_capacity((size * (size * 4 + 1)) as usize);

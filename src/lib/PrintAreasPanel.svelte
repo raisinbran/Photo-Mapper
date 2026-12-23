@@ -760,6 +760,6 @@
   }
   .btn.danger {
     background: var(--color-danger);
-    color: var(--color-on-danger);
+    color: var(--color-on-accent);
   }
 </style>

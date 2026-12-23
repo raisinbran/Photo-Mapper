@@ -208,7 +208,7 @@
   }
   progress {
     width: 100%;
-    accent-color: var(--color-accent-strong);
+    accent-color: var(--color-accent);
   }
   .btn {
     flex: none;
