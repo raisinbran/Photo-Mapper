@@ -116,7 +116,7 @@
   {#if selectedId !== null}
     <p class="hint summary">
       {#if memberOf.length === 0}
-        This photo is in no project and has no tags.
+        No projects or tags yet.
       {:else}
         {@const projects = memberOf.filter((g) => g.kind === 'project').map((g) => g.name)}
         {@const tags = memberOf.filter((g) => g.kind === 'tag').map((g) => g.name)}

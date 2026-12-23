@@ -14,8 +14,8 @@
   let { groups, enabled, oncreate, onrename, ondelete }: Props = $props();
 
   const KINDS = [
-    { kind: 'project', title: 'Projects', one: 'project', hint: 'For example a site or a job. A photo can be in several projects.' },
-    { kind: 'tag', title: 'Tags', one: 'tag', hint: 'For example "damage" or "before". A photo can have several tags.' },
+    { kind: 'project', title: 'Projects', one: 'project', hint: 'For example, a site or a job.' },
+    { kind: 'tag', title: 'Tags', one: 'tag', hint: 'For example, "damage" or "before".' },
   ] as const;
 
   let busy = $state(false);
@@ -82,14 +82,13 @@
 
 <div class="screen" bind:this={root}>
   <h1>Projects and tags</h1>
-  <p class="intro">
-    Group photos without moving or changing them. Add photos on the Map screen: choose the selected
-    photo or every listed photo, then a project or tag. Then filter the list by project or tag. Names
-    can be up to 128 characters. Two projects, or two tags, can't have names that differ only in
-    capital letters; a project and a tag may share a name.
-  </p>
+  <ol class="intro steps">
+    <li>Add a project or tag below.</li>
+    <li>On the <strong>Map</strong> screen, select a photo, pick the project or tag, and click <strong>Add</strong>.</li>
+    <li>To see only those photos, pick it under <strong>More filters</strong>.</li>
+  </ol>
   {#if !enabled}
-    <p class="problem" role="status">Import photos first. The sample points can't be put in projects or tagged.</p>
+    <p class="problem" role="status">Import photos first. Sample points can't be grouped.</p>
   {/if}
   {#if note}
     <p class:problem={note.error} role={note.error ? 'alert' : 'status'}>{note.text}</p>
@@ -241,6 +240,13 @@
     align-items: center;
     gap: var(--space-2);
     margin: 0;
+  }
+  .steps {
+    padding-left: var(--space-5);
+    margin-bottom: var(--space-2);
+  }
+  .steps li {
+    display: list-item;
   }
   .name {
     overflow-wrap: anywhere;

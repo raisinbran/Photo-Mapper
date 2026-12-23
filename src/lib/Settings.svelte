@@ -72,7 +72,6 @@
     $props();
 
   const EXAMPLE = 'https://tiles.example.com/{z}/{x}/{y}.jpg';
-  const FLIPPED = '{-y}';
   let template = $state('');
   let creditText = $state('');
 
@@ -88,8 +87,8 @@
   /** Typed keys, cleared as soon as one is saved; nothing else in the window keeps them. */
   let keyText = $state<Record<KeyedService, string>>({ esri: '', maptiler: '' });
   const KEYED: { id: KeyedService; name: string; account: string }[] = [
-    { id: 'esri', name: 'Esri', account: 'a free ArcGIS Location Platform account (an API key with Basemaps turned on)' },
-    { id: 'maptiler', name: 'MapTiler', account: 'a free MapTiler Cloud account (the Free plan, non-commercial use only)' },
+    { id: 'esri', name: 'Esri', account: 'From a free ArcGIS Location Platform account, with Basemaps turned on for the key.' },
+    { id: 'maptiler', name: 'MapTiler', account: 'From a free MapTiler Cloud account, for non-commercial use only.' },
   ];
   async function saveKey(id: KeyedService) {
     if (await onsavekey(id, keyText[id])) keyText[id] = '';
@@ -166,7 +165,7 @@
           : `Deleted ${r.files} cached map tile${r.files === 1 ? '' : 's'} (${(r.bytes / 1048576).toFixed(1)} MiB).` +
             (online ? ' The map in view caches tiles again as it loads them.' : '')) +
         (left > 0
-          ? ` ${left} cache file${left === 1 ? '' : 's'} could not be deleted; close anything that may be using them and delete again.`
+          ? ` ${left} cache file${left === 1 ? '' : 's'} could not be deleted. Try again.`
           : '');
     } catch (e) {
       cleared = `The cache could not be cleared: ${e}`;
@@ -213,123 +212,118 @@
       />
       Show an online map under my photos
     </label>
-    <p class="note">
-      Off by default and set per library. Pick the map in the corner of the map: US aerial photos
-      from the U.S. Geological Survey (USGS), a worldwide 2016 satellite map from EOX (about 10 m
-      per pixel, so too soft for site detail), Google's satellite or street map, or the
-      OpenStreetMap street map. None of these needs an account or key. While on, each map view
-      requests the visible tiles from the chosen service's public servers, which can see the map
-      area you look at and your network address. No photos or photo details are sent, but the view
-      is: Show on map centres the view on a photo, so the service can work out where that photo is. The Google
-      maps are Google's own embedded map page shown under your photos: Google sees the map area
-      and your network address and may set its own cookies, and is sent the view's centre rounded
-      to a grid (within about 20 m at the closest zoom, more when zoomed out), and the map moves in
-      whole zoom steps.
-      Publishing over an online map is on by default whenever one is shown ("Include the map imagery"
-      in the Publish panel): for Google's maps the app captures Google's map from this window, page by
-      page, and puts those pictures and Google's credit in the PDF; untick it for pages on white.
-      The map stays blank when this is off, and nothing is requested at
-      launch or import. The services are best effort and may pause or refuse requests; tiles are
-      cached on this computer.
-    </p>
-    {#if streetOnly}
-      <p class="note" role="status">
-        This library turned the online map on when it offered only the OpenStreetMap street map, so
-        only that map is used. The aerial photos (USGS), satellite map (EOX), Google, the services
-        with your own key and any source of your own are not contacted until you allow them.
-      </p>
-      <button class="button" onclick={() => onsetonline(true)}>Allow aerial photos and satellite</button>
-    {/if}
-    <p class="note">
-      Credits: USDA, USGS The National Map: Orthoimagery. Map services and data available from U.S.
-      Geological Survey, National Geospatial Program; EOxCloudless
-      <span class="mono">https://cloudless.eox.at</span> by EOX IT Services GmbH (Contains modified
-      Copernicus Sentinel data 2016 &amp; 2017), licence CC BY 4.0; map data © OpenStreetMap contributors
-      (<span class="mono">https://www.openstreetmap.org/copyright</span>). Google, Esri and MapTiler
-      show their own credits on the map while they are shown. Cached tiles stay on
-      this computer when the map is turned off but are not shown until it is turned on again.
-    </p>
-    <h3 class="sub">Map services with your own key (optional)</h3>
-    <p class="note">
-      Two more imagery services appear in the map picker once you save your own key for them. You
-      never need them: every other map works without one. Each needs its own free account, which
-      asks for no card. Never turn on pay-as-you-go or add a payment method: without one, the
-      service simply stops sending imagery when the free allowance runs out. A key is saved in
-      this app's own settings file on this computer, the same way as your own source below (not in
-      the library, so backups and exports never carry it), and the window never sees it again
-      after it is saved. Removing a key also deletes that service's cached tiles, and says so if any
-      could not be deleted. Esri's imagery can be put under a PDF page for your own use.
-      MapTiler's can be put under one only if your MapTiler plan includes map printing (Flex or Custom;
-      the Free plan does not), on A4 paper.
-    </p>
-    {#each KEYED as k (k.id)}
-      <label class="field">
-        {k.name} key ({k.account})
-        <input type="password" bind:value={keyText[k.id]} autocomplete="off" spellcheck="false" />
-      </label>
-      <div class="key-row">
-        <button class="button" onclick={() => saveKey(k.id)} disabled={keyBusy || keyText[k.id].trim() === ''}>
-          {keys[k.id] ? `Replace ${k.name} key` : `Save ${k.name} key`}
-        </button>
-        {#if keys[k.id]}
-          <span class="note" role="status">Saved.</span>
-          <button class="button" onclick={() => onremovekey(k.id)} disabled={keyBusy}>Remove key</button>
-        {/if}
-      </div>
-    {/each}
-    {#if keyError}
-      <p class="note" role="alert">{keyError}</p>
-    {/if}
-    {#if keyLeftover && !keys[keyLeftover]}
-      <button class="button" onclick={() => keyLeftover && onclearleftover(keyLeftover)} disabled={keyBusy}>
-        Delete the leftover {keyLeftover === 'esri' ? 'Esri' : 'MapTiler'} tiles
-      </button>
-    {/if}
-    <h3 class="sub">Your own imagery source</h3>
-    <p class="note">
-      Add an imagery service your organisation already has the right to use, as an XYZ tile address
-      such as <span class="mono">{EXAMPLE}</span>
-      (use <span class="mono">{FLIPPED}</span> for flipped rows). Only https addresses on a
-      public host name are accepted (the app also refuses to connect to any private or local
-      address the name points to, and ignores system proxy settings for this source), and a credit
-      line is required; it is shown on the map. The address is saved in this app's own settings
-      file on this computer (not in the library, so backups and exports never carry it), as
-      readable text because it may contain a key. Only you can open the file on macOS and Linux;
-      on Windows it has the same access as the rest of the app's data folder. This form handles
-      the address while you type it, and nothing else in the window sees it after it is saved.
-      Online maps must be on for it to be used, and allowing them includes your own source: its
-      host sees the map area you view and your network address, like the other services.
-    </p>
-    {#if custom}
-      <p class="note" role="status">
-        Saved: <span class="mono">{custom.host}</span>. Credit: {custom.credit}
-      </p>
-      <button class="button" onclick={onremovecustom} disabled={customBusy}>Remove your own source</button>
-    {/if}
-    <label class="field">
-      Tile address
-      <input type="text" bind:value={template} autocomplete="off" spellcheck="false" />
-    </label>
-    <label class="field">
-      Credit line
-      <input type="text" bind:value={creditText} maxlength="200" />
-    </label>
-    <button class="button" onclick={saveCustom} disabled={customBusy || template.trim() === ''}>
-      {custom ? 'Replace your own source' : 'Save your own source'}
-    </button>
-    {#if customError}
-      <p class="note" role="alert">{customError}</p>
-    {/if}
-
-    <button class="button" onclick={clearCache} disabled={clearing}>
-      {clearing ? 'Clearing…' : 'Clear cached map tiles'}
-    </button>
-    {#if cleared}
-      <p class="note" role="status">{cleared}</p>
-    {/if}
     {#if onlineError}
       <p class="note" role="alert">{onlineError}</p>
     {/if}
+    <p class="note">
+      Choose the map in the top-right corner of the Map screen. The map service sees your network
+      address and the area you view, so it can tell where your photos were taken. Your photos are
+      never sent.
+    </p>
+    {#if streetOnly}
+      <p class="note" role="status">
+        Only the street map is allowed in this library so far. Allowing the rest also covers Google,
+        maps with your own key and your own source.
+      </p>
+      <button class="button" onclick={() => onsetonline(true)}>Allow aerial photos and satellite</button>
+    {/if}
+    <details class="note">
+      <summary>Map credits and cookies</summary>
+      <p>
+        USDA, USGS The National Map: Orthoimagery. Map services and data available from U.S.
+        Geological Survey, National Geospatial Program.
+      </p>
+      <p>
+        EOxCloudless <span class="mono">https://cloudless.eox.at</span> by EOX IT Services GmbH
+        (Contains modified Copernicus Sentinel data 2016 &amp; 2017), licence CC BY 4.0.
+      </p>
+      <p>
+        Map data © OpenStreetMap contributors
+        (<span class="mono">https://www.openstreetmap.org/copyright</span>).
+      </p>
+      <p>Google, Esri and MapTiler show their credits on the map. Google may set its own cookies.</p>
+    </details>
+    <div class="group">
+      <h3 class="sub">Map services with your own key (optional)</h3>
+      <p class="note">
+        Save a key from your own free account to add these maps to the list. Never add a payment
+        method: without one, the maps just stop when the free allowance runs out. Keys are saved on
+        this computer as readable text, not in backups.
+      </p>
+      {#each KEYED as k (k.id)}
+        <div class="group">
+          <label class="field wide">
+            {k.name} key
+            <input
+              type="password"
+              bind:value={keyText[k.id]}
+              autocomplete="off"
+              spellcheck="false"
+              aria-describedby={`key-hint-${k.id}`}
+            />
+          </label>
+          <p class="note" id={`key-hint-${k.id}`}>{k.account}</p>
+          <div class="key-row">
+            <button class="button" onclick={() => saveKey(k.id)} disabled={keyBusy || keyText[k.id].trim() === ''}>
+              {keys[k.id] ? `Replace ${k.name} key` : `Save ${k.name} key`}
+            </button>
+            {#if keys[k.id]}
+              <span class="note" role="status">Saved.</span>
+              <button class="button" onclick={() => onremovekey(k.id)} disabled={keyBusy}>Remove key</button>
+            {/if}
+          </div>
+        </div>
+      {/each}
+      {#if keyError}
+        <p class="note" role="alert">{keyError}</p>
+      {/if}
+      {#if keyLeftover && !keys[keyLeftover]}
+        <button class="button" onclick={() => keyLeftover && onclearleftover(keyLeftover)} disabled={keyBusy}>
+          Delete the leftover {keyLeftover === 'esri' ? 'Esri' : 'MapTiler'} tiles
+        </button>
+      {/if}
+    </div>
+    <div class="group">
+      <h3 class="sub">Your own imagery source</h3>
+      <p class="note">
+        Add a map service your organisation may use. Its address must start with https and look like
+        <span class="mono">{EXAMPLE}</span>. It is saved on this computer as readable text, including
+        any key in it. The service sees the area you view and your network address.
+      </p>
+      {#if custom}
+        <div class="group">
+          <p class="note" role="status">
+            Saved: <span class="mono">{custom.host}</span>. Credit: {custom.credit}
+          </p>
+          <button class="button" onclick={onremovecustom} disabled={customBusy}>Remove your own source</button>
+        </div>
+      {/if}
+      <div class="group">
+        <label class="field wide">
+          Tile address
+          <input type="text" bind:value={template} autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="field wide">
+          Credit line (shown on the map)
+          <input type="text" bind:value={creditText} maxlength="200" />
+        </label>
+        <button class="button" onclick={saveCustom} disabled={customBusy || template.trim() === ''}>
+          {custom ? 'Replace your own source' : 'Save your own source'}
+        </button>
+        {#if customError}
+          <p class="note" role="alert">{customError}</p>
+        {/if}
+      </div>
+    </div>
+    <div class="group">
+      <h3 class="sub">Cached map tiles</h3>
+      <button class="button" onclick={clearCache} disabled={clearing}>
+        {clearing ? 'Clearing…' : 'Clear cached map tiles'}
+      </button>
+      {#if cleared}
+        <p class="note" role="status">{cleared}</p>
+      {/if}
+    </div>
   </section>
 
   <section class="card" aria-labelledby="library">
@@ -342,61 +336,61 @@
       <dt>Schema</dt>
       <dd>Version {info?.schemaVersion ?? '-'} (SQLite {info?.sqliteVersion ?? '-'})</dd>
     </dl>
-    <h3 class="sub">Back up</h3>
-    <p class="note">
-      Saves a checked copy of the library catalog (photo records, locations, flags and settings) to a
-      folder you choose. It never replaces an existing file. It does not include your original photos
-      or previews. It does contain every photo's location and your folder paths, so keep it as private
-      as the photos. Some removable drives cannot hold it; if so you will be told.
-    </p>
-    <button class="button" onclick={onbackup} disabled={backup.running || !canbackup}>
-      {backup.running ? 'Backing up…' : 'Back up library…'}
-    </button>
-    {#if backup.note}
-      <p class="note" role={backup.note.error ? 'alert' : 'status'}>{backup.note.text}</p>
-    {/if}
-    <h3 class="sub">Restore</h3>
-    <p class="note">
-      Choose a backup made by this app. It is checked first. It takes effect the next time the app
-      starts, and your current library is moved into a folder named previous-… next to it, not
-      deleted. Photo records come back; your original photos are not part of a backup, so photos whose
-      folders are not on this computer show as missing until those folders are available.
-    </p>
-    <button class="button" onclick={onchooserestore} disabled={restore.busy || restore.state.staged !== null || !canchooserestore}>
-      Choose a backup…
-    </button>
-    {#if restore.state.staged}
-      <button class="button" onclick={ondiscardrestore} disabled={restore.busy}>Cancel the restore</button>
-    {/if}
-    {#each restoreLines(restore) as line}
-      <p class="note" role="status">{line}</p>
-    {/each}
-    {#if restore.error}
-      <p class="note" role="alert">{restore.error}</p>
-    {/if}
-    <h3 class="sub">Source folders</h3>
-    <p class="note">
-      If your original photos moved (a new drive letter, another computer), choose their new folder
-      here. Each photo there must be identical to the one that was imported; if any file has the
-      same name but different content, nothing is changed. Photos not found there stay missing.
-      Nothing is copied, moved or deleted.
-    </p>
-    {#each relink.roots as root (root.id)}
+    <div class="group">
+      <h3 class="sub">Back up</h3>
       <p class="note">
-        {rootLine(root)}
-        <button class="button" onclick={() => onrelink(root.id)} disabled={!canrelink}>
-          Choose new folder…
-        </button>
+        Saves your photo list, locations, flags, projects, drawings and settings to a folder you
+        choose. The photos themselves are not included. Keep it private: it shows where your photos
+        were taken.
       </p>
-    {:else}
-      <p class="note">{emptyLine(relink)}</p>
-    {/each}
-    {#if relink.listError}
-      <p class="note" role="alert">{relink.listError}</p>
-    {/if}
-    {#if relink.note}
-      <p class="note" role={relink.note.error ? 'alert' : 'status'}>{relink.note.text}</p>
-    {/if}
+      <button class="button" onclick={onbackup} disabled={backup.running || !canbackup}>
+        {backup.running ? 'Backing up…' : 'Back up library…'}
+      </button>
+      {#if backup.note}
+        <p class="note" role={backup.note.error ? 'alert' : 'status'}>{backup.note.text}</p>
+      {/if}
+    </div>
+    <div class="group">
+      <h3 class="sub">Restore</h3>
+      <p class="note">
+        Choose a backup made by this app, then quit and reopen the app to load it. Your current library
+        is set aside, not deleted.
+      </p>
+      <button class="button" onclick={onchooserestore} disabled={restore.busy || restore.state.staged !== null || !canchooserestore}>
+        Choose a backup…
+      </button>
+      {#if restore.state.staged}
+        <button class="button" onclick={ondiscardrestore} disabled={restore.busy}>Cancel the restore</button>
+      {/if}
+      {#each restoreLines(restore) as line}
+        <p class="note" role="status">{line}</p>
+      {/each}
+      {#if restore.error}
+        <p class="note" role="alert">{restore.error}</p>
+      {/if}
+    </div>
+    <div class="group">
+      <h3 class="sub">Source folders</h3>
+      <p class="note">
+        Moved your original files? Choose their new folder here. The files must be unchanged.
+      </p>
+      {#each relink.roots as root (root.id)}
+        <p class="note">
+          {rootLine(root)}
+          <button class="button" onclick={() => onrelink(root.id)} disabled={!canrelink}>
+            Choose new folder…
+          </button>
+        </p>
+      {:else}
+        <p class="note">{emptyLine(relink)}</p>
+      {/each}
+      {#if relink.listError}
+        <p class="note" role="alert">{relink.listError}</p>
+      {/if}
+      {#if relink.note}
+        <p class="note" role={relink.note.error ? 'alert' : 'status'}>{relink.note.text}</p>
+      {/if}
+    </div>
   </section>
 
   {#snippet hovered(label: string, t: HoverTimes | null)}
@@ -492,13 +486,11 @@
       Not for distribution or unauthorized use. Authorized only for its owner, {AUTHOR}.
     </p>
     <p class="note">
-      Your library, photo details and drawings are kept on this computer. The app does not send your
-      photos or photo details; it requests map tiles from the chosen online map service when you
-      turn on the online map. The Online map card above and Help explain what that shares and its limits.
+      Your library stays on this computer. The app does not send your photos or their details.
     </p>
     <p class="note">
-      Built with open-source components, including MapLibre, Tauri, Svelte and SQLite. Their
-      licences are listed in THIRD_PARTY_NOTICES.md and THIRD_PARTY_LICENSES.txt, installed with the app.
+      Open-source licences are in THIRD_PARTY_NOTICES.md and THIRD_PARTY_LICENSES.txt, installed
+      with the app.
     </p>
   </section>
   </div>
@@ -590,11 +582,21 @@
     align-items: center;
     gap: var(--space-2);
   }
+  /* A heading or box with its hint, buttons and result: close together, and clearly apart from
+     the next group, so a button never seems to belong to what follows it. */
+  .group {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    align-self: stretch;
+    gap: var(--space-2);
+    margin-top: var(--space-4);
+  }
   .sub {
-    margin: var(--space-3) 0 var(--space-2);
+    margin: 0;
     font-size: 1rem;
   }
-  .card > p {
+  .card p {
     margin: 0;
   }
   .note {
@@ -602,11 +604,17 @@
     font-size: var(--text-sm);
     color: var(--color-text-muted);
   }
+  .card details p {
+    margin: var(--space-2) 0 0;
+  }
   .field {
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
     font-weight: 600;
+  }
+  .wide {
+    width: min(100%, 36rem);
   }
   select,
   .button {

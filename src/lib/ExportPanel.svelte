@@ -47,14 +47,12 @@
 <div class="panel" role="status">
   {#if stage === 'confirm'}
     <p>
-      Copy the original files of {snapshot.items.length} {snapshot.items.length === 1 ? 'photo' : 'photos'} to a folder you choose. Originals are
-      copied unchanged, so they keep their GPS location and camera details. Nothing already in that folder is
-      replaced.
+      Copy the original files of {snapshot.items.length} {snapshot.items.length === 1 ? 'photo' : 'photos'} to a folder you choose.
+      The copies include GPS location and camera details.
     </p>
     {#if snapshot.missing > 0}
       <p class="muted">
-        {snapshot.missing} listed {snapshot.missing === 1 ? 'photo has' : 'photos have'} a missing original and will
-        not be exported.
+        {snapshot.missing} {snapshot.missing === 1 ? 'photo is' : 'photos are'} left out because the original is missing.
       </p>
     {/if}
     <div class="row">
@@ -77,18 +75,17 @@
       </ul>
     {/if}
     {#if summary.hasConflicts}
-      <label class="opt"><input type="radio" bind:group={choice} value="skip" /> Keep what is in the folder and skip those photos.</label>
-      <label class="opt"><input type="radio" bind:group={choice} value="rename" /> Keep both (save the new ones as “name (2)”).</label>
+      <label class="opt"><input type="radio" bind:group={choice} value="skip" /> Skip photos whose name is already in the folder</label>
+      <label class="opt"><input type="radio" bind:group={choice} value="rename" /> Keep both (new ones become “name (2)”)</label>
       {#if summary.canReplace}
-        <label class="opt"><input type="radio" bind:group={choice} value="replace" /> Replace the {summary.different === 1 ? 'file' : 'files'} with different contents. This cannot be undone from here.</label>
+        <label class="opt"><input type="radio" bind:group={choice} value="replace" /> Replace the {summary.different === 1 ? 'file' : 'files'} listed above. This can't be undone.</label>
       {/if}
       {#each notes as note}
         <p class="muted">{note}</p>
       {/each}
       {#if policy === 'replace'}
         <p class="muted">
-          Only the files listed above are replaced, and only if each still has exactly the contents it has now. Each new
-          copy is checked against the original before it takes the old file’s place.
+          Only the files listed above are replaced.
         </p>
       {/if}
     {/if}

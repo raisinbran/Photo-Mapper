@@ -111,6 +111,18 @@ it('names each row action, moves focus into the editor or question, and back on 
   }
 });
 
+it('explains itself in three short steps', async () => {
+  const m = screen();
+  try {
+    const steps = [...m.target.querySelectorAll('ol li')].map((l) => l.textContent!.trim().split(/\s+/).length);
+    expect(steps).toHaveLength(3);
+    for (const n of steps) expect(n).toBeLessThanOrEqual(20);
+    for (const p of m.target.querySelectorAll('p')) expect(p.textContent!.trim().split(/\s+/).length, p.textContent!).toBeLessThanOrEqual(45);
+  } finally {
+    m.destroy();
+  }
+});
+
 it('offers no changes for the sample points', () => {
   const m = screen(false);
   try {

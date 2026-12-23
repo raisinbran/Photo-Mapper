@@ -34,7 +34,7 @@ it('asks first, says the files stay, and removes only the selected photo', async
     expect(document.activeElement).toBe(m.which());
     expect(m.which().value).toBe('selected');
     expect(m.text()).toContain('Remove 1 photo from the library?');
-    expect(m.text()).toContain('The files on your disk are not changed or deleted.');
+    expect(m.text()).toContain('Your files stay on your disk.');
     m.button('Remove').click();
     await m.settle();
     expect(m.onremove).toHaveBeenCalledWith([6]);

@@ -39,10 +39,8 @@
 <div class="screen">
   <h1>Drawings</h1>
   <p class="intro">
-    Show a CAD drawing on the map, under your photos. ASCII DXF files and LandXML alignments are
-    read for now, and only their lines and solid fills: curves and spirals are drawn as short straight
-    pieces, fills are lightly shaded, and anything left out is listed. Your files are never changed. Save one from your CAD program as an ASCII
-    DXF or LandXML file first.
+    Show a CAD drawing on the map, under your photos. In your CAD program, save it as ASCII DXF or
+    LandXML, then add it here.
   </p>
   <div class="line">
     <button class="button primary" onclick={onimport} disabled={busy}>
