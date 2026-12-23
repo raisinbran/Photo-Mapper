@@ -279,7 +279,7 @@
   }
   .tag[aria-pressed='true'] {
     border-color: var(--color-accent);
-    color: var(--color-accent-text);
+    color: var(--color-accent);
   }
   .hint {
     margin: 0;
