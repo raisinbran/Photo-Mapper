@@ -44,7 +44,7 @@ describe('tokens', () => {
     expect(contrast(t['--color-on-accent'], t['--color-danger'])).toBeGreaterThanOrEqual(4.5);
     // Links and pressed tags sit on these; elsewhere the accent and focus are only lines.
     for (const s of ['--color-surface', '--color-page', '--color-card', '--color-card-inset']) {
-      expect(contrast(t['--color-accent'], t[s]), `accent text on ${s}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(t['--color-accent-text'], t[s]), `accent text on ${s}`).toBeGreaterThanOrEqual(4.5);
     }
     for (const line of ['--color-accent', '--color-focus']) {
       for (const s of surfaces) expect(contrast(t[line], t[s]), `${line} on ${s}`).toBeGreaterThanOrEqual(3);
