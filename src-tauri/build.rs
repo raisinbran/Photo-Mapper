@@ -99,7 +99,7 @@ fn write_if_changed(path: &Path, bytes: &[u8]) {
     }
 }
 
-/// A rounded indigo tile with a white map pin dot, drawn per pixel.
+/// A rounded blue tile (the light theme's `--color-accent`) with a white map pin dot, drawn per pixel.
 fn icon_png(size: u32) -> Vec<u8> {
     let s = size as f32;
     let mut raw = Vec::with_capacity((size * (size * 4 + 1)) as usize);
@@ -114,7 +114,7 @@ fn icon_png(size: u32) -> Vec<u8> {
             let in_dot = (px - s / 2.0).powi(2) + (py - s * 0.45).powi(2) <= (s * 0.18).powi(2);
             let rgba = match (in_tile, in_dot) {
                 (true, true) => [255, 255, 255, 255],
-                (true, false) => [0x41, 0x49, 0xb8, 255],
+                (true, false) => [0x20, 0xb8, 0xf0, 255],
                 _ => [0, 0, 0, 0],
             };
             raw.extend_from_slice(&rgba);

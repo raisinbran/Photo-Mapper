@@ -50,15 +50,19 @@
   --color-control-hover: #e2e5ea;
   --color-text: #1f2328;
   --color-text-muted: #4e5560;
-  --color-accent: #4149b8;
-  --color-on-accent: #ffffff;
+  /* The bright blue fills buttons and map markers, always under dark text. It is too light to read
+     as text or a thin line on a light surface, so those use the strong one. */
+  --color-accent: #20b8f0;
+  --color-on-accent: #16171a;
+  --color-accent-strong: #115e7a;
   /* A printed page is white in either theme, so its preview is too. */
   --color-paper: #ffffff;
   --color-drawing: #d9480f;
-  --color-focus: #4149b8;
+  --color-focus: #115e7a;
   --color-ok: #16703b;
   --color-warning: #8a5a00;
   --color-danger: #b42020;
+  --color-on-danger: #ffffff;
   --shadow-overlay: 0 4px 16px #0000002e;
 }
 
@@ -78,14 +82,16 @@
   --color-control-hover: #27292d;
   --color-text: #f2f3f5;
   --color-text-muted: #b5bac1;
-  --color-accent: #9aa1f7;
+  --color-accent: #20b8f0;
   --color-on-accent: #16171a;
+  --color-accent-strong: #20b8f0;
   --color-paper: #ffffff;
   --color-drawing: #d9480f;
-  --color-focus: #a5abf8;
+  --color-focus: #20b8f0;
   --color-ok: #57c98a;
   --color-warning: #f0b232;
   --color-danger: #f58585;
+  --color-on-danger: #16171a;
   --shadow-overlay: 0 4px 16px #00000080;
 }
 
@@ -101,7 +107,7 @@ body,
 }
 
 :root {
-  accent-color: var(--color-accent);
+  accent-color: var(--color-accent-strong);
 }
 
 body {

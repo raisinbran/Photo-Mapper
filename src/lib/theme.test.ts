@@ -41,6 +41,14 @@ describe('tokens', () => {
       for (const s of surfaces) expect(contrast(t[text], t[s]), `${text} on ${s}`).toBeGreaterThanOrEqual(4.5);
     }
     expect(contrast(t['--color-on-accent'], t['--color-accent'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(t['--color-on-danger'], t['--color-danger'])).toBeGreaterThanOrEqual(4.5);
+    // Links and pressed tags sit on these; elsewhere the strong accent and focus are only lines.
+    for (const s of ['--color-surface', '--color-page', '--color-card', '--color-card-inset']) {
+      expect(contrast(t['--color-accent-strong'], t[s]), `accent text on ${s}`).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const line of ['--color-accent-strong', '--color-focus']) {
+      for (const s of surfaces) expect(contrast(t[line], t[s]), `${line} on ${s}`).toBeGreaterThanOrEqual(3);
+    }
   });
 
   it('keeps drawing lines visible on the dark app background and on light map tiles', () => {
