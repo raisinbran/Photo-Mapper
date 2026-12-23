@@ -39,10 +39,10 @@ Checked against main [5ca7098][base23] on 2026-12-23. No pull request was open. 
 
 ### Native runs (owner's machines)
 
-- [ ] **Current app, both systems:** the live Google map and one Google print ([#256][p256]), the blue theme and icon ([#257][p257]), the shorter text ([#258][p258]) and the live preview in Publish to PDF ([#259][p259]). Checked once, together, when app changes stop (owner, 2026-12-23).
-- [ ] **Left over from the final runs, both systems** ([Windows steps][winblock], [macOS steps][macblock]): the 500-file import (section 4), the narrow-window rest (section 3), the unitless DXF and a wrong zone (section 9), and the short stopped-export note ([#252][p252]).
+- [ ] **Current app, both systems:** the live Google map and one Google print ([#256][p256]), the blue theme and icon ([#257][p257]), the shorter text ([#258][p258]) and the live preview in Publish to PDF ([#259][p259]). Checked once, together, when app changes stop (owner, 2026-12-23). [macOS done][maccombined], except Google full screen and the dark Publish and Projects screens; Windows open.
+- [ ] **Left over from the final runs, both systems** ([Windows steps][winblock], [macOS steps][macblock]): the 500-file import (section 4), the narrow-window rest (section 3), the unitless DXF and a wrong zone (section 9), and the short stopped-export note ([#252][p252]). [macOS done][maccombined], except taking a unit override off again; Windows open.
 - [ ] **Left over, Windows only:** the full [#149][workflow] workflow with relink and hashes (section 6), placing the synthetic drawings (section 9), the 10,000-photo catalog, and a Google page published with the network really off (section 7).
-- [ ] **Left over, macOS only:** Google's page after a live window resize ([#249][p249]).
+- [x] **Left over, macOS only:** Google's page after a live window resize ([#249][p249]): [PASS][maccombined].
 - [ ] **Candidate packages:** freeze one commit, build it on both systems, and record SHA-256 and the rebuild comparison in the [reproducibility record][repro] (section 9c). First open and notices on those packages.
 - [ ] **Owner's manual UI lookover** of the installed candidate, before the release PR ([#236][p236]); no screenshots.
 
@@ -60,6 +60,7 @@ This is a source and evidence inventory written in the cloud at [5ca7098][base23
 
 [base23]: https://github.com/raisinbran/Photo-Mapper/commit/5ca7098
 [macfinal]: v1-checks-macos-final-2026-12.md
+[maccombined]: v1-checks-macos-combined-2026-12.md
 [winfinal]: v1-checks-windows-final-2026-12.md
 [wingoogle]: google-fixes-checks-windows-2026-12.md
 [wf149win]: native-workflow-149-windows.md
