@@ -52,6 +52,16 @@ Checked in the running Windows build with this change:
 The protection the setting was chosen for, the app's own page, is unchanged. What is given up is a
 freeze on a third party's page that the app never relied on and that no other platform applies.
 
+## The app's own script in Google's frame (added 2026-12-23)
+
+`src-tauri/google-frame.js` is a second startup script, added for all frames. It acts only in a frame
+the app named `pm-live` whose address is `https://www.google.com/maps…`, and only adds style
+rules there, which hide the Google controls that cannot work under the app's map. It
+also reads where Google's Terms link sits and posts two numbers to the app's page, its width and its
+distance from the right edge, for a tooltip. The app takes them only from the window of a Google frame
+it opened, at Google's origin, and only as finite numbers that place an empty box; anything else is
+ignored. The frame gets nothing to call.
+
 ## Limits
 
 - A future same-origin or blank subframe would not be frozen. The app creates none today.

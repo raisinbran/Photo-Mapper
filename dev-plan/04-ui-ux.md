@@ -52,7 +52,7 @@ All actions are keyboard reachable; focus returns after dialogs. Map markers hav
 
 ## Controls that do less than they seem
 
-Owner rule, 2026-12-19. A control that does much less than a user would expect, or nothing at all, is greyed out rather than left looking usable, and its tooltip is one sentence that starts with one word saying why, such as "Placeholder:" (it will work later) or "Nonfunctional:" (it cannot work here). A control with no plan to ever work is removed instead of greyed out. This covers controls drawn by others inside the app, such as the buttons and links on Google's embedded map page, which sit under the app's own map and so cannot be used. An ordinary control that is off only for a moment, such as Publish while an export runs, is not one of these and keeps its usual tooltip.
+Owner rule, 2026-12-19. A control that does much less than a user would expect, or nothing at all, is greyed out rather than left looking usable, and its tooltip is one sentence that starts with one word saying why, such as "Placeholder:" (it will work later) or "Nonfunctional:" (it cannot work here). A control with no plan to ever work is removed instead of greyed out. This covers controls drawn by others inside the app, such as the buttons and links on Google's embedded map page, which sit under the app's own map and so cannot be used: the live map hides them, except Google's "Terms", which stays with a tooltip. An ordinary control that is off only for a moment, such as Publish while an export runs, is not one of these and keeps its usual tooltip.
 
 ## CAD import and coordinate investigation
 

@@ -21,7 +21,6 @@ test('a window resize that changes the strip left of the map moves Google’s pa
   const narrow = await mapWidth();
   expect(narrow).toBeGreaterThanOrEqual(552);
   await expect.poll(cut).toBe(780 - narrow);
-  await expect(page.locator('.dead-cover')).toHaveCount(1);
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect.poll(cut).toBe(56);
