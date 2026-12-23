@@ -18,6 +18,13 @@ export const FILE_SHOTS = 600;
  * (native code refuses a page that is not wholly covered).
  */
 export const OVERLAP = 4;
+/**
+ * Pictures whose pages load ahead of the one being taken. Each page keeps its whole wait to draw;
+ * the waits overlap instead of following one another.
+ */
+export const PAGES_AHEAD = 3;
+/** Pause between two looks at a view that may still be drawing. */
+export const LOOK_AGAIN_MS = 150;
 /** The map's world at zoom 0, in CSS pixels (MapLibre's tile size). */
 const WORLD = 512;
 
@@ -107,8 +114,11 @@ export interface GoogleHost {
   viewport(): [number, number];
   /** Device pixels per CSS pixel. */
   dpr(): number;
-  /** Moves the map, then waits for Google's page for that view to load and draw; false on timeout. */
-  show(shot: Shot): Promise<boolean>;
+  /**
+   * Moves the map, then waits for Google's page for that view to load and draw; false on timeout.
+   * Google's pages for `next`, the pictures after this one, start loading meanwhile, unseen.
+   */
+  show(shot: Shot, next: Shot[]): Promise<boolean>;
   /** The place under a point of the map box, in CSS pixels from its top left. */
   unproject(x: number, y: number): { lng: number; lat: number };
   /** Shows only Google's map and this note while pictures are taken; null shows everything again. */
@@ -153,14 +163,17 @@ export async function captureGoogle(
   const budget = Math.max(1, Math.min(PAGE_SHOTS, Math.floor(FILE_SHOTS / Math.max(1, pages.length))));
   const restore = host.keep();
   try {
-    for (const [index, page] of pages.entries()) {
-      // Google's page centre sits half its cut strips up and left of the map's centre.
-      const align = { x: leftCut(frame.map[2]) / 2, y: EMBED_TOP_CUT / 2 };
-      const shots = planShots(page, usable, offset, host.dpr(), budget, maxZoom, align);
+    // Google's page centre sits half its cut strips up and left of the map's centre.
+    const align = { x: leftCut(frame.map[2]) / 2, y: EMBED_TOP_CUT / 2 };
+    const planned = pages.map((page) => planShots(page, usable, offset, host.dpr(), budget, maxZoom, align));
+    const all = planned.flat();
+    let taken = 0;
+    for (const [index, shots] of planned.entries()) {
       for (const [k, shot] of shots.entries()) {
         const which = pages.length > 1 ? ` for page ${index + 1} of ${pages.length}` : '';
         host.capturing(`Capturing Google's map${which}, picture ${k + 1} of ${shots.length}. Keep this window open.`);
-        const loaded = await host.show(shot);
+        const loaded = await host.show(shot, all.slice(taken + 1, taken + 1 + PAGES_AHEAD));
+        taken += 1;
         const now = frameOf(host);
         // Checked first: a resize also stops the page from loading, and is the reason to give.
         if (!sameFrame(frame, now)) throw FRAME_CHANGED;
@@ -180,12 +193,11 @@ export async function captureGoogle(
           throw `Google's map could not be moved over all of page ${index + 1}, which reaches too near the top or foot of the map. Publish an area nearer the equator.`;
         }
         const east = se.lng < nw.lng ? se.lng + 360 : se.lng;
-        await api.captureGoogleView({
-          session,
-          page: index,
-          frame: now,
-          bounds: { west: nw.lng, south: se.lat, east, north: nw.lat },
-        });
+        const bounds = { west: nw.lng, south: se.lat, east, north: nw.lat };
+        // Native code looks until two pictures in a row are the same, and ends the looking itself.
+        while (!(await api.captureGoogleView({ session, page: index, frame: frameOf(host), bounds }))) {
+          await new Promise((r) => setTimeout(r, LOOK_AGAIN_MS));
+        }
       }
     }
     const choice = 'print' in target ? target.print.imagery : target.publish.imagery;

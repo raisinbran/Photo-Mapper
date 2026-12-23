@@ -29,6 +29,8 @@ pub const CREDIT_HEIGHT: f64 = 14.0;
 /// Most CSS pixels a window picture may run on below the page. macOS takes the whole web view,
 /// whose foot the title bar's height leaves blank.
 const ROWS_BELOW: f64 = 64.0;
+/// Most looks at one view before it is taken as it is (see `Session::settled`).
+const MAX_LOOKS: u32 = 30;
 /// Smallest usable part of the map, in CSS pixels; a smaller map is refused.
 pub const MIN_USABLE: [f64; 2] = [240.0, 160.0];
 
@@ -649,6 +651,28 @@ fn combine(lines: &[Line]) -> Result<Option<MapCredit>, String> {
     }))
 }
 
+/// Whether two pictures of one view show no more than stray differences: fewer than one pixel in a
+/// thousand has changed. One map tile still to come changes far more than that.
+fn still(a: &RgbImage, b: &RgbImage) -> bool {
+    if a.dimensions() != b.dimensions() {
+        return false;
+    }
+    let changed = a
+        .pixels()
+        .zip(b.pixels())
+        .filter(|(p, q)| (0..3).any(|k| p.0[k].abs_diff(q.0[k]) > 16))
+        .count();
+    changed * 1000 < a.pixels().len()
+}
+
+/// The last look at a view whose map may still be drawing.
+struct Look {
+    page: usize,
+    at: Bounds,
+    shot: RgbImage,
+    looks: u32,
+}
+
 /// The page being drawn: its imagery so far, the parts pictures covered, and the credit lines
 /// seen for it.
 struct Current {
@@ -675,6 +699,7 @@ pub struct Session {
     uncertain: Vec<usize>,
     /// Where each picture so far was taken, with a small grey copy of it.
     seen: Vec<(Bounds, Vec<u8>)>,
+    look: Option<Look>,
 }
 
 impl Session {
@@ -690,6 +715,7 @@ impl Session {
             captures: 0,
             uncertain: Vec::new(),
             seen: Vec::new(),
+            look: None,
         }
     }
 
@@ -711,6 +737,31 @@ impl Session {
 
     pub fn plans(&self) -> &[PagePlan] {
         &self.plans
+    }
+
+    /// Whether Google's map has finished drawing this view of `page`, so the picture can be added:
+    /// its credit bar shows and the picture is the same as the last look at the view. Otherwise the
+    /// view is to be looked at again. After `MAX_LOOKS` the picture is taken as it is, for `add` to
+    /// check as ever, and its page is one for the person to check.
+    pub fn settled(&mut self, page: usize, shot: &RgbImage, at: Bounds, credit: &Credit) -> bool {
+        let last = self.look.take().filter(|l| l.page == page && l.at == at);
+        let looks = last.as_ref().map_or(0, |l| l.looks) + 1;
+        if shows_credit(&credit.0) && last.is_some_and(|l| still(&l.shot, shot)) {
+            return true;
+        }
+        if looks >= MAX_LOOKS {
+            if !self.uncertain.contains(&page) {
+                self.uncertain.push(page);
+            }
+            return true;
+        }
+        self.look = Some(Look {
+            page,
+            at,
+            shot: shot.clone(),
+            looks,
+        });
+        false
     }
 
     /// Adds one picture of `page`: `shot` is the map's usable part, which shows `at`, and
@@ -995,6 +1046,42 @@ mod tests {
         image::load_from_memory(&scene.backdrop.as_ref().unwrap().bytes)
             .unwrap()
             .to_rgb8()
+    }
+
+    #[test]
+    fn a_view_settles_only_when_two_looks_match_and_the_credit_shows() {
+        let mut s = session(plans(&[scene(strip_area())], 72.0, 4000));
+        let [west, east] = halves();
+        let flat = (RgbImage::from_pixel(600, 14, image::Rgb(WHITE)), 1.0);
+        // Drawn alike twice, but with no credit bar: Google's page has not drawn yet.
+        assert!(!s.settled(0, &solid([229, 227, 223]), west, &flat));
+        assert!(!s.settled(0, &solid([229, 227, 223]), west, &flat));
+        // One tile still to come, then drawn, then the same again.
+        let mut part = textured(1);
+        for y in 0..10 {
+            for x in 0..10 {
+                part.put_pixel(x, y, image::Rgb([229, 227, 223]));
+            }
+        }
+        assert!(!s.settled(0, &part, west, &plain()));
+        assert!(!s.settled(0, &textured(1), west, &plain()));
+        assert!(s.settled(0, &textured(1), west, &plain()));
+        // Another view never settles on the last look at this one.
+        assert!(!s.settled(0, &textured(1), west, &plain()));
+        assert!(!s.settled(0, &textured(1), east, &plain()));
+    }
+
+    #[test]
+    fn a_view_that_never_settles_is_taken_in_the_end_for_the_person_to_check() {
+        let mut s = session(plans(&[scene(strip_area())], 72.0, 4000));
+        let at = halves()[0];
+        let n = (1..).find(|&i| s.settled(0, &textured(i), at, &plain()));
+        assert_eq!(n, Some(MAX_LOOKS));
+        assert_eq!(s.uncertain, vec![0]);
+        // Without the credit bar the picture is still refused.
+        let flat = (RgbImage::from_pixel(600, 14, image::Rgb(WHITE)), 1.0);
+        while !s.settled(0, &textured(1), at, &flat) {}
+        assert!(s.add(0, &textured(1), at, flat).is_err());
     }
 
     #[test]
