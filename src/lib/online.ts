@@ -512,6 +512,19 @@ export function embedView(id: GoogleMap, lat: number, lng: number, zoom: number)
   };
 }
 
+/**
+ * Google's page for the app's map centred on `lat`, `lng`, for a page `cutX` px wider than the map
+ * on its left and `cutY` px taller at its top, so its centre sits half of each left of and above the
+ * map's centre. The same page `embedView` gives for the place under the page's centre, worked out
+ * without moving the map there.
+ */
+export function embedViewAt(id: GoogleMap, lat: number, lng: number, zoom: number, cutX: number, cutY: number): EmbedView {
+  const size = worldSize(zoom);
+  const [x, y] = toWorld(lat, lng, size);
+  const c = fromWorld(x - cutX / 2, y - cutY / 2, size);
+  return embedView(id, c.lat, c.lng, zoom);
+}
+
 /** The address of Google's embedded map page for a view (see `embedView`). */
 export function googleEmbedUrl(id: GoogleMap, lat: number, lng: number, zoom: number): string {
   return embedView(id, lat, lng, zoom).src;
