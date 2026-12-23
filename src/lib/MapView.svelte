@@ -213,7 +213,9 @@
 
   /** After a move while Google is shown: settle on a whole zoom step, then load the page for this view. */
   function embedAfterMove() {
-    if (!map || !embedShown) return;
+    // A resize's delayed call can land while the camera is still travelling (Zoom to drawing shows
+    // the map, then flies): any jump or ease below would cancel that move. Its end calls this again.
+    if (!map || !embedShown || map.isMoving()) return;
     // Google's page is centred no nearer the poles than GOOGLE_MAX_LAT; the map follows it there,
     // so the page and everything drawn over it share one centre.
     const centre = map.getCenter();
