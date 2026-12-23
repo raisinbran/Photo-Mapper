@@ -72,6 +72,7 @@ pub fn read_back_photo(path: &Path) -> std::io::Result<PhotoReadback> {
 #[derive(Debug, Default, PartialEq)]
 pub struct ImportCheck {
     pub added: usize,
+    pub duplicates: usize,
     pub failed: usize,
     /// File names the importer did not add, duplicates excluded (at most the importer's own limit).
     pub refused: Vec<String>,
@@ -88,6 +89,7 @@ pub fn import_for_check(
     let report = import::run(&store, files, &AtomicBool::new(false), |_| {});
     Ok(ImportCheck {
         added: report.added,
+        duplicates: report.duplicates,
         failed: report.failed,
         refused: report
             .problems

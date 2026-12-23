@@ -160,11 +160,13 @@ export async function captureGoogle(
       for (const [k, shot] of shots.entries()) {
         const which = pages.length > 1 ? ` for page ${index + 1} of ${pages.length}` : '';
         host.capturing(`Capturing Google's map${which}, picture ${k + 1} of ${shots.length}. Keep this window open.`);
-        if (!(await host.show(shot))) {
+        const loaded = await host.show(shot);
+        const now = frameOf(host);
+        // Checked first: a resize also stops the page from loading, and is the reason to give.
+        if (!sameFrame(frame, now)) throw FRAME_CHANGED;
+        if (!loaded) {
           throw "Google's map did not finish loading. Check the connection, or untick \"Include the map imagery\" and make the page again.";
         }
-        const now = frameOf(host);
-        if (!sameFrame(frame, now)) throw FRAME_CHANGED;
         const nw = host.unproject(left, top);
         const se = host.unproject(left + width, top + height);
         const centre = host.unproject(frame.map[2] / 2, frame.map[3] / 2);

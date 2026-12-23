@@ -137,8 +137,10 @@ export function gapX(a: Box, b: Box): number {
 
 /**
  * The blur is fixed on the map, but Google's page is shifted and scaled while the map moves or an
- * old page waits for its replacement. It is drawn only when the page is where it was loaded.
+ * old page waits for its replacement. It is drawn only when the page is where it was loaded, to
+ * within a pixel: the move onto Google's grid leaves up to half a pixel (see `embedAfterMove`), and
+ * a map of fractional width adds up to a quarter more.
  */
 export function pageAtRest(dx: number, dy: number, scale: number): boolean {
-  return Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(scale - 1) < 1e-4;
+  return Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(scale - 1) < 1e-4;
 }

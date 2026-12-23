@@ -35,4 +35,6 @@ export type MockOptions = {
   exportConflicts?: { id: number; name: string; kind: 'different'; existingBytes: number; newBytes: number }[];
   /** An export the app was stopped in the middle of, as app_info reports it at start. */
   interruptedExport?: { folder: string | null; checked: string; possibleLeftovers: string[] };
+  /** The online-map setting the library holds; off by default. */
+  onlineMaps?: 'off' | 'all';
 };

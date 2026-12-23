@@ -30,7 +30,7 @@
     check_files: () => answers.list_points().counts,
     set_flag: ({ id, flagged: on }) => void (on ? flagged.add(id) : flagged.delete(id)),
     report_metrics: () => null,
-    online_maps: () => 'off',
+    online_maps: () => opts.onlineMaps || 'off',
     custom_imagery: () => null,
     map_keys: () => ({ esri: false, maptiler: false }),
     restore_state: () => ({ staged: null, applied: null }),
@@ -38,6 +38,13 @@
     list_drawings: () => [],
     list_groups: () => [],
     list_print_sets: () => [],
+    // The test sets window.__pm.googlePages to the pages a print over Google's map is captured for.
+    plan_google_print: ({ request }) => ({
+      session: 1,
+      pages: window.__pm.googlePages,
+      usable: [0, 0, request.frame.map[2], request.frame.map[3]],
+    }),
+    capture_google_view: () => null,
     thumbnail: () => PNG.slice(0),
     export_preview: ({ ids }) => ({ total: ids.length, conflicts: opts.exportConflicts || [], sharedNames: 0 }),
     export_photos: ({ ids, progress }) => {
