@@ -149,8 +149,8 @@ describe('tile trouble', () => {
     const t = tileTrouble('usgs', `Error: ${missing}`);
     expect(t?.kind).toBe('missing');
     if (t?.kind !== 'missing') return;
-    expect(t.note).toMatch(/sent no imagery for part of this view/);
-    expect(t.note).toMatch(/covers the US only/);
+    expect(t.note).toMatch(/No aerial photos came back for part of this view/);
+    expect(t.note).toMatch(/cover the US only/);
     expect(t.note).not.toMatch(/No aerial photos here/);
   });
   it('treats every other failure, and a "missing" from a worldwide map, as unavailable', () => {
@@ -252,7 +252,7 @@ describe('services with your own key', () => {
     for (const id of ['esri-outdoor', 'esri-hybrid'] as const) {
       const t = tileTrouble(id, KEY_REFUSED);
       expect(t?.kind).toBe('key');
-      if (t?.kind === 'key') expect(t.note).toMatch(/needs Basemaps turned on, which includes the static basemap tiles service/);
+      if (t?.kind === 'key') expect(t.note).toMatch(/Basemaps is turned on for the key/);
     }
     const t = tileTrouble('maptiler-topo', KEY_REFUSED);
     if (t?.kind === 'key') expect(t.note).toMatch(/^MapTiler turned down your key/);

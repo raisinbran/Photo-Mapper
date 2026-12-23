@@ -366,7 +366,7 @@
       if (r) {
         drawingNote = {
           text: r.created
-            ? 'Drawing added. Place it on the map with control points or a coordinate system.'
+            ? 'Drawing added. Place it on the map below.'
             : 'Drawing reloaded from its file.',
           error: false,
         };
@@ -806,7 +806,7 @@
     <button
       class="nav"
       disabled={!canStartImport(jobs)}
-      use:tooltip={'Add JPEG or PNG photos. Originals stay where they are and are never changed.'}
+      use:tooltip={'Add JPEG or PNG photos'}
       onclick={importPhotos}
     >
       <Icon name="import" /> Import
@@ -868,7 +868,7 @@
             {#if counts && counts.total > 0 && points.some(isLocated)}
               The photos with a location all have a missing original, and those are hidden.
             {:else if counts && counts.total > 0}
-              None of your photos can be placed on the map because none has a usable location.
+              None of your photos has a location.
             {:else}
               No photos yet. Use Import to add JPEG or PNG photos.
             {/if}
@@ -986,7 +986,7 @@
                 class="flag-btn"
                 aria-pressed={flagged.has(selected.id)}
                 disabled={flagPending.has(selected.id)}
-                use:tooltip={'Saved in the local library'}
+                use:tooltip={'Mark this photo for later'}
                 onclick={() => toggleFlag(selected.id)}
               >
                 <Icon name="flag" />
@@ -1010,7 +1010,7 @@
             <button
               class="export-btn"
               disabled={!canOpenExport(jobs) || printOpen}
-              use:tooltip={'Copy the original files of the photos listed here to a folder. Nothing is replaced.'}
+              use:tooltip={'Copy the listed photos to a folder'}
               onclick={openExport}
             >
               Export originals ({visible.length})…
@@ -1040,7 +1040,7 @@
             {#if unfiltered.length > 0 && shown.length === 0}
               No {listName.toLowerCase()} match the filters.
             {:else if scope === 'view' && shown.length > 0 && framed.length === 0}
-              None of these {listName.toLowerCase()} has a location, so none is in the map view.
+              None of these {listName.toLowerCase()} has a location.
             {:else}
               No {listName.toLowerCase()} {scope === 'view' ? 'in this view' : 'yet'}.
             {/if}

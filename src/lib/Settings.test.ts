@@ -57,6 +57,20 @@ describe('Settings layout', () => {
     view.destroy();
   });
 
+  it('keeps every paragraph short, and says what a map service sees next to the switch', () => {
+    const view = render(Settings as never, props());
+    const words = (e: Element) => (e.textContent ?? '').trim().split(/\s+/).length;
+    for (const p of view.target.querySelectorAll('p')) expect(words(p), p.textContent ?? '').toBeLessThanOrEqual(45);
+    const online = view.target.querySelector('section[aria-labelledby="online"]')!;
+    const first = online.querySelector('p')!.textContent!.replace(/\s+/g, ' ');
+    expect(first).toContain('sees your network address and the area you view');
+    // The credits the map services ask for stay in Settings, folded away.
+    const credits = online.querySelector('details')!;
+    expect(credits.open).toBe(false);
+    for (const c of ['USGS The National Map', 'EOX IT Services GmbH', 'CC BY 4.0', 'OpenStreetMap contributors']) expect(credits.textContent).toContain(c);
+    view.destroy();
+  });
+
   it('marks a group current and scrolls to its section when its row is clicked', () => {
     const view = render(Settings as never, props());
     const target = document.getElementById('library')!.closest('section')!;

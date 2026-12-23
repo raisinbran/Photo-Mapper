@@ -378,7 +378,7 @@ export function tileTrouble(
   if (message.includes(MISSING_TILE) && shown === 'usgs') {
     return {
       kind: 'missing',
-      note: 'The aerial photo service sent no imagery for part of this view. It covers the US only; Satellite (world, 2016) covers everywhere.',
+      note: 'No aerial photos came back for part of this view. They cover the US only; Satellite (world, 2016) covers everywhere.',
     };
   }
   const service = keyedService(shown);
@@ -391,7 +391,7 @@ export function tileTrouble(
     if (shown === 'esri-outdoor' || shown === 'esri-hybrid') {
       return {
         kind: 'key',
-        note: 'Esri turned down your key for this map, or its free allowance is used up. In your Esri account, the key needs Basemaps turned on, which includes the static basemap tiles service.',
+        note: 'Esri turned down your key, or its free allowance is used up. Check that Basemaps is turned on for the key in your Esri account.',
       };
     }
     const name = service === 'esri' ? 'Esri' : 'MapTiler';

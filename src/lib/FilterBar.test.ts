@@ -35,7 +35,7 @@ it('filters by project and tags, and Clear removes them too', async () => {
     await m.settle();
     expect(filters.value).toMatchObject({ project: 1, tags: [2, 3] });
     expect(button('Roof').getAttribute('aria-pressed')).toBe('true');
-    expect(m.target.textContent).toContain('A photo needs every chosen tag.');
+    expect(m.target.textContent).toContain('Photos need every chosen tag.');
     button('Clear').focus();
     button('Clear').click();
     await m.settle();
@@ -89,7 +89,7 @@ it('searches file names and sets a map area from the camera as it is now', async
     expect(filters.value.area).toEqual({ west: 170, south: 0, east: 190, north: 20 });
     expect(m.target.querySelector('[role="alert"]')).toBeNull();
     expect(document.activeElement).toBe(button('Remove area'));
-    expect(m.target.textContent).toContain('Photos without a location are left out');
+    expect(m.target.textContent).toContain('Photos without a location are hidden.');
     button('Show area')!.click();
     expect(onshowarea).toHaveBeenCalledWith({ west: 170, south: 0, east: 190, north: 20 });
     button('Remove area')!.click();
