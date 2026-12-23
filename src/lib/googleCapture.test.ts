@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, type GooglePagePlan, type PrintRequest } from './api';
-import { captureGoogle, FRAME_CHANGED, needsCapture, OVERLAP, planShots, type GoogleHost, type Shot } from './googleCapture';
+import { captureGoogle, FRAME_CHANGED, needsCapture, OVERLAP, PAGES_AHEAD, planShots, type GoogleHost, type Shot } from './googleCapture';
 
 vi.mock('./api', () => ({ api: { planGooglePrint: vi.fn(), captureGoogleView: vi.fn() } }));
 
@@ -98,6 +98,7 @@ describe('captureGoogle', () => {
   /** A map 1000 by 700 CSS pixels at (10, 20) whose centre goes where each picture asks. */
   function host(loads = true) {
     const shown: Shot[] = [];
+    const ahead: Shot[][] = [];
     const notes: (string | null)[] = [];
     const restore = vi.fn();
     let at: Shot = { lng: 0, lat: 0, zoom: 0 };
@@ -106,8 +107,9 @@ describe('captureGoogle', () => {
       box: () => box,
       viewport: () => [1200, 800],
       dpr: () => 2,
-      show: async (s) => {
+      show: async (s, next) => {
         shown.push(s);
+        ahead.push(next);
         at = s;
         return loads;
       },
@@ -118,12 +120,12 @@ describe('captureGoogle', () => {
       capturing: (n) => notes.push(n),
       keep: () => restore,
     };
-    return { h, shown, notes, restore, resize: (w: number) => (box = { ...box, width: w }), pin: (lat: number) => (at = { ...at, lat }) };
+    return { h, shown, ahead, notes, restore, resize: (w: number) => (box = { ...box, width: w }), pin: (lat: number) => (at = { ...at, lat }) };
   }
 
   it("takes each page's pictures in order for its capture, names that capture in the print, then puts everything back", async () => {
     plan.mockResolvedValue(started([town, { ...town, west: -73.89, east: -73.87 }]));
-    capture.mockResolvedValue(undefined);
+    capture.mockResolvedValue(true);
     const { h, shown, notes, restore } = host();
     const r = req();
     await captureGoogle(h, { print: r });
@@ -145,9 +147,30 @@ describe('captureGoogle', () => {
     expect(restore).toHaveBeenCalledOnce();
   });
 
+  it('looks at a view again while it is still drawing, before moving on', async () => {
+    plan.mockResolvedValue(started([town]));
+    capture.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true);
+    const { h, shown } = host();
+    await captureGoogle(h, { print: req() });
+    expect(capture).toHaveBeenCalledTimes(shown.length + 2);
+    const bounds = capture.mock.calls.map((c) => c[0].bounds);
+    expect(bounds[1]).toEqual(bounds[0]);
+    expect(bounds[2]).toEqual(bounds[0]);
+    expect(bounds[3]).not.toEqual(bounds[0]);
+  });
+
+  it('names the next pictures to load ahead, across pages, up to the limit', async () => {
+    plan.mockResolvedValue(started([town, { ...town, west: -73.89, east: -73.87 }]));
+    capture.mockResolvedValue(true);
+    const { h, shown, ahead } = host();
+    await captureGoogle(h, { print: req() });
+    expect(shown.length).toBeGreaterThan(PAGES_AHEAD);
+    ahead.forEach((next, i) => expect(next).toEqual(shown.slice(i + 1, i + 1 + PAGES_AHEAD)));
+  });
+
   it("captures Google's terrain map no deeper than its own last step", async () => {
     plan.mockResolvedValue(started([town]));
-    capture.mockResolvedValue(undefined);
+    capture.mockResolvedValue(true);
     const { h, shown } = host();
     const r = { title: 'T', imagery: { source: 'google-terrain', planPrints: false } } as unknown as PrintRequest;
     await captureGoogle(h, { print: r });
@@ -172,13 +195,13 @@ describe('captureGoogle', () => {
 
   it('stops when the window changes size during the capture (review G2)', async () => {
     plan.mockResolvedValue(started([town]));
-    capture.mockResolvedValue(undefined);
+    capture.mockResolvedValue(true);
     const { h, resize } = host();
     const show = h.show;
     let n = 0;
-    h.show = async (s) => {
+    h.show = async (s, next) => {
       if (++n === 2) resize(1200);
-      return show(s);
+      return show(s, next);
     };
     await expect(captureGoogle(h, { print: req() })).rejects.toBe(FRAME_CHANGED);
     expect(capture).toHaveBeenCalledTimes(1);
@@ -199,8 +222,8 @@ describe('captureGoogle', () => {
     const { h, pin } = host();
     const show = h.show;
     // Like MapLibre near its latitude limit: the map stays short of the asked centre.
-    h.show = async (s) => {
-      const ok = await show(s);
+    h.show = async (s, next) => {
+      const ok = await show(s, next);
       pin(s.lat - 0.01);
       return ok;
     };

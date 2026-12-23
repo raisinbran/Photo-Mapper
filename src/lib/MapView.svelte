@@ -31,7 +31,7 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, embedLat, embedNudge, embedSettle, embedView, googleMaxZoom, keyedService, labelsUrl, layerIsCurrent, parseTileUrl, permits, shownBasemap as shownFor,
+  import { basemapChoices, basemapInfo, embedLat, embedNudge, embedSettle, embedView, embedViewAt, googleMaxZoom, keyedService, labelsUrl, layerIsCurrent, parseTileUrl, permits, shownBasemap as shownFor,
     tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type GoogleMap, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
   import type { AreaHost } from './printAreas';
@@ -115,7 +115,7 @@
    * is a grid corner (`snapEmbedCentre`): after a move the map is nudged onto one, so Google is never
    * sent the exact place and the page's size never depends on where in the cell the view was.
    */
-  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; size: string; ready: boolean };
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; size: string; ready: boolean; loadedAt?: number };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
   /** Bumped on every camera change, so each page's position is worked out again. */
@@ -266,7 +266,8 @@
   }
 
   function loadEmbedPage() {
-    if (!map || !embedShown) return;
+    // While pages are captured for a print, `showGoogle` alone decides which pages are loaded.
+    if (!map || !embedShown || captureNote !== null) return;
     const want = embedFor(embedShown, map);
     const same = (p: EmbedPage) => samePage(p, want);
     const current = embedPages.find((p) => p.ready);
@@ -281,33 +282,59 @@
 
   /** A loaded page waits a moment for its imagery to draw, then replaces the one on screen. */
   function embedLoaded(key: number) {
+    embedPages = embedPages.map((p) => (p.key === key ? { ...p, loadedAt: performance.now() } : p));
     setTimeout(() => {
+      if (captureNote !== null) return;
       const page = embedPages.find((p) => p.key === key);
       if (page) embedPages = [{ ...page, ready: true }];
     }, 400);
   }
 
-  /** Longest wait for Google's page for one view to load, and the pause after for its imagery to draw. */
+  /** Longest wait for Google's page for one view to load. */
   const EMBED_WAIT_MS = 20000;
-  const EMBED_SETTLE_MS = 1500;
+  /** Least time from a page's load to its picture, for its imagery to draw. */
+  const EMBED_DRAW_MS = 1900;
+  /** Least time a page is on screen before its picture, so the window has drawn it. */
+  const EMBED_SHOWN_MS = 300;
   /** What the window says while Google's map is captured for a print; null when not capturing. */
   let captureNote = $state<string | null>(null);
 
-  /** Moves the map for one picture and waits for Google's page for that view; false on timeout. */
-  async function showGoogle(shot: Shot): Promise<boolean> {
+  /**
+   * Moves the map for one picture and waits for Google's page for that view; false on timeout. The
+   * pages for the pictures after it load meanwhile, unseen, where they will be shown, so each has
+   * its whole time to draw without holding up the others. Only the page for this picture is shown.
+   */
+  async function showGoogle(shot: Shot, next: Shot[]): Promise<boolean> {
     if (!map || !embedShown) return false;
     map.jumpTo({ center: [shot.lng, shot.lat], zoom: shot.zoom, bearing: 0, pitch: 0 });
     const want = embedFor(embedShown, map);
-    const shown = () => embedPages.some((p) => p.ready && samePage(p, want));
+    const { cut, size } = want;
+    const ahead = next.map((s) => ({ ...embedViewAt(embedShown!, s.lat, s.lng, s.zoom, cut, EMBED_TOP_CUT), cut, size }));
+    // Pages keep their order: moving one in the document would load it again.
+    const kept = embedPages.filter((p) => p.ready || [want, ...ahead].some((w) => samePage(p, w)));
+    for (const w of [want, ...ahead]) {
+      if (!kept.some((p) => samePage(p, w))) kept.push({ key: ++embedKey, ...w, ready: false });
+    }
+    embedPages = kept;
+    const page = () => embedPages.find((p) => samePage(p, want));
     const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const end = performance.now() + EMBED_WAIT_MS;
     // A map resized meanwhile will never show this page; give up at once (the caller says why).
-    while (performance.now() < end && mapSize() === want.size) {
-      if (shown()) {
-        await pause(EMBED_SETTLE_MS);
-        return shown();
+    while (mapSize() === want.size) {
+      const now = performance.now();
+      const loadedAt = page()?.loadedAt;
+      if (loadedAt === undefined && now >= end) return false;
+      const wait = loadedAt === undefined ? 50 : loadedAt + EMBED_DRAW_MS - EMBED_SHOWN_MS - now;
+      if (wait > 0) {
+        await pause(Math.min(wait, 50));
+        continue;
       }
-      await pause(100);
+      // This page takes the place of the one on screen; the pages after it stay unseen.
+      embedPages = embedPages
+        .filter((p) => samePage(p, want) || !p.ready)
+        .map((p) => (samePage(p, want) ? { ...p, ready: true } : p));
+      await pause(EMBED_SHOWN_MS);
+      return mapSize() === want.size && page()?.ready === true;
     }
     return false;
   }
@@ -330,6 +357,8 @@
       },
       capturing: (note) => {
         captureNote = note;
+        // Pages loaded ahead and never shown go; the map loads its own page after its next move.
+        if (note === null) embedPages = embedPages.filter((p) => p.ready);
         document.documentElement.classList.toggle('pm-capturing', note !== null);
       },
       keep: () => {
@@ -1270,7 +1299,8 @@
         title="Google map under the photos"
         src={page.src}
         class:loading={!page.ready}
-        style="left: -{page.cut}px; top: -{EMBED_TOP_CUT}px; width: calc(100% + {page.cut}px); height: calc(100% + {EMBED_TOP_CUT}px); {pageStyle(page, cameraTick)}"
+        class:ahead={!page.ready && captureNote !== null}
+        style="left: -{page.cut}px; top: -{EMBED_TOP_CUT}px; width: calc(100% + {page.cut}px); height: calc(100% + {EMBED_TOP_CUT}px); {!page.ready && captureNote !== null ? '' : pageStyle(page, cameraTick)}"
         sandbox="allow-scripts allow-same-origin"
         referrerpolicy="no-referrer"
         tabindex="-1"
@@ -1508,6 +1538,11 @@
   :global(html.pm-capturing) .embed iframe:not(.loading),
   :global(html.pm-capturing) .capture-note {
     visibility: visible !important;
+  }
+  /* A page for a later picture: see-through rather than hidden, so the web view keeps drawing it. */
+  :global(html.pm-capturing) .embed iframe.ahead {
+    visibility: visible !important;
+    opacity: 0;
   }
   .capture-note {
     position: absolute;

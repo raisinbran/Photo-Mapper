@@ -44,7 +44,7 @@
       pages: window.__pm.googlePages,
       usable: [0, 0, request.frame.map[2], request.frame.map[3]],
     }),
-    capture_google_view: () => null,
+    capture_google_view: () => true,
     thumbnail: () => PNG.slice(0),
     export_preview: ({ ids }) => ({ total: ids.length, conflicts: opts.exportConflicts || [], sharedNames: 0 }),
     export_photos: ({ ids, progress }) => {
