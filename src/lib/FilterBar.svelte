@@ -144,8 +144,8 @@
           <button
             disabled={!takearea}
             use:tooltip={!takearea
-              ? 'There is no map to take an area from.'
-              : 'Keep only photos inside the map as it is shown now. Moving the map later does not change it.'}
+              ? 'No map to use yet.'
+              : 'Show only photos inside the current map view.'}
             onclick={useView}>Use map view as area</button
           >
         {/if}
@@ -167,20 +167,18 @@
 </div>
 <p class="hint" role="status">
   {#if isActive(filters)}
-    {matched} of {total} match. Dates are the camera's own calendar date, no time zone applied.
+    {matched} of {total} match.
     {#if filters.undated === 'only'}
-      Showing only photos without a date; From and To are not used.
-    {:else}
-      Photos without a date are hidden while a date is set, unless "No date" says otherwise.
+      From and To are ignored.
+    {:else if filters.undated === 'hide' && (filters.from !== '' || filters.to !== '')}
+      Photos without a date are hidden.
     {/if}
     {#if filters.tags.length > 1}
-      A photo needs every chosen tag.
+      Photos need every chosen tag.
     {/if}
     {#if filters.area}
-      Photos without a location are left out while a map area is set.
+      Photos without a location are hidden.
     {/if}
-  {:else if open}
-    Dates are the camera's own calendar date, no time zone applied.
   {/if}
 </p>
 

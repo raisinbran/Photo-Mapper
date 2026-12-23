@@ -103,8 +103,7 @@
         {/if}
       </p>
       <p class="hint">
-        The files on your disk are not changed or deleted. Their flags and project and tag links are
-        removed. You can import the files again later as new photos.
+        Your files stay on your disk. Flags, projects and tags for these photos are lost.
       </p>
       <div class="row">
         <button class="danger" data-confirm disabled={busy || blocked || ids.length === 0 || tooMany} {onkeydown} onclick={remove}>
