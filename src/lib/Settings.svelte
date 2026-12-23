@@ -212,6 +212,9 @@
       />
       Show an online map under my photos
     </label>
+    {#if onlineError}
+      <p class="note" role="alert">{onlineError}</p>
+    {/if}
     <p class="note">
       Choose the map in the top-right corner of the Map screen. The map service sees your network
       address and the area you view, so it can tell where your photos were taken. Your photos are
@@ -240,78 +243,87 @@
       </p>
       <p>Google, Esri and MapTiler show their credits on the map. Google may set its own cookies.</p>
     </details>
-    <h3 class="sub">Map services with your own key (optional)</h3>
-    <p class="note">
-      Save a key from your own free account to add these maps to the list. Never add a payment
-      method: without one, the maps just stop when the free allowance runs out. Keys are saved on
-      this computer as readable text, not in backups.
-    </p>
-    {#each KEYED as k (k.id)}
-      <label class="field wide">
-        {k.name} key
-        <input
-          type="password"
-          bind:value={keyText[k.id]}
-          autocomplete="off"
-          spellcheck="false"
-          aria-describedby={`key-hint-${k.id}`}
-        />
-      </label>
-      <p class="note" id={`key-hint-${k.id}`}>{k.account}</p>
-      <div class="key-row">
-        <button class="button" onclick={() => saveKey(k.id)} disabled={keyBusy || keyText[k.id].trim() === ''}>
-          {keys[k.id] ? `Replace ${k.name} key` : `Save ${k.name} key`}
+    <div class="group">
+      <h3 class="sub">Map services with your own key (optional)</h3>
+      <p class="note">
+        Save a key from your own free account to add these maps to the list. Never add a payment
+        method: without one, the maps just stop when the free allowance runs out. Keys are saved on
+        this computer as readable text, not in backups.
+      </p>
+      {#each KEYED as k (k.id)}
+        <div class="group">
+          <label class="field wide">
+            {k.name} key
+            <input
+              type="password"
+              bind:value={keyText[k.id]}
+              autocomplete="off"
+              spellcheck="false"
+              aria-describedby={`key-hint-${k.id}`}
+            />
+          </label>
+          <p class="note" id={`key-hint-${k.id}`}>{k.account}</p>
+          <div class="key-row">
+            <button class="button" onclick={() => saveKey(k.id)} disabled={keyBusy || keyText[k.id].trim() === ''}>
+              {keys[k.id] ? `Replace ${k.name} key` : `Save ${k.name} key`}
+            </button>
+            {#if keys[k.id]}
+              <span class="note" role="status">Saved.</span>
+              <button class="button" onclick={() => onremovekey(k.id)} disabled={keyBusy}>Remove key</button>
+            {/if}
+          </div>
+        </div>
+      {/each}
+      {#if keyError}
+        <p class="note" role="alert">{keyError}</p>
+      {/if}
+      {#if keyLeftover && !keys[keyLeftover]}
+        <button class="button" onclick={() => keyLeftover && onclearleftover(keyLeftover)} disabled={keyBusy}>
+          Delete the leftover {keyLeftover === 'esri' ? 'Esri' : 'MapTiler'} tiles
         </button>
-        {#if keys[k.id]}
-          <span class="note" role="status">Saved.</span>
-          <button class="button" onclick={() => onremovekey(k.id)} disabled={keyBusy}>Remove key</button>
+      {/if}
+    </div>
+    <div class="group">
+      <h3 class="sub">Your own imagery source</h3>
+      <p class="note">
+        Add a map service your organisation may use. Its address must start with https and look like
+        <span class="mono">{EXAMPLE}</span>. It is saved on this computer as readable text, including
+        any key in it. The service sees the area you view and your network address.
+      </p>
+      {#if custom}
+        <div class="group">
+          <p class="note" role="status">
+            Saved: <span class="mono">{custom.host}</span>. Credit: {custom.credit}
+          </p>
+          <button class="button" onclick={onremovecustom} disabled={customBusy}>Remove your own source</button>
+        </div>
+      {/if}
+      <div class="group">
+        <label class="field wide">
+          Tile address
+          <input type="text" bind:value={template} autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="field wide">
+          Credit line (shown on the map)
+          <input type="text" bind:value={creditText} maxlength="200" />
+        </label>
+        <button class="button" onclick={saveCustom} disabled={customBusy || template.trim() === ''}>
+          {custom ? 'Replace your own source' : 'Save your own source'}
+        </button>
+        {#if customError}
+          <p class="note" role="alert">{customError}</p>
         {/if}
       </div>
-    {/each}
-    {#if keyError}
-      <p class="note" role="alert">{keyError}</p>
-    {/if}
-    {#if keyLeftover && !keys[keyLeftover]}
-      <button class="button" onclick={() => keyLeftover && onclearleftover(keyLeftover)} disabled={keyBusy}>
-        Delete the leftover {keyLeftover === 'esri' ? 'Esri' : 'MapTiler'} tiles
+    </div>
+    <div class="group">
+      <h3 class="sub">Cached map tiles</h3>
+      <button class="button" onclick={clearCache} disabled={clearing}>
+        {clearing ? 'Clearing…' : 'Clear cached map tiles'}
       </button>
-    {/if}
-    <h3 class="sub">Your own imagery source</h3>
-    <p class="note">
-      Add a map service your organisation may use. Its address must start with https and look like
-      <span class="mono">{EXAMPLE}</span>. It is saved on this computer as readable text, including
-      any key in it. The service sees the area you view and your network address.
-    </p>
-    {#if custom}
-      <p class="note" role="status">
-        Saved: <span class="mono">{custom.host}</span>. Credit: {custom.credit}
-      </p>
-      <button class="button" onclick={onremovecustom} disabled={customBusy}>Remove your own source</button>
-    {/if}
-    <label class="field wide">
-      Tile address
-      <input type="text" bind:value={template} autocomplete="off" spellcheck="false" />
-    </label>
-    <label class="field wide">
-      Credit line (shown on the map)
-      <input type="text" bind:value={creditText} maxlength="200" />
-    </label>
-    <button class="button" onclick={saveCustom} disabled={customBusy || template.trim() === ''}>
-      {custom ? 'Replace your own source' : 'Save your own source'}
-    </button>
-    {#if customError}
-      <p class="note" role="alert">{customError}</p>
-    {/if}
-
-    <button class="button" onclick={clearCache} disabled={clearing}>
-      {clearing ? 'Clearing…' : 'Clear cached map tiles'}
-    </button>
-    {#if cleared}
-      <p class="note" role="status">{cleared}</p>
-    {/if}
-    {#if onlineError}
-      <p class="note" role="alert">{onlineError}</p>
-    {/if}
+      {#if cleared}
+        <p class="note" role="status">{cleared}</p>
+      {/if}
+    </div>
   </section>
 
   <section class="card" aria-labelledby="library">
@@ -324,55 +336,61 @@
       <dt>Schema</dt>
       <dd>Version {info?.schemaVersion ?? '-'} (SQLite {info?.sqliteVersion ?? '-'})</dd>
     </dl>
-    <h3 class="sub">Back up</h3>
-    <p class="note">
-      Saves your photo list, locations, flags, projects, drawings and settings to a folder you
-      choose. The photos themselves are not included. Keep it private: it shows where your photos
-      were taken.
-    </p>
-    <button class="button" onclick={onbackup} disabled={backup.running || !canbackup}>
-      {backup.running ? 'Backing up…' : 'Back up library…'}
-    </button>
-    {#if backup.note}
-      <p class="note" role={backup.note.error ? 'alert' : 'status'}>{backup.note.text}</p>
-    {/if}
-    <h3 class="sub">Restore</h3>
-    <p class="note">
-      Choose a backup made by this app, then quit and reopen the app to load it. Your current library
-      is set aside, not deleted.
-    </p>
-    <button class="button" onclick={onchooserestore} disabled={restore.busy || restore.state.staged !== null || !canchooserestore}>
-      Choose a backup…
-    </button>
-    {#if restore.state.staged}
-      <button class="button" onclick={ondiscardrestore} disabled={restore.busy}>Cancel the restore</button>
-    {/if}
-    {#each restoreLines(restore) as line}
-      <p class="note" role="status">{line}</p>
-    {/each}
-    {#if restore.error}
-      <p class="note" role="alert">{restore.error}</p>
-    {/if}
-    <h3 class="sub">Source folders</h3>
-    <p class="note">
-      Moved your original files? Choose their new folder here. The files must be unchanged.
-    </p>
-    {#each relink.roots as root (root.id)}
+    <div class="group">
+      <h3 class="sub">Back up</h3>
       <p class="note">
-        {rootLine(root)}
-        <button class="button" onclick={() => onrelink(root.id)} disabled={!canrelink}>
-          Choose new folder…
-        </button>
+        Saves your photo list, locations, flags, projects, drawings and settings to a folder you
+        choose. The photos themselves are not included. Keep it private: it shows where your photos
+        were taken.
       </p>
-    {:else}
-      <p class="note">{emptyLine(relink)}</p>
-    {/each}
-    {#if relink.listError}
-      <p class="note" role="alert">{relink.listError}</p>
-    {/if}
-    {#if relink.note}
-      <p class="note" role={relink.note.error ? 'alert' : 'status'}>{relink.note.text}</p>
-    {/if}
+      <button class="button" onclick={onbackup} disabled={backup.running || !canbackup}>
+        {backup.running ? 'Backing up…' : 'Back up library…'}
+      </button>
+      {#if backup.note}
+        <p class="note" role={backup.note.error ? 'alert' : 'status'}>{backup.note.text}</p>
+      {/if}
+    </div>
+    <div class="group">
+      <h3 class="sub">Restore</h3>
+      <p class="note">
+        Choose a backup made by this app, then quit and reopen the app to load it. Your current library
+        is set aside, not deleted.
+      </p>
+      <button class="button" onclick={onchooserestore} disabled={restore.busy || restore.state.staged !== null || !canchooserestore}>
+        Choose a backup…
+      </button>
+      {#if restore.state.staged}
+        <button class="button" onclick={ondiscardrestore} disabled={restore.busy}>Cancel the restore</button>
+      {/if}
+      {#each restoreLines(restore) as line}
+        <p class="note" role="status">{line}</p>
+      {/each}
+      {#if restore.error}
+        <p class="note" role="alert">{restore.error}</p>
+      {/if}
+    </div>
+    <div class="group">
+      <h3 class="sub">Source folders</h3>
+      <p class="note">
+        Moved your original files? Choose their new folder here. The files must be unchanged.
+      </p>
+      {#each relink.roots as root (root.id)}
+        <p class="note">
+          {rootLine(root)}
+          <button class="button" onclick={() => onrelink(root.id)} disabled={!canrelink}>
+            Choose new folder…
+          </button>
+        </p>
+      {:else}
+        <p class="note">{emptyLine(relink)}</p>
+      {/each}
+      {#if relink.listError}
+        <p class="note" role="alert">{relink.listError}</p>
+      {/if}
+      {#if relink.note}
+        <p class="note" role={relink.note.error ? 'alert' : 'status'}>{relink.note.text}</p>
+      {/if}
+    </div>
   </section>
 
   {#snippet hovered(label: string, t: HoverTimes | null)}
@@ -564,11 +582,21 @@
     align-items: center;
     gap: var(--space-2);
   }
+  /* A heading or box with its hint, buttons and result: close together, and clearly apart from
+     the next group, so a button never seems to belong to what follows it. */
+  .group {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    align-self: stretch;
+    gap: var(--space-2);
+    margin-top: var(--space-4);
+  }
   .sub {
-    margin: var(--space-3) 0 var(--space-2);
+    margin: 0;
     font-size: 1rem;
   }
-  .card > p {
+  .card p {
     margin: 0;
   }
   .note {
@@ -576,7 +604,7 @@
     font-size: var(--text-sm);
     color: var(--color-text-muted);
   }
-  details p {
+  .card details p {
     margin: var(--space-2) 0 0;
   }
   .field {
