@@ -53,14 +53,14 @@ export function cameraButton(frameWidth: number): Box {
 }
 
 /**
- * Tooltips for Google's buttons and links, which look usable but do nothing because the app's own
+ * Tooltips for Google's buttons and Terms link, which look usable but do nothing because the app's own
  * map sits on top of Google's page. App rule (dev-plan/04-ui-ux.md): such a control is greyed out
  * and says why in one sentence starting with one word.
  */
 export const DEAD_HINT = {
   camera: "Nonfunctional: Google's camera button doesn't work under the app's map; use the app's zoom buttons.",
   layers: "Nonfunctional: Google's map type button doesn't work under the app's map; choose a map in the app's map list.",
-  links: "Nonfunctional: Google's links can't be opened from under the app's map.",
+  terms: "Nonfunctional: Google's Terms link can't be opened from under the app's map.",
 } as const;
 
 /**
@@ -89,7 +89,8 @@ export function googleLogo(frameWidth: number): Box {
 export const LINKS_ROW_WIDTH = 552;
 
 /**
- * Google's links row ("Keyboard shortcuts", map data copyright, Terms, Report a map error) is about
+ * Google's whole links row ("Keyboard shortcuts", map data copyright, Terms, Report a map error), as
+ * pages loaded for a print show it and the longest a live page can have, is about
  * 552 px wide, 14 px tall and right-aligned (measured at 780 px: it starts at 228). On a narrower
  * frame Google may shorten or wrap it, which was not measured, so no patch is drawn below
  * `MIN_PANEL_WIDTH`.
@@ -99,16 +100,20 @@ export function googleLinksRow(frameWidth: number): Box {
 }
 
 /**
- * Where pointing shows why Google's camera button and links do nothing, for a map `mapWidth` px
- * wide. These boxes draw nothing, so they are kept at every width, unlike the blur. On a page
- * narrower than `MIN_PANEL_WIDTH` Google's links row was not measured and may be shorter or wrap,
- * so the links box takes the whole bottom row of the map instead.
+ * Google's "Terms" link, which ends the row on a live map once the dead controls beside it are hidden
+ * (`src-tauri/google-frame.js`): 40.1 x 14 px in English at every page width (measured 2026-12-23).
  */
-export function deadHints(mapWidth: number): { camera: Box; links: Box } {
-  const page = pageWidth(mapWidth);
-  const camera = cameraCover(mapWidth);
-  if (coverShown(page)) return { camera, links: googleLinksRow(mapWidth) };
-  return { camera, links: { left: 0, bottom: 0, width: mapWidth, height: 14 } };
+export const TERMS_LINK_WIDTH = 41;
+
+/**
+ * Where pointing shows why Google's camera button and Terms link do nothing, for a map `mapWidth` px
+ * wide. These boxes draw nothing, so they are kept at every width, unlike the blur.
+ */
+export function deadHints(mapWidth: number): { camera: Box; terms: Box } {
+  return {
+    camera: cameraCover(mapWidth),
+    terms: { left: mapWidth - TERMS_LINK_WIDTH, bottom: 0, width: TERMS_LINK_WIDTH, height: 14 },
+  };
 }
 
 /** Narrower pages get no blur: Google's links row was only measured at this width (see `leftCut`). */

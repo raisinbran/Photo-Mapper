@@ -114,8 +114,10 @@
    * map panel itself keeps its size. Each page keeps the left cut it was made for. The page's centre
    * is a grid corner (`snapEmbedCentre`): after a move the map is nudged onto one, so Google is never
    * sent the exact place and the page's size never depends on where in the cell the view was.
+   * `live` is false for a page loaded for a print, which keeps Google's whole links row; a live page
+   * hides the row's dead controls (`src-tauri/google-frame.js`).
    */
-  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; size: string; ready: boolean };
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; size: string; live: boolean; ready: boolean };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
   /** Bumped on every camera change, so each page's position is worked out again. */
@@ -250,7 +252,7 @@
     // page stays aligned (the patches hide while it is shifted).
     const cut = leftCut(container.clientWidth);
     const c = m.unproject(embedCentrePx(cut)).wrap();
-    return { ...embedView(which, c.lat, c.lng, Math.round(m.getZoom())), cut, size: mapSize() };
+    return { ...embedView(which, c.lat, c.lng, Math.round(m.getZoom())), cut, size: mapSize(), live: captureNote === null };
   }
 
   function mapSize(): string {
@@ -259,10 +261,10 @@
 
   /**
    * Whether a page was made for this view. A resize can leave the address unchanged, so the page
-   * also has to match the strip cut off it and the map it is drawn for.
+   * also has to match the strip cut off it and the map it is drawn for, and whether it is for a print.
    */
-  function samePage(p: EmbedPage, want: Pick<EmbedPage, 'src' | 'cut' | 'size'>): boolean {
-    return p.src === want.src && p.cut === want.cut && p.size === want.size;
+  function samePage(p: EmbedPage, want: Pick<EmbedPage, 'src' | 'cut' | 'size' | 'live'>): boolean {
+    return p.src === want.src && p.cut === want.cut && p.size === want.size && p.live === want.live;
   }
 
   function loadEmbedPage() {
@@ -1268,6 +1270,7 @@
     {#each embedPages as page (page.key)}
       <iframe
         title="Google map under the photos"
+        name={page.live ? 'pm-live' : undefined}
         src={page.src}
         class:loading={!page.ready}
         style="left: -{page.cut}px; top: -{EMBED_TOP_CUT}px; width: calc(100% + {page.cut}px); height: calc(100% + {EMBED_TOP_CUT}px); {pageStyle(page, cameraTick)}"
@@ -1314,8 +1317,8 @@
       style="left: {hints.camera.left}px; bottom: {hints.camera.bottom}px; width: {hints.camera.width}px; height: {hints.camera.height}px;"
     ></div>
     <div
-      use:tooltip={DEAD_HINT.links}
-      style="left: {hints.links.left}px; bottom: {hints.links.bottom}px; width: {hints.links.width}px; height: {hints.links.height}px;"
+      use:tooltip={DEAD_HINT.terms}
+      style="left: {hints.terms.left}px; bottom: {hints.terms.bottom}px; width: {hints.terms.width}px; height: {hints.terms.height}px;"
     ></div>
     {#if restingLayers(cameraTick)}
       {@const lay = restingLayers(cameraTick)!}
