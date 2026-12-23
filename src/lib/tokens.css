@@ -130,6 +130,12 @@ h1[tabindex='-1']:focus-visible {
   outline: none;
 }
 
+/* Main (accent-filled) buttons are semibold, as in Scribe; other buttons keep the normal weight. The
+   extra :root keeps this above each component's own `font: inherit`. */
+:root button.primary {
+  font-weight: 600;
+}
+
 /* The one dropdown look: no native arrow, the shared caret on the right, and the text cut with an
    ellipsis before it can run under the caret. The doubled :root keeps this above each component's
    own select padding. */
