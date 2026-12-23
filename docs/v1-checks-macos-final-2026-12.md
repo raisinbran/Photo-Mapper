@@ -41,8 +41,40 @@ Other file hashes are in the macOS row of `docs/build/reproducibility.md`.
 | 9 | CAD: metric LandXML (EPSG:32610), US-survey-feet LandXML (EPSG:2227), DXF in feet (EPSG:2227) | PASS | All placed; smooth alignments; datum-shift warning shown for NAD83. The DXF shows the property outline, diagonal, arc centreline and small manhole marks. |
 | 9 | Layer toggle, take off the map and put back | PASS | Contour layer off and DXF off/on verified. |
 | 9 | Unit change on the metric file and back | NOT RUN | Control not found in the Placement panel |
-| 9b | MapTiler/Esri terrain with the owner's keys | NOT RUN | Needs the owner's keys |
+| 9b | MapTiler/Esri maps with the owner's keys, Google terrain | PASS | Run later on a newer build; see below |
 | 9c | Rebuild comparison | Different | See below |
+
+## 9b: keyed maps and Google terrain
+
+Run on 2026-12-22 on a build of `f7652c9` (0.8.1, `npx tauri build --bundles app -- --locked`,
+executable SHA-256 `62d4df979cf8a5c2c44a8178999f07c305bd9e5dc3eb12d8758227025fa5b288`), macOS 27.0.1,
+Apple M5. The executable ran in a throwaway `.app` with its own bundle id, on an isolated profile with
+the "places" fixtures (6 photos, 0 mismatches). The owner typed both keys into the app. The map was
+switched by changing the app's stored choice while it was closed, not through the dropdown.
+
+Each keyed map was checked over Paris at zoom 3, 12, 17 and 19 (topo and outdoor also over Yosemite at
+12). None showed blank tiles or a "turned down your key" note, and the Paris photo's point sat on its
+place (at zoom 3, inside the Paris cluster).
+
+| Map | Result | Note |
+|---|---|---|
+| Esri imagery with labels | PASS | Labels sit on a clear background over the imagery; road names on the roads at 17 |
+| Esri outdoor | PASS | Roads and labels sit where the imagery map shows them |
+| MapTiler hybrid | PASS | MapTiler logo shown. Zoom 17 took more than a few seconds to fill in |
+| MapTiler topo | PASS | MapTiler logo shown |
+| MapTiler outdoor | PASS | MapTiler logo shown |
+| Google terrain (embedded), Yosemite 8, 10, 12 | PASS | Shaded relief, clear at 8 and 10, very faint at 12; no contour lines. + stops at 12; point on its place, page fills the map |
+| PDF over Esri imagery with labels (Letter) | PASS | Map under the photos, labels printed over the imagery (small on paper), one credit |
+| PDF over Esri outdoor (Letter) | PASS | Map under the photos, one credit |
+| PDF over Google terrain (Letter) | PASS | Map under the photo, Google's own credit once |
+| Publish over MapTiler topo, printing box not ticked | PASS | Refused: "MapTiler's Free plan does not include printing its maps. If your MapTiler plan includes map printing (Flex or Custom), tick that box and make the page again; otherwise pick another map to print over." |
+
+Credits, word for word:
+
+- Esri imagery with labels: "Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community; labels: Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community"
+- Esri outdoor: "Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community"
+- MapTiler hybrid, topo and outdoor: "© MapTiler © OpenStreetMap contributors"
+- Google terrain: Google's logo and "Map data ©2026 Google" (on screen, also "Keyboard shortcuts", "Terms" and "Report a map error")
 
 ## 9c: rebuild comparison
 
