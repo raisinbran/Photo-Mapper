@@ -55,8 +55,8 @@ freeze on a third party's page that the app never relied on and that no other pl
 ## The app's own script in Google's frame (added 2026-12-23)
 
 `src-tauri/google-frame.js` is a second startup script, added for all frames. It acts only in a frame
-the app named `pm-live` whose address is `https://www.google.com/maps…`, and only adds two style
-rules there, which hide Google's dead "Keyboard shortcuts" button and "Report a map error" link. It
+the app named `pm-live` whose address is `https://www.google.com/maps…`, and only adds style
+rules there, which hide the Google controls that cannot work under the app's map. It
 reads nothing, sends nothing and gives the frame nothing to call.
 
 ## Limits

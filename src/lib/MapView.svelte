@@ -12,7 +12,7 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
-  import { DEAD_HINT, EMBED_TOP_CUT, cameraCover, coverShown, deadHints, layersCover, leftCut, pageAtRest, pageWidth } from './embedCover';
+  import { EMBED_TOP_CUT, TERMS_HINT, leftCut, pageAtRest, termsLink } from './embedCover';
   import { tooltip } from './tooltip';
   import type { Located } from './geo';
   import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
@@ -124,7 +124,7 @@
   let cameraTick = $state(0);
   /** Waits for a window resize to settle before Google's page is reloaded for the new size. */
   let embedResizeTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The map's width, for the blur over Google's camera button. */
+  /** The map's width, for the hint over Google's Terms link. */
   let mapWidth = $state(0);
   let embedTimer: ReturnType<typeof setTimeout> | undefined;
   /** The whole zoom step last asked for after a move, so an unreachable one is asked for once. */
@@ -159,9 +159,9 @@
   }
 
   /**
-   * True only while the page on screen sits exactly where it was loaded. The blur over Google's
-   * dead camera button is fixed, so while the page is moved or scaled (a pan, a zoom, or an old
-   * page waiting for its replacement) it is hidden: it could otherwise land on Google's links row.
+   * True only while the page on screen sits exactly where it was loaded. The hint over Google's Terms
+   * link is fixed, so it is there only while the link is under it, not while the page is moved or
+   * scaled (a pan, a zoom, or an old page waiting for its replacement).
    */
   function embedAtRest(_tick: number): boolean {
     if (!map) return false;
@@ -171,12 +171,7 @@
     return pageAtRest(dx, dy, scale);
   }
 
-  /** The page on screen while it sits where it was loaded, or null (see `embedAtRest`). */
-  function restingPage(tick: number): EmbedPage | null {
-    return embedAtRest(tick) ? (embedPages.find((p) => p.ready) ?? null) : null;
-  }
-
-  /** The box of the hints above Google's dead controls, and the hint the pointer is over now. */
+  /** The box of the hint above Google's Terms link, and the hint the pointer is over now. */
   let hintsBox = $state<HTMLDivElement | null>(null);
   let hintShown: Element | null = null;
 
@@ -197,12 +192,6 @@
     hintShown?.dispatchEvent(new Event('pointerleave'));
     hintShown = over;
     over?.dispatchEvent(new Event('pointerenter'));
-  }
-
-  /** The grey cover over Google's layers button, while the page is at rest and the button shows. */
-  function restingLayers(tick: number) {
-    const page = restingPage(tick);
-    return page ? layersCover(page.cut) : null;
   }
 
   /** After a move while Google is shown: settle on a whole zoom step, then load the page for this view. */
@@ -249,7 +238,7 @@
     // centre, so its clipped top strip leaves Google's logo and copyright on the panel's bottom
     // edge. The map has already been nudged so that place is a grid corner (`embedAfterMove`);
     // `embedView` rounds to the corner anyway and returns the centre it really asked for, so the
-    // page stays aligned (the patches hide while it is shifted).
+    // page stays aligned (the Terms hint is off while it is shifted).
     const cut = leftCut(container.clientWidth);
     const c = m.unproject(embedCentrePx(cut)).wrap();
     return { ...embedView(which, c.lat, c.lng, Math.round(m.getZoom())), cut, size: mapSize(), live: captureNote === null };
@@ -924,8 +913,8 @@
       closeStack();
       tracker.leave();
       clusterTracker.leave();
-      // Google's page was made for the old size: it no longer sits at rest, so its covers and hints
-      // hide, and a wider map can show a strip it never drew. Once the size settles, load the page
+      // Google's page was made for the old size: it no longer sits at rest, so its hint
+      // hides, and a wider map can show a strip it never drew. Once the size settles, load the page
       // for the new size (Mac V1 run, PR 245), as after a move.
       if (embedShown) {
         cameraTick++;
@@ -1280,20 +1269,6 @@
         onload={() => embedLoaded(page.key)}
       ></iframe>
     {/each}
-    {#if coverShown(pageWidth(mapWidth)) && embedAtRest(cameraTick)}
-      {@const cam = cameraCover(mapWidth)}
-      <div
-        class="dead-cover"
-        style="left: {cam.left}px; bottom: {cam.bottom}px; width: {cam.width}px; height: {cam.height}px;"
-      ></div>
-    {/if}
-    {#if restingLayers(cameraTick)}
-      {@const lay = restingLayers(cameraTick)!}
-      <div
-        class="dead-cover"
-        style="left: {lay.left}px; bottom: {lay.bottom}px; width: {lay.width}px; height: {lay.height}px;"
-      ></div>
-    {/if}
   </div>
 {/if}
 <div
@@ -1308,25 +1283,14 @@
   onpointerdown={hintPointer}
   onpointerleave={hintPointer}
 ></div>
-{#if restingPage(cameraTick)}
-  {@const hints = deadHints(mapWidth)}
-  <!-- Above the app's map, so pointing at Google's dead controls shows why they do nothing. -->
+{#if embedAtRest(cameraTick)}
+  {@const terms = termsLink(mapWidth)}
+  <!-- Above the app's map, so pointing at Google's Terms link shows why it does nothing. -->
   <div class="dead-hints" aria-hidden="true" bind:this={hintsBox}>
     <div
-      use:tooltip={DEAD_HINT.camera}
-      style="left: {hints.camera.left}px; bottom: {hints.camera.bottom}px; width: {hints.camera.width}px; height: {hints.camera.height}px;"
+      use:tooltip={TERMS_HINT}
+      style="left: {terms.left}px; bottom: {terms.bottom}px; width: {terms.width}px; height: {terms.height}px;"
     ></div>
-    <div
-      use:tooltip={DEAD_HINT.terms}
-      style="left: {hints.terms.left}px; bottom: {hints.terms.bottom}px; width: {hints.terms.width}px; height: {hints.terms.height}px;"
-    ></div>
-    {#if restingLayers(cameraTick)}
-      {@const lay = restingLayers(cameraTick)!}
-      <div
-        use:tooltip={DEAD_HINT.layers}
-        style="left: {lay.left}px; bottom: {lay.bottom}px; width: {lay.width}px; height: {lay.height}px;"
-      ></div>
-    {/if}
   </div>
 {/if}
 {#if captureNote}
@@ -1465,25 +1429,6 @@
     transform-origin: center;
     /* The app's map on top takes every click and gesture; Google's page only shows the imagery. */
     pointer-events: none;
-  }
-  /* A plain patch over each dead Google button; the app's map above it still takes the clicks. */
-  /* Blurs Google's dead camera button into the imagery around it. */
-  /* Google's dead buttons look greyed out: washed, grey and a little blurred. */
-  .dead-cover {
-    position: absolute;
-    border-radius: var(--radius-control);
-    background: color-mix(in srgb, var(--color-card) 55%, transparent);
-    -webkit-backdrop-filter: grayscale(1) blur(2px);
-    backdrop-filter: grayscale(1) blur(2px);
-    pointer-events: none;
-  }
-  /* Where the system's web view cannot filter, a plain patch hides the button instead. */
-  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    .dead-cover {
-      background: var(--color-card);
-      border: 1px solid var(--color-border);
-      box-sizing: border-box;
-    }
   }
   .dead-hints {
     position: absolute;

@@ -1,9 +1,9 @@
-// Google's embedded page draws a layers button in its bottom-left corner and a camera button in its
-// bottom-right. The app's own map sits on top of the page and takes every click, so both look
-// clickable but do nothing. The page is made wider than the map on its left, so the layers button
-// falls outside the map and is cut off; the camera button is blurred. Google's logo and copyright
-// must never be covered or cut, so the geometry is kept here with the measured geometry of Google's
-// page, and tests check the gaps.
+// Google's embedded page has controls that look clickable but do nothing, because the app's own map
+// sits on top of the page and takes every click. A startup script in Google's page hides them on the
+// live map (`src-tauri/google-frame.js`). The page is also made wider than the map on its left, so the
+// map type (layers) button falls outside the map: a page loaded for a print keeps its controls.
+// Google's logo and copyright must never be covered or cut, so the geometry is kept here with the
+// measured geometry of Google's page, and tests check it.
 
 /** A box in px from the map's left edge and bottom edge. */
 export type Box = { left: number; bottom: number; width: number; height: number };
@@ -27,7 +27,7 @@ export const EMBED_LEFT_CUT = LAYERS_BUTTON.left + LAYERS_BUTTON.width + 4;
  * `MIN_PANEL_WIDTH`, the width Google's links row was measured at: on a page as narrow as the map,
  * Google's row can be longer than the page and runs off its right edge, cutting "Terms" (issue 182,
  * a 711 px map). That holds while the whole measured row still fits on the map; on a narrower map
- * nothing is cut, and the layers button is left showing.
+ * nothing is cut.
  */
 export function leftCut(mapWidth: number): number {
   if (mapWidth + EMBED_LEFT_CUT >= MIN_PANEL_WIDTH) return EMBED_LEFT_CUT;
@@ -43,42 +43,10 @@ export function pageWidth(mapWidth: number): number {
 }
 
 /**
- * The "Map camera controls" button, bottom-right, is dead for the same reason. Measured in the same
- * 780 x 560 frame: 40 x 40 px, 10 px in from the right and 24 px up from the bottom. It is only
- * 10 px above Google's links row, so a blur sized to it keeps just 8 px from that row. The page's
- * right edge is the map's, so this box is the same from either's left edge but for the cut.
+ * Tooltip for Google's Terms link, which stays on the map but cannot be opened there. App rule
+ * (dev-plan/04-ui-ux.md): such a control says why in one sentence starting with one word.
  */
-export function cameraButton(frameWidth: number): Box {
-  return { left: frameWidth - 10 - 40, bottom: 24, width: 40, height: 40 };
-}
-
-/**
- * Tooltips for Google's buttons and Terms link, which look usable but do nothing because the app's own
- * map sits on top of Google's page. App rule (dev-plan/04-ui-ux.md): such a control is greyed out
- * and says why in one sentence starting with one word.
- */
-export const DEAD_HINT = {
-  camera: "Nonfunctional: Google's camera button doesn't work under the app's map; use the app's zoom buttons.",
-  layers: "Nonfunctional: Google's map type button doesn't work under the app's map; choose a map in the app's map list.",
-  terms: "Nonfunctional: Google's Terms link can't be opened from under the app's map.",
-} as const;
-
-/**
- * The grey cover over Google's layers button, in px from the map's left and bottom edges, for a
- * page `extra` px wider than the map on its left; null when no part of the button is on the map.
- */
-export function layersCover(extra: number): Box | null {
-  const left = LAYERS_BUTTON.left - extra - 2;
-  const width = LAYERS_BUTTON.width + 4;
-  if (left + width <= 0) return null;
-  return { left, bottom: LAYERS_BUTTON.bottom - 2, width, height: LAYERS_BUTTON.height + 4 };
-}
-
-/** The blur over the camera button: the button plus 2 px on each side. */
-export function cameraCover(frameWidth: number): Box {
-  const b = cameraButton(frameWidth);
-  return { left: b.left - 2, bottom: b.bottom - 2, width: b.width + 4, height: b.height + 4 };
-}
+export const TERMS_HINT = "Nonfunctional: Google's Terms link can't be opened from under the app's map.";
 
 /** The Google logo is 52 px wide, centred, along the bottom: 37 px tall from 0 px up (measured). */
 export function googleLogo(frameWidth: number): Box {
@@ -92,8 +60,7 @@ export const LINKS_ROW_WIDTH = 552;
  * Google's whole links row ("Keyboard shortcuts", map data copyright, Terms, Report a map error), as
  * pages loaded for a print show it and the longest a live page can have, is about
  * 552 px wide, 14 px tall and right-aligned (measured at 780 px: it starts at 228). On a narrower
- * frame Google may shorten or wrap it, which was not measured, so no patch is drawn below
- * `MIN_PANEL_WIDTH`.
+ * frame Google may shorten or wrap it, which was not measured (see `leftCut`).
  */
 export function googleLinksRow(frameWidth: number): Box {
   return { left: frameWidth - LINKS_ROW_WIDTH, bottom: 0, width: LINKS_ROW_WIDTH, height: 14 };
@@ -105,45 +72,18 @@ export function googleLinksRow(frameWidth: number): Box {
  */
 export const TERMS_LINK_WIDTH = 41;
 
-/**
- * Where pointing shows why Google's camera button and Terms link do nothing, for a map `mapWidth` px
- * wide. These boxes draw nothing, so they are kept at every width, unlike the blur.
- */
-export function deadHints(mapWidth: number): { camera: Box; terms: Box } {
-  return {
-    camera: cameraCover(mapWidth),
-    terms: { left: mapWidth - TERMS_LINK_WIDTH, bottom: 0, width: TERMS_LINK_WIDTH, height: 14 },
-  };
+/** Where pointing shows why Google's Terms link does nothing, for a map `mapWidth` px wide. */
+export function termsLink(mapWidth: number): Box {
+  return { left: mapWidth - TERMS_LINK_WIDTH, bottom: 0, width: TERMS_LINK_WIDTH, height: 14 };
 }
 
-/** Narrower pages get no blur: Google's links row was only measured at this width (see `leftCut`). */
+/** The page width Google's links row was measured at; no narrower page is cut on its left (see `leftCut`). */
 export const MIN_PANEL_WIDTH = 780;
 
-/** The gap in px the blur keeps from the logo, at least. */
-export const MIN_CLEARANCE = 24;
-
-/** The blur can only keep this much above the links row (see `cameraButton`). */
-export const MIN_CAMERA_CLEARANCE = 8;
-
-/** Whether the blur is drawn, for Google's page `frameWidth` px wide. */
-export function coverShown(frameWidth: number): boolean {
-  return frameWidth >= MIN_PANEL_WIDTH;
-}
-
-/** Vertical gap between two boxes; negative when they overlap. */
-export function gapY(a: Box, b: Box): number {
-  return Math.max(b.bottom - (a.bottom + a.height), a.bottom - (b.bottom + b.height));
-}
-
-/** Horizontal gap between two boxes on the same row; negative when they overlap. */
-export function gapX(a: Box, b: Box): number {
-  return Math.max(b.left - (a.left + a.width), a.left - (b.left + b.width));
-}
-
 /**
- * The blur is fixed on the map, but Google's page is shifted and scaled while the map moves or an
- * old page waits for its replacement. It is drawn only when the page is where it was loaded, to
- * within a pixel: the move onto Google's grid leaves up to half a pixel (see `embedAfterMove`), and
+ * The hint over the Terms link is fixed on the map, but Google's page is shifted and scaled while the
+ * map moves or an old page waits for its replacement. It is there only when the page is where it was
+ * loaded, to within a pixel: the move onto Google's grid leaves up to half a pixel (see `embedAfterMove`), and
  * a map of fractional width adds up to a quarter more.
  */
 export function pageAtRest(dx: number, dy: number, scale: number): boolean {
