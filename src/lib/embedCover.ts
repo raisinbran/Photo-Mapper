@@ -67,14 +67,22 @@ export function googleLinksRow(frameWidth: number): Box {
 }
 
 /**
- * Google's "Terms" link, which ends the row on a live map once the dead controls beside it are hidden
- * (`src-tauri/google-frame.js`): 40.1 x 14 px in English at every page width (measured 2026-12-23).
+ * Where Google's Terms link sits on its page: its width and how far its right edge is from the page's
+ * right edge, which is the map's. Google's page reports it (`src-tauri/google-frame.js`), as it
+ * depends on Google's language: 40 px wide in English, 113 px in French, at the left in Arabic.
  */
-export const TERMS_LINK_WIDTH = 41;
+export type TermsPlace = { right: number; width: number };
+
+/** The place in a message from Google's page, or null when it reports none or sent anything else. */
+export function termsPlace(data: unknown): TermsPlace | null {
+  const t = (data as { pmTerms?: Partial<TermsPlace> | null } | null)?.pmTerms;
+  if (!t || !Number.isFinite(t.right) || !Number.isFinite(t.width) || t.right! < 0 || t.width! <= 0) return null;
+  return { right: t.right!, width: t.width! };
+}
 
 /** Where pointing shows why Google's Terms link does nothing, for a map `mapWidth` px wide. */
-export function termsLink(mapWidth: number): Box {
-  return { left: mapWidth - TERMS_LINK_WIDTH, bottom: 0, width: TERMS_LINK_WIDTH, height: 14 };
+export function termsLink(mapWidth: number, at: TermsPlace): Box {
+  return { left: mapWidth - at.right - at.width, bottom: 0, width: at.width, height: 14 };
 }
 
 /** The page width Google's links row was measured at; no narrower page is cut on its left (see `leftCut`). */

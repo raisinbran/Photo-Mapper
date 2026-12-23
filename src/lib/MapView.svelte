@@ -12,7 +12,7 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
-  import { EMBED_TOP_CUT, TERMS_HINT, leftCut, pageAtRest, termsLink } from './embedCover';
+  import { EMBED_TOP_CUT, TERMS_HINT, leftCut, pageAtRest, termsLink, termsPlace, type TermsPlace } from './embedCover';
   import { tooltip } from './tooltip';
   import type { Located } from './geo';
   import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
@@ -117,7 +117,7 @@
    * `live` is false for a page loaded for a print, which keeps Google's whole links row; a live page
    * hides the row's dead controls (`src-tauri/google-frame.js`).
    */
-  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; size: string; live: boolean; ready: boolean };
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; size: string; live: boolean; ready: boolean; terms?: TermsPlace | null };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
   /** Bumped on every camera change, so each page's position is worked out again. */
@@ -169,6 +169,23 @@
     if (!page) return false;
     const { dx, dy, scale } = pageShift(page);
     return pageAtRest(dx, dy, scale);
+  }
+
+  /** The frames of Google's pages, in the order of `embedPages`. */
+  let embedBox = $state<HTMLDivElement | null>(null);
+
+  /** Google's page says where its Terms link sits; anything from another window is ignored. */
+  function embedMessage(e: MessageEvent) {
+    if (e.origin !== 'https://www.google.com' || !embedBox) return;
+    const i = [...embedBox.querySelectorAll('iframe')].findIndex((f) => f.contentWindow === e.source);
+    if (i < 0 || i >= embedPages.length) return;
+    embedPages[i].terms = termsPlace(e.data);
+  }
+
+  /** Where the hint over Google's Terms link goes, or null while the page is moved or has not said. */
+  function termsHint(tick: number) {
+    const at = embedAtRest(tick) ? embedPages.find((p) => p.ready)?.terms : null;
+    return at ? termsLink(mapWidth, at) : null;
   }
 
   /** The box of the hint above Google's Terms link, and the hint the pointer is over now. */
@@ -1249,13 +1266,13 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => {
+<svelte:window onmessage={embedMessage} onkeydown={(e) => {
     if (e.key !== 'Escape') return;
     tracker.dismiss();
     clusterTracker.dismiss();
   }} />
 {#if embedPages.length > 0}
-  <div class="embed" aria-hidden="true">
+  <div class="embed" aria-hidden="true" bind:this={embedBox}>
     {#each embedPages as page (page.key)}
       <iframe
         title="Google map under the photos"
@@ -1283,8 +1300,8 @@
   onpointerdown={hintPointer}
   onpointerleave={hintPointer}
 ></div>
-{#if embedAtRest(cameraTick)}
-  {@const terms = termsLink(mapWidth)}
+{#if termsHint(cameraTick)}
+  {@const terms = termsHint(cameraTick)!}
   <!-- Above the app's map, so pointing at Google's Terms link shows why it does nothing. -->
   <div class="dead-hints" aria-hidden="true" bind:this={hintsBox}>
     <div

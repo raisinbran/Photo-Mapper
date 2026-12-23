@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { EMBED_LEFT_CUT, LAYERS_BUTTON, LINKS_ROW_WIDTH, MIN_PANEL_WIDTH, TERMS_HINT, TERMS_LINK_WIDTH, googleLinksRow, googleLogo, leftCut, pageAtRest, pageWidth, termsLink } from './embedCover';
+import { EMBED_LEFT_CUT, LAYERS_BUTTON, LINKS_ROW_WIDTH, MIN_PANEL_WIDTH, TERMS_HINT, googleLinksRow, googleLogo, leftCut, pageAtRest, pageWidth, termsLink, termsPlace } from './embedCover';
 
 describe('Google\'s dead buttons', () => {
   it('cuts the whole layers button off the map, shadow included', () => {
@@ -85,9 +85,17 @@ describe("the hint over Google's Terms link (review P231-INPUT-1)", () => {
     expect(rule).toContain('pointer-events: none');
     expect(source).not.toMatch(/\.dead-hints > div \{[^}]*pointer-events: auto/);
   });
-  it('sits on the link in the bottom-right corner at every map width (review P231-HINT-1)', () => {
-    for (const w of [400, 551, 552, 723, 724, 1200]) {
-      expect(termsLink(w)).toEqual({ left: w - TERMS_LINK_WIDTH, bottom: 0, width: TERMS_LINK_WIDTH, height: 14 });
+  it('covers the whole link where Google\'s page says it is, in any language (reviews P231-HINT-1, P256-3)', () => {
+    // English and French at the right edge; Arabic after the report link's place at the left.
+    expect(termsLink(900, { right: 0, width: 40 })).toEqual({ left: 860, bottom: 0, width: 40, height: 14 });
+    expect(termsLink(900, { right: 0, width: 113 })).toEqual({ left: 787, bottom: 0, width: 113, height: 14 });
+    expect(termsLink(900, { right: 743, width: 34 })).toEqual({ left: 123, bottom: 0, width: 34, height: 14 });
+  });
+  it('takes only a usable place from a message', () => {
+    expect(termsPlace({ pmTerms: { right: 0, width: 113.4, more: 1 } })).toEqual({ right: 0, width: 113.4 });
+    for (const bad of [null, undefined, 'x', {}, { pmTerms: null }, { pmTerms: { right: 0 } }, { pmTerms: { right: '0', width: 9 } },
+      { pmTerms: { right: -1, width: 9 } }, { pmTerms: { right: 0, width: 0 } }, { pmTerms: { right: 0, width: Infinity } }]) {
+      expect(termsPlace(bad)).toBeNull();
     }
   });
   it('is one sentence that starts with one word saying why', () => {
