@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, tick, type Snippet } from 'svelte';
   import { api, type PrintPreview, type PrintRequest, type PrintSaved } from './api';
   import {
     canSavePreview,
@@ -21,6 +21,7 @@
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
   import type { PrintableMap } from './online';
+  import { boxStyle, type PageLayout } from './publishView';
 
   let {
     settings = $bindable(),
@@ -32,6 +33,11 @@
     before,
     onareas,
     ondismiss,
+    layout = null,
+    moving = false,
+    picker,
+    tools,
+    extra,
   }: {
     settings: PrintSettings;
     /** Whether the person has picked the orientation; until then it follows the map's view. */
@@ -55,7 +61,22 @@
     /** Switches to printing several saved areas into one file. */
     onareas: () => void;
     ondismiss: () => void;
+    /** Where the page sits in the stage, over the live map; null before the stage has a size. */
+    layout?: PageLayout | null;
+    /** Whether the map under the page is moving, when the preview would not match it. */
+    moving?: boolean;
+    /** The choice of map under the page. */
+    picker?: Snippet;
+    /** The buttons under the page that move the map. */
+    tools?: Snippet;
+    /** More controls for the bar over the view. */
+    extra?: Snippet;
   } = $props();
+
+  /** Whether the view can be left now; a save or a change under way keeps it open. */
+  export function idle(): boolean {
+    return !(stage === 'saving');
+  }
 
   let panel: HTMLElement;
   let stage = $state<'edit' | 'saving' | 'done'>('edit');
@@ -69,6 +90,8 @@
   let saveError = $state<string | null>(null);
   let imageUrl = $state<string | null>(null);
   let image = $state<PreviewImage>('loading');
+  /** The map shows another view than the preview was made from. */
+  let offView = $state(false);
 
   /** The request the preview was made from. */
   let made: PrintRequest | null = null;
@@ -77,6 +100,7 @@
    * map and puts it back, which would otherwise start the same failing capture over and over.
    */
   let failed: PrintRequest | null = null;
+  let failedWhy = '';
   /** Pictures of Google's map native code still holds, and what they were taken for. */
   let captured: { key: string; id: number; draft: boolean } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -102,7 +126,8 @@
   });
 
   $effect(() => {
-    void request();
+    const now = request();
+    offView = made !== null && typeof now !== 'string' && steady(now, made).extent !== made.extent;
     stale = true;
     clearTimeout(timer);
     timer = setTimeout(update, opened ? PREVIEW_DELAY_MS : 0);
@@ -141,7 +166,11 @@
           error = now;
           return;
         }
-        if (failed && pageKey(steady(now, failed)) === pageKey(failed)) return;
+        // Back on the view that failed (the map may have moved in between): say why again.
+        if (failed && pageKey(steady(now, failed)) === pageKey(failed)) {
+          error = failedWhy;
+          return;
+        }
         const r = steady(now, made);
         const key = pageKey(r);
         if (!preview || !made || pageKey(made) !== key) {
@@ -159,6 +188,7 @@
         }
         error = null;
         const after = request();
+        offView = typeof after !== 'string' && steady(after, r).extent !== r.extent;
         stale = typeof after === 'string' || pageKey(steady(after, r)) !== key;
       });
     } finally {
@@ -177,7 +207,8 @@
     preview = null;
     made = null;
     failed = r;
-    error = `${e}`;
+    failedWhy = `${e}`;
+    error = failedWhy;
   }
 
   function retry() {
@@ -236,190 +267,110 @@
   const busy = $derived(stage === 'saving');
   const canSave = $derived(stage === 'edit' && !stale && !making && error === null && preview !== null && canSavePreview(image));
   const done = $derived(saved ? savedLines(saved) : null);
+  // The preview covers the live map only while both show the same page.
+  const covers = $derived(
+    !moving &&
+      !offView &&
+      image !== 'failed' &&
+      (!layout || !preview || Math.abs(preview.widthPt / preview.heightPt - layout.sheet.width / layout.sheet.height) < 0.01),
+  );
 </script>
 
-<div class="panel" class:small={stage === 'done'} role="dialog" aria-label="Publish map to PDF" bind:this={panel}>
-  {#if stage === 'done' && done}
-    <div class="row">
-      <p class="grow">{done.text}</p>
-      <button class="btn" onclick={ondismiss}>Dismiss</button>
+<div class="pub" role="dialog" aria-label="Publish map to PDF" bind:this={panel}>
+  <header class="pub-top">
+    <h2>Publish</h2>
+    <div class="pub-seg" role="group" aria-label="What to publish">
+      <button aria-pressed="true">One page</button>
+      <button aria-pressed="false" onclick={onareas} disabled={busy || stage === 'done'}>Several areas</button>
     </div>
-    {#if done.left}
-      <p role="alert">{done.left}</p>
-    {/if}
-  {:else}
-    <div class="row head">
-      <h2 class="grow">Publish to PDF</h2>
-      <button class="btn" onclick={onareas} disabled={busy}>Publish several areas…</button>
-    </div>
-    <div class="columns">
-      <div class="settings">
-        <ImageryOption {map} bind:use={imagery} bind:planPrints disabled={busy} />
-        <label class="field">
-          <span>Title</span>
-          <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={settings.title} disabled={busy} />
-        </label>
-        <label class="field">
-          <span>Subtitle</span>
-          <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={settings.subtitle} placeholder="Optional" disabled={busy} />
-        </label>
-        <label class="field">
-          <span>Paper</span>
-          <select bind:value={settings.paper} disabled={busy}>
-            {#each PAPERS as p (p.value)}
-              <option value={p.value}>{p.label}</option>
-            {/each}
-          </select>
-        </label>
-        <label class="field">
-          <span>Margins</span>
-          <select bind:value={settings.margin} disabled={busy}>
-            {#each MARGINS as m (m.value)}
-              <option value={m.value}>{m.label}</option>
-            {/each}
-          </select>
-        </label>
-        <fieldset class="field" disabled={busy}>
-          <legend>Orientation</legend>
-          <label class="opt">
-            <input type="radio" bind:group={settings.landscape} value={true} onchange={() => (orientationPicked = true)} />
-            Landscape
-          </label>
-          <label class="opt">
-            <input type="radio" bind:group={settings.landscape} value={false} onchange={() => (orientationPicked = true)} />
-            Portrait
-          </label>
-        </fieldset>
-      </div>
-      <div class="view" aria-busy={error === null && (stale || making)}>
-        <div class="sheet">
-          {#if imageUrl && preview}
-            <img
-              class="page"
-              class:hidden={image === 'failed'}
-              class:stale={stale || making}
-              src={imageUrl}
-              alt="Preview of the page"
-              style:aspect-ratio={`${preview.widthPt} / ${preview.heightPt}`}
-              onload={() => (image = 'shown')}
-              onerror={() => (image = 'failed')}
-            />
-          {/if}
-          {#if error === null && (stale || making)}
-            <span class="updating">Updating…</span>
-          {/if}
-        </div>
-        {#if preview}
-          <p class="muted">{previewLine(preview)} {formatBytes(preview.bytes)} PDF.</p>
-          {#if checkPagesLine(preview.checkPages)}
-            <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
-          {/if}
-        {/if}
-      </div>
-    </div>
-    {#if error ?? (image === 'failed' && preview)}
-      <div class="row">
-        <p class="error grow" role="alert">{error ?? PREVIEW_FAILED}</p>
-        <button class="btn" onclick={retry} disabled={busy || making}>Try again</button>
-      </div>
-    {/if}
-    {#if saveError}
-      <p class="error" role="alert">{saveError}</p>
-    {/if}
-    <div class="row end">
+    <p class="pub-summary">{preview && stage !== 'done' ? `${previewLine(preview)} ${formatBytes(preview.bytes)} PDF.` : ''}</p>
+    {@render extra?.()}
+    {#if stage === 'done'}
+      <button class="btn primary" onclick={ondismiss}>Dismiss</button>
+    {:else}
       <button class="btn" onclick={ondismiss} disabled={busy}>Cancel</button>
       <button class="btn primary" onclick={save} disabled={!canSave}>Save PDF…</button>
-    </div>
-  {/if}
+    {/if}
+  </header>
+  <div class="pub-settings">
+    {#if stage === 'done' && done}
+      <p role="status">{done.text}</p>
+      {#if done.left}
+        <p role="alert">{done.left}</p>
+      {/if}
+    {:else}
+      <h3>Page</h3>
+      <label class="field">
+        <span>Title</span>
+        <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={settings.title} disabled={busy} />
+      </label>
+      <label class="field">
+        <span>Subtitle</span>
+        <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={settings.subtitle} placeholder="Optional" disabled={busy} />
+      </label>
+      <label class="field">
+        <span>Paper</span>
+        <select bind:value={settings.paper} disabled={busy}>
+          {#each PAPERS as p (p.value)}
+            <option value={p.value}>{p.label}</option>
+          {/each}
+        </select>
+      </label>
+      <label class="field">
+        <span>Margins</span>
+        <select bind:value={settings.margin} disabled={busy}>
+          {#each MARGINS as m (m.value)}
+            <option value={m.value}>{m.label}</option>
+          {/each}
+        </select>
+      </label>
+      <fieldset class="field" disabled={busy}>
+        <legend>Orientation</legend>
+        <label class="opt">
+          <input type="radio" bind:group={settings.landscape} value={true} onchange={() => (orientationPicked = true)} />
+          Landscape
+        </label>
+        <label class="opt">
+          <input type="radio" bind:group={settings.landscape} value={false} onchange={() => (orientationPicked = true)} />
+          Portrait
+        </label>
+      </fieldset>
+      {@render picker?.()}
+      <ImageryOption {map} bind:use={imagery} bind:planPrints disabled={busy} />
+      {#if error ?? (image === 'failed' && preview)}
+        <p class="error" role="alert">{error ?? PREVIEW_FAILED}</p>
+        <button class="btn" onclick={retry} disabled={busy || making}>Try again</button>
+      {/if}
+      {#if preview && checkPagesLine(preview.checkPages)}
+        <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
+      {/if}
+      {#if saveError}
+        <p class="error" role="alert">{saveError}</p>
+      {/if}
+    {/if}
+  </div>
+  <div class="pub-stage" aria-busy={error === null && (stale || making)}>
+    {#if imageUrl && preview}
+      <img
+        class="page"
+        class:hidden={!covers}
+        src={imageUrl}
+        alt="Preview of the page"
+        style={layout ? boxStyle(layout.sheet) : ''}
+        onload={() => (image = 'shown')}
+        onerror={() => (image = 'failed')}
+      />
+    {/if}
+    {#if stage !== 'done' && error === null && (stale || making)}
+      <span class="pub-updating">Updating…</span>
+    {/if}
+    {#if stage !== 'done'}
+      <div class="pub-tools">{@render tools?.()}</div>
+    {/if}
+  </div>
 </div>
 
 <style>
-  .panel {
-    position: absolute;
-    left: calc(var(--space-card-pad) + var(--map-controls-inset));
-    right: var(--space-card-pad);
-    top: var(--space-card-pad);
-    max-width: 960px;
-    max-height: calc(100% - 2 * var(--space-card-pad));
-    overflow: auto;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-3);
-    border-radius: var(--radius-control);
-    background: var(--color-surface-raised);
-    box-shadow: var(--shadow-overlay);
-    z-index: 3;
-    container-type: inline-size;
-  }
-  .panel.small {
-    max-width: 640px;
-  }
-  .panel > * {
-    flex: none;
-  }
-  .columns {
-    display: flex;
-    gap: var(--space-4);
-  }
-  .settings {
-    flex: 0 0 200px;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-  .view {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-  }
-  /* A fixed height, so the panel does not jump while a page is made or changes shape. */
-  .sheet {
-    position: relative;
-    height: 55vh;
-    display: grid;
-    place-items: center;
-    border-radius: var(--radius-control);
-    background: var(--color-card-inset);
-  }
-  .updating {
-    position: absolute;
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-control);
-    background: var(--color-surface-raised);
-    font-size: var(--text-sm);
-  }
-  @container (max-width: 520px) {
-    .columns {
-      gap: var(--space-3);
-    }
-    .settings {
-      flex-basis: 170px;
-    }
-  }
-  .row {
-    display: flex;
-    align-items: flex-end;
-    gap: var(--space-3);
-  }
-  .grow {
-    flex: 1;
-    min-width: 0;
-  }
-  .row.end {
-    justify-content: flex-end;
-  }
-  .row.head {
-    align-items: center;
-  }
-  h2 {
-    margin: 0;
-    font-size: var(--text-md);
-  }
   p {
     margin: 0;
   }
@@ -457,22 +408,10 @@
   }
   .page {
     position: absolute;
-    inset: 0;
-    margin: auto;
-    max-width: 100%;
-    max-height: 100%;
     background: var(--color-paper);
-    border: 1px solid var(--color-border);
-  }
-  .page.stale {
-    opacity: 0.6;
   }
   .page.hidden {
     display: none;
-  }
-  .muted {
-    color: var(--color-text-muted);
-    font-size: var(--text-sm);
   }
   .error {
     color: var(--color-danger);
@@ -494,5 +433,6 @@
   .btn.primary {
     background: var(--color-accent);
     color: var(--color-on-accent);
+    font-weight: 600;
   }
 </style>

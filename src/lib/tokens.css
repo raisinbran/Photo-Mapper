@@ -57,6 +57,7 @@
   --color-on-accent: #ffffff;
   /* A printed page is white in either theme, so its preview is too. */
   --color-paper: #ffffff;
+  --color-paper-text: #16181d;
   --color-drawing: #d9480f;
   --color-focus: #0077b6;
   --color-ok: #16703b;
@@ -85,6 +86,7 @@
   --color-accent-text: #20b8f0;
   --color-on-accent: #16171a;
   --color-paper: #ffffff;
+  --color-paper-text: #16181d;
   --color-drawing: #d9480f;
   --color-focus: #20b8f0;
   --color-ok: #57c98a;

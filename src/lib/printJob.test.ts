@@ -36,6 +36,18 @@ const layer = (id: number, display: string): MapDrawing => ({
 });
 
 describe('printExtent', () => {
+  it('trims a view wider than the world equally, so the page keeps the map’s centre', () => {
+    // The live map's centre is where the page's centre must be, or every marker jumps sideways.
+    for (const [west, east] of [[-260, 300], [-300, 120], [100, 620]]) {
+      const e = printExtent({ west, south: -60, east, north: 70 });
+      expect(e.east - e.west).toBe(360);
+      const off = (e.west + e.east) / 2 - (west + east) / 2;
+      expect(off / 360).toBeCloseTo(Math.round(off / 360), 12);
+      expect(e.west).toBeGreaterThanOrEqual(-180);
+      expect(e.west).toBeLessThan(180);
+    }
+  });
+
   it('keeps an ordinary view as it is', () => {
     expect(printExtent({ west: -122.5, south: 37.7, east: -122.3, north: 37.8 })).toEqual({
       west: -122.5,
