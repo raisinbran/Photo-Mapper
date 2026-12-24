@@ -64,7 +64,7 @@
     /** The map was made, at `startedMs` from page start; it is not ready until `onready`. */
     onstart?: (startedMs: number) => void;
     /**
-     * Which online maps this library agreed to; off unless the person turned them on. With
+     * Which online maps this library may use; all unless the person turned them off. With
      * `street` (consent from before the aerial and satellite maps) only the street map shows.
      */
     scope: OnlineScope;

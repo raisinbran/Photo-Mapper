@@ -102,6 +102,8 @@
   let groupNote = $state<string | null>(null);
   let onlineScope = $state<OnlineScope>('off');
   const online = $derived(onlineScope !== 'off');
+  /** The saved setting has been read, so "off" is known rather than assumed. */
+  let onlineRead = $state(false);
   /** Whether to print the shown map under a page, and the person's word on their MapTiler plan. */
   let printImagery = $state(true);
   let maptilerPrints = $state(localStorage.getItem('pm.maptilerPrints') === 'yes');
@@ -259,7 +261,8 @@
     api
       .onlineMaps()
       .then((scope) => (onlineScope = readScope(scope)))
-      .catch(() => (onlineScope = 'off'));
+      .catch(() => (onlineScope = 'off'))
+      .finally(() => (onlineRead = true));
     api
       .customImagery()
       .then((c) => (custom = c))
@@ -1010,6 +1013,12 @@
           {/key}
         {/if}
         </div>
+        {#if onlineRead && !online && mapMounted && !printOpen}
+          <div class="offline-note">
+            <span>Online map is off</span>
+            <button onclick={() => (screen = 'settings')}>Turn on in Settings</button>
+          </div>
+        {/if}
         {#if info && !hasContent && !openError && !error}
           <p class="empty map-empty">
             {#if counts && counts.total > 0 && points.some(isLocated)}
@@ -1512,6 +1521,31 @@
   }
   .error button {
     flex: none;
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+    cursor: pointer;
+  }
+  .offline-note {
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-2);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--space-2);
+    max-width: calc(100% - 4rem);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+    border-radius: var(--radius-control);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-overlay);
+    font-size: var(--text-sm);
+  }
+  .offline-note button {
     height: var(--control-height);
     padding: 0 var(--space-3);
     border: none;

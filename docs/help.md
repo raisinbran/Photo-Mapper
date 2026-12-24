@@ -34,14 +34,14 @@ Photos can stay in a cloud folder such as OneDrive or iCloud Drive. Import reads
 
 ## Explore the map and photo list
 
-- Drag to pan and scroll to zoom. The plain background works without internet access. Satellite, street and terrain maps are online and off until you turn them on (see [Opt in to online maps](#opt-in-to-online-maps)).
+- Drag to pan and scroll to zoom. The plain background works without internet access. Satellite, street and terrain maps are online and on unless you turn them off (see [Online maps](#online-maps)).
 - Click a cluster to zoom in. Photos at the same location can be chosen from a group without moving their coordinates. Photos that stand alone show a small picture above their dot (up to 24 at a time, never overlapping, nearest the middle first). Hover a picture for the larger preview above it, or click it to select the photo. Hover over a cluster for its photo count and up to three previews. Hover over a photo marker for a small preview; click a marker or list row to select a photo. The selected preview appears above the list. Each row in the list shows the photo's small picture. With the list focused, use the arrow keys to select and Enter to go to a located photo.
 - Use **All** for matching photos anywhere, including photos with no location. **In current view** limits the list to matching photos whose coordinates are within the visible map. Pan or zoom to change that list; the scope does not filter the map itself.
 - **Sort** orders the list by order added, date taken, file name or camera. Photos with no date or camera come last either way. File names compare numbers by value (IMG_9 before IMG_10) and follow your computer's language settings for letters. Sorting changes the order of the list only: it does not change which photos match, the map, or the order in which an export copies files.
 - Select a photo and click **Flag** to mark it for later, or **Flagged** to unmark it. Flags are saved locally.
 - If originals are missing, **Show photos whose original is missing** controls whether their records are included in the map and list. A cached preview may still be available; that is not a copy of the full original.
 
-If the map has no points, check the import summary, the missing-original toggle and the filters. With no located photos to show and no placed drawing, the map shows the whole world with a short note; a placed, visible drawing is framed on it; photos without GPS still appear in **All**. If the filters alone hide the points, clear the filters. Drawings are not a way to add photo locations.
+If the map has no points, check the import summary, the missing-original toggle and the filters. While the online map is off, a note on the map says so and leads to Settings. With no located photos to show and no placed drawing, the map shows the whole world with a short note; a placed, visible drawing is framed on it; photos without GPS still appear in **All**. If the filters alone hide the points, clear the filters. Drawings are not a way to add photo locations.
 
 ## Filter photos
 
@@ -130,9 +130,9 @@ See [Relinking source folders](relink-source-folders.md) for technical details.
 
 Large or complex drawings can be incomplete or refused on the map even if import succeeds. Read the separate [DXF limits](release-notes-and-limits.md#cad-overlay-limits). Reduce unneeded layers in a separate DXF and import it again if necessary. Real project drawings and survey accuracy are unverified; always compare against known independent locations.
 
-## Opt in to online maps
+## Online maps
 
-In **Settings > Online map**, tick **Show an online map under my photos**. The setting is off by default and stored per library. Then pick the map in the top-right corner of the map:
+The online map is on for a new library and for one where you never changed the setting, so the map service is asked for the area in view as soon as the Map screen opens. To stop that, untick **Show an online map under my photos** in **Settings > Online map**; the choice is stored per library. Pick the map in the top-right corner of the map:
 
 - **Aerial photos (US)**, the default: USGS aerial photos, about 1 m per pixel in the lower 48 states. Outside the US the service has no imagery. When it sends nothing for part of the view, the map says so in one line and mentions the satellite map; that line only reports what the service sent, so it can also appear if the service has a fault.
 - **Satellite (world, 2016)**: EOX's worldwide 2016 satellite map, about 10 m per pixel. Good for context; too soft to see site detail. Zoomed in further, the map enlarges it.
