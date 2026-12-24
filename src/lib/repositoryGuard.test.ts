@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -10,15 +10,15 @@ const skippedDirectories = new Set(['.git', 'dist', 'node_modules', 'target']);
 function findBlockedReferences(directory: string, relativeDirectory = ''): string[] {
   const matches: string[] = [];
 
-  for (const name of readdirSync(directory)) {
-    if (skippedDirectories.has(name)) continue;
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (!relativeDirectory && skippedDirectories.has(entry.name)) continue;
 
-    const path = join(directory, name);
-    const relativePath = relativeDirectory ? `${relativeDirectory}/${name}` : name;
+    const path = join(directory, entry.name);
+    const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name;
 
-    if (statSync(path).isDirectory()) {
+    if (entry.isDirectory()) {
       matches.push(...findBlockedReferences(path, relativePath));
-    } else if (readFileSync(path).includes(blockedBytes)) {
+    } else if (entry.isFile() && readFileSync(path).includes(blockedBytes)) {
       matches.push(relativePath);
     }
   }
