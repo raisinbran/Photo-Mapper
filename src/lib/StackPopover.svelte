@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { api } from './api';
   import { inBackground } from './background';
   import RowThumb from './RowThumb.svelte';
@@ -18,9 +19,43 @@
     onclose: () => void;
   };
   let { items, x, y, below, aim = 0, selectedId, onpick, onclose }: Props = $props();
-  // Its own cache, like the photo list's: every row asks at once, more than the hover cards' holds.
-  const thumbs = new ThumbCache((id) => inBackground(() => api.thumbnail(id)), 200, 2, 200);
+  // Its own cache, so the list and the hover cards don't push out each other's reads.
+  const thumbs = new ThumbCache((id) => inBackground(() => api.thumbnail(id)), 200, 2, 40);
   onDestroy(() => thumbs.clear());
+
+  // A spot can hold any number of photos, more than the cache keeps waiting, so only the rows in
+  // or near sight ask for a picture.
+  const near = new SvelteSet<number>();
+  let watcher: IntersectionObserver | null = null;
+  const rows = new Map<Element, number>();
+
+  function watch(row: HTMLElement, id: number) {
+    if (typeof IntersectionObserver === 'undefined') {
+      near.add(id);
+      return;
+    }
+    watcher ??= new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const seen = rows.get(e.target);
+          if (seen === undefined) continue;
+          if (e.isIntersecting) near.add(seen);
+          else near.delete(seen);
+        }
+      },
+      { root: row.closest('ul'), rootMargin: '100px 0px' },
+    );
+    rows.set(row, id);
+    watcher.observe(row);
+    return {
+      destroy() {
+        watcher?.unobserve(row);
+        rows.delete(row);
+        near.delete(id);
+      },
+    };
+  }
+  onDestroy(() => watcher?.disconnect());
   let root: HTMLDivElement;
 
   onMount(() => {
@@ -59,9 +94,13 @@
   <p class="count">{items.length} photos at this spot</p>
   <ul>
     {#each items as item (item.id)}
-      <li>
+      <li use:watch={item.id}>
         <button aria-pressed={item.id === selectedId} onclick={() => onpick(item.id)}>
-          <RowThumb cache={thumbs} id={item.id} rev={item.rev} />
+          {#if near.has(item.id)}
+            <RowThumb cache={thumbs} id={item.id} rev={item.rev} />
+          {:else}
+            <span class="thumb"></span>
+          {/if}
           <span class="name">{item.label}</span>
         </button>
       </li>
@@ -117,7 +156,9 @@
     text-align: left;
     cursor: pointer;
   }
+  button .thumb,
   button :global(.thumb) {
+    flex: none;
     width: calc(3.5rem * var(--photo-scale, 1));
     height: calc(3.5rem * var(--photo-scale, 1));
   }
