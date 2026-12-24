@@ -69,6 +69,16 @@
     }
   }
 
+  /**
+   * The question and its note lie over the page, so using anything else puts them away. A button
+   * pressed with the keyboard sends a click but no pointerdown, so both are heard.
+   */
+  function away(e: Event) {
+    if (busy || root?.contains(e.target as Node)) return;
+    asking = false;
+    note = null;
+  }
+
   function onkeydown(e: KeyboardEvent) {
     if (e.key === 'Escape' && !busy) {
       e.stopPropagation();
@@ -76,6 +86,8 @@
     }
   }
 </script>
+
+<svelte:window onpointerdown={away} onclickcapture={away} />
 
 <div class="remove" bind:this={root}>
   <button data-open aria-expanded={asking} disabled={blocked || busy || ids.length === 0} onclick={open}>Remove…</button>

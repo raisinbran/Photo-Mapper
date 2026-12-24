@@ -27,6 +27,10 @@
     open = false;
     root?.querySelector<HTMLElement>('button')?.focus();
   }
+  /** A button pressed with the keyboard sends a click but no pointerdown, so both are heard. */
+  function away(e: Event) {
+    if (open && !root?.contains(e.target as Node)) open = false;
+  }
   function onkeydown(e: KeyboardEvent) {
     if (e.key === 'Escape' && open) {
       e.stopPropagation();
@@ -35,7 +39,7 @@
   }
 </script>
 
-<svelte:window onpointerdown={(e) => open && !root?.contains(e.target as Node) && (open = false)} />
+<svelte:window onpointerdown={away} onclickcapture={away} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="add" bind:this={root} {onkeydown}>

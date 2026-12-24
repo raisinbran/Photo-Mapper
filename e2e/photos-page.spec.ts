@@ -91,6 +91,41 @@ test('the More menu closes on Escape and when something else is opened', async (
   await expect(page.getByText('Remove 6 photos from the library?')).toBeVisible();
 });
 
+test('Add to and More are never open together from the keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await openApp(page);
+  await open(page);
+  await page.getByRole('button', { name: 'Select all' }).click();
+  const menu = page.getByRole('group', { name: 'Add to', exact: true });
+  const exportButton = page.getByRole('button', { name: /Export originals/ });
+  await page.getByRole('button', { name: /^Add to/ }).press('Enter');
+  await expect(menu).toBeVisible();
+  await page.getByRole('button', { name: 'More ▾' }).press('Enter');
+  await expect(exportButton).toBeVisible();
+  await expect(menu).toBeHidden();
+  await page.getByRole('button', { name: /^Add to/ }).press('Enter');
+  await expect(menu).toBeVisible();
+  await expect(exportButton).toBeHidden();
+});
+
+test('the Remove question closes when Add to opens beside it', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openApp(page);
+  await open(page);
+  await page.getByRole('button', { name: 'Select all' }).click();
+  const question = page.getByText('Remove 6 photos from the library?');
+  await page.getByRole('button', { name: 'Remove…' }).click();
+  await expect(question).toBeVisible();
+  await page.getByRole('button', { name: /^Add to/ }).click();
+  await expect(page.getByRole('group', { name: 'Add to', exact: true })).toBeVisible();
+  await expect(question).toBeHidden();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Remove…' }).press('Enter');
+  await expect(question).toBeVisible();
+  await page.getByRole('button', { name: /^Add to/ }).press('Enter');
+  await expect(question).toBeHidden();
+});
+
 test('every picture in a large window loads, though reads are slow', async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   await openApp(page, { points: many, thumbnailDelayMs: 40 });
