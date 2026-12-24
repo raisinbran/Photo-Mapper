@@ -8,7 +8,7 @@ starts with adoption of the standard; do not backfill from memory.
 
 Format: `PR | substantive rounds | statuses with heads | late-finding classes | escapes`
 
-Each status is one of `APPROVED`, `CONDITIONALLY APPROVED — CI PENDING` or
-`REJECTED`. A conditional status is recorded, but never counts as approval.
+Each status is one of `APPROVED`, `APPROVED PENDING CHECKS` or
+`REJECTED`. `APPROVED PENDING CHECKS` counts as approval only if every check passed at its head.
 
 <!-- No entries yet. -->
