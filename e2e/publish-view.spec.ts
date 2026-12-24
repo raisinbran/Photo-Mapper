@@ -81,3 +81,14 @@ test('everything that was on the map is on the page when Publish opens', async (
   await expect(listed).toHaveCount(before);
   expect(await calls(page, 'prepare_print')).toHaveLength(1);
 });
+
+test('picking a photo in the list does not zoom the page', async ({ page }) => {
+  await openApp(page);
+  await mapSettled(page);
+  await open(page);
+  await expect(page.getByRole('img', { name: 'Preview of the page' })).toBeVisible();
+  const before = (await calls(page, 'prepare_print')).length;
+  await page.getByRole('option', { name: /SYN_0001/ }).click();
+  await page.waitForTimeout(1500);
+  expect((await calls(page, 'prepare_print')).length).toBe(before);
+});

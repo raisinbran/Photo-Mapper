@@ -1151,7 +1151,10 @@
             {flagged}
             {selectedId}
             onselect={(id) => (selectedId = id)}
-            onactivate={(id) => mapView?.flyTo(id)}
+            onactivate={(id) => {
+              // On a single page the map is the page: flying to a photo would change what is printed.
+              if (!printOpen || printMode === 'areas') mapView?.flyTo(id);
+            }}
             label={listName}
             pictures={!fixtures}
             off={printOpen ? offPage : undefined}

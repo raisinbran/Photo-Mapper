@@ -117,6 +117,9 @@
               ontoggle?.(a.id);
             }}
           />
+        {:else if ontoggle}
+          <!-- Keeps the pictures of rows without a box in line with the others. -->
+          <span class="nobox"></span>
         {/if}
         {#if pictures}
           <RowThumb cache={thumbs} id={a.id} rev={a.rev} />
@@ -162,8 +165,10 @@
     cursor: pointer;
     line-height: 1.25;
   }
-  .row input {
+  .row input,
+  .nobox {
     flex: none;
+    width: 13px;
     margin: 0;
   }
   .text {
