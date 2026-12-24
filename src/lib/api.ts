@@ -390,7 +390,7 @@ export const api = {
   },
   cancelExport: () => invoke<void>('cancel_export'),
   checkFiles: () => invoke<CatalogCounts>('check_files'),
-  /** Whether this library may contact the online map service. Off until turned on. */
+  /** Whether this library may contact the online map service. On unless turned off. */
   /** "off", "street" (OpenStreetMap only, agreed before the imagery maps) or "all". */
   onlineMaps: () => invoke<string>('online_maps'),
   setOnlineMaps: (scope: 'off' | 'all') => invoke<void>('set_online_maps', { scope }),

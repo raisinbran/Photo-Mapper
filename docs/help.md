@@ -1,6 +1,6 @@
 # Photo Mapper help
 
-Photo Mapper is an internal, local-first photo map. It reads locations and other details stored inside your photos, keeps a catalog on your computer, and leaves the original files where they are. It does not upload your photos. Online maps (aerial photos, satellite and street) are optional and off by default.
+Photo Mapper is an internal, local-first photo map. It reads locations and other details stored inside your photos, keeps a catalog on your computer, and leaves the original files where they are. It does not upload your photos. Online maps (aerial photos, satellite and street) are on by default and can be turned off.
 
 For exact limits and outstanding checks, see [Release notes and limits](release-notes-and-limits.md).
 
