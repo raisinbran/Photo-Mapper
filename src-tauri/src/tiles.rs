@@ -915,16 +915,26 @@ pub struct TileClient {
     paused_until: Mutex<Option<Instant>>,
 }
 
+/// What a map service is told the request comes from: the app's name and version. OpenStreetMap
+/// also gets the project page, because its usage policy asks apps to say who they are.
+fn user_agent(source: Source) -> &'static str {
+    match source {
+        Source::Osm => concat!(
+            "PhotoMapper/",
+            env!("CARGO_PKG_VERSION"),
+            " (desktop app; +https://github.com/raisinbran/Photo-Mapper)"
+        ),
+        _ => concat!("PhotoMapper/", env!("CARGO_PKG_VERSION"), " (desktop app)"),
+    }
+}
+
 fn agent_config(
+    source: Source,
     tls: TlsConfig,
     https_only: bool,
 ) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
     ureq::Agent::config_builder()
-        .user_agent(concat!(
-            "PhotoMapper/",
-            env!("CARGO_PKG_VERSION"),
-            " (desktop app; +https://github.com/raisinbran/Photo-Mapper)"
-        ))
+        .user_agent(user_agent(source))
         .tls_config(tls)
         .max_redirects(0)
         .https_only(https_only)
@@ -1025,7 +1035,9 @@ impl TileClient {
         cooldown: Duration,
         resolver: impl ureq::unversioned::resolver::Resolver,
     ) -> Result<Self, TileError> {
-        let config = agent_config(tls, https_only).proxy(None).build();
+        let config = agent_config(Source::Custom, tls, https_only)
+            .proxy(None)
+            .build();
         let agent = ureq::Agent::with_parts(
             config,
             ureq::unversioned::transport::DefaultConnector::default(),
@@ -1070,7 +1082,7 @@ impl TileClient {
             source,
             base,
             cache,
-            agent_config(tls, https_only).build().into(),
+            agent_config(source, tls, https_only).build().into(),
             cooldown,
         )
     }
@@ -2401,6 +2413,29 @@ mod tests {
             agent.contains("PhotoMapper/") && !agent.contains("ureq"),
             "{agent}"
         );
+    }
+
+    #[test]
+    fn only_openstreetmap_is_given_the_project_page() {
+        assert!(user_agent(Source::Osm).contains("github.com/"));
+        for source in [
+            Source::UsgsImagery,
+            Source::Eox2016,
+            Source::Esri,
+            Source::EsriOutdoor,
+            Source::EsriLabels,
+            Source::MapTiler,
+            Source::MapTilerHybrid,
+            Source::MapTilerTopo,
+            Source::MapTilerOutdoor,
+            Source::Custom,
+        ] {
+            let agent = user_agent(source);
+            assert!(
+                agent.starts_with("PhotoMapper/") && !agent.contains("github"),
+                "{source:?}: {agent}"
+            );
+        }
     }
 
     #[test]

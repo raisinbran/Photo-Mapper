@@ -30,7 +30,9 @@
     check_files: () => answers.list_points().counts,
     set_flag: ({ id, flagged: on }) => void (on ? flagged.add(id) : flagged.delete(id)),
     report_metrics: () => null,
-    online_maps: () => opts.onlineMaps || 'off',
+    // As the app: a setting never saved means every online map is allowed.
+    online_maps: () => opts.onlineMaps || 'all',
+    online_tile: () => PNG.slice(0),
     custom_imagery: () => null,
     map_keys: () => ({ esri: false, maptiler: false }),
     restore_state: () => ({ staged: null, applied: null }),

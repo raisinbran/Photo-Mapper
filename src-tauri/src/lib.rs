@@ -86,7 +86,13 @@ pub fn import_for_check(
 ) -> Result<ImportCheck, String> {
     let store = Store::open(&library.join("library.sqlite3")).map_err(|e| e.to_string())?;
     let store = Mutex::new(store);
-    let report = import::run(&store, files, &AtomicBool::new(false), |_| {});
+    let report = import::run(
+        &store,
+        files,
+        &AtomicBool::new(false),
+        &library.join("thumbs"),
+        |_| {},
+    );
     Ok(ImportCheck {
         added: report.added,
         duplicates: report.duplicates,
@@ -476,13 +482,19 @@ async fn import_photos(
         let state = worker.state::<AppState>();
         let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
         let mut last_sent = Instant::now();
-        Some(import::run(&state.store, &files, &cancel, |p| {
-            // A message per file would flood the IPC bridge on large selections.
-            if p.done == p.total || last_sent.elapsed() >= Duration::from_millis(100) {
-                last_sent = Instant::now();
-                let _ = progress.send(p);
-            }
-        }))
+        Some(import::run(
+            &state.store,
+            &files,
+            &cancel,
+            &state.thumbs_dir,
+            |p| {
+                // A message per file would flood the IPC bridge on large selections.
+                if p.done == p.total || last_sent.elapsed() >= Duration::from_millis(100) {
+                    last_sent = Instant::now();
+                    let _ = progress.send(p);
+                }
+            },
+        ))
     })
     .await;
     if let Ok(mut running) = app.state::<AppState>().import.lock() {
