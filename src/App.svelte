@@ -1092,24 +1092,6 @@
               </label>
             {/if}
           </div>
-          {#if !printOpen && selected}
-            {#if !fixtures}
-              <PhotoPreview id={selected.id} rev={selected.rev} label={selected.label} />
-            {/if}
-            <div class="selection" aria-live="polite">
-              <span class="sel-label">{selected.label}</span>
-              <button
-                class="flag-btn"
-                aria-pressed={flagged.has(selected.id)}
-                disabled={flagPending.has(selected.id)}
-                use:tooltip={'Mark this photo for later'}
-                onclick={() => selected && toggleFlag(selected.id)}
-              >
-                <Icon name="flag" />
-                {flagged.has(selected.id) ? 'Flagged' : 'Flag'}
-              </button>
-            </div>
-          {/if}
           {#if !printOpen && !fixtures && visible.length > 0}
             <div class="actions">
               <button
@@ -1153,6 +1135,27 @@
           {/if}
           <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} />
         </header>
+        <!-- Outside the header, which scrolls: the selected photo is whole on screen in a small window. -->
+        {#if !printOpen && selected}
+          <div class="chosen">
+            {#if !fixtures}
+              <PhotoPreview id={selected.id} rev={selected.rev} label={selected.label} />
+            {/if}
+            <div class="selection" aria-live="polite">
+              <span class="sel-label">{selected.label}</span>
+              <button
+                class="flag-btn"
+                aria-pressed={flagged.has(selected.id)}
+                disabled={flagPending.has(selected.id)}
+                use:tooltip={'Mark this photo for later'}
+                onclick={() => selected && toggleFlag(selected.id)}
+              >
+                <Icon name="flag" />
+                {flagged.has(selected.id) ? 'Flagged' : 'Flag'}
+              </button>
+            </div>
+          </div>
+        {/if}
         <!-- Outside the header, which scrolls and gives up height to the list: the note keeps its whole height. -->
         <InterruptedExportNote found={info?.interruptedExport ?? null} />
         {#if visible.length > 0}
@@ -1607,8 +1610,16 @@
     gap: var(--space-2);
     min-height: var(--control-height);
   }
+  .chosen {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    flex-shrink: 0;
+  }
   .sel-label {
     flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-weight: 600;
   }
   .flag-btn {

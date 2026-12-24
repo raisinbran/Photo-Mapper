@@ -44,7 +44,8 @@
   .preview {
     display: grid;
     place-items: center;
-    height: 120px;
+    /* Smaller in a short window, so the list below keeps some rows. */
+    height: clamp(72px, 16vh, 120px);
     flex-shrink: 0;
     border-radius: var(--radius-control);
     background: var(--color-card-inset);

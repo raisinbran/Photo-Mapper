@@ -76,3 +76,18 @@ test('the paper name stays readable on the publish panel in a 960 x 600 window',
   const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
   expect((await box(paper)).width).toBeGreaterThanOrEqual(10 * rem);
 });
+
+for (const size of [{ width: 960, height: 600 }, { width: 1083, height: 683 }]) {
+  test(`the selected photo shows whole with its name and Flag at ${size.width} x ${size.height}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await openApp(page);
+    await page.getByRole('option', { name: /SYN_0001/ }).click();
+    const card = page.locator('.list-card');
+    for (const part of [card.locator('.preview'), card.locator('.sel-label'), card.getByRole('button', { name: 'Flag' })]) {
+      await expect(part).toBeInViewport({ ratio: 1 });
+    }
+    expect((await box(card.locator('.preview'))).height).toBeGreaterThanOrEqual(72);
+    // The list still shows at least three whole rows.
+    expect((await box(card.getByRole('listbox'))).height).toBeGreaterThanOrEqual(3 * 44);
+  });
+}
