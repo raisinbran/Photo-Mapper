@@ -212,6 +212,11 @@
   });
   const plottable = $derived(shown.filter(isLocated));
   const framed = $derived(unfiltered.filter(isLocated));
+  /** Photos the person switched off the page, one by one. Filters are the main way to choose. */
+  const offPage = new SvelteSet<number>();
+  const onPage = $derived(printOpen ? plottable.filter((p) => !offPage.has(p.id)) : plottable);
+  const offCount = $derived(plottable.filter((p) => offPage.has(p.id)).length);
+  let organizing = $state(false);
   const mapMounted = $derived(framed.length > 0 || mapLayers.length > 0 || holdsMap(drawings));
   // Bounds belong to a mounted map; with nothing to draw there is no map and so no view.
   // Sorting orders the list only: the map draws `shown` as is, and export copies in catalog order.
@@ -543,7 +548,7 @@
     if (why) return why;
     const area = printArea(mapView?.camera() ?? null);
     if (typeof area === 'string') return area;
-    return buildPrintRequest(printSettings, area, plottable, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints));
+    return buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints));
   }
 
   /** What the map draws now, for publishing a sheet set; each sheet keeps what is inside its area. */
@@ -551,7 +556,7 @@
     const why = printBlocked(fixtures, mapMounted);
     if (why) return why;
     return {
-      photos: plottable.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
+      photos: onPage.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
       drawings: mapLayers.map((d) => ({ id: d.id, display: d.display })),
       imagery: imageryChoice(printMap, printImagery, maptilerPrints),
     };
@@ -874,7 +879,7 @@
 {/snippet}
 {#snippet sideButton()}
   <button type="button" class="side-button" aria-expanded={sideOpen} aria-controls="list-card" onclick={() => (sideOpen = !sideOpen)}>
-    Photos and drawings ({plottable.length})
+    Photos and drawings ({onPage.length})
   </button>
 {/snippet}
 
@@ -939,7 +944,7 @@
           {#key source}
             <MapView
               bind:this={mapView}
-              points={plottable}
+              points={onPage}
               frame={framed}
               scope={mapScope}
               basemap={usableBasemap(basemap, custom, mapKeys)}
@@ -1087,56 +1092,63 @@
               </label>
             {/if}
           </div>
-          {#if !printOpen && !fixtures && points.length > 0}
-            {#if selected}
+          {#if !printOpen && selected}
+            {#if !fixtures}
               <PhotoPreview id={selected.id} rev={selected.rev} label={selected.label} />
-            {:else}
-              <div class="preview-slot"></div>
             {/if}
-          {/if}
-          {#if !printOpen}
-          <div class="selection" aria-live="polite">
-            {#if selected}
+            <div class="selection" aria-live="polite">
               <span class="sel-label">{selected.label}</span>
               <button
                 class="flag-btn"
                 aria-pressed={flagged.has(selected.id)}
                 disabled={flagPending.has(selected.id)}
                 use:tooltip={'Mark this photo for later'}
-                onclick={() => toggleFlag(selected.id)}
+                onclick={() => selected && toggleFlag(selected.id)}
               >
                 <Icon name="flag" />
                 {flagged.has(selected.id) ? 'Flagged' : 'Flag'}
               </button>
-            {:else}
-              <span class="hint">Select {fixtures ? 'a point' : 'a photo'}. Enter shows it on the map.</span>
-            {/if}
-          </div>
+            </div>
           {/if}
-          {#if !printOpen && !fixtures && points.length > 0}
+          {#if !printOpen && !fixtures && visible.length > 0}
+            <div class="actions">
+              <button
+                class="export-btn"
+                disabled={!canOpenExport(jobs)}
+                use:tooltip={'Copy the listed photos to a folder'}
+                onclick={openExport}
+              >
+                Export originals ({visible.length})…
+              </button>
+              <RemovePhotos
+                listed={visibleIds}
+                {selectedId}
+                blocked={!canRemovePhotos(jobs)}
+                onremove={removePhotos}
+              />
+            </div>
+          {/if}
+          <div class="count-row">
+            {#if !printOpen && !fixtures && points.length > 0}
+              <button class="link" aria-expanded={organizing} onclick={() => (organizing = !organizing)}>
+                Projects and tags {organizing ? '▾' : '▸'}
+              </button>
+            {/if}
+            <p class="hint count">{visible.length} of {points.length} shown</p>
+          </div>
+          {#if printOpen && offCount > 0}
+            <p class="hint">
+              {offCount} switched off.
+              <button class="link" onclick={() => offPage.clear()}>Turn all on</button>
+            </p>
+          {/if}
+          {#if organizing && !printOpen && !fixtures && points.length > 0}
             <OrganizeBar
               {groups}
               listed={visibleIds}
               {selectedId}
               onapply={(kind, id, ids, member) => changeGroups(() => api.setGroupMembers(kind, id, ids, member))}
               onmanage={() => (screen = 'groups')}
-            />
-          {/if}
-          <p class="hint count">{visible.length} of {points.length} shown</p>
-          {#if !printOpen && !fixtures && visible.length > 0}
-            <button
-              class="export-btn"
-              disabled={!canOpenExport(jobs)}
-              use:tooltip={'Copy the listed photos to a folder'}
-              onclick={openExport}
-            >
-              Export originals ({visible.length})…
-            </button>
-            <RemovePhotos
-              listed={visibleIds}
-              {selectedId}
-              blocked={!canRemovePhotos(jobs)}
-              onremove={removePhotos}
             />
           {/if}
           <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} />
@@ -1151,6 +1163,9 @@
             onselect={(id) => (selectedId = id)}
             onactivate={(id) => mapView?.flyTo(id)}
             label={listName}
+            pictures={!fixtures}
+            off={printOpen ? offPage : undefined}
+            ontoggle={printOpen ? (id) => (offPage.has(id) ? offPage.delete(id) : offPage.add(id)) : undefined}
           />
         {:else}
           <p class="empty">
@@ -1611,13 +1626,27 @@
     color: var(--color-on-accent);
     font-weight: 600;
   }
-  .count {
-    text-align: right;
+  .actions,
+  .count-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
   }
-  /* Holds the preview's space before a photo is selected, so the list does not jump. */
-  .preview-slot {
-    height: 180px;
-    border-radius: var(--radius-control);
-    background: var(--color-card-inset);
+  /* The removal question takes its own line. */
+  .actions > :global(.remove:has(.confirm)) {
+    flex-basis: 100%;
+  }
+  .count {
+    margin-left: auto;
+  }
+  .link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-accent-text);
+    font: inherit;
+    font-size: var(--text-sm);
+    cursor: pointer;
   }
 </style>

@@ -24,7 +24,7 @@ The catalog references your files rather than copying them. Identical files unde
 ## Explore the map and photo list
 
 - Drag to pan and scroll to zoom. The plain background works without internet access. Satellite, street and terrain maps are online and off until you turn them on (see [Opt in to online maps](#opt-in-to-online-maps)).
-- Click a cluster to zoom in. Photos at the same location can be chosen from a group without moving their coordinates. Photos that stand alone show a small picture above their dot (up to 24 at a time, never overlapping, nearest the middle first). Hover a picture for the larger preview above it, or click it to select the photo. Hover over a cluster for its photo count and up to three previews. Hover over a photo marker for a small preview; click a marker or list row to select a photo. The selected preview appears above the list. With the list focused, use the arrow keys to select and Enter to go to a located photo.
+- Click a cluster to zoom in. Photos at the same location can be chosen from a group without moving their coordinates. Photos that stand alone show a small picture above their dot (up to 24 at a time, never overlapping, nearest the middle first). Hover a picture for the larger preview above it, or click it to select the photo. Hover over a cluster for its photo count and up to three previews. Hover over a photo marker for a small preview; click a marker or list row to select a photo. The selected preview appears above the list. Each row in the list shows the photo's small picture. With the list focused, use the arrow keys to select and Enter to go to a located photo.
 - Use **All** for matching photos anywhere, including photos with no location. **In current view** limits the list to matching photos whose coordinates are within the visible map. Pan or zoom to change that list; the scope does not filter the map itself.
 - **Sort** orders the list by order added, date taken, file name or camera. Photos with no date or camera come last either way. File names compare numbers by value (IMG_9 before IMG_10) and follow your computer's language settings for letters. Sorting changes the order of the list only: it does not change which photos match, the map, or the order in which an export copies files.
 - Select a photo and click **Flag** to mark it for later, or **Flagged** to unmark it. Flags are saved locally.
@@ -36,7 +36,7 @@ If the map has no points, check the import summary, the missing-original toggle 
 
 The filters above the list apply to both the map and the photo list. Export uses the resulting list, including its selected scope.
 
-**File name contains** is always shown. Click **More filters** to show or hide the others, so the photo list stays in reach in a small window. While they are hidden, the button says how many of them are on, for example **More filters (2 on)**, and they still apply. They start shown when one of them is already on.
+The **Search file names** box (**File name contains**) is always shown. Click **More filters** to show or hide the others, so the photo list stays in reach in a small window. While they are hidden, the button says how many of them are on, for example **More filters (2 on)**, and they still apply. They start shown when one of them is already on.
 
 - **File name contains:** type part of a file name. Capital and small letters match each other, including Greek and other alphabets; spaces before and after the text are ignored. Otherwise the text is matched exactly: it is not a folder search or a pattern, and a letter is not matched by a spelled-out form (ß does not match "ss").
 - **Camera:** select a camera from the catalog, or **Any**.
@@ -45,14 +45,14 @@ The filters above the list apply to both the map and the photo list. Export uses
 - **Project:** shown once you have a project. Choose one project, **In no project**, or **Any**.
 - **Tags:** shown once you have a tag. Click a tag to turn it on or off. With more than one on, a photo needs every one of them.
 - **Map area:** move the map to the place you want, wait for it to stop moving, then click **Use map view as area**. Only photos with a location inside that area match, edges included; photos without a location are left out. Moving the map later does not change the area. **Show area** moves the map back to it, and **Remove area** removes it. This is separate from **In current view**, which follows the map as it moves and changes the list only.
-- **Clear:** remove the file name, camera, date, map area, project and tag filters. It does not change the list scope or missing-original toggle.
+- **Clear** (shown while a filter is on): remove the file name, camera, date, map area, project and tag filters. It does not change the list scope or missing-original toggle.
 
 ## Group photos in projects and tags
 
 Projects and tags group photos without moving, renaming or changing the originals. A photo can be in several projects and have several tags. They are kept in the library and come back with a backup.
 
 1. Choose **Projects** in the sidebar. Type a name and click **Add project** or **Add tag**. Names can be up to 128 characters. Within projects, and within tags, names that differ only in capital letters count as the same name, so two projects can't be called "Site A" and "site a". A project and a tag may share a name. **Rename** and **Delete…** are on each row; deleting a project or tag keeps its photos in the library.
-2. On the **Map** screen, under the photo list's filters, choose a project or tag and either **Selected photo** or **Listed photos (N)**, then click **Add** or **Remove**. **Selected photo** changes only the photo selected in the list; if no listed photo is selected, Add and Remove stay off. **Listed photos** always asks first and names the count, and the question is cancelled if the list changes. The listed photos follow the filters and scope, so filter the list first to pick a set. One change can cover up to 10,000 photos; filter the list further for more.
+2. On the **Map** screen, under the photo list's filters, open **Projects and tags**, choose a project or tag and either **Selected photo** or **Listed photos (N)**, then click **Add** or **Remove**. **Selected photo** changes only the photo selected in the list; if no listed photo is selected, Add and Remove stay off. **Listed photos** always asks first and names the count, and the question is cancelled if the list changes. The listed photos follow the filters and scope, so filter the list first to pick a set. One change can cover up to 10,000 photos; filter the list further for more.
 3. The selected photo's projects and tags are shown above those controls.
 
 The sample points shown before any import can't be put in projects or tagged.
@@ -61,7 +61,7 @@ The sample points shown before any import can't be put in projects or tagged.
 
 Removing a photo takes it out of the library only. The original file on your disk is not changed, moved or deleted.
 
-1. Under the photo list, click **Remove from library…**. Choose **Selected photo** or **Listed photos (N)**; the listed photos follow the filters and scope. The question names the count, and it closes without removing anything if the list or the selection changes.
+1. Above the photo list, click **Remove from library…**. Choose **Selected photo** or **Listed photos (N)**; the listed photos follow the filters and scope. The question names the count, and it closes without removing anything if the list or the selection changes.
 2. Click **Remove**. One removal can cover up to 10,000 photos.
 
 A removed photo's flag and its project and tag links are removed with it. Its source folder stays listed. To bring a photo back, import the file again: it comes back as a new photo, without its old flag, projects or tags.
@@ -148,6 +148,8 @@ There is no offline tile download. The map shown can be printed under a PDF page
 2. Click **Publish** in the sidebar. If it is greyed out, hover over it for the reason. Publish takes over the map screen: the page's settings are on the left, the page in the middle, and your filters, photo list and drawings on the right, so you can change what is on the page without leaving. In a narrow window the right-hand side opens from **Photos and drawings**. **Cancel**, or **Map** in the sidebar, puts the map back as it was.
 3. Enter a **Title** and, if you like, a **Subtitle**. Choose the **Paper** (Letter, Legal, Tabloid, A4 or A3), the **Margins** (0.25, 0.5, 0.75, 1 or 1.25 inches, or 6, 13, 19, 25 or 32 mm; half an inch to start) and **Landscape** or **Portrait**. The margins you choose stay while the app is open. The orientation starts as the shape of the map's view, wider than tall or taller than wide, until you pick one; your pick then stays while the app is open. 
 4. Drag and scroll on the page itself to choose what it shows, or use the **−**, **+** and **Fit all photos** buttons under it. The **Map under the page** list picks the map. About half a second after you stop, or change a setting or filter, the live map gives way to the preview, which is drawn from the PDF itself.
+
+Filters are the main way to choose what goes on the page. To leave out single photos, untick their box in the list on the right (or select one and press Space). **Turn all on** brings them back. This lasts until you quit the app and does not change the Map page or your library.
 5. Click **Save PDF…** and choose a name. If a file already has that name, the app asks you itself before replacing it.
 
 The page is a vector drawing of the photos and drawings only: each photo is its own dot, even where the map groups photos into a number; drawings that are switched on and placed are drawn in orange with light fills, whatever their opacity on the map; the margins are the ones you chose; the page also has a title, a scale bar and a legend. The map takes all the room between the title and the footer: your view is in the middle, with more of the map around it where the page's shape differs from the view's.

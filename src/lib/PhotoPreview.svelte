@@ -44,7 +44,8 @@
   .preview {
     display: grid;
     place-items: center;
-    height: 180px;
+    height: 120px;
+    flex-shrink: 0;
     border-radius: var(--radius-control);
     background: var(--color-card-inset);
     overflow: hidden;

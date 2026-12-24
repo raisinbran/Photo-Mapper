@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import type { SvelteSet } from 'svelte/reactivity';
-  import type { Point } from './api';
+  import { api, type Point } from './api';
   import Icon from './Icon.svelte';
   import { activeDescendant, nextIndex } from './listnav';
+  import RowThumb from './RowThumb.svelte';
+  import { ThumbCache } from './thumbCache';
 
   type Props = {
     items: Point[];
@@ -11,8 +14,19 @@
     onselect: (id: number) => void;
     onactivate: (id: number) => void;
     label: string;
+    /** Whether the items are photos with a picture to show. */
+    pictures?: boolean;
+    /** Photos switched off the page; given with `ontoggle` while publishing. */
+    off?: SvelteSet<number>;
+    ontoggle?: (id: number) => void;
   };
-  let { items, flagged, selectedId, onselect, onactivate, label }: Props = $props();
+  let { items, flagged, selectedId, onselect, onactivate, label, pictures = false, off, ontoggle }: Props = $props();
+
+  // Rows in sight and just outside it, a few reads at a time.
+  const thumbs = new ThumbCache((id) => api.thumbnail(id), 200, 3, 40);
+  onDestroy(() => thumbs.clear());
+  /** Only a photo with a location can be on a page. */
+  const switchable = (a: Point) => ontoggle !== undefined && a.lat !== null && a.lon !== null;
 
   // Only the visible rows are in the DOM; rows have one fixed height (--list-row-height).
   const ROW = 44;
@@ -46,6 +60,9 @@
       e.preventDefault();
       reveal(next);
       onselect(items[next].id);
+    } else if (e.key === ' ' && selectedIndex >= 0 && switchable(items[selectedIndex])) {
+      e.preventDefault();
+      ontoggle?.(items[selectedIndex].id);
     } else if (e.key === 'Enter' && selectedIndex >= 0) {
       // Only an item in the current list can be activated; a selection outside this scope is not.
       e.preventDefault();
@@ -82,20 +99,39 @@
         aria-selected={a.id === selectedId}
         aria-posinset={first + k + 1}
         aria-setsize={items.length}
+        aria-checked={switchable(a) ? !off?.has(a.id) : undefined}
         onclick={() => {
           onselect(a.id);
           onactivate(a.id);
         }}
       >
-        <span class="label">{a.label}</span>
-        <span class="meta">
-          {where(a)}
-          {#if a.missing}
-            <span class="missing">Original missing</span>
-          {/if}
-          {#if flagged.has(a.id)}
-            <span class="flag"><Icon name="flag" /> Flagged</span>
-          {/if}
+        {#if switchable(a)}
+          <!-- The keyboard way is Space on the list; the row's aria-checked says the state. -->
+          <input
+            type="checkbox"
+            tabindex="-1"
+            aria-label="Show {a.label} on the page"
+            checked={!off?.has(a.id)}
+            onclick={(e) => {
+              e.stopPropagation();
+              ontoggle?.(a.id);
+            }}
+          />
+        {/if}
+        {#if pictures}
+          <RowThumb cache={thumbs} id={a.id} rev={a.rev} />
+        {/if}
+        <span class="text" class:dim={off?.has(a.id) && switchable(a)}>
+          <span class="label">{a.label}</span>
+          <span class="meta">
+            {where(a)}
+            {#if a.missing}
+              <span class="missing">Original missing</span>
+            {/if}
+            {#if flagged.has(a.id)}
+              <span class="flag"><Icon name="flag" /> Flagged</span>
+            {/if}
+          </span>
         </span>
       </div>
     {/each}
@@ -121,10 +157,24 @@
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-control);
     display: flex;
-    flex-direction: column;
-    justify-content: center;
+    align-items: center;
+    gap: var(--space-2);
     cursor: pointer;
     line-height: 1.25;
+  }
+  .row input {
+    flex: none;
+    margin: 0;
+  }
+  .text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .dim {
+    opacity: 0.5;
   }
   .row:hover {
     background: var(--color-surface-hover);
