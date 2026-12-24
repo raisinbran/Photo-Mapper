@@ -117,7 +117,7 @@ describe('PrintPanel', () => {
   it('shows labels and controls only, with no explanation of how the page is made', async () => {
     mountPanel(undefined, undefined, undefined, { source: 'google', label: 'Google satellite', maptiler: false, google: true });
     const text = mounted!.target.textContent ?? '';
-    expect(text).toContain('Publish to PDF');
+    expect(text).toContain('Publish');
     for (const gone of ['captured', 'non-commercial', 'credit', 'half-inch', 'its own dot', 'orange']) {
       expect(text).not.toContain(gone);
     }
@@ -126,7 +126,7 @@ describe('PrintPanel', () => {
 
   it('offers printing several areas from the first step', async () => {
     const { onareas } = mountPanel();
-    button('Publish several areas').click();
+    button('Several areas').click();
     expect(onareas).toHaveBeenCalledOnce();
   });
 

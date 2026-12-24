@@ -1,0 +1,128 @@
+/*
+ * The Publish view: it takes over the map screen. The settings and the bar come from the publish
+ * panels, the live map and the photo list from the map screen itself.
+ */
+.map-screen.publishing {
+  grid-template-columns: 240px minmax(0, 1fr) var(--list-width);
+  grid-template-rows: 3.25rem minmax(0, 1fr);
+  grid-template-areas:
+    'top top top'
+    'settings stage side';
+  gap: 0;
+  padding: 0;
+}
+.pub {
+  display: contents;
+}
+.pub-top {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-card);
+  border-bottom: 1px solid var(--color-border);
+}
+.pub-top h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+.pub-summary {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+.pub-seg {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius-control);
+  background: var(--color-card-inset);
+}
+.pub-seg button {
+  height: calc(var(--control-height) - var(--space-2));
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pub-seg button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.pub-seg button[aria-pressed='true'] {
+  background: var(--color-card);
+  color: var(--color-text);
+  font-weight: 600;
+}
+.pub-settings {
+  grid-area: settings;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--color-card);
+  border-right: 1px solid var(--color-border);
+}
+.pub-settings > * {
+  flex: none;
+}
+.pub-settings h3 {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-sm);
+}
+/* Lies over the live map; only its own buttons take the pointer, so the map can be dragged. */
+.pub-stage {
+  grid-area: stage;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.pub-updating {
+  position: absolute;
+  top: var(--space-1);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  font-size: var(--text-sm);
+}
+.pub-tools {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--space-2);
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+.pub-tools button {
+  height: var(--control-height);
+  min-width: var(--control-height);
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-control);
+  background: var(--color-card);
+  color: var(--color-text);
+  cursor: pointer;
+  pointer-events: auto;
+  white-space: nowrap;
+}

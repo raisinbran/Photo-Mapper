@@ -42,7 +42,7 @@
     void focusArea('Use map view as area');
   }
   let searchBox = $state<HTMLInputElement>();
-  /** Clear turns itself off, so focus moves to the first filter instead of falling to the page. */
+  /** Clear takes itself away, so focus moves to the first filter instead of falling to the page. */
   async function clearAll() {
     filters = { ...noFilters };
     await tick();
@@ -75,13 +75,15 @@
 
 <div class="filters" role="group" aria-label="Photo filters">
   <label class="search">
-    File name contains
-    <input type="search" bind:value={filters.search} bind:this={searchBox} placeholder="Any" />
+    <span class="name">File name contains</span>
+    <input type="search" bind:value={filters.search} bind:this={searchBox} placeholder="Search file names" />
   </label>
   <button class="more" aria-expanded={open} aria-controls={moreId} onclick={() => (open = !open)}>
     {hiddenCount > 0 ? `More filters (${hiddenCount} on)` : 'More filters'}
   </button>
-  <button disabled={!isActive(filters)} onclick={clearAll}>Clear</button>
+  {#if isActive(filters)}
+    <button onclick={clearAll}>Clear</button>
+  {/if}
   {#if open}
     <div class="more-filters" id={moreId}>
       <label>
@@ -167,7 +169,7 @@
     </div>
   {/if}
 </div>
-<p class="hint" role="status">
+<p class="hint" class:empty={!isActive(filters)} role="status">
   {#if isActive(filters)}
     {matched} of {total} match.
     {#if filters.undated === 'only'}
@@ -221,7 +223,21 @@
     opacity: 0.6;
   }
   .search {
-    flex: 1 1 100%;
+    /* Small enough to share its row with More filters in the narrowest column. */
+    flex: 1 1 5rem;
+  }
+  /* The box's placeholder says it on screen; this keeps the label for screen readers. */
+  .name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* Takes no room while there is nothing to say, and stays in the page so changes are announced. */
+  .hint.empty {
+    position: absolute;
   }
   .more[aria-expanded='true'] {
     border-color: var(--color-accent);
@@ -233,6 +249,9 @@
     gap: var(--space-2);
     flex: 1 1 100%;
     min-width: 0;
+    /* Open filters scroll rather than push the list off the column. */
+    max-height: 30vh;
+    overflow-y: auto;
   }
   /* From and To share one row, so the open filters stay short, and each take a row of their own
      where the panel is too narrow to show a whole date in both (seen cut to "mm/dd/y" at 1000 px). */

@@ -56,6 +56,8 @@
     selectedId: number | null;
     onselect: (id: number) => void;
     onbounds: (b: Bounds) => void;
+    /** The camera has started to move; `onbounds` follows when it stops. */
+    onmoving?: () => void;
     /** `rendered` counts drawn points and clusters; it is zero if the worker never built tiles. */
     /** When the map was first idle and when it was made, both in ms from page start. */
     onready: (ms: number, rendered: number, startedMs: number) => void;
@@ -81,7 +83,7 @@
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, frame, selectedId, onselect, onbounds, onready, onstart, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label }: Props =
+  let { points, frame, selectedId, onselect, onbounds, onmoving, onready, onstart, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label }: Props =
     $props();
   const online = $derived(scope !== 'off');
   /** The map on screen: the pick, or the street map while only that is agreed to. */
@@ -906,6 +908,7 @@
       );
     });
     m.on('movestart', () => {
+      onmoving?.();
       thumbLayer.begin();
       markerLoader.stop();
       stack = null;
@@ -1121,6 +1124,42 @@
     if (!map) return;
     map.resize();
     map.fitBounds(box, { padding: 48, maxZoom: 15 });
+  }
+
+  /** One zoom step in or out, for the Publish view's own buttons. */
+  export function zoomBy(step: 1 | -1) {
+    personMoves();
+    if (step > 0) map?.zoomIn();
+    else map?.zoomOut();
+  }
+
+  /** Frames every photo on the map now. */
+  export function fitPoints() {
+    personMoves();
+    if (points.length > 0) map?.fitBounds(dataBounds(points), { padding: 24, maxZoom: 15 });
+  }
+
+  /** Takes the map's new size now, then shows a box in the whole of it at once. */
+  export function fitView(b: Bounds) {
+    if (!map) return;
+    map.resize();
+    map.fitBounds([[b.west, b.south], [b.east, b.north]], { padding: 0, duration: 0 });
+  }
+
+  /** Keeps the view as it is now; the returned function puts it back. */
+  export function keepView(): () => void {
+    if (!map) return () => {};
+    const m = map;
+    const view = { center: m.getCenter(), zoom: m.getZoom() };
+    return () => {
+      m.resize();
+      m.jumpTo(view);
+    };
+  }
+
+  /** Takes the map's new size now, rather than at the next look at its box. */
+  export function resize() {
+    map?.resize();
   }
 
   /** What the print areas overlay needs from this map; null until the map exists. */

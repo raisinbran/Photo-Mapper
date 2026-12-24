@@ -29,10 +29,14 @@ export const COUNTS = { total: 6, located: 5, absent: 1, invalid: 0, missing: 0 
 
 export type MockOptions = {
   points?: FixturePoint[];
+  /** How long each thumbnail read takes, so reads queue up as on a real disk. */
+  thumbnailDelayMs?: number;
   /** Commands that reject with this message instead of answering. */
   failures?: Record<string, string>;
   /** Folder conflicts the export preview reports. */
   exportConflicts?: { id: number; name: string; kind: 'different'; existingBytes: number; newBytes: number }[];
+  /** Saved sheet sets, as list_print_sets answers. */
+  printSets?: unknown[];
   /** An export the app was stopped in the middle of, as app_info reports it at start. */
   interruptedExport?: { folder: string | null; checked: string; possibleLeftovers: string[] };
   /** The online-map setting the library holds; off by default. */

@@ -37,7 +37,7 @@
     list_roots: () => [],
     list_drawings: () => [],
     list_groups: () => [],
-    list_print_sets: () => [],
+    list_print_sets: () => opts.printSets || [],
     prepare_print: ({ request }) => {
       const [w, h] = request.landscape ? [792, 612] : [612, 792];
       return {
@@ -55,7 +55,8 @@
       usable: [0, 0, request.frame.map[2], request.frame.map[3]],
     }),
     capture_google_view: () => true,
-    thumbnail: () => PNG.slice(0),
+    thumbnail: () =>
+      opts.thumbnailDelayMs ? new Promise((r) => setTimeout(() => r(PNG.slice(0)), opts.thumbnailDelayMs)) : PNG.slice(0),
     export_preview: ({ ids }) => ({ total: ids.length, conflicts: opts.exportConflicts || [], sharedNames: 0 }),
     export_photos: ({ ids, progress }) => {
       const send = callbacks[progress.id];

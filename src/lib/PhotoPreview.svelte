@@ -43,17 +43,20 @@
 <style>
   .preview {
     display: grid;
+    /* One track the size of the box: WebKit ignores a percentage max-height in an automatic row. */
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
-    height: 180px;
-    /* The panel above the list scrolls; without this the preview is squeezed to a line. */
+    /* Smaller in a short window, so the list below keeps some rows. */
+    height: clamp(72px, 16vh, 120px);
     flex-shrink: 0;
     border-radius: var(--radius-control);
     background: var(--color-card-inset);
     overflow: hidden;
   }
   img {
-    max-width: 100%;
-    max-height: 100%;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
     object-fit: contain;
   }
   p {

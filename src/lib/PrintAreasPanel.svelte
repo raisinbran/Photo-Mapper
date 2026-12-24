@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
   import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type PublishRequest } from './api';
   import AreaOverlay from './AreaOverlay.svelte';
   import {
@@ -35,6 +35,10 @@
     before,
     onshow,
     ondismiss,
+    onsingle,
+    picker,
+    tools,
+    extra,
   }: {
     host: AreaHost | null;
     /** The map's camera now, for "Add current view". */
@@ -52,7 +56,20 @@
     /** Frames the map on an area. */
     onshow: (e: Extent) => void;
     ondismiss: () => void;
+    /** Switches back to publishing one page. */
+    onsingle?: () => void;
+    /** The choice of map under the pages. */
+    picker?: Snippet;
+    /** The buttons under the map that move it. */
+    tools?: Snippet;
+    /** More controls for the bar over the view. */
+    extra?: Snippet;
   } = $props();
+
+  /** Whether the view can be left now; a save or a change under way keeps it open. */
+  export function idle(): boolean {
+    return !(working);
+  }
 
   let sets = $state.raw<PrintSet[]>([]);
   let setId = $state<number | null>(null);
@@ -76,6 +93,8 @@
   let title = $state('');
   let titleFor = $state<number | null>(null);
   let keyPage = $state(true);
+  /** Brings a note that appears below the fold of the settings column into sight. */
+  const reveal = (node: HTMLElement) => void node.scrollIntoView?.({ block: 'nearest' });
   let keyPaper = $state<Paper>('letter');
   let keyLandscape = $state(true);
   let keyMargin = $state<Margin>(DEFAULT_MARGIN);
@@ -91,6 +110,11 @@
   let imageUrl = $state<string | null>(null);
   let image = $state<PreviewImage>('loading');
   let saved = $state.raw<PrintSaved | null>(null);
+  /** The pages seen so far, small, to go back to. */
+  let thumbs = $state<Record<number, string>>({});
+  /** What the map drew when the pages were made. */
+  let prepared = '';
+  let changedNote = $state<string | null>(null);
 
   const set = $derived(sets.find((s) => s.id === setId) ?? null);
   // Another set chosen (or the chosen one gone): a question about the old one no longer stands.
@@ -173,7 +197,10 @@
     busy = false;
   }
 
-  onMount(() => void retryLoad());
+  onMount(() => {
+    void retryLoad();
+    return () => dropThumbs();
+  });
 
   function choose(a: PrintArea) {
     areaId = a.id;
@@ -259,8 +286,10 @@
       return;
     }
     error = null;
+    changedNote = null;
     drawing = false;
     confirming = null;
+    prepared = JSON.stringify(c);
     stage = 'preparing';
     const key = keyPage ? { paper: keyPaper, landscape: keyLandscape, margin: keyMargin } : null;
     const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery);
@@ -272,6 +301,7 @@
       preview = p;
       previewAreas = includedAreas(set);
       previewKey = key !== null;
+      dropThumbs();
       pageIndex = 0;
       seen = new Set();
       pageSvg = { svg: p.svg, widthPt: p.widthPt, heightPt: p.heightPt };
@@ -323,7 +353,20 @@
     }
   }
 
+  // The pages are of the photos and map as they were; after a change they are made again.
+  $effect(() => {
+    if (stage !== 'preview' || JSON.stringify(content()) === prepared) return;
+    backToAreas();
+    changedNote = 'The photos or map changed. Preview the pages again.';
+  });
+
+  function dropThumbs() {
+    for (const url of Object.values(thumbs)) URL.revokeObjectURL(url);
+    thumbs = {};
+  }
+
   function backToAreas() {
+    dropThumbs();
     preview = null;
     pageSvg = null;
     saved = null;
@@ -337,40 +380,35 @@
     if (img.getAttribute('src') !== imageUrl) return;
     image = 'shown';
     seen = new Set([...seen, pageIndex]);
+    if (pageSvg && !thumbs[pageIndex]) thumbs[pageIndex] = URL.createObjectURL(new Blob([pageSvg.svg], { type: 'image/svg+xml' }));
   }
 
   const done = $derived(saved ? savedLines(saved) : null);
   const working = $derived(busy || stage === 'preparing' || stage === 'saving');
-  // Editing also stays off while the list on screen may not be what is stored.
-  const locked = $derived(working || !current);
+  // Editing also stays off while the list on screen may not be what is stored, and while pages
+  // made from it are on screen.
+  const locked = $derived(working || !current || stage !== 'edit');
+  const pages = $derived(sheets + (keyPage && sheets > 0 ? 1 : 0));
 </script>
 
-{#if stage === 'edit'}
-  <AreaOverlay
-    {host}
-    areas={set?.areas ?? []}
-    selectedId={areaId}
-    {drawing}
-    busy={locked}
-    onselect={(id) => {
-      const a = set?.areas.find((x) => x.id === id);
-      if (a) choose(a);
-    }}
-    onchange={(a, extent) => update(a, { extent })}
-    ondraw={add}
-    oncanceldraw={() => (drawing = false)}
-  />
-{/if}
-
-<div class="panel" class:wide={stage !== 'edit'} role="dialog" aria-label="Publish several areas">
-  {#if stage === 'edit'}
-    <div class="row">
-      <h2 class="grow">Publish several areas</h2>
-      <!-- Off while a change and its re-read are under way, so no closed panel keeps working behind
+<div class="pub" role="dialog" aria-label="Publish several areas">
+  <header class="pub-top">
+    <h2>Publish</h2>
+    <div class="pub-seg" role="group" aria-label="What to publish">
+      <!-- Off while a change and its re-read are under way, so no closed view keeps working behind
            a new one; a failed re-read ends the work and turns it back on. -->
-      <button class="btn" onclick={ondismiss} disabled={working}>Close</button>
+      <button aria-pressed="false" onclick={onsingle} disabled={working}>One page</button>
+      <button aria-pressed="true">Several areas</button>
     </div>
+    <p class="pub-summary">{preview && stage !== 'edit' ? `${preview.pages} pages. ${formatBytes(preview.bytes)} PDF.` : ''}</p>
+    {@render extra?.()}
+    <button class="btn" onclick={ondismiss} disabled={working}>{stage === 'done' ? 'Close' : 'Cancel'}</button>
+    {#if stage !== 'done'}
+      <button class="btn primary" onclick={save} disabled={stage !== 'preview' || working || !canSavePreview(image)}>Save PDF…</button>
+    {/if}
+  </header>
 
+  <div class="pub-settings">
     {#if !current && !working}
       <button class="btn" onclick={retryLoad}>Reload sheet sets</button>
     {/if}
@@ -504,7 +542,7 @@
 
     {#if set && set.areas.length > 0}
       <fieldset class="settings" disabled={locked}>
-        <legend>Publish</legend>
+        <legend>Every page</legend>
         <label class="field">
           <span>Title on every page</span>
           <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={title} />
@@ -537,109 +575,115 @@
             </label>
           </div>
         {/if}
+        {@render picker?.()}
         <ImageryOption {map} bind:use={imagery} bind:planPrints />
-        <button class="btn primary" onclick={publish} disabled={locked || why !== null}>
-          Preview {sheets + (keyPage && sheets > 0 ? 1 : 0)} {sheets + (keyPage && sheets > 0 ? 1 : 0) === 1 ? 'page' : 'pages'}
-        </button>
         {#if why}<p class="muted">{why}</p>{/if}
       </fieldset>
     {/if}
-  {:else if stage === 'preparing'}
-    <p>Making the pages…</p>
-  {:else if (stage === 'preview' || stage === 'saving') && preview && pageSvg}
-    {#key imageUrl}
-    {#if imageUrl}
-      <img
-        class="page"
-        class:hidden={image === 'failed'}
-        src={imageUrl}
-        alt={`Preview of ${pageName(pageIndex, previewAreas, previewKey)}`}
-        style:aspect-ratio={`${pageSvg.widthPt} / ${pageSvg.heightPt}`}
-        onload={(e) => shown(e.currentTarget)}
-        onerror={(e) => {
-          if (e.currentTarget.getAttribute('src') === imageUrl) image = 'failed';
-        }}
-      />
+    {#if changedNote}
+      <p class="muted" role="status" use:reveal>{changedNote}</p>
     {/if}
-    {/key}
-    <div class="row">
-      <button class="btn" onclick={() => showPage(pageIndex - 1)} disabled={working || pageIndex === 0}>Previous</button>
-      <p class="grow center" aria-live="polite">
-        Page {pageIndex + 1} of {preview.pages}: {pageName(pageIndex, previewAreas, previewKey)}
-      </p>
-      <button class="btn" onclick={() => showPage(pageIndex + 1)} disabled={working || pageIndex >= preview.pages - 1}>Next</button>
-    </div>
-    {#if checkPagesLine(preview.checkPages)}
-      <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
+    {#if error}
+      <p class="error" role="alert">{error}</p>
     {/if}
-    {#if image === 'failed'}
-      <p class="error" role="alert">
-        This page could not be shown.
-        <button class="btn" onclick={() => showPage(pageIndex)} disabled={working}>Try this page again</button>
-      </p>
-    {/if}
-    <p class="muted">Viewed {seen.size} of {preview.pages} pages. {formatBytes(preview.bytes)} PDF.</p>
-    <div class="row">
-      <button class="btn primary" onclick={save} disabled={working || !canSavePreview(image)}>Save PDF…</button>
-      <button class="btn" onclick={backToAreas} disabled={working}>Back to areas</button>
-      <button class="btn" onclick={ondismiss} disabled={working}>Close</button>
-    </div>
-  {:else if stage === 'done' && done}
-    <p>{done.text}</p>
-    {#if done.left}
-      <p role="alert">{done.left}</p>
-    {/if}
-    <div class="row">
-      <button class="btn" onclick={backToAreas}>Back to areas</button>
-      <button class="btn" onclick={ondismiss}>Close</button>
-    </div>
+  </div>
+
+  <div class="pub-stage">
+  {#if stage === 'edit'}
+    <AreaOverlay
+      {host}
+      areas={set?.areas ?? []}
+      selectedId={areaId}
+      {drawing}
+      busy={locked}
+      onselect={(id) => {
+        const a = set?.areas.find((x) => x.id === id);
+        if (a) choose(a);
+      }}
+      onchange={(a, extent) => update(a, { extent })}
+      ondraw={add}
+      oncanceldraw={() => (drawing = false)}
+    />
   {/if}
-  {#if error}
-    <p class="error" role="alert">{error}</p>
-  {/if}
+    <div class="pub-seg stage-seg" role="group" aria-label="Areas and pages">
+      <button aria-pressed={stage === 'edit'} onclick={backToAreas} disabled={working}>Place areas</button>
+      <button aria-pressed={stage !== 'edit'} onclick={publish} disabled={working || !current || why !== null || stage !== 'edit'}>
+        {#if pages === 0}Preview pages{:else}Preview {pages} {pages === 1 ? 'page' : 'pages'}{/if}
+      </button>
+    </div>
+    {#if stage === 'preparing'}
+      <div class="sheets"><p>Making the pages…</p></div>
+    {:else if (stage === 'preview' || stage === 'saving') && preview && pageSvg}
+      <div class="sheets">
+        {#key imageUrl}
+          {#if imageUrl}
+            <img
+              class="page"
+              class:hidden={image === 'failed'}
+              src={imageUrl}
+              alt={`Preview of ${pageName(pageIndex, previewAreas, previewKey)}`}
+              style:aspect-ratio={`${pageSvg.widthPt} / ${pageSvg.heightPt}`}
+              onload={(e) => shown(e.currentTarget)}
+              onerror={(e) => {
+                if (e.currentTarget.getAttribute('src') === imageUrl) image = 'failed';
+              }}
+            />
+          {/if}
+        {/key}
+        <div class="row">
+          <button class="btn" onclick={() => showPage(pageIndex - 1)} disabled={working || pageIndex === 0}>Previous</button>
+          <p class="center" aria-live="polite">
+            Page {pageIndex + 1} of {preview.pages}: {pageName(pageIndex, previewAreas, previewKey)}
+          </p>
+          <button class="btn" onclick={() => showPage(pageIndex + 1)} disabled={working || pageIndex >= preview.pages - 1}>Next</button>
+        </div>
+        {#if checkPagesLine(preview.checkPages)}
+          <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
+        {/if}
+        {#if image === 'failed'}
+          <p class="error" role="alert">
+            This page could not be shown.
+            <button class="btn" onclick={() => showPage(pageIndex)} disabled={working}>Try this page again</button>
+          </p>
+        {/if}
+        <p class="muted">Viewed {seen.size} of {preview.pages} pages.</p>
+        <div class="strip">
+          {#each Array.from({ length: preview.pages }, (_, i) => i) as i (i)}
+            <button class="thumb" class:chosen={i === pageIndex} onclick={() => showPage(i)} disabled={working} aria-label={`Show page ${i + 1}`}>
+              {#if thumbs[i]}<img src={thumbs[i]} alt="" />{/if}
+              <span>{i + 1}</span>
+            </button>
+          {/each}
+        </div>
+      </div>
+    {:else if stage === 'done' && done}
+      <div class="sheets">
+        <p role="status">{done.text}</p>
+        {#if done.left}
+          <p role="alert">{done.left}</p>
+        {/if}
+        <button class="btn" onclick={backToAreas}>Back to areas</button>
+      </div>
+    {:else}
+      <div class="pub-tools">{@render tools?.()}</div>
+    {/if}
+  </div>
 </div>
 
 <style>
-  .panel {
-    position: absolute;
-    top: var(--space-card-pad);
-    right: var(--space-card-pad);
-    bottom: var(--space-card-pad);
-    width: 340px;
-    max-width: calc(100% - 2 * var(--space-card-pad));
-    overflow: auto;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-3);
-    border-radius: var(--radius-control);
-    background: var(--color-surface-raised);
-    box-shadow: var(--shadow-overlay);
-    z-index: 3;
-  }
-  .panel.wide {
-    left: var(--space-card-pad);
-    bottom: auto;
-    width: auto;
-    max-width: 640px;
-    max-height: calc(100% - 2 * var(--space-card-pad));
-    margin: 0 auto;
-  }
-  h2 {
-    margin: 0;
-    font-size: var(--text-md, 1rem);
-  }
   p {
     margin: 0;
   }
   .row {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-end;
     gap: var(--space-2);
   }
+  /* Wide enough to read its choice; the boxes beside it wrap instead. */
   .grow {
     flex: 1;
-    min-width: 0;
+    min-width: 9rem;
   }
   .center {
     text-align: center;
@@ -686,6 +730,8 @@
   }
   .areas li {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: var(--space-1);
     padding: 2px var(--space-1);
@@ -694,8 +740,9 @@
   .areas li.chosen {
     background: var(--color-surface-selected);
   }
+  /* The name takes its own line, so the column's buttons never cut it. */
   .name {
-    flex: 1;
+    flex: 1 1 calc(100% - 2.5rem);
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -723,13 +770,63 @@
     align-items: center;
     gap: var(--space-2);
   }
+  .stage-seg {
+    position: absolute;
+    top: var(--space-2);
+    left: var(--space-2);
+    z-index: 3;
+    pointer-events: auto;
+    box-shadow: var(--shadow-overlay);
+  }
+  /* The pages cover the map while they are on screen. */
+  .sheets {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-2);
+    overflow: auto;
+    padding: calc(var(--control-height) + var(--space-4)) var(--space-4) var(--space-3);
+    background: var(--color-card-inset);
+    pointer-events: auto;
+  }
   .page {
-    display: block;
-    width: 100%;
-    max-height: 55vh;
+    flex: 1 1 0;
+    min-height: 200px;
+    max-width: 100%;
     object-fit: contain;
-    background: var(--color-paper);
-    border: 1px solid var(--color-border);
+  }
+  .strip {
+    display: flex;
+    flex: none;
+    gap: var(--space-2);
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .thumb {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 3rem;
+    padding: var(--space-1);
+    border: 2px solid transparent;
+    border-radius: var(--radius-control);
+    background: var(--color-card);
+    color: var(--color-text);
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+  .thumb.chosen {
+    border-color: var(--color-accent);
+  }
+  .thumb img {
+    width: 4rem;
+    height: 3rem;
+    object-fit: contain;
   }
   .page.hidden {
     display: none;

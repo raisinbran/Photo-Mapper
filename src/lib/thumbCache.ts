@@ -41,16 +41,20 @@ export class ThumbCache {
     return this.epoch;
   }
   private active = 0;
-  /** Sweeping over many markers must not queue a decode for each: only the newest one waits. */
-  private waiting: { start: () => void; drop: () => void } | null = null;
+  /**
+   * Reads waiting for a slot, oldest first; the newest starts next. Sweeping over many markers must
+   * not queue a decode for each, so by default only one waits. The list keeps one per row in sight.
+   */
+  private waiting: { start: () => void; drop: () => void }[] = [];
 
   constructor(
     private fetch: Fetcher,
     private limit = 32,
     private maxActive = 2,
+    private maxWaiting = 1,
   ) {}
 
-  /** Runs `job` now if a slot is free, else keeps it as the one waiting job, replacing any older one. */
+  /** Runs `job` now if a slot is free, else keeps it waiting, dropping the oldest past the limit. */
   private schedule(job: () => Promise<ArrayBuffer>): Promise<ArrayBuffer> {
     return new Promise((resolve, reject) => {
       const start = () => {
@@ -59,18 +63,16 @@ export class ThumbCache {
           .then(resolve, reject)
           .finally(() => {
             this.active--;
-            const next = this.waiting;
-            this.waiting = null;
-            next?.start();
+            this.waiting.pop()?.start();
           });
       };
       if (this.active < this.maxActive) return start();
-      this.waiting?.drop();
-      this.waiting = {
+      this.waiting.push({
         start,
         drop: () =>
           reject(new DOMException("A newer preview was wanted.", "AbortError")),
-      };
+      });
+      if (this.waiting.length > this.maxWaiting) this.waiting.shift()?.drop();
     });
   }
 
@@ -123,8 +125,7 @@ export class ThumbCache {
   clear() {
     this.epoch++;
     this.pending.clear();
-    this.waiting?.drop();
-    this.waiting = null;
+    for (const w of this.waiting.splice(0)) w.drop();
     for (const url of this.urls.values()) URL.revokeObjectURL(url);
     this.urls.clear();
   }

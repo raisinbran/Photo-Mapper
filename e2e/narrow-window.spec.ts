@@ -1,4 +1,4 @@
-import { test, expect, openApp } from './app';
+import { test, expect, openApp, exportFromPhotos } from './app';
 import type { Locator } from '@playwright/test';
 
 // The Windows V1 run at 1000 x 720 found the date boxes cut to "mm/dd/y" and the import result
@@ -25,7 +25,9 @@ test('each date box keeps room for a whole date in a narrow window', async ({ pa
 test('a panel over the top of the map leaves the zoom buttons uncovered', async ({ page }) => {
   await openApp(page);
   const zoom = await box(page.locator('.maplibregl-ctrl-top-left .maplibregl-ctrl-group').first());
-  await page.getByRole('button', { name: /Export originals/ }).click();
+  // Export starts on the Photos page; its panel stays up when the person goes back to the map.
+  await exportFromPhotos(page);
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
   await expect(page.getByText(/Copy the original files of 6 photos/)).toBeVisible();
   const panel = await box(page.locator('.panel', { has: page.getByText(/Copy the original files/) }).first());
   const apart =
@@ -50,7 +52,7 @@ test('the note about a stopped export leaves the filters on screen and opens who
   const head = page.locator('.list-head');
   expect(await head.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(200);
   await head.evaluate((el) => (el.scrollTop = el.scrollHeight));
-  await expect(page.getByRole('button', { name: /Export originals/ })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText(/of 6 shown/)).toBeInViewport({ ratio: 1 });
   await head.evaluate((el) => (el.scrollTop = 0));
   await page.getByRole('button', { name: 'Show details' }).click();
   const fits = await note.evaluate((el) => {
@@ -77,10 +79,28 @@ test('the paper name stays readable on the publish panel in a 960 x 600 window',
   expect((await box(paper)).width).toBeGreaterThanOrEqual(10 * rem);
 });
 
-test('the selected photo keeps a full-height preview at 960 x 600', async ({ page }) => {
-  await page.setViewportSize({ width: 960, height: 600 });
-  await openApp(page);
-  await page.getByText('SYN_0001.jpg').first().click();
-  const preview = page.locator('.list-card .preview');
-  expect((await box(preview)).height).toBeCloseTo(180, 0);
+for (const size of [{ width: 960, height: 600 }, { width: 1083, height: 683 }]) {
+  test(`the selected photo shows whole with its name and Flag at ${size.width} x ${size.height}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await openApp(page);
+    await page.getByRole('option', { name: /SYN_0001/ }).click();
+    const card = page.locator('.list-card');
+    for (const part of [card.locator('.preview'), card.locator('.sel-label'), card.getByRole('button', { name: 'Flag' })]) {
+      await expect(part).toBeInViewport({ ratio: 1 });
+    }
+    expect((await box(card.locator('.preview'))).height).toBeGreaterThanOrEqual(72);
+    // The list still shows at least three whole rows.
+    expect((await box(card.getByRole('listbox'))).height).toBeGreaterThanOrEqual(3 * 44);
+  });
+}
+
+test('an area’s name is not cut in the publish settings column', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const area = { id: 1, setId: 1, name: 'North loading yard', extent: { west: -82.34, south: 29.64, east: -82.3, north: 29.66 }, paper: 'letter', landscape: true, margin: '0.5in', scale: null, included: true, revision: 1 };
+  await openApp(page, { printSets: [{ id: 1, name: 'Site sheets', areas: [area] }] });
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.getByRole('button', { name: 'Several areas' }).click();
+  const name = page.getByRole('button', { name: '1. North loading yard' });
+  await expect(name).toBeVisible();
+  expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });

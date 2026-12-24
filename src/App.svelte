@@ -22,11 +22,9 @@
   import FilterBar from './lib/FilterBar.svelte';
   import { mapReady, mapStarted, type Readiness } from './lib/readyText';
   import { applyFilters, areaFromCamera, cameras, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
-  import GroupsScreen from './lib/GroupsScreen.svelte';
+  import PhotosScreen from './lib/PhotosScreen.svelte';
   import { SORTS, isSortKey, sortPoints, type SortKey } from './lib/sort';
-  import OrganizeBar from './lib/OrganizeBar.svelte';
   import type { PictureTimingOutcome } from './lib/pictureBench';
-  import RemovePhotos from './lib/RemovePhotos.svelte';
   import { runRemoval } from './lib/removeJob';
   import { listLoads } from './lib/listLoads';
   import RemoveNote from './lib/RemoveNote.svelte';
@@ -53,6 +51,7 @@
   import ExportPanel from './lib/ExportPanel.svelte';
   import PrintPanel from './lib/PrintPanel.svelte';
   import PrintAreasPanel from './lib/PrintAreasPanel.svelte';
+  import { boxStyle, pageLayout } from './lib/publishView';
   import { buildPrintRequest, defaultPrintSettings, imageryChoice, landscapeFor, printArea, printBlocked } from './lib/printJob';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
   import { createPlacementGuards, drawingFrame, holdsMap, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
@@ -74,6 +73,8 @@
     readScope,
     shownBasemap,
     usableBasemap,
+    basemapChoices,
+    permits,
     type Basemap,
     type CustomImagery,
     type KeyedService,
@@ -83,7 +84,7 @@
 
   type Scope = 'all' | 'view';
 
-  let screen = $state<'map' | 'settings' | 'drawings' | 'groups'>('map');
+  let screen = $state<'map' | 'settings' | 'drawings' | 'photos'>('map');
   let theme = $state(loadThemeSetting());
   let info = $state<AppInfo | null>(null);
   let points = $state.raw<Point[]>([]);
@@ -209,6 +210,10 @@
   });
   const plottable = $derived(shown.filter(isLocated));
   const framed = $derived(unfiltered.filter(isLocated));
+  /** Photos the person switched off the page, one by one. Filters are the main way to choose. */
+  const offPage = new SvelteSet<number>();
+  const onPage = $derived(printOpen ? plottable.filter((p) => !offPage.has(p.id)) : plottable);
+  const offCount = $derived(plottable.filter((p) => offPage.has(p.id)).length);
   const mapMounted = $derived(framed.length > 0 || mapLayers.length > 0 || holdsMap(drawings));
   // Bounds belong to a mounted map; with nothing to draw there is no map and so no view.
   // Sorting orders the list only: the map draws `shown` as is, and export copies in catalog order.
@@ -219,6 +224,21 @@
   const fixtures = $derived(source === 'fixtures');
   const listName = $derived(fixtures ? 'Fixture points' : 'Photos');
   const offMap = $derived(counts && !fixtures ? offMapLine(counts) : null);
+  // The Publish view lays the page over the live map: the size of the map card says where.
+  let stageW = $state(0);
+  let stageH = $state(0);
+  let mapMoving = $state(false);
+  /** Google's map is being captured, which the whole window is given to. */
+  let capturing = $state(false);
+  /** The narrow window keeps the photos and drawings behind a button. */
+  let sideOpen = $state(false);
+  let printView = $state<{ idle: () => boolean }>();
+  let restoreView: (() => void) | null = null;
+  /** The map is still taking the page's size; no page is made from it until it has. */
+  let fitting = $state(false);
+  const printLayout = $derived(
+    printOpen && printMode === 'view' ? pageLayout(stageW, stageH, printSettings.paper, printSettings.landscape, printSettings.margin) : null,
+  );
   const printWhyNot = $derived(printBlocked(fixtures, mapMounted));
 
   $effect(() => applyTheme(theme));
@@ -484,14 +504,14 @@
     }
   }
 
-  function openExport() {
+  function openExport(items: Point[]) {
     if (!canOpenExport(jobs) || printOpen) return;
-    exportSnapshot = snapshotForExport(visible);
+    exportSnapshot = snapshotForExport(items);
     exportReport = null;
     exportStage = 'confirm';
   }
 
-  function openPrint() {
+  async function openPrint() {
     if (printWhyNot || printOpen || exportStage !== null) return;
     screen = 'map';
     // A finished import banner would overlap the print panel's own messages.
@@ -499,8 +519,20 @@
     // The page starts in the orientation of the map's view, so the map fills the most paper.
     const camera = mapView?.camera();
     if (!printOrientationPicked && camera) printSettings.landscape = landscapeFor(camera.bounds);
+    screen = 'map';
+    restoreView = mapView?.keepView() ?? null;
+    sideOpen = false;
+    fitting = true;
     printOpen = true;
+    // The page's box is measured once the view is laid out; then what was on screen goes into it.
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    await frame();
+    await frame();
+    await tick();
+    if (printOpen && camera) mapView?.fitView(camera.bounds);
+    fitting = false;
   }
+
 
   /**
    * The page for the map's view now. The area is read from the map's camera, never from the last
@@ -513,7 +545,7 @@
     if (why) return why;
     const area = printArea(mapView?.camera() ?? null);
     if (typeof area === 'string') return area;
-    return buildPrintRequest(printSettings, area, plottable, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints));
+    return buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints));
   }
 
   /** What the map draws now, for publishing a sheet set; each sheet keeps what is inside its area. */
@@ -521,7 +553,7 @@
     const why = printBlocked(fixtures, mapMounted);
     if (why) return why;
     return {
-      photos: plottable.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
+      photos: onPage.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
       drawings: mapLayers.map((d) => ({ id: d.id, display: d.display })),
       imagery: imageryChoice(printMap, printImagery, maptilerPrints),
     };
@@ -533,12 +565,61 @@
     if (!needsCapture(choice)) return;
     const host = mapView?.googleHost();
     if (!host) throw "Google's map is not shown on the map now. Show it, or untick \"Include the map imagery\".";
-    await captureGoogle(host, target, draft ? DRAFT_SHOTS : undefined);
+    // The map's own box in the page is put back exactly, or the capture would count as a new view.
+    const back = mapView?.keepView();
+    capturing = true;
+    try {
+      await tick();
+      mapView?.resize();
+      await captureGoogle(host, target, draft ? DRAFT_SHOTS : undefined);
+    } finally {
+      capturing = false;
+      await tick();
+      back?.();
+    }
   }
 
-  function closePrint() {
+  /** Photos is its own page, so an idle Publish view is closed rather than left behind it. */
+  function showPhotos() {
+    screen = 'photos';
+    if (printOpen && printView?.idle()) void closePrint();
+  }
+
+  /** Switches to the map, selects the photo and flies to it. */
+  async function showOnMap(id: number) {
+    const photo = points.find((p) => p.id === id);
+    if (!photo || !isLocated(photo)) return;
+    if (photo.missing) showMissing = true;
+    screen = 'map';
+    await tick();
+    if (!shown.some((p) => p.id === id)) filters = { ...noFilters };
+    selectedId = id;
+    await tick();
+    mapView?.flyTo(id);
+  }
+
+  /** Flags or unflags each photo that differs; stops at the first that can't be saved. */
+  async function setFlags(ids: number[], on: boolean) {
+    try {
+      for (const id of ids) if (flagged.has(id) !== on) await flagger.toggle(id);
+    } catch (e) {
+      error = `The flag could not be saved: ${e}`;
+    }
+  }
+
+  /** The Map button leaves Publish, unless it is in the middle of something. */
+  function showMap() {
+    screen = 'map';
+    if (printOpen && printView?.idle()) void closePrint();
+  }
+
+  async function closePrint() {
     printOpen = false;
     printMode = 'view';
+    const restore = restoreView;
+    restoreView = null;
+    await tick();
+    restore?.();
   }
 
   /** Step 1: pick the folder and preview which names already exist there. Nothing is written. */
@@ -802,83 +883,7 @@
   }
 </script>
 
-<div class="shell">
-  <nav class="sidebar" aria-label="Main">
-    <div class="brand">Photo Mapper</div>
-    <button class="nav" aria-current={screen === 'map' ? 'page' : undefined} onclick={() => (screen = 'map')}>
-      <Icon name="map" /> Map
-    </button>
-    <button
-      class="nav"
-      disabled={!canStartImport(jobs)}
-      use:tooltip={'Add JPEG or PNG photos'}
-      onclick={importPhotos}
-    >
-      <Icon name="import" /> Import
-    </button>
-    <button class="nav" aria-current={screen === 'drawings' ? 'page' : undefined} onclick={() => (screen = 'drawings')}>
-      <Icon name="drawing" /> Drawings
-    </button>
-    <button class="nav" aria-current={screen === 'groups' ? 'page' : undefined} onclick={() => (screen = 'groups')}>
-      <Icon name="folder" /> Projects
-    </button>
-    <button
-      class="nav"
-      disabled={printWhyNot !== null || printOpen || exportStage !== null}
-      use:tooltip={printWhyNot ?? 'Make a PDF of this map.'}
-      onclick={openPrint}
-    >
-      <Icon name="publish" /> Publish
-    </button>
-    <div class="grow"></div>
-    <button
-      class="nav"
-      aria-current={screen === 'settings' ? 'page' : undefined}
-      onclick={() => {
-        screen = 'settings';
-        void refreshRoots(relink, relinkCalls);
-      }}
-    >
-      <Icon name="settings" /> Settings
-    </button>
-  </nav>
-
-  <main class="workspace">
-    <div class="map-screen" class:hidden={screen !== 'map'}>
-      <section class="card map-card" aria-label="Map">
-        {#if mapMounted}
-          {#key source}
-            <MapView
-              bind:this={mapView}
-              points={plottable}
-              frame={framed}
-              scope={mapScope}
-              basemap={usableBasemap(basemap, custom, mapKeys)}
-              onbasemap={(b) => (basemap = b)}
-              {custom}
-              keys={mapKeys}
-              {keyVersion}
-              drawings={mapLayers}
-              label={`Map of ${listName.toLowerCase()}`}
-            {selectedId}
-              onselect={(id) => (selectedId = id)}
-              onbounds={(b) => (bounds = b)}
-              {onready}
-              onstart={(ms) => (readiness = mapStarted(ms))}
-            />
-          {/key}
-        {/if}
-        {#if info && !mapMounted && !openError && !error}
-          <p class="empty map-empty">
-            {#if counts && counts.total > 0 && points.some(isLocated)}
-              The photos with a location all have a missing original, and those are hidden.
-            {:else if counts && counts.total > 0}
-              None of your photos has a location.
-            {:else}
-              No photos yet. Use Import to add JPEG or PNG photos.
-            {/if}
-          </p>
-        {/if}
+{#snippet jobPanels()}
         <ImportPanel
           running={importing}
           progress={importProgress}
@@ -901,34 +906,121 @@
             ondismiss={() => (exportStage = null)}
           />
         {/if}
-        {#if printOpen}
-          {#if printMode === 'view'}
-            <PrintPanel
-              bind:settings={printSettings}
-              bind:orientationPicked={printOrientationPicked}
-              map={printMap}
-              bind:imagery={printImagery}
-              bind:planPrints={maptilerPrints}
-              request={printRequest}
-              before={(r, draft) => beforePrint({ print: r }, draft)}
-              onareas={() => (printMode = 'areas')}
-              ondismiss={closePrint}
-            />
-          {:else}
-            <PrintAreasPanel
-              host={mapView?.areaHost() ?? null}
-              camera={() => mapView?.camera() ?? null}
-              content={printContent}
-              map={printMap}
-              bind:imagery={printImagery}
-              bind:planPrints={maptilerPrints}
-              before={(r) => beforePrint({ publish: r })}
-              onshow={(e) => mapView?.frameBox([[e.west, e.south], [e.east, e.north]])}
-              ondismiss={closePrint}
-            />
-          {/if}
+{/snippet}
+{#snippet mapPicker()}
+  {#if onlineScope !== 'off'}
+    <h3>Map</h3>
+    <label class="pub-map">
+      Map under the page
+      <select value={shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys))} disabled={capturing} onchange={(e) => (basemap = e.currentTarget.value as Basemap)}>
+        {#each basemapChoices(custom, mapKeys) as b (b.id)}
+          {@const allowed = permits(mapScope, b.id)}
+          <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
+        {/each}
+      </select>
+    </label>
+  {/if}
+{/snippet}
+{#snippet publishTools()}
+  <button type="button" aria-label="Zoom out" onclick={() => mapView?.zoomBy(-1)}>−</button>
+  <button type="button" aria-label="Zoom in" onclick={() => mapView?.zoomBy(1)}>+</button>
+  <button type="button" onclick={() => mapView?.fitPoints()} disabled={plottable.length === 0}>Fit all photos</button>
+{/snippet}
+{#snippet sideButton()}
+  <button type="button" class="side-button" aria-expanded={sideOpen} aria-controls="list-card" onclick={() => (sideOpen = !sideOpen)}>
+    Photos and drawings ({onPage.length})
+  </button>
+{/snippet}
+
+<div class="shell" class:publishing={printOpen && screen === 'map'}>
+  <nav class="sidebar" aria-label="Main">
+    <div class="brand">Photo Mapper</div>
+    <button class="nav" aria-current={screen === 'map' && !printOpen ? 'page' : undefined} onclick={showMap}>
+      <Icon name="map" /> Map
+    </button>
+    <button class="nav" aria-current={screen === 'photos' ? 'page' : undefined} onclick={showPhotos}>
+      <Icon name="photos" /> Photos
+    </button>
+    <button class="nav" aria-current={screen === 'drawings' ? 'page' : undefined} onclick={() => (screen = 'drawings')}>
+      <Icon name="drawing" /> Drawings
+    </button>
+    <button
+      class="nav"
+      aria-current={screen === 'map' && printOpen ? 'page' : undefined}
+      disabled={printWhyNot !== null || exportStage !== null}
+      use:tooltip={printWhyNot ?? 'Make a PDF of this map.'}
+      onclick={() => (printOpen ? (screen = 'map') : void openPrint())}
+    >
+      <Icon name="publish" /> Publish
+    </button>
+    <div class="grow"></div>
+    <button
+      class="nav"
+      aria-current={screen === 'settings' ? 'page' : undefined}
+      onclick={() => {
+        screen = 'settings';
+        void refreshRoots(relink, relinkCalls);
+      }}
+    >
+      <Icon name="settings" /> Settings
+    </button>
+  </nav>
+
+  <main class="workspace">
+    <div class="map-screen" class:hidden={screen !== 'map'} class:publishing={printOpen} class:side-open={sideOpen}>
+      <section class="card map-card" aria-label="Map" bind:clientWidth={stageW} bind:clientHeight={stageH}>
+        {#if printLayout}
+          <div class="sheet" style={boxStyle(printLayout.sheet)} style:font-size={`${printLayout.sheet.height / 40}px`} aria-hidden="true">
+            <div style:padding={`${printLayout.map.left - printLayout.sheet.left}px`}>
+              <strong>{printSettings.title}</strong><br />{printSettings.subtitle}
+            </div>
+          </div>
         {/if}
-        {#if openError || error}
+        <div
+          class="map-holder"
+          class:capturing
+          style={printLayout && !capturing ? boxStyle(printLayout.map) : ''}
+        >
+        {#if mapMounted}
+          {#key source}
+            <MapView
+              bind:this={mapView}
+              points={onPage}
+              frame={framed}
+              scope={mapScope}
+              basemap={usableBasemap(basemap, custom, mapKeys)}
+              onbasemap={(b) => (basemap = b)}
+              {custom}
+              keys={mapKeys}
+              {keyVersion}
+              drawings={mapLayers}
+              label={`Map of ${listName.toLowerCase()}`}
+            {selectedId}
+              onselect={(id) => (selectedId = id)}
+              onbounds={(b) => {
+                bounds = b;
+                mapMoving = false;
+              }}
+              onmoving={() => (mapMoving = true)}
+              {onready}
+              onstart={(ms) => (readiness = mapStarted(ms))}
+            />
+          {/key}
+        {/if}
+        </div>
+        {#if info && !mapMounted && !openError && !error}
+          <p class="empty map-empty">
+            {#if counts && counts.total > 0 && points.some(isLocated)}
+              The photos with a location all have a missing original, and those are hidden.
+            {:else if counts && counts.total > 0}
+              None of your photos has a location.
+            {:else}
+              No photos yet. Add them on the Photos page.
+            {/if}
+          </p>
+        {/if}
+        {#if screen !== 'photos'}{@render jobPanels()}{/if}
+        {#if screen !== 'photos' && (openError || error)}
           <div class="error" role="alert">
             <span>{openError ?? error}</span>
             {#if !openError}
@@ -938,7 +1030,45 @@
         {/if}
       </section>
 
-      <section class="card list-card" aria-labelledby="list-title">
+        {#if printOpen && !fitting}
+          {#if printMode === 'view'}
+            <PrintPanel
+              bind:this={printView}
+              bind:settings={printSettings}
+              bind:orientationPicked={printOrientationPicked}
+              map={printMap}
+              bind:imagery={printImagery}
+              bind:planPrints={maptilerPrints}
+              request={printRequest}
+              before={(r, draft) => beforePrint({ print: r }, draft)}
+              onareas={() => (printMode = 'areas')}
+              ondismiss={closePrint}
+              layout={printLayout}
+              moving={mapMoving}
+              picker={mapPicker}
+              tools={publishTools}
+              extra={sideButton}
+            />
+          {:else}
+            <PrintAreasPanel
+              bind:this={printView}
+              host={mapView?.areaHost() ?? null}
+              camera={() => mapView?.camera() ?? null}
+              content={printContent}
+              map={printMap}
+              bind:imagery={printImagery}
+              bind:planPrints={maptilerPrints}
+              before={(r) => beforePrint({ publish: r })}
+              onsingle={() => (printMode = 'view')}
+              picker={mapPicker}
+              tools={publishTools}
+              extra={sideButton}
+              onshow={(e) => mapView?.frameBox([[e.west, e.south], [e.east, e.north]])}
+              ondismiss={closePrint}
+            />
+          {/if}
+        {/if}
+      <section class="card list-card" id="list-card" aria-labelledby="list-title">
         <header class="list-head">
           <h1 id="list-title">{listName}</h1>
           {#if fixtures}
@@ -982,58 +1112,37 @@
               </label>
             {/if}
           </div>
-          {#if !fixtures && points.length > 0}
-            {#if selected}
-              <PhotoPreview id={selected.id} rev={selected.rev} label={selected.label} />
-            {:else}
-              <div class="preview-slot"></div>
-            {/if}
+          <div class="count-row">
+            <p class="hint count">{visible.length} of {points.length} shown</p>
+          </div>
+          {#if printOpen && offCount > 0}
+            <p class="hint">
+              {offCount} switched off.
+              <button class="link" onclick={() => offPage.clear()}>Turn all on</button>
+            </p>
           {/if}
-          <div class="selection" aria-live="polite">
-            {#if selected}
+        </header>
+        <!-- Outside the header, which scrolls: the selected photo is whole on screen in a small window. -->
+        {#if !printOpen && selected}
+          <div class="chosen">
+            {#if !fixtures}
+              <PhotoPreview id={selected.id} rev={selected.rev} label={selected.label} />
+            {/if}
+            <div class="selection" aria-live="polite">
               <span class="sel-label">{selected.label}</span>
               <button
                 class="flag-btn"
                 aria-pressed={flagged.has(selected.id)}
                 disabled={flagPending.has(selected.id)}
                 use:tooltip={'Mark this photo for later'}
-                onclick={() => toggleFlag(selected.id)}
+                onclick={() => selected && toggleFlag(selected.id)}
               >
                 <Icon name="flag" />
                 {flagged.has(selected.id) ? 'Flagged' : 'Flag'}
               </button>
-            {:else}
-              <span class="hint">Select {fixtures ? 'a point' : 'a photo'}. Enter shows it on the map.</span>
-            {/if}
+            </div>
           </div>
-          {#if !fixtures && points.length > 0}
-            <OrganizeBar
-              {groups}
-              listed={visibleIds}
-              {selectedId}
-              onapply={(kind, id, ids, member) => changeGroups(() => api.setGroupMembers(kind, id, ids, member))}
-              onmanage={() => (screen = 'groups')}
-            />
-          {/if}
-          <p class="hint count">{visible.length} of {points.length} shown</p>
-          {#if !fixtures && visible.length > 0}
-            <button
-              class="export-btn"
-              disabled={!canOpenExport(jobs) || printOpen}
-              use:tooltip={'Copy the listed photos to a folder'}
-              onclick={openExport}
-            >
-              Export originals ({visible.length})…
-            </button>
-            <RemovePhotos
-              listed={visibleIds}
-              {selectedId}
-              blocked={!canRemovePhotos(jobs)}
-              onremove={removePhotos}
-            />
-          {/if}
-          <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} />
-        </header>
+        {/if}
         <!-- Outside the header, which scrolls and gives up height to the list: the note keeps its whole height. -->
         <InterruptedExportNote found={info?.interruptedExport ?? null} />
         {#if visible.length > 0}
@@ -1042,8 +1151,14 @@
             {flagged}
             {selectedId}
             onselect={(id) => (selectedId = id)}
-            onactivate={(id) => mapView?.flyTo(id)}
+            onactivate={(id) => {
+              // On a single page the map is the page: flying to a photo would change what is printed.
+              if (!printOpen || printMode === 'areas') mapView?.flyTo(id);
+            }}
             label={listName}
+            pictures={!fixtures}
+            off={printOpen ? offPage : undefined}
+            ontoggle={printOpen ? (id) => (offPage.has(id) ? offPage.delete(id) : offPage.add(id)) : undefined}
           />
         {:else}
           <p class="empty">
@@ -1055,6 +1170,17 @@
               No {listName.toLowerCase()} {scope === 'view' ? 'in this view' : 'yet'}.
             {/if}
           </p>
+        {/if}
+        {#if printOpen && drawings.length > 0}
+          <fieldset class="pub-drawings">
+            <legend>Drawings</legend>
+            {#each drawings as d (d.id)}
+              <label class="toggle">
+                <input type="checkbox" checked={d.visible} onchange={(e) => changeDrawing(() => api.setDrawingVisible(d.id, e.currentTarget.checked))} />
+                {d.relPath.split('/').pop()}
+              </label>
+            {/each}
+          </fieldset>
         {/if}
       </section>
     </div>
@@ -1085,14 +1211,44 @@
       />
     {/if}
 
-    {#if screen === 'groups'}
-      <GroupsScreen
-        {groups}
-        enabled={!fixtures}
-        oncreate={(kind, name) => changeGroups(() => api.createGroup(kind, name))}
-        onrename={(kind, id, name) => changeGroups(() => api.renameGroup(kind, id, name))}
-        ondelete={(kind, id) => changeGroups(() => api.deleteGroup(kind, id))}
-      />
+    {#if screen === 'photos'}
+      <div class="photos-screen">
+        <PhotosScreen
+          {points}
+          {groups}
+          {flagged}
+          bind:filters
+          bind:sort
+          cameras={cameraList}
+          {fixtures}
+          canImport={canStartImport(jobs)}
+          canExport={canOpenExport(jobs) && !printOpen}
+          canRemove={canRemovePhotos(jobs)}
+          onimport={importPhotos}
+          onexport={openExport}
+          onremove={removePhotos}
+          onflag={setFlags}
+          onshow={showOnMap}
+          onmember={(kind, id, ids, member) => changeGroups(() => api.setGroupMembers(kind, id, ids, member))}
+          oncreate={(kind, name) => changeGroups(() => api.createGroup(kind, name))}
+          onrename={(kind, id, name) => changeGroups(() => api.renameGroup(kind, id, name))}
+          ondelete={(kind, id) => changeGroups(() => api.deleteGroup(kind, id))}
+        >
+          {#snippet notes()}
+            {#if groupNote}<p class="hint" role="status">{groupNote}</p>{/if}
+            <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} ondismiss={() => (removeNote = null)} />
+          {/snippet}
+        </PhotosScreen>
+        {@render jobPanels()}
+        {#if openError || error}
+          <div class="error" role="alert">
+            <span>{openError ?? error}</span>
+            {#if !openError}
+              <button onclick={() => (error = null)}>Dismiss</button>
+            {/if}
+          </div>
+        {/if}
+      </div>
     {/if}
 
     {#if screen === 'settings'}
@@ -1199,6 +1355,126 @@
     padding: var(--space-card-gap);
     height: 100%;
   }
+  /* The live map fills its card, or in the Publish view the page's map box; while Google's map is
+     captured it has the whole window, as the pictures need. */
+  .map-holder {
+    position: absolute;
+    inset: 0;
+  }
+  .map-holder.capturing {
+    position: fixed;
+    z-index: 4;
+  }
+  .publishing .map-card {
+    grid-area: stage;
+    border-radius: 0;
+    background: var(--color-card-inset);
+  }
+  .publishing .list-card {
+    grid-area: side;
+    border-radius: 0;
+    border-left: 1px solid var(--color-border);
+  }
+  .sheet {
+    position: absolute;
+    box-sizing: border-box;
+    background: var(--color-paper);
+    color: var(--color-paper-text);
+    box-shadow: var(--shadow-overlay);
+    overflow: hidden;
+    line-height: 1.2;
+  }
+  /* The app's own map controls and credit would sit on the page; it carries its own credit. */
+  .publishing .map-holder :global(.maplibregl-ctrl-top-left),
+  .publishing .map-holder :global(.basemap),
+  .publishing .map-holder :global(.credit p:not([role='status'])) {
+    display: none;
+  }
+  .publishing .map-holder :global(.credit:not(:has([role='status']))) {
+    display: none;
+  }
+  .publishing .map-card > .error {
+    z-index: 3;
+  }
+  .side-button {
+    display: none;
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .pub-map {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+  }
+  .pub-map select {
+    height: var(--control-height);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background-color: var(--color-card-inset);
+    color: var(--color-text);
+    font: inherit;
+  }
+  .pub-drawings {
+    flex: none;
+    max-height: 30%;
+    overflow: auto;
+    margin: 0;
+    padding: var(--space-2) 0 0;
+    border: none;
+    border-top: 1px solid var(--color-border);
+  }
+  .pub-drawings legend {
+    font-weight: 600;
+    font-size: var(--text-sm);
+  }
+  /* A narrow window gives the page the room: icons alone at the left, and the photos on a button. */
+  @media (max-width: 1099px) {
+    .shell.publishing {
+      grid-template-columns: 3.5rem 1fr;
+    }
+    .publishing .sidebar .brand {
+      display: none;
+    }
+    /* The names stay for screen readers. */
+    .publishing .nav {
+      justify-content: center;
+      font-size: 0;
+      gap: 0;
+    }
+    .map-screen.publishing {
+      grid-template-columns: 220px minmax(0, 1fr);
+      grid-template-areas:
+        'top top'
+        'settings stage';
+    }
+    .publishing .side-button {
+      display: block;
+    }
+    .publishing .list-card {
+      display: none;
+    }
+    .publishing.side-open .list-card {
+      display: flex;
+      grid-area: stage;
+      justify-self: end;
+      width: var(--list-width);
+      position: relative;
+      z-index: 5;
+      box-shadow: var(--shadow-overlay);
+    }
+  }
+  .photos-screen {
+    position: relative;
+    height: 100%;
+  }
   .map-screen.hidden {
     visibility: hidden;
     position: absolute;
@@ -1262,11 +1538,11 @@
     align-items: center;
     gap: var(--space-2);
   }
-  /* At the smallest window the list column is 240px: "Sort" and its longest choice do not fit on
-     one line, so the box moves under its label and may shrink rather than scroll the panel sideways. */
+  /* The box shrinks rather than wrap or scroll the panel sideways. */
   .sort {
     display: flex;
-    flex-wrap: wrap;
+    flex: 1 1 10rem;
+    white-space: nowrap;
     align-items: center;
     gap: var(--space-1);
     font-size: var(--text-sm);
@@ -1284,6 +1560,7 @@
     font: inherit;
     max-width: 100%;
     min-width: 0;
+    flex: 1;
   }
   .list-head {
     display: flex;
@@ -1303,20 +1580,6 @@
     margin: 0;
     font-size: var(--text-sm);
     color: var(--color-text-muted);
-  }
-  .export-btn {
-    align-self: flex-start;
-    height: var(--control-height);
-    padding: 0 var(--space-3);
-    border: none;
-    border-radius: var(--radius-control);
-    background: var(--color-card-inset);
-    color: var(--color-text);
-    cursor: pointer;
-  }
-  .export-btn:disabled {
-    cursor: default;
-    opacity: 0.6;
   }
   .toggle {
     display: flex;
@@ -1358,8 +1621,16 @@
     gap: var(--space-2);
     min-height: var(--control-height);
   }
+  .chosen {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    flex-shrink: 0;
+  }
   .sel-label {
     flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-weight: 600;
   }
   .flag-btn {
@@ -1377,14 +1648,22 @@
     color: var(--color-on-accent);
     font-weight: 600;
   }
-  .count {
-    text-align: right;
+  .count-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
   }
-  /* Holds the preview's space before a photo is selected, so the list does not jump. */
-  .preview-slot {
-    height: 180px;
-    flex-shrink: 0;
-    border-radius: var(--radius-control);
-    background: var(--color-card-inset);
+  .count {
+    margin-left: auto;
+  }
+  .link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-accent-text);
+    font: inherit;
+    font-size: var(--text-sm);
+    cursor: pointer;
   }
 </style>

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../test/dom';
+import { box } from '../test/reactive.svelte';
 import PrintAreasPanel from './PrintAreasPanel.svelte';
 import { api, type PrintArea, type PrintPreview, type PrintSet } from './api';
 import type { CameraState } from './printJob';
@@ -356,13 +357,13 @@ describe('PrintAreasPanel', () => {
     await mounted!.settle();
     button('Preview 3 pages').click();
     await mounted!.settle();
-    button('Back to areas').click();
+    button('Place areas').click();
     await mounted!.settle();
     expect(mounted!.target.querySelector('.confirm')).toBeNull();
     expect(m.deletePrintSet).not.toHaveBeenCalled();
   });
 
-  it('keeps Close off while a two-step add and its re-read are under way', async () => {
+  it('keeps Cancel off while a two-step add and its re-read are under way', async () => {
     let created!: (s: PrintSet) => void;
     let added!: (a: PrintArea) => void;
     m.listPrintSets.mockResolvedValueOnce([]);
@@ -371,26 +372,26 @@ describe('PrintAreasPanel', () => {
     let reread!: (e: unknown) => void;
     m.listPrintSets.mockReturnValueOnce(new Promise((_, no) => (reread = no)));
     const calls = await mountPanel();
-    expect(button('Close').disabled).toBe(false);
+    expect(button('Cancel').disabled).toBe(false);
     button('Add current view').click();
     await mounted!.settle();
-    expect(button('Close').disabled).toBe(true);
+    expect(button('Cancel').disabled).toBe(true);
     created({ id: 7, name: 'Sheet set 1', areas: [] });
     await mounted!.settle();
-    expect(button('Close').disabled).toBe(true);
+    expect(button('Cancel').disabled).toBe(true);
     added(area(1, { setId: 7 }));
     await mounted!.settle();
     expect(m.listPrintSets).toHaveBeenCalledTimes(2);
-    expect(button('Close').disabled).toBe(true);
-    button('Close').click();
+    expect(button('Cancel').disabled).toBe(true);
+    button('Cancel').click();
     expect(calls.ondismiss).not.toHaveBeenCalled();
-    // A failed re-read ends the work: Close and the reload come back.
+    // A failed re-read ends the work: Cancel and the reload come back.
     reread('locked');
     await mounted!.settle();
-    expect(button('Close').disabled).toBe(false);
+    expect(button('Cancel').disabled).toBe(false);
     expect(text()).toContain('Your change was saved, but the sheet sets could not be read again (locked).');
     expect(button('Reload sheet sets')).toBeTruthy();
-    button('Close').click();
+    button('Cancel').click();
     expect(calls.ondismiss).toHaveBeenCalledTimes(1);
   });
 
@@ -404,5 +405,28 @@ describe('PrintAreasPanel', () => {
     await mounted!.settle();
     expect(m.createPrintSet).toHaveBeenCalledWith('Sheet set 1');
     expect(m.addPrintArea).toHaveBeenCalledWith(7, expect.objectContaining({ name: 'Area 1' }));
+  });
+
+  it('goes back to the areas when the photos change after the pages were made', async () => {
+    const shown = box([{ id: 5, lon: 0.5, lat: 0.5 }]);
+    m.preparePublish.mockResolvedValue(file);
+    mounted = render(PrintAreasPanel, {
+      host: null,
+      camera: () => still,
+      content: () => ({ photos: shown.value, drawings: [], imagery: null }),
+      map: null,
+      imagery: false,
+      planPrints: false,
+      onshow: vi.fn(),
+      ondismiss: vi.fn(),
+    });
+    await mounted.settle();
+    button('Preview 3 pages').click();
+    await mounted.settle();
+    expect(mounted.target.querySelector('img')).toBeTruthy();
+    shown.value = [];
+    await mounted.settle();
+    expect(mounted.target.querySelector('img')).toBeNull();
+    expect(text()).toContain('The photos or map changed. Preview the pages again.');
   });
 });

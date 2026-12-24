@@ -41,8 +41,8 @@ it('filters by project and tags, and Clear removes them too', async () => {
     await m.settle();
     expect(filters.value).toEqual(noFilters);
     expect(button('Roof').getAttribute('aria-pressed')).toBe('false');
-    // Clear turns itself off, so focus goes to the first filter instead of the page.
-    expect(button('Clear').disabled).toBe(true);
+    // Clear takes itself away, so focus goes to the first filter instead of the page.
+    expect(button('Clear')).toBeUndefined();
     expect(document.activeElement).toBe(m.target.querySelector('input[type="search"]'));
   } finally {
     m.destroy();
