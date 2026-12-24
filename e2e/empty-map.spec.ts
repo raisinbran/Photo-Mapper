@@ -1,15 +1,15 @@
-import { test, expect, openEmptyApp } from './app';
+import { test, expect, openEmptyApp, calls } from './app';
 
 test('the map says the online map is off and links to Settings', async ({ page }) => {
-  await openEmptyApp(page, { points: [] });
+  await openEmptyApp(page, { points: [], onlineMaps: 'off' });
   await expect(page.getByText('Online map is off')).toBeVisible();
   await page.getByRole('button', { name: 'Turn on in Settings' }).click();
   await expect(page.getByLabel('Show an online map under my photos')).toBeVisible();
 });
 
-test('no note once the online map is on', async ({ page }) => {
-  await openEmptyApp(page, { points: [], onlineMaps: 'all' });
-  await expect(page.locator('.maplibregl-canvas')).toBeVisible();
+test('the online map is on by default, with no note', async ({ page }) => {
+  await openEmptyApp(page, { points: [] });
+  await expect.poll(async () => (await calls(page, 'online_tile')).length).toBeGreaterThan(0);
   await expect(page.getByText('Online map is off')).toBeHidden();
 });
 
