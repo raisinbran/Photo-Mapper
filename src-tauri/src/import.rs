@@ -363,7 +363,21 @@ pub fn resolve_original(root: &str, rel: &str) -> Option<PathBuf> {
 /// verified, with `stamp` itself `None` where the platform gives none. Reads at most the recorded
 /// size plus one byte.
 pub(crate) fn verified_stamp(path: &Path, size: i64, hash: &str) -> Option<Option<i64>> {
-    verified_stamp_with(path, size, hash, || {}, || {})
+    let download = std::fs::metadata(path).is_ok_and(|m| online_only(&m));
+    verified_stamp_retrying(path, size, hash, download, || {})
+}
+
+/// Reading an online-only file downloads it, which changes its change time part-way through the
+/// read, so such a file gets one more try now that it is here. Any other change still fails.
+fn verified_stamp_retrying(
+    path: &Path,
+    size: i64,
+    hash: &str,
+    download: bool,
+    mut after_hash: impl FnMut(),
+) -> Option<Option<i64>> {
+    let mut attempt = || verified_stamp_with(path, size, hash, || {}, &mut after_hash);
+    attempt().or_else(|| if download { attempt() } else { None })
 }
 
 fn verified_stamp_with(
@@ -865,6 +879,29 @@ mod tests {
             None,
             "and it does not verify"
         );
+    }
+
+    #[test]
+    fn a_download_during_the_read_is_verified_on_a_second_try() {
+        let dir = Scratch::new("stamp-download");
+        let path = dir.path().join("a.jpg");
+        std::fs::write(&path, b"original").unwrap();
+        let (hash, size) = metadata::content_hash(&b"original"[..]).unwrap();
+        // The first read sees the file's times change under it, as a download does.
+        let run = |download: bool| {
+            let mut reads = 0;
+            let verified = verified_stamp_retrying(&path, size as i64, &hash, download, || {
+                reads += 1;
+                if reads == 1 {
+                    let file = std::fs::File::options().write(true).open(&path).unwrap();
+                    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+                    file.set_modified(later).unwrap();
+                }
+            });
+            (verified.is_some(), reads)
+        };
+        assert_eq!(run(false), (false, 1));
+        assert_eq!(run(true), (true, 2));
     }
 
     #[test]
