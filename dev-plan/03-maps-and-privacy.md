@@ -4,7 +4,7 @@
 
 An online basemap necessarily exposes some requested geographic areas to its service operator, along with network identifiers, request timing and any provider authentication or session identifiers. Zooming to a private photo collection can therefore reveal the general or fine-grained area of interest even when the image files never leave the computer. Online mapping cannot be promised to be location-private. Provider processing and retention are governed by that provider's terms and settings. Do not use online maps where the viewed geography itself cannot be disclosed.
 
-Proposed default: offline mode, with an explicit per-library online-map setting. Start with a locally supplied basemap package or a blank coordinate grid, plus locally rendered photos. Do not contact providers on first launch, on import, when opening a library, or automatically after an offline tile miss. An explicit user-selected online map may retrieve tiles for the visible view. Keep the mode and provider visible; allow the user to return to offline without restarting. Do not silently switch providers or turn on internet access.
+Default (owner, 2026-12-24, replacing the earlier proposal of offline by default): the online map is on for a new library and for one where the setting was never changed, so opening the Map screen asks the selected provider for the area in view, which can reveal where the photos were taken. A per-library setting turns it off, and a saved off stays off. Keep the mode and provider visible; allow the user to go offline without restarting. Do not silently switch providers, and do not turn maps back on after the person turns them off.
 
 ## Provider matrix
 

@@ -104,6 +104,8 @@
   let groupNote = $state<string | null>(null);
   let onlineScope = $state<OnlineScope>('off');
   const online = $derived(onlineScope !== 'off');
+  /** The saved setting has been read, so "off" is known rather than assumed. */
+  let onlineRead = $state(false);
   /** Whether to print the shown map under a page, and the person's word on their MapTiler plan. */
   let printImagery = $state(true);
   let maptilerPrints = $state(localStorage.getItem('pm.maptilerPrints') === 'yes');
@@ -216,7 +218,9 @@
   const offPage = new SvelteSet<number>();
   const onPage = $derived(printOpen ? plottable.filter((p) => !offPage.has(p.id)) : plottable);
   const offCount = $derived(plottable.filter((p) => offPage.has(p.id)).length);
-  const mapMounted = $derived(framed.length > 0 || mapLayers.length > 0 || holdsMap(drawings));
+  const hasContent = $derived(framed.length > 0 || mapLayers.length > 0 || holdsMap(drawings));
+  // The map is there even when empty, once the photos are read, so that it starts on them.
+  const mapMounted = $derived(counts !== null || hasContent);
   // Bounds belong to a mounted map; with nothing to draw there is no map and so no view.
   // Sorting orders the list only: the map draws `shown` as is, and export copies in catalog order.
   const sorted = $derived(source === 'fixtures' ? shown : sortPoints(shown, sort));
@@ -241,7 +245,7 @@
   const printLayout = $derived(
     printOpen && printMode === 'view' ? pageLayout(stageW, stageH, printSettings.paper, printSettings.landscape, printSettings.margin) : null,
   );
-  const printWhyNot = $derived(printBlocked(fixtures, mapMounted));
+  const printWhyNot = $derived(printBlocked(fixtures, hasContent));
 
   $effect(() => applyTheme(theme));
   $effect(() => localStorage.setItem('pm.scope', scope));
@@ -259,7 +263,8 @@
     api
       .onlineMaps()
       .then((scope) => (onlineScope = readScope(scope)))
-      .catch(() => (onlineScope = 'off'));
+      .catch(() => (onlineScope = 'off'))
+      .finally(() => (onlineRead = true));
     api
       .customImagery()
       .then((c) => (custom = c))
@@ -543,7 +548,7 @@
    */
   function printRequest() {
     void bounds;
-    const why = printBlocked(fixtures, mapMounted);
+    const why = printBlocked(fixtures, hasContent);
     if (why) return why;
     const area = printArea(mapView?.camera() ?? null);
     if (typeof area === 'string') return area;
@@ -552,7 +557,7 @@
 
   /** What the map draws now, for publishing a sheet set; each sheet keeps what is inside its area. */
   function printContent() {
-    const why = printBlocked(fixtures, mapMounted);
+    const why = printBlocked(fixtures, hasContent);
     if (why) return why;
     return {
       photos: onPage.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
@@ -1011,7 +1016,7 @@
           {/key}
         {/if}
         </div>
-        {#if mapMounted && !printOpen}
+        {#if framed.length > 0 && !printOpen}
           <label class="photo-size">
             Photo size
             <input
@@ -1025,7 +1030,13 @@
             />
           </label>
         {/if}
-        {#if info && !mapMounted && !openError && !error}
+        {#if onlineRead && !online && mapMounted && !printOpen}
+          <div class="offline-note">
+            <span>Online map is off</span>
+            <button onclick={() => (screen = 'settings')}>Turn on in Settings</button>
+          </div>
+        {/if}
+        {#if info && !hasContent && !openError && !error}
           <p class="empty map-empty">
             {#if counts && counts.total > 0 && points.some(isLocated)}
               The photos with a location all have a missing original, and those are hidden.
@@ -1552,11 +1563,43 @@
     color: var(--color-text);
     cursor: pointer;
   }
+  .offline-note {
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-2);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--space-2);
+    max-width: calc(100% - 4rem);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+    border-radius: var(--radius-control);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-overlay);
+    font-size: var(--text-sm);
+  }
+  .offline-note button {
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+    cursor: pointer;
+  }
   .map-empty {
     position: absolute;
-    inset: 0;
-    display: grid;
-    place-content: center;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: max-content;
+    max-width: 80%;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-control);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-overlay);
+    pointer-events: none;
   }
   .list-card {
     display: flex;

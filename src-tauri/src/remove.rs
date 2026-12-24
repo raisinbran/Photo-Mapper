@@ -158,6 +158,7 @@ mod tests {
                 &store,
                 std::slice::from_ref(&file),
                 &AtomicBool::new(false),
+                &lib.path().join("thumbs"),
                 |_| {},
             )
         };

@@ -18,6 +18,8 @@ Sidebar: Map, Photos, Projects. Settings and Help in the footer. The active proj
 | Settings | Theme, library location and storage mode, map providers/layers, offline/online mode, offline map files, cache usage and cleanup. Changes use Scribe-style save feedback. |
 | Help | Local workflow help, privacy explanation, supported formats, third-party licenses, app version and local diagnostic guidance. |
 
+**The online map is on by default.** Owner rule, 2026-12-24: a map that is off until someone finds the setting is not acceptable or user friendly. A new library, and one where the setting was never changed, shows the online map. A person can turn it off in Settings; that choice is kept, and the Map screen then says "Online map is off" with a way back. Settings keeps saying what a map service can see.
+
 ## Map marker and preview behavior
 
 - A single photo uses a small anchored thumbnail (proposed initial size 48x48 logical pixels, design-token exception for map imagery). Render a consistent frame and focus/selection outline. Preserve orientation and use an aspect-preserving crop in small markers; larger preview fits the entire image.

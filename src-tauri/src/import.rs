@@ -188,7 +188,7 @@ pub(crate) fn windows_change_time(file: &File) -> Option<i64> {
 /// Reads the file once, within the size limit, so the hash, the metadata and the decode check
 /// all describe the same bytes even if the file changes meanwhile. The image must decode as JPEG
 /// or PNG; bad metadata alone is kept as absent or invalid.
-fn read_photo(file: &Located) -> Result<NewPhoto, Reason> {
+fn read_photo(file: &Located, previews: &Path) -> Result<NewPhoto, Reason> {
     let f = File::open(&file.path).map_err(|_| Reason::Unreadable)?;
     let stamp = file_stamp(&f);
     let mut bytes = Vec::new();
@@ -201,14 +201,15 @@ fn read_photo(file: &Located) -> Result<NewPhoto, Reason> {
     let (content_hash, size_bytes) =
         metadata::content_hash(bytes.as_slice()).map_err(|_| Reason::Unreadable)?;
     let meta = metadata::extract(&mut Cursor::new(&bytes)).map_err(|_| Reason::Unreadable)?;
-    match decode::decode(&bytes) {
-        Ok(_) => {}
+    let image = match decode::decode(&bytes) {
+        Ok(image) => image,
         Err(DecodeError::TooLarge) => return Err(Reason::ImageTooLarge),
         Err(_) => return Err(Reason::NotAnImage),
-    }
+    };
     if meta.width.is_none() || meta.height.is_none() {
         return Err(Reason::NotAnImage);
     }
+    crate::thumbs::store_preview(previews, &content_hash, &image, meta.orientation);
     Ok(NewPhoto {
         rel_path: file.name.clone(),
         size_bytes,
@@ -293,6 +294,7 @@ pub fn run(
     store: &Mutex<Store>,
     files: &[PathBuf],
     cancel: &AtomicBool,
+    previews: &Path,
     mut progress: impl FnMut(Progress),
 ) -> Report {
     let mut report = Report {
@@ -305,7 +307,7 @@ pub fn run(
             report.cancelled = true;
             break;
         }
-        match locate(picked).and_then(|f| read_photo(&f).map(|p| (f, p))) {
+        match locate(picked).and_then(|f| read_photo(&f, previews).map(|p| (f, p))) {
             Ok((f, photo)) => pending.push(Pending {
                 root: f.root,
                 root_label: f.root_label,
@@ -361,7 +363,21 @@ pub fn resolve_original(root: &str, rel: &str) -> Option<PathBuf> {
 /// verified, with `stamp` itself `None` where the platform gives none. Reads at most the recorded
 /// size plus one byte.
 pub(crate) fn verified_stamp(path: &Path, size: i64, hash: &str) -> Option<Option<i64>> {
-    verified_stamp_with(path, size, hash, || {}, || {})
+    let download = std::fs::metadata(path).is_ok_and(|m| online_only(&m));
+    verified_stamp_retrying(path, size, hash, download, || {})
+}
+
+/// Reading an online-only file downloads it, which changes its change time part-way through the
+/// read, so such a file gets one more try now that it is here. Any other change still fails.
+fn verified_stamp_retrying(
+    path: &Path,
+    size: i64,
+    hash: &str,
+    download: bool,
+    mut after_hash: impl FnMut(),
+) -> Option<Option<i64>> {
+    let mut attempt = || verified_stamp_with(path, size, hash, || {}, &mut after_hash);
+    attempt().or_else(|| if download { attempt() } else { None })
 }
 
 fn verified_stamp_with(
@@ -387,8 +403,37 @@ fn verified_stamp_with(
 /// Re-checks every original. One still present with an unchanged size and `file_stamp` is
 /// trusted without re-reading; one that changed, came back, or has no recorded stamp is
 /// re-hashed and marked present only if its content matches. A link escaping the root, a different size or
-/// different content is marked missing. Never deletes anything or touches the files.
+/// different content is marked missing. An online-only file of the right size is not read and
+/// keeps its last state. Never deletes anything or touches the files.
 pub fn check_files(store: &Mutex<Store>) -> crate::db::Result<CatalogCounts> {
+    check_files_with(store, online_only)
+}
+
+/// Whether reading the file would download it first (OneDrive, iCloud Drive and the like).
+fn online_only(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // OFFLINE, RECALL_ON_OPEN and RECALL_ON_DATA_ACCESS.
+        meta.file_attributes() & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        // SF_DATALESS.
+        meta.st_flags() & 0x4000_0000 != 0
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+fn check_files_with(
+    store: &Mutex<Store>,
+    online_only: impl Fn(&std::fs::Metadata) -> bool,
+) -> crate::db::Result<CatalogCounts> {
     let files = store
         .lock()
         .map_err(|_| crate::db::StoreError::Poisoned)?
@@ -404,6 +449,11 @@ pub fn check_files(store: &Mutex<Store>) -> crate::db::Result<CatalogCounts> {
             };
             if i64::try_from(meta.len()) != Ok(f.size_bytes) {
                 return (f.id, false, None);
+            }
+            // Not opened, so nothing is downloaded: the last answer stands until the file is
+            // here. Reads that use its bytes still check them.
+            if online_only(&meta) {
+                return (f.id, f.present, f.stamp);
             }
             // A still-present file whose cheap stamp is unchanged is trusted without re-reading.
             let current = File::open(&path).ok().as_ref().and_then(file_stamp);
@@ -448,7 +498,8 @@ mod tests {
     }
 
     fn import(store: &Mutex<Store>, files: &[PathBuf]) -> Report {
-        run(store, files, &AtomicBool::new(false), |_| {})
+        let cache = Scratch::new("import-previews");
+        run(store, files, &AtomicBool::new(false), cache.path(), |_| {})
     }
 
     #[test]
@@ -496,7 +547,13 @@ mod tests {
         files.push(src.path().join("folder.jpg"));
 
         let mut seen = Vec::new();
-        let r = run(&s, &files, &AtomicBool::new(false), |p| seen.push(p));
+        let r = run(
+            &s,
+            &files,
+            &AtomicBool::new(false),
+            &src.path().join("previews"),
+            |p| seen.push(p),
+        );
         assert_eq!((r.selected, r.added, r.failed, r.duplicates), (8, 4, 4, 0));
         assert!(!r.cancelled);
         let reasons: Vec<_> = r
@@ -584,7 +641,7 @@ mod tests {
             .map(|i| write(src.path(), &format!("p{i}.jpg"), &real_jpeg(&photo_spec(i))))
             .collect();
         let cancel = AtomicBool::new(false);
-        let r = run(&s, &files, &cancel, |p| {
+        let r = run(&s, &files, &cancel, &src.path().join("previews"), |p| {
             if p.done == 70 {
                 cancel.store(true, Ordering::Relaxed);
             }
@@ -825,6 +882,29 @@ mod tests {
     }
 
     #[test]
+    fn a_download_during_the_read_is_verified_on_a_second_try() {
+        let dir = Scratch::new("stamp-download");
+        let path = dir.path().join("a.jpg");
+        std::fs::write(&path, b"original").unwrap();
+        let (hash, size) = metadata::content_hash(&b"original"[..]).unwrap();
+        // The first read sees the file's times change under it, as a download does.
+        let run = |download: bool| {
+            let mut reads = 0;
+            let verified = verified_stamp_retrying(&path, size as i64, &hash, download, || {
+                reads += 1;
+                if reads == 1 {
+                    let file = std::fs::File::options().write(true).open(&path).unwrap();
+                    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+                    file.set_modified(later).unwrap();
+                }
+            });
+            (verified.is_some(), reads)
+        };
+        assert_eq!(run(false), (false, 1));
+        assert_eq!(run(true), (true, 2));
+    }
+
+    #[test]
     fn a_file_rewritten_in_place_while_it_was_hashed_is_not_verified() {
         let dir = Scratch::new("vs");
         let path = dir.path().join("a.jpg");
@@ -843,5 +923,45 @@ mod tests {
             },
         );
         assert_eq!(result, None);
+    }
+
+    #[test]
+    fn import_saves_a_preview_that_outlives_the_original() {
+        let lib = Scratch::new("preview-lib");
+        let src = Scratch::new("preview-src");
+        let s = store(&lib);
+        let cache = lib.path().join("thumbs");
+        let file = write(src.path(), "a.jpg", &real_jpeg(&photo_spec(0)));
+        let report = run(
+            &s,
+            std::slice::from_ref(&file),
+            &AtomicBool::new(false),
+            &cache,
+            |_| {},
+        );
+        assert_eq!(report.added, 1);
+        std::fs::remove_file(&file).unwrap();
+        let id = s.lock().unwrap().photo_files().unwrap()[0].id;
+        assert!(!crate::thumbs::get(&s, &cache, id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_file_check_does_not_read_an_online_only_original() {
+        let lib = Scratch::new("cloud-lib");
+        let src = Scratch::new("cloud-src");
+        let s = store(&lib);
+        let bytes = real_jpeg(&photo_spec(0));
+        let file = write(src.path(), "a.jpg", &bytes);
+        assert_eq!(import(&s, std::slice::from_ref(&file)).added, 1);
+        // Same size, other bytes: reading it would mark it missing.
+        let mut other = bytes.clone();
+        *other.last_mut().unwrap() ^= 1;
+        std::fs::write(&file, &other).unwrap();
+        assert_eq!(check_files_with(&s, |_| true).unwrap().missing, 0);
+        assert_eq!(check_files_with(&s, |_| false).unwrap().missing, 1);
+        // A missing one is not brought back without being read either.
+        std::fs::write(&file, &bytes).unwrap();
+        assert_eq!(check_files_with(&s, |_| true).unwrap().missing, 1);
+        assert_eq!(check_files_with(&s, |_| false).unwrap().missing, 0);
     }
 }
