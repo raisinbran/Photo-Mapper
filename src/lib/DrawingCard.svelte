@@ -190,13 +190,13 @@
       />
       {Math.round(drawing.opacity * 100)}%
     </label>
-    <button
-      class="button"
-      onclick={onzoom}
-      disabled={!zoomable}
+    <!-- On a wrapper: WebKit does not reliably send pointer events to a disabled button. -->
+    <span
+      class="zoom-tip"
       use:tooltip={zoomable ? 'Show this drawing on the map' : 'Place the drawing and show at least one layer first'}
-      >Zoom to drawing</button
     >
+      <button class="button" onclick={onzoom} disabled={!zoomable}>Zoom to drawing</button>
+    </span>
   </div>
 
   <p class="muted">
@@ -356,6 +356,13 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-3);
+  }
+  .zoom-tip {
+    display: inline-flex;
+  }
+  /* The pointer goes straight to the wrapper, which shows why the button is off. */
+  .zoom-tip button:disabled {
+    pointer-events: none;
   }
   .check {
     display: flex;

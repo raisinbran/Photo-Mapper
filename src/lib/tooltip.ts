@@ -34,6 +34,8 @@ const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min)
 export function tooltip(node: HTMLElement, text: string, side: 'below' | 'right' = 'below') {
   let current = text;
   const id = `pm-tip-${++seq}`;
+  // A wrapper's tooltip describes the button inside it.
+  const described = () => node.querySelector('button') ?? node;
   const show = () => {
     const el = element();
     element();
@@ -62,11 +64,11 @@ export function tooltip(node: HTMLElement, text: string, side: 'below' | 'right'
     const along = side === 'right' ? cy - top : cx - left;
     const size = side === 'right' ? h : w;
     el.style.setProperty('--arrow-pos', `${clamp(along, Math.min(CORNER, size / 2), size - Math.min(CORNER, size / 2))}px`);
-    node.setAttribute('aria-describedby', el.id);
+    described().setAttribute('aria-describedby', el.id);
   };
   const hide = () => {
     if (tip?.dataset.owner === id) tip.classList.remove('open');
-    node.removeAttribute('aria-describedby');
+    described().removeAttribute('aria-describedby');
   };
   const onKey = (e: KeyboardEvent) => e.key === 'Escape' && hide();
   node.addEventListener('pointerenter', show);

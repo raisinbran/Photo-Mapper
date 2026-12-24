@@ -47,3 +47,22 @@ test("a photo card's pointer aims at its marker", async ({ page }) => {
   await expect(card).toBeVisible();
   expect(Math.abs(await offCentre(card, x))).toBeLessThan(2);
 });
+
+test('a switched-off Zoom to drawing still says why', async ({ page }) => {
+  const drawing = {
+    id: 1, relPath: 'synthetic.dxf', filePresent: true, revision: 'r1', display: 'd1', featureCount: 1,
+    units: 'meters', canOverrideUnits: false, visible: true, opacity: 1, bounds: [0, 0, 1, 1],
+    controls: [], warnings: [], layers: [], registration: null, knownCrs: null, crsHint: null,
+  };
+  await openApp(page, { drawings: [drawing] });
+  await page.getByRole('button', { name: 'Drawings', exact: true }).click();
+  const zoom = page.getByRole('button', { name: 'Zoom to drawing' });
+  await expect(zoom).toBeDisabled();
+  await zoom.scrollIntoViewIfNeeded();
+  const box = (await zoom.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const tip = page.getByRole('tooltip');
+  await expect(tip).toHaveText('Place the drawing and show at least one layer first');
+  await page.mouse.move(0, 0);
+  await expect(tip).toBeHidden();
+});
