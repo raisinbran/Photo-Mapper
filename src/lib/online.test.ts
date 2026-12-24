@@ -84,6 +84,12 @@ describe('basemap choice', () => {
     expect(basemapInfo('esri').credit).toMatch(/^Powered by Esri \| Esri, Vantor, Earthstar Geographics/);
     expect(basemapInfo('maptiler').credit).toBe('© MapTiler © OpenStreetMap contributors');
   });
+  it('shortens only the on-map line of the credits whose terms allow it', () => {
+    expect(BASEMAPS.flatMap((b) => (b.short ? [[b.id, b.short]] : []))).toEqual([
+      ['usgs', 'USDA, USGS The National Map'],
+      ['eox2016', 'EOxCloudless by EOX (Copernicus Sentinel data 2016 & 2017), CC BY 4.0'],
+    ]);
+  });
   it('matches the native zoom limits', () => {
     expect(BASEMAPS.map((b) => [b.id, b.maxzoom])).toEqual([
       ['usgs', 16],

@@ -17,6 +17,7 @@
   import type { Located } from './geo';
   import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
+  import MapCredit from './MapCredit.svelte';
   import { api } from './api';
   import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
@@ -1425,7 +1426,7 @@
         <button type="button" class="credit-link" onclick={openCredit}>OpenStreetMap contributors</button>
       </p>
     {:else if !credit.embed}
-      <p>{credit.credit}</p>
+      {#key shown}<MapCredit full={credit.credit} short={credit.short} />{/key}
     {/if}
   </div>
   {/if}
@@ -1486,14 +1487,23 @@
     bottom: var(--space-2);
     padding: 0 var(--space-2);
     border-radius: var(--radius-control);
-    background: var(--color-card);
+    background: var(--color-credit-bg);
     color: var(--color-text);
     font-size: var(--text-xs);
     text-align: right;
+    /* A small corner label of one line: it never comes nearer a side than it is to the bottom. */
+    max-width: min(60%, 26rem);
     z-index: 1;
+  }
+  .credit:has(:global(.open)) {
+    max-width: calc(100% - var(--space-2) * 2);
   }
   .credit p {
     margin: 0;
+  }
+  .credit p:not([role='status']) {
+    white-space: nowrap;
+    overflow-x: auto;
   }
   /* Over the Google page, the app's credit stays clear of Google's own credit along the bottom. */
   .credit.top {

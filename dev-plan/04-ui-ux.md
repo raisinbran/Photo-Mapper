@@ -36,6 +36,8 @@ Use a Scribe-style tonal panel on the right with pinned scope toggle, full share
 - The toggle affects list scope only. All metadata/project/geographic filters apply to both modes and the map; filtered-out photos and their previews disappear and cluster counts recompute. No dimmed or stale markers. Explicit geographic filters remain separate from viewport movement.
 - Update In current view after camera settles with a short bounded debounce; All photos is independent of panning. Preserve matching selection by ID, provide Show on map for offscreen items, dismiss previews of excluded items. A cluster label may include matching members just outside the viewport; the list counts actual in-view anchors, not the sum of cluster labels.
 
+**Map credit (owner rule, 2026-12-24).** On the screen map the credit is never more than one line, never nearer the map's sides than it is to its bottom, and see-through so the map shows behind it. A credit is shortened only where the provider's terms allow it, with the whole text one click away. Google's credit is part of its own page and is left as it is.
+
 ## CAD overlays and printing
 
 Map toolbar opens a layer menu with Import drawing, drawing/model/layer visibility, opacity and styling. During import review local CRS/units and show incomplete geometry warnings. Render CAD above the basemap and below photo markers by default. CAD visibility is independent of photo filters, but can follow project associations. Print/PDF opens a stable preview with Current view or Select area, paper/orientation, selected layers and marker options. See [CAD](08-cad-overlays.md) and [Print](09-map-print-and-pdf.md).

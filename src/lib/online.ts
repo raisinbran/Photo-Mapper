@@ -57,6 +57,11 @@ export type BasemapInfo = {
   /** The credit the service asks for, shown on the map while it is on. */
   credit: string;
   /**
+   * The line shown on the map, with `credit` a click away; only where the terms allow it.
+   * Printed pages always carry the full credit.
+   */
+  short?: string;
+  /**
    * Covers only part of the world, so a missing tile can mean "no imagery here". Matches the
    * native side, which reports a 404 as missing for these services only.
    */
@@ -104,6 +109,7 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     // The service's own credit, then the acknowledgement USGS asks for (issue 196). Printing uses the same.
     credit:
       'USDA, USGS The National Map: Orthoimagery. Map services and data available from U.S. Geological Survey, National Geospatial Program.',
+    short: 'USDA, USGS The National Map',
     gaps: true,
     embed: false,
     needsKey: false,
@@ -115,6 +121,7 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     // The 2016 layer's own credit in EOX's licence table, which names data from both years.
     credit:
       'EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017), CC BY 4.0',
+    short: 'EOxCloudless by EOX (Copernicus Sentinel data 2016 & 2017), CC BY 4.0',
     gaps: false,
     embed: false,
     needsKey: false,
