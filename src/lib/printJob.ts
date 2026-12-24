@@ -51,12 +51,14 @@ export function landscapeFor(e: { west: number; south: number; east: number; nor
 /**
  * The map's view as the area to print. The map can report longitudes past ±180 when the view
  * crosses the antimeridian or shows more than one copy of the world; this keeps the same view but
- * starts it within [-180, 180) and never asks for more than one world's width.
+ * starts it within [-180, 180) and never asks for more than one world's width. A wider view loses
+ * as much from each side, so the page stays centred where the map is and its markers line up.
  */
 export function printExtent(b: Bounds): PrintRequest['extent'] {
-  const shift = 360 * Math.floor((b.west + 180) / 360);
-  const west = b.west - shift;
-  const east = Math.min(b.east - shift, west + 360);
+  const spare = Math.max(0, b.east - b.west - 360) / 2;
+  const shift = 360 * Math.floor((b.west + spare + 180) / 360);
+  const west = b.west + spare - shift;
+  const east = Math.min(b.east - spare - shift, west + 360);
   return { west, south: Math.max(b.south, -90), east, north: Math.min(b.north, 90) };
 }
 

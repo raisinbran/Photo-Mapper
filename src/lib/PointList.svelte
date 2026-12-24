@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte';
   import type { SvelteSet } from 'svelte/reactivity';
   import { api, type Point } from './api';
+  import { inBackground } from './background';
   import Icon from './Icon.svelte';
   import { activeDescendant, nextIndex } from './listnav';
   import RowThumb from './RowThumb.svelte';
@@ -22,9 +23,8 @@
   };
   let { items, flagged, selectedId, onselect, onactivate, label, pictures = false, off, ontoggle }: Props = $props();
 
-  // Rows in sight and just outside it, one read at a time: the library decodes two pictures at
-  // once, so the other place stays free for the preview of a photo the person picks.
-  const thumbs = new ThumbCache((id) => api.thumbnail(id), 200, 1, 40);
+  // Rows in sight and just outside it, one read at a time, taking turns with the map's pictures.
+  const thumbs = new ThumbCache((id) => inBackground(() => api.thumbnail(id)), 200, 1, 40);
   onDestroy(() => thumbs.clear());
   /** Only a photo with a location can be on a page. */
   const switchable = (a: Point) => ontoggle !== undefined && a.lat !== null && a.lon !== null;
