@@ -1,4 +1,4 @@
-import { test, expect, openApp } from './app';
+import { test, expect, openApp, exportFromPhotos } from './app';
 import type { Locator } from '@playwright/test';
 
 // The Windows V1 run at 1000 x 720 found the date boxes cut to "mm/dd/y" and the import result
@@ -25,7 +25,9 @@ test('each date box keeps room for a whole date in a narrow window', async ({ pa
 test('a panel over the top of the map leaves the zoom buttons uncovered', async ({ page }) => {
   await openApp(page);
   const zoom = await box(page.locator('.maplibregl-ctrl-top-left .maplibregl-ctrl-group').first());
-  await page.getByRole('button', { name: /Export originals/ }).click();
+  // Export starts on the Photos page; its panel stays up when the person goes back to the map.
+  await exportFromPhotos(page);
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
   await expect(page.getByText(/Copy the original files of 6 photos/)).toBeVisible();
   const panel = await box(page.locator('.panel', { has: page.getByText(/Copy the original files/) }).first());
   const apart =
@@ -50,7 +52,7 @@ test('the note about a stopped export leaves the filters on screen and opens who
   const head = page.locator('.list-head');
   expect(await head.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(200);
   await head.evaluate((el) => (el.scrollTop = el.scrollHeight));
-  await expect(page.getByRole('button', { name: /Export originals/ })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText(/of 6 shown/)).toBeInViewport({ ratio: 1 });
   await head.evaluate((el) => (el.scrollTop = 0));
   await page.getByRole('button', { name: 'Show details' }).click();
   const fits = await note.evaluate((el) => {

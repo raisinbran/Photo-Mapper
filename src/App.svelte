@@ -22,11 +22,9 @@
   import FilterBar from './lib/FilterBar.svelte';
   import { mapReady, mapStarted, type Readiness } from './lib/readyText';
   import { applyFilters, areaFromCamera, cameras, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
-  import GroupsScreen from './lib/GroupsScreen.svelte';
+  import PhotosScreen from './lib/PhotosScreen.svelte';
   import { SORTS, isSortKey, sortPoints, type SortKey } from './lib/sort';
-  import OrganizeBar from './lib/OrganizeBar.svelte';
   import type { PictureTimingOutcome } from './lib/pictureBench';
-  import RemovePhotos from './lib/RemovePhotos.svelte';
   import { runRemoval } from './lib/removeJob';
   import { listLoads } from './lib/listLoads';
   import RemoveNote from './lib/RemoveNote.svelte';
@@ -86,7 +84,7 @@
 
   type Scope = 'all' | 'view';
 
-  let screen = $state<'map' | 'settings' | 'drawings' | 'groups'>('map');
+  let screen = $state<'map' | 'settings' | 'drawings' | 'photos'>('map');
   let theme = $state(loadThemeSetting());
   let info = $state<AppInfo | null>(null);
   let points = $state.raw<Point[]>([]);
@@ -216,7 +214,6 @@
   const offPage = new SvelteSet<number>();
   const onPage = $derived(printOpen ? plottable.filter((p) => !offPage.has(p.id)) : plottable);
   const offCount = $derived(plottable.filter((p) => offPage.has(p.id)).length);
-  let organizing = $state(false);
   const mapMounted = $derived(framed.length > 0 || mapLayers.length > 0 || holdsMap(drawings));
   // Bounds belong to a mounted map; with nothing to draw there is no map and so no view.
   // Sorting orders the list only: the map draws `shown` as is, and export copies in catalog order.
@@ -507,9 +504,9 @@
     }
   }
 
-  function openExport() {
+  function openExport(items: Point[]) {
     if (!canOpenExport(jobs) || printOpen) return;
-    exportSnapshot = snapshotForExport(visible);
+    exportSnapshot = snapshotForExport(items);
     exportReport = null;
     exportStage = 'confirm';
   }
@@ -579,6 +576,34 @@
       capturing = false;
       await tick();
       back?.();
+    }
+  }
+
+  /** Photos is its own page, so an idle Publish view is closed rather than left behind it. */
+  function showPhotos() {
+    screen = 'photos';
+    if (printOpen && printView?.idle()) void closePrint();
+  }
+
+  /** Switches to the map, selects the photo and flies to it. */
+  async function showOnMap(id: number) {
+    const photo = points.find((p) => p.id === id);
+    if (!photo || !isLocated(photo)) return;
+    if (photo.missing) showMissing = true;
+    screen = 'map';
+    await tick();
+    if (!shown.some((p) => p.id === id)) filters = { ...noFilters };
+    selectedId = id;
+    await tick();
+    mapView?.flyTo(id);
+  }
+
+  /** Flags or unflags each photo that differs; stops at the first that can't be saved. */
+  async function setFlags(ids: number[], on: boolean) {
+    try {
+      for (const id of ids) if (flagged.has(id) !== on) await flagger.toggle(id);
+    } catch (e) {
+      error = `The flag could not be saved: ${e}`;
     }
   }
 
@@ -858,6 +883,30 @@
   }
 </script>
 
+{#snippet jobPanels()}
+        <ImportPanel
+          running={importing}
+          progress={importProgress}
+          {cancelling}
+          report={importReport}
+          oncancel={cancelImport}
+          ondismiss={() => (importReport = null)}
+        />
+        {#if exportStage}
+          <ExportPanel
+            snapshot={exportSnapshot}
+            stage={exportStage}
+            progress={exportProgress}
+            cancelling={exportCancelling}
+            report={exportReport}
+            preview={exportPreview}
+            onchoose={chooseExportFolder}
+            onstart={startExport}
+            oncancel={cancelExport}
+            ondismiss={() => (exportStage = null)}
+          />
+        {/if}
+{/snippet}
 {#snippet mapPicker()}
   {#if onlineScope !== 'off'}
     <h3>Map</h3>
@@ -889,19 +938,11 @@
     <button class="nav" aria-current={screen === 'map' && !printOpen ? 'page' : undefined} onclick={showMap}>
       <Icon name="map" /> Map
     </button>
-    <button
-      class="nav"
-      disabled={!canStartImport(jobs)}
-      use:tooltip={'Add JPEG or PNG photos'}
-      onclick={importPhotos}
-    >
-      <Icon name="import" /> Import
+    <button class="nav" aria-current={screen === 'photos' ? 'page' : undefined} onclick={showPhotos}>
+      <Icon name="photos" /> Photos
     </button>
     <button class="nav" aria-current={screen === 'drawings' ? 'page' : undefined} onclick={() => (screen = 'drawings')}>
       <Icon name="drawing" /> Drawings
-    </button>
-    <button class="nav" aria-current={screen === 'groups' ? 'page' : undefined} onclick={() => (screen = 'groups')}>
-      <Icon name="folder" /> Projects
     </button>
     <button
       class="nav"
@@ -974,33 +1015,12 @@
             {:else if counts && counts.total > 0}
               None of your photos has a location.
             {:else}
-              No photos yet. Use Import to add JPEG or PNG photos.
+              No photos yet. Add them on the Photos page.
             {/if}
           </p>
         {/if}
-        <ImportPanel
-          running={importing}
-          progress={importProgress}
-          {cancelling}
-          report={importReport}
-          oncancel={cancelImport}
-          ondismiss={() => (importReport = null)}
-        />
-        {#if exportStage}
-          <ExportPanel
-            snapshot={exportSnapshot}
-            stage={exportStage}
-            progress={exportProgress}
-            cancelling={exportCancelling}
-            report={exportReport}
-            preview={exportPreview}
-            onchoose={chooseExportFolder}
-            onstart={startExport}
-            oncancel={cancelExport}
-            ondismiss={() => (exportStage = null)}
-          />
-        {/if}
-        {#if openError || error}
+        {#if screen !== 'photos'}{@render jobPanels()}{/if}
+        {#if screen !== 'photos' && (openError || error)}
           <div class="error" role="alert">
             <span>{openError ?? error}</span>
             {#if !openError}
@@ -1110,30 +1130,7 @@
               </button>
             </div>
           {/if}
-          {#if !printOpen && !fixtures && visible.length > 0}
-            <div class="actions">
-              <button
-                class="export-btn"
-                disabled={!canOpenExport(jobs)}
-                use:tooltip={'Copy the listed photos to a folder'}
-                onclick={openExport}
-              >
-                Export originals ({visible.length})…
-              </button>
-              <RemovePhotos
-                listed={visibleIds}
-                {selectedId}
-                blocked={!canRemovePhotos(jobs)}
-                onremove={removePhotos}
-              />
-            </div>
-          {/if}
           <div class="count-row">
-            {#if !printOpen && !fixtures && points.length > 0}
-              <button class="link" aria-expanded={organizing} onclick={() => (organizing = !organizing)}>
-                Projects and tags {organizing ? '▾' : '▸'}
-              </button>
-            {/if}
             <p class="hint count">{visible.length} of {points.length} shown</p>
           </div>
           {#if printOpen && offCount > 0}
@@ -1142,16 +1139,6 @@
               <button class="link" onclick={() => offPage.clear()}>Turn all on</button>
             </p>
           {/if}
-          {#if organizing && !printOpen && !fixtures && points.length > 0}
-            <OrganizeBar
-              {groups}
-              listed={visibleIds}
-              {selectedId}
-              onapply={(kind, id, ids, member) => changeGroups(() => api.setGroupMembers(kind, id, ids, member))}
-              onmanage={() => (screen = 'groups')}
-            />
-          {/if}
-          <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} />
         </header>
         <!-- Outside the header, which scrolls and gives up height to the list: the note keeps its whole height. -->
         <InterruptedExportNote found={info?.interruptedExport ?? null} />
@@ -1218,14 +1205,44 @@
       />
     {/if}
 
-    {#if screen === 'groups'}
-      <GroupsScreen
-        {groups}
-        enabled={!fixtures}
-        oncreate={(kind, name) => changeGroups(() => api.createGroup(kind, name))}
-        onrename={(kind, id, name) => changeGroups(() => api.renameGroup(kind, id, name))}
-        ondelete={(kind, id) => changeGroups(() => api.deleteGroup(kind, id))}
-      />
+    {#if screen === 'photos'}
+      <div class="photos-screen">
+        <PhotosScreen
+          {points}
+          {groups}
+          {flagged}
+          bind:filters
+          bind:sort
+          cameras={cameraList}
+          {fixtures}
+          canImport={canStartImport(jobs)}
+          canExport={canOpenExport(jobs) && !printOpen}
+          canRemove={canRemovePhotos(jobs)}
+          onimport={importPhotos}
+          onexport={openExport}
+          onremove={removePhotos}
+          onflag={setFlags}
+          onshow={showOnMap}
+          onmember={(kind, id, ids, member) => changeGroups(() => api.setGroupMembers(kind, id, ids, member))}
+          oncreate={(kind, name) => changeGroups(() => api.createGroup(kind, name))}
+          onrename={(kind, id, name) => changeGroups(() => api.renameGroup(kind, id, name))}
+          ondelete={(kind, id) => changeGroups(() => api.deleteGroup(kind, id))}
+        >
+          {#snippet notes()}
+            {#if groupNote}<p class="hint" role="status">{groupNote}</p>{/if}
+            <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} />
+          {/snippet}
+        </PhotosScreen>
+        {@render jobPanels()}
+        {#if openError || error}
+          <div class="error" role="alert">
+            <span>{openError ?? error}</span>
+            {#if !openError}
+              <button onclick={() => (error = null)}>Dismiss</button>
+            {/if}
+          </div>
+        {/if}
+      </div>
     {/if}
 
     {#if screen === 'settings'}
@@ -1448,6 +1465,10 @@
       box-shadow: var(--shadow-overlay);
     }
   }
+  .photos-screen {
+    position: relative;
+    height: 100%;
+  }
   .map-screen.hidden {
     visibility: hidden;
     position: absolute;
@@ -1553,20 +1574,6 @@
     font-size: var(--text-sm);
     color: var(--color-text-muted);
   }
-  .export-btn {
-    align-self: flex-start;
-    height: var(--control-height);
-    padding: 0 var(--space-3);
-    border: none;
-    border-radius: var(--radius-control);
-    background: var(--color-card-inset);
-    color: var(--color-text);
-    cursor: pointer;
-  }
-  .export-btn:disabled {
-    cursor: default;
-    opacity: 0.6;
-  }
   .toggle {
     display: flex;
     align-items: center;
@@ -1626,16 +1633,11 @@
     color: var(--color-on-accent);
     font-weight: 600;
   }
-  .actions,
   .count-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-  }
-  /* The removal question takes its own line. */
-  .actions > :global(.remove:has(.confirm)) {
-    flex-basis: 100%;
   }
   .count {
     margin-left: auto;

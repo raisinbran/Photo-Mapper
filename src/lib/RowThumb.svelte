@@ -2,7 +2,7 @@
   import { loadPreview, type ThumbCache } from './thumbCache';
 
   // The small picture beside a list row. A row that is only scrolled past asks for nothing.
-  let { cache, id, rev }: { cache: ThumbCache; id: number; rev: string | null } = $props();
+  let { cache, id, rev, fill = false }: { cache: ThumbCache; id: number; rev: string | null; fill?: boolean } = $props();
 
   const DELAY_MS = 80;
   let url = $state<string | null>(null);
@@ -24,7 +24,7 @@
   });
 </script>
 
-<span class="thumb">
+<span class="thumb" class:fill>
   {#if url}<img src={url} alt="" />{/if}
 </span>
 
@@ -36,6 +36,11 @@
     border-radius: var(--radius-control);
     background: var(--color-card-inset);
     overflow: hidden;
+  }
+  .fill {
+    display: block;
+    width: 100%;
+    height: 100%;
   }
   img {
     width: 100%;

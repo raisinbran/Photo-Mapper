@@ -1,0 +1,74 @@
+import { test, expect, openApp, calls } from './app';
+import { POINTS } from './fixtures';
+import type { Page } from '@playwright/test';
+
+const many = Array.from({ length: 1000 }, (_, i) => ({
+  ...POINTS[0],
+  id: i + 1,
+  label: `SYN_${String(i + 1).padStart(4, '0')}.jpg`,
+  lon: -82.4 + (i % 40) * 0.004,
+  lat: 29.6 + Math.floor(i / 40) * 0.004,
+  rev: `rev${i + 1}`,
+}));
+
+const open = (page: Page) => page.getByRole('button', { name: 'Photos', exact: true }).click();
+
+/** Tiles wholly inside the grid's box. */
+const tilesInSight = (page: Page) =>
+  page.getByRole('listbox', { name: 'All photos' }).evaluate((box) => {
+    const b = box.getBoundingClientRect();
+    return [...box.querySelectorAll('[role=option]')].filter((r) => {
+      const a = r.getBoundingClientRect();
+      return a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+    }).length;
+  });
+
+for (const [width, height, least] of [
+  [1280, 800, 16],
+  [960, 600, 9],
+] as const) {
+  test(`1,000 photos at ${width}x${height}: a grid of pictures, nothing sticks out`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await openApp(page, { points: many });
+    await open(page);
+    const tiles = page.getByRole('listbox', { name: 'All photos' }).getByRole('option');
+    await expect(tiles.first().locator('img')).toBeVisible();
+    expect(await tilesInSight(page)).toBeGreaterThanOrEqual(least);
+    // Only the rows near the view are built.
+    expect(await tiles.count()).toBeLessThan(100);
+    await tiles.first().click();
+    await tiles.nth(2).click({ modifiers: ['Shift'] });
+    await expect(page.getByText('3 selected')).toBeVisible();
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(wide).toBeLessThanOrEqual(width);
+    for (const button of await page.locator('.photos button:visible').all()) {
+      const box = (await button.boundingBox())!;
+      expect(box.x + box.width, await button.innerText()).toBeLessThanOrEqual(width);
+    }
+    await page.screenshot({ path: `test-results/photos-${width}.png` });
+  });
+}
+
+test('selected photos are exported and flagged; a filter drops what it hides from the selection', async ({ page }) => {
+  await openApp(page);
+  await open(page);
+  const list = page.getByRole('listbox', { name: 'All photos' });
+  await list.focus();
+  await page.keyboard.press('Control+a');
+  await expect(page.getByText('6 selected')).toBeVisible();
+  await page.getByRole('button', { name: 'Flag', exact: true }).first().click();
+  await expect.poll(async () => (await calls(page, 'set_flag')).length).toBe(6);
+  await page.getByRole('searchbox', { name: 'File name contains' }).fill('0002');
+  await expect(page.getByText('1 selected')).toBeVisible();
+  await page.getByRole('button', { name: /Export originals \(1\)/ }).click();
+  await expect(page.getByRole('button', { name: /Choose folder|Cancel|Close/ }).first()).toBeVisible();
+});
+
+test('Show on map leaves the page with that photo selected', async ({ page }) => {
+  await openApp(page);
+  await open(page);
+  await page.getByRole('option', { name: /SYN_0003/ }).click();
+  await page.getByRole('button', { name: 'Show on map' }).click();
+  await expect(page.getByRole('option', { name: /SYN_0003/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Map', exact: true })).toHaveAttribute('aria-current', 'page');
+});

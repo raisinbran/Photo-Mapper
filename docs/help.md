@@ -15,11 +15,20 @@ This is needed once per copy. Never turn off Gatekeeper, SmartScreen or your ant
 
 ## Import photos
 
-1. Keep your originals in a folder you intend to keep. Choose **Import** in the sidebar and select JPEG (`.jpg` or `.jpeg`) or PNG files in the file picker.
+1. Keep your originals in a folder you intend to keep. Choose **Photos** in the sidebar, click **Add photos** and select JPEG (`.jpg` or `.jpeg`) or PNG files in the file picker.
 2. Wait for the import result. It reports new, updated, unchanged, duplicate and failed files. If you cancel, completed work is kept.
 3. Open **Map**. Photos with usable GPS coordinates appear on the map; photos without a location remain in the **All** list. The app does not guess missing coordinates or add GPS data to an original.
 
 The catalog references your files rather than copying them. Identical files under different names are detected as duplicates. If an original is moved, changed or unavailable, the catalog can retain its location but mark the original missing. Reimport an intentionally changed photo to update its record. For moved folders, use the relink steps below. Keep separate copies of the originals if they matter to you.
+
+## Manage photos
+
+**Photos** shows every photo as a grid of pictures.
+
+- Click a photo to select it. Ctrl-click (Command-click on a Mac) or the circle on a picture adds or takes away one; Shift-click selects a run; **Select all** or Ctrl+A selects everything shown. The arrow keys move, Space adds or takes away, Enter shows the photo on the map and Escape clears the selection.
+- With photos selected, **Add to** puts them in a project or tag, and **Flag**, **Export…** and **Remove…** act on the selection. In a narrow window those three are under **More**.
+- The right-hand panel shows the selected photo's picture, date, camera and location, with **Show on map**, and its projects and tags. Click **×** to take the selection out of one.
+- The left column lists **All photos**, **Flagged**, **No location**, **Original missing**, your projects and your tags. Choosing a project or tag sets the same filter the map uses. Filtering a selected photo out of sight unselects it.
 
 ## Explore the map and photo list
 
@@ -34,7 +43,7 @@ If the map has no points, check the import summary, the missing-original toggle 
 
 ## Filter photos
 
-The filters above the list apply to both the map and the photo list. Export uses the resulting list, including its selected scope.
+The filters above the list apply to the map, the map's photo list and **Photos**.
 
 The **Search file names** box (**File name contains**) is always shown. Click **More filters** to show or hide the others, so the photo list stays in reach in a small window. While they are hidden, the button says how many of them are on, for example **More filters (2 on)**, and they still apply. They start shown when one of them is already on.
 
@@ -51,9 +60,8 @@ The **Search file names** box (**File name contains**) is always shown. Click **
 
 Projects and tags group photos without moving, renaming or changing the originals. A photo can be in several projects and have several tags. They are kept in the library and come back with a backup.
 
-1. Choose **Projects** in the sidebar. Type a name and click **Add project** or **Add tag**. Names can be up to 128 characters. Within projects, and within tags, names that differ only in capital letters count as the same name, so two projects can't be called "Site A" and "site a". A project and a tag may share a name. **Rename** and **Delete…** are on each row; deleting a project or tag keeps its photos in the library.
-2. On the **Map** screen, under the photo list's filters, open **Projects and tags**, choose a project or tag and either **Selected photo** or **Listed photos (N)**, then click **Add** or **Remove**. **Selected photo** changes only the photo selected in the list; if no listed photo is selected, Add and Remove stay off. **Listed photos** always asks first and names the count, and the question is cancelled if the list changes. The listed photos follow the filters and scope, so filter the list first to pick a set. One change can cover up to 10,000 photos; filter the list further for more.
-3. The selected photo's projects and tags are shown above those controls.
+1. Choose **Photos** in the sidebar. Click **+** beside **Projects** or **Tags**, type a name and click **Add**. Names can be up to 128 characters. Within projects, and within tags, names that differ only in capital letters count as the same name, so two projects can't be called "Site A" and "site a". A project and a tag may share a name. Choose a project or tag to see **Rename** and **Delete…** under it; deleting one keeps its photos in the library.
+2. Select photos, click **Add to** and choose the project or tag. To take them out, click **×** beside its name in the right-hand panel. One change can cover up to 10,000 photos.
 
 The sample points shown before any import can't be put in projects or tagged.
 
@@ -61,7 +69,7 @@ The sample points shown before any import can't be put in projects or tagged.
 
 Removing a photo takes it out of the library only. The original file on your disk is not changed, moved or deleted.
 
-1. Above the photo list, click **Remove from library…**. Choose **Selected photo** or **Listed photos (N)**; the listed photos follow the filters and scope. The question names the count, and it closes without removing anything if the list or the selection changes.
+1. On **Photos**, select the photos and click **Remove…**. The question names the count, and it closes without removing anything if the selection changes.
 2. Click **Remove**. One removal can cover up to 10,000 photos.
 
 A removed photo's flag and its project and tag links are removed with it. Its source folder stays listed. To bring a photo back, import the file again: it comes back as a new photo, without its old flag, projects or tags.
@@ -74,7 +82,7 @@ If the list cannot be reloaded after a removal, the app says the photos were rem
 
 ## Export original photos
 
-1. Choose **All** or **In current view**, set the filters, and check the list and count. Click **Export originals (N)…**. Known missing originals are excluded; the selection is fixed when the export panel opens.
+1. On **Photos**, select the photos (filter first, then **Select all**, to take a whole set). Click **Export…**. Known missing originals are excluded; the selection is fixed when the export panel opens.
 2. Choose **Choose folder…**. Use a destination on a file system that supports hard links (see [export limits](export-limits.md)). Review the name-conflict summary before exporting.
 3. If there are conflicts, choose **Skip photos whose name is already in the folder** (default), **Keep both** (uses numbered alternatives such as `name (2).ext` when necessary), or, if offered, **Replace**. Replace is irreversible and is restricted to eligible, different regular files listed in the preview that have not changed. It never replaces identical files, folders, links or read-only files.
 4. Click **Export** (or **Replace N and export**). Review the result for each file. Cancel stops further copies; the current file may finish. Completed copies stay in the destination.

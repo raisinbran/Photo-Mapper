@@ -29,6 +29,16 @@ export const test = base.extend<{ page: Page }>({
 });
 export { expect };
 
+/** Opens the Photos page, selects everything listed there and starts an export of it. */
+export async function exportFromPhotos(page: Page) {
+  await page.getByRole('button', { name: 'Photos', exact: true }).click();
+  await page.getByRole('button', { name: 'Select all' }).click();
+  // In a narrow window the button is behind More.
+  const more = page.getByRole('button', { name: /^More ▾/ });
+  if (await more.isVisible()) await more.click();
+  await page.getByRole('button', { name: /Export originals/ }).click();
+}
+
 /** Waits until the map stops moving: it looks the same in three pictures 500 ms apart. */
 export async function mapSettled(page: Page) {
   const map = page.locator('.maplibregl-canvas');
