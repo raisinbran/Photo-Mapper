@@ -49,6 +49,27 @@ for (const [width, height, least] of [
   });
 }
 
+test('the More menu closes on Escape and when something else is opened', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await openApp(page);
+  await open(page);
+  await page.getByRole('button', { name: 'Select all' }).click();
+  const more = page.getByRole('button', { name: 'More ▾' });
+  const exportButton = page.getByRole('button', { name: /Export originals/ });
+  await more.click();
+  await expect(exportButton).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(exportButton).toBeHidden();
+  await more.click();
+  await page.getByRole('button', { name: /^Add to/ }).click();
+  await expect(exportButton).toBeHidden();
+  await page.keyboard.press('Escape');
+  // Remove asks inside the menu, so choosing it keeps the menu open.
+  await more.click();
+  await page.getByRole('button', { name: 'Remove…' }).click();
+  await expect(page.getByText('Remove 6 photos from the library?')).toBeVisible();
+});
+
 test('every picture in a large window loads, though reads are slow', async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   await openApp(page, { points: many, thumbnailDelayMs: 40 });

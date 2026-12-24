@@ -107,6 +107,19 @@
     more = false;
   }
 
+  /** The narrow window's More menu closes like any menu; a click inside it (as on Remove) keeps it. */
+  function closeMore(e: MouseEvent) {
+    const t = e.target as Element;
+    if (more && !t.closest('.extra, .more')) more = false;
+  }
+
+  /** Deleting what is being looked at is not news to the person, so its filter goes first. */
+  function remove(kind: GroupKind, id: number) {
+    if (kind === 'project' && filters.project === id) filters = { ...filters, project: null };
+    if (kind === 'tag' && filters.tags.includes(id)) filters = { ...filters, tags: filters.tags.filter((t) => t !== id) };
+    return ondelete(kind, id);
+  }
+
   function showCollection(c: Collection) {
     collection = c;
     filters = { ...filters, project: null, tags: [] };
@@ -147,6 +160,8 @@
   }
 </script>
 
+<svelte:window onclickcapture={closeMore} onkeydown={(e) => e.key === 'Escape' && (more = false)} />
+
 <div class="photos">
   <PhotoCollections
     {groups}
@@ -157,7 +172,7 @@
     ongroup={showGroup}
     {oncreate}
     {onrename}
-    {ondelete}
+    ondelete={remove}
   />
 
   <section class="main" aria-labelledby="photos-title">
@@ -190,11 +205,20 @@
           <AddToMenu label="Add to ▾" {groups} disabled={busy} onpick={(g) => member(g, true)} />
           <button class="more" aria-expanded={more} onclick={() => (more = !more)}>More ▾</button>
           <div class="extra" class:open={more}>
-            <button disabled={busy} onclick={flag}>{allFlagged ? 'Unflag' : 'Flag'}</button>
+            <button
+              disabled={busy}
+              onclick={() => {
+                more = false;
+                void flag();
+              }}>{allFlagged ? 'Unflag' : 'Flag'}</button
+            >
             <button
               aria-label={`Export originals (${ids.length})…`}
               disabled={!canExport}
-              onclick={() => onexport(items.filter((p) => selection.ids.has(p.id)))}>Export…</button
+              onclick={() => {
+                more = false;
+                onexport(items.filter((p) => selection.ids.has(p.id)));
+              }}>Export…</button
             >
             <RemovePhotos {ids} blocked={!canRemove} {onremove} />
           </div>

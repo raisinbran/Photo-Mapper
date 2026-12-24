@@ -1236,7 +1236,7 @@
         >
           {#snippet notes()}
             {#if groupNote}<p class="hint" role="status">{groupNote}</p>{/if}
-            <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} />
+            <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} ondismiss={() => (removeNote = null)} />
           {/snippet}
         </PhotosScreen>
         {@render jobPanels()}
