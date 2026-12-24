@@ -35,6 +35,8 @@ export type MockOptions = {
   failures?: Record<string, string>;
   /** Folder conflicts the export preview reports. */
   exportConflicts?: { id: number; name: string; kind: 'different'; existingBytes: number; newBytes: number }[];
+  /** Saved sheet sets, as list_print_sets answers. */
+  printSets?: unknown[];
   /** An export the app was stopped in the middle of, as app_info reports it at start. */
   interruptedExport?: { folder: string | null; checked: string; possibleLeftovers: string[] };
   /** The online-map setting the library holds; off by default. */

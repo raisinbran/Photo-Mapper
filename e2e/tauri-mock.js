@@ -37,7 +37,7 @@
     list_roots: () => [],
     list_drawings: () => [],
     list_groups: () => [],
-    list_print_sets: () => [],
+    list_print_sets: () => opts.printSets || [],
     prepare_print: ({ request }) => {
       const [w, h] = request.landscape ? [792, 612] : [612, 792];
       return {

@@ -727,6 +727,8 @@
   }
   .areas li {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: var(--space-1);
     padding: 2px var(--space-1);
@@ -735,8 +737,9 @@
   .areas li.chosen {
     background: var(--color-surface-selected);
   }
+  /* The name takes its own line, so the column's buttons never cut it. */
   .name {
-    flex: 1;
+    flex: 1 1 calc(100% - 2.5rem);
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

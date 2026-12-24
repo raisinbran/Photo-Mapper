@@ -1070,7 +1070,7 @@
         {/if}
       <section class="card list-card" id="list-card" aria-labelledby="list-title">
         <header class="list-head">
-          <h1 id="list-title">{printOpen ? `${listName} on the page` : listName}</h1>
+          <h1 id="list-title">{listName}</h1>
           {#if fixtures}
             <p class="hint">Synthetic test data, not imported photos.</p>
           {:else if offMap}

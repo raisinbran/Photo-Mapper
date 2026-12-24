@@ -5,6 +5,8 @@
   let { cache, id, rev, fill = false }: { cache: ThumbCache; id: number; rev: string | null; fill?: boolean } = $props();
 
   const DELAY_MS = 80;
+  /** A read that fails may be a passing fault, so a row that stays in sight asks once more. */
+  const RETRY_MS = 2000;
   let url = $state<string | null>(null);
 
   $effect(() => {
@@ -13,10 +15,13 @@
     let stale = false;
     url = cache.peek(wanted, at) ?? null;
     if (url) return;
-    const timer = setTimeout(async () => {
+    const ask = async (again: boolean) => {
       const r = await loadPreview(cache, wanted, at, () => stale);
-      if (!stale && r.kind === 'ok') url = r.url;
-    }, DELAY_MS);
+      if (stale) return;
+      if (r.kind === 'ok') url = r.url;
+      else if (again) timer = setTimeout(() => ask(false), RETRY_MS);
+    };
+    let timer = setTimeout(() => ask(true), DELAY_MS);
     return () => {
       stale = true;
       clearTimeout(timer);
