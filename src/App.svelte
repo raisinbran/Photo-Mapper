@@ -1112,7 +1112,19 @@
               </label>
             {/if}
           </div>
-          {#if !printOpen && selected}
+          <div class="count-row">
+            <p class="hint count">{visible.length} of {points.length} shown</p>
+          </div>
+          {#if printOpen && offCount > 0}
+            <p class="hint">
+              {offCount} switched off.
+              <button class="link" onclick={() => offPage.clear()}>Turn all on</button>
+            </p>
+          {/if}
+        </header>
+        <!-- Outside the header, which scrolls: the selected photo is whole on screen in a small window. -->
+        {#if !printOpen && selected}
+          <div class="chosen">
             {#if !fixtures}
               <PhotoPreview id={selected.id} rev={selected.rev} label={selected.label} />
             {/if}
@@ -1129,17 +1141,8 @@
                 {flagged.has(selected.id) ? 'Flagged' : 'Flag'}
               </button>
             </div>
-          {/if}
-          <div class="count-row">
-            <p class="hint count">{visible.length} of {points.length} shown</p>
           </div>
-          {#if printOpen && offCount > 0}
-            <p class="hint">
-              {offCount} switched off.
-              <button class="link" onclick={() => offPage.clear()}>Turn all on</button>
-            </p>
-          {/if}
-        </header>
+        {/if}
         <!-- Outside the header, which scrolls and gives up height to the list: the note keeps its whole height. -->
         <InterruptedExportNote found={info?.interruptedExport ?? null} />
         {#if visible.length > 0}
@@ -1614,8 +1617,16 @@
     gap: var(--space-2);
     min-height: var(--control-height);
   }
+  .chosen {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    flex-shrink: 0;
+  }
   .sel-label {
     flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-weight: 600;
   }
   .flag-btn {
