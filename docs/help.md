@@ -69,7 +69,7 @@ The sample points shown before any import can't be put in projects or tagged.
 
 Removing a photo takes it out of the library only. The original file on your disk is not changed, moved or deleted.
 
-1. On **Photos**, select the photos and click **Remove…**. The question names the count, and it closes without removing anything if the selection changes.
+1. On **Photos**, select the photos and click **Remove…**. The question names the count, and it closes without removing anything if the selection changes or you use something else.
 2. Click **Remove**. One removal can cover up to 10,000 photos.
 
 A removed photo's flag and its project and tag links are removed with it. Its source folder stays listed. To bring a photo back, import the file again: it comes back as a new photo, without its old flag, projects or tags.

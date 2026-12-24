@@ -108,6 +108,42 @@ it('leaves focus where the person moved it during a slow removal', async () => {
   }
 });
 
+it('using anything else puts the question away without removing anything', async () => {
+  const m = panel([5, 6]);
+  const elsewhere = document.body.appendChild(document.createElement('button'));
+  try {
+    await ask(m);
+    // As the keyboard presses a button: a click with no pointerdown.
+    elsewhere.click();
+    await m.settle();
+    expect(m.target.querySelector('[data-confirm]')).toBeNull();
+    expect(m.onremove).not.toHaveBeenCalled();
+  } finally {
+    elsewhere.remove();
+    m.destroy();
+  }
+});
+
+it('stays open while the photos are being removed', async () => {
+  const m = panel([5]);
+  const elsewhere = document.body.appendChild(document.createElement('button'));
+  let finish = () => {};
+  m.onremove.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)));
+  try {
+    await ask(m);
+    m.button('Remove').click();
+    await m.settle();
+    elsewhere.click();
+    await m.settle();
+    expect(m.text()).toContain('Removing…');
+    finish();
+    await m.settle();
+  } finally {
+    elsewhere.remove();
+    m.destroy();
+  }
+});
+
 it('refuses more than 10,000 photos before asking the library', async () => {
   const m = panel(Array.from({ length: 10_001 }, (_, i) => i + 1));
   try {
