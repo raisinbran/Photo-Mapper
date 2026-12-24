@@ -8,10 +8,15 @@ type PmWindow = { __pm: { calls: { cmd: string; args: Record<string, unknown> }[
 
 /** Opens the app with the mocked bridge installed first. */
 export async function openApp(page: Page, options: MockOptions = {}) {
+  await openEmptyApp(page, options);
+  await expect(page.getByRole('listbox', { name: 'Photos' }).getByRole('option').first()).toBeVisible();
+}
+
+/** The same, without waiting for a photo to be listed. */
+export async function openEmptyApp(page: Page, options: MockOptions = {}) {
   const opts = { points: POINTS, ...options };
   await page.addInitScript(`(${MOCK})(${JSON.stringify(opts)})`);
   await page.goto('/');
-  await expect(page.getByRole('listbox', { name: 'Photos' }).getByRole('option').first()).toBeVisible();
 }
 
 export const calls = (page: Page, cmd: string) =>

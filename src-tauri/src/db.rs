@@ -351,11 +351,11 @@ impl Store {
         Ok(())
     }
 
-    /// Which online maps this library may use. Off until the person turns them on. The stored
-    /// value "on" was written before the aerial and satellite services existed, when Settings
-    /// asked about OpenStreetMap alone, so it allows that service only. "all" is written when the
-    /// person agrees to the full list now shown. Anything else, or no row, is off. An older app
-    /// version reads "all" as off, so going back a version can only turn maps off.
+    /// Which online maps this library may use. All of them until the person says otherwise: no
+    /// row means the setting was never changed. The stored value "on" was written before the
+    /// aerial and satellite services existed, when Settings asked about OpenStreetMap alone, so it
+    /// allows that service only. "all" is written when the person turns maps on. A saved "off"
+    /// stays off, and so does anything unknown.
     pub fn online_scope(&self) -> Result<Scope> {
         let value: Option<String> = self
             .conn
@@ -367,7 +367,7 @@ impl Store {
             .optional()?;
         Ok(match value.as_deref() {
             Some("on") => Scope::Street,
-            Some("all") => Scope::All,
+            Some("all") | None => Scope::All,
             _ => Scope::Off,
         })
     }
@@ -781,11 +781,13 @@ mod tests {
     }
 
     #[test]
-    fn online_maps_is_off_by_default_and_remembered() {
+    fn online_maps_is_on_by_default_and_a_choice_is_remembered() {
         let dir = Scratch::new("online-maps");
         let path = dir.path().join("library.sqlite3");
         {
             let store = Store::open(&path).unwrap();
+            assert!(store.online_maps().unwrap());
+            store.set_online_scope(Scope::Off).unwrap();
             assert!(!store.online_maps().unwrap());
             store.set_online_scope(Scope::All).unwrap();
             assert!(store.online_maps().unwrap());
@@ -835,12 +837,12 @@ mod tests {
         assert!(!Scope::Street.permits(crate::tiles::Source::UsgsImagery));
         assert!(!Scope::Street.permits(crate::tiles::Source::Eox2016));
 
-        // An opted-out library from then stays off, and a new one starts off.
+        // A library where maps were turned off stays off, and a new one starts with them on.
         store.set_online_scope(Scope::Off).unwrap();
         assert_eq!(store.online_scope().unwrap(), Scope::Off);
         let fresh = Scratch::new("online-new");
         let new = Store::open(&fresh.path().join("library.sqlite3")).unwrap();
-        assert_eq!(new.online_scope().unwrap(), Scope::Off);
+        assert_eq!(new.online_scope().unwrap(), Scope::All);
 
         // Agreeing now covers every service and is what a later start reads.
         store.set_online_scope(Scope::All).unwrap();
