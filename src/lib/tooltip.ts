@@ -1,6 +1,8 @@
 // One shared themed tooltip: opens without delay on hover and focus, closes on leave, blur,
-// Escape or click. Use as `use:tooltip={'Text'}` on the control it describes.
+// Escape or click. Use as `use:tooltip={'Text'}` on the control it describes. The bubble has a
+// pointer aimed at the middle of the control, after the Scribe tooltip.
 let tip: HTMLDivElement | null = null;
+let label: Text;
 let seq = 0;
 
 function element(): HTMLDivElement {
@@ -9,30 +11,64 @@ function element(): HTMLDivElement {
     tip.className = 'pm-tooltip';
     tip.setAttribute('role', 'tooltip');
     tip.id = 'pm-tooltip';
+    label = document.createTextNode('');
+    const arrow = document.createElement('span');
+    arrow.className = 'pm-arrow';
+    arrow.setAttribute('aria-hidden', 'true');
+    tip.append(label, arrow);
     document.body.append(tip);
   }
   return tip;
 }
 
-export function tooltip(node: HTMLElement, text: string) {
+/** Space between the control and the bubble; the pointer sits in it. */
+const GAP = 8;
+/** The window edge the bubble keeps away from. */
+const EDGE = 8;
+/** The closest the pointer's middle comes to a corner of the bubble. */
+const CORNER = 10;
+
+const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max);
+
+/** `side` is `right` for a control in a column, where a bubble below would cover the next one. */
+export function tooltip(node: HTMLElement, text: string, side: 'below' | 'right' = 'below') {
   let current = text;
   const id = `pm-tip-${++seq}`;
+  // A wrapper's tooltip describes the button inside it.
+  const described = () => node.querySelector('button') ?? node;
   const show = () => {
     const el = element();
-    el.textContent = current;
+    element();
+    label.data = current;
     el.dataset.owner = id;
     el.classList.add('open');
     const r = node.getBoundingClientRect();
     const w = el.offsetWidth;
-    const left = Math.min(window.innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2));
-    const below = r.bottom + 6 + el.offsetHeight < window.innerHeight;
+    const h = el.offsetHeight;
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    let left: number;
+    let top: number;
+    if (side === 'right') {
+      left = r.right + GAP;
+      top = clamp(cy - h / 2, EDGE, window.innerHeight - h - EDGE);
+      el.dataset.side = 'right';
+    } else {
+      left = clamp(cx - w / 2, EDGE, window.innerWidth - w - EDGE);
+      const below = r.bottom + GAP + h < window.innerHeight;
+      top = below ? r.bottom + GAP : r.top - GAP - h;
+      el.dataset.side = below ? 'below' : 'above';
+    }
     el.style.left = `${left}px`;
-    el.style.top = `${below ? r.bottom + 6 : r.top - 6 - el.offsetHeight}px`;
-    node.setAttribute('aria-describedby', el.id);
+    el.style.top = `${top}px`;
+    const along = side === 'right' ? cy - top : cx - left;
+    const size = side === 'right' ? h : w;
+    el.style.setProperty('--arrow-pos', `${clamp(along, Math.min(CORNER, size / 2), size - Math.min(CORNER, size / 2))}px`);
+    described().setAttribute('aria-describedby', el.id);
   };
   const hide = () => {
     if (tip?.dataset.owner === id) tip.classList.remove('open');
-    node.removeAttribute('aria-describedby');
+    described().removeAttribute('aria-describedby');
   };
   const onKey = (e: KeyboardEvent) => e.key === 'Escape' && hide();
   node.addEventListener('pointerenter', show);

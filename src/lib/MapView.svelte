@@ -73,6 +73,8 @@
     basemap: Basemap;
     /** The person picked another online map. */
     onbasemap: (b: Basemap) => void;
+    /** How large the pictures and photo cards are; CSS takes it from `--photo-scale`. */
+    photoScale?: number;
     /** The person's own imagery source, if they added one. */
     custom: CustomImagery | null;
     /** Which map services with the person's own key have one saved; the others are not offered. */
@@ -84,7 +86,7 @@
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, frame, selectedId, onselect, onbounds, onmoving, onready, onstart, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label }: Props =
+  let { points, frame, selectedId, onselect, onbounds, onmoving, onready, onstart, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label, photoScale = 1 }: Props =
     $props();
   const online = $derived(scope !== 'off');
   /** The map on screen: the pick, or the street map while only that is agreed to. */
@@ -435,12 +437,10 @@
     }
   }
   /** Photos drawn on top of each other, listed so each stays reachable. */
-  let stack = $state<{ items: Located[]; x: number; y: number; below: boolean } | null>(null);
+  let stack = $state<{ items: Located[]; x: number; y: number; below: boolean; aim: number } | null>(null);
   const CLUSTER_MAX_ZOOM = 14;
-  const HOVER_HALF = 76;
-  const HOVER_HEIGHT = 170;
   const thumbs = new ThumbCache((id) => api.thumbnail(id));
-  let hover = $state<{ p: Located; shared: number; x: number; y: number; below: boolean } | null>(null);
+  let hover = $state<{ p: Located; shared: number; x: number; y: number; below: boolean; aim: number } | null>(null);
 
   function hideHover() {
     if (hover) hoverTiming.close(hover.p.id);
@@ -458,28 +458,31 @@
     const p = points.find((x) => x.id === id);
     if (!map || !p || stack) return;
     const { x, y: dotY } = map.project([p.lon + shift, p.lat]);
-    const { y, below } = hoverCardAnchor(dotY, lift, HOVER_HEIGHT);
+    // A 13rem card with a 9rem picture and the name under it, at the chosen size.
+    const half = 104 * photoScale + 6;
+    const { y, below } = hoverCardAnchor(dotY, lift, 144 * photoScale + 50);
     const w = container.clientWidth;
+    const cardX = Math.min(Math.max(x, half), w - half);
     hover = {
       p,
       shared: coLocated(points, p.lon, p.lat).length,
-      x: Math.min(Math.max(x, HOVER_HALF), w - HOVER_HALF),
+      x: cardX,
       y,
       below,
+      aim: x - cardX,
     };
     hoverTiming.begin(id, pointerAt);
   }
 
   const tracker = new HoverTracker(showHover, hideHover);
 
-  const CLUSTER_HALF = 110;
-  const CLUSTER_HEIGHT = 130;
   let clusterCard = $state<{
     items: { id: number; rev: string | null; label: string }[];
     count: number;
     x: number;
     y: number;
     below: boolean;
+    aim: number;
   } | null>(null);
 
   async function loadClusterIds(t: ClusterTarget): Promise<number[]> {
@@ -496,12 +499,14 @@
     });
     if (items.length === 0) return;
     const { x, y } = map.project([t.lon + t.shift, t.lat]);
+    const cardX = clampCardX(x, 132 * photoScale + 10, container.clientWidth);
     clusterCard = {
       items,
       count: t.count,
-      x: clampCardX(x, CLUSTER_HALF, container.clientWidth),
+      x: cardX,
       y,
-      below: y < CLUSTER_HEIGHT,
+      below: y < 88 * photoScale + 66,
+      aim: x - cardX,
     };
   }
 
@@ -512,7 +517,6 @@
   };
 
   const POPOVER_HALF = 150;
-  const POPOVER_HEIGHT = 240;
   const countMarkers = new Map<number, Marker>();
   const thumbOwner = new ThumbHoverOwner();
   type ThumbEntry = { id: number; marker: Marker; el: HTMLDivElement; img: HTMLImageElement; drawnLon: number };
@@ -526,7 +530,7 @@
           if (!stored) return;
           clusterTracker.leave();
           thumbOwner.enter(entry.id);
-          tracker.move(entry.id, thumbShift(stored.lon, entry.drawnLon), (el.offsetHeight || 48) + 8);
+          tracker.move(entry.id, thumbShift(stored.lon, entry.drawnLon), (el.offsetHeight || 64 * photoScale) + 8);
         },
         leave: () => {
           thumbOwner.release();
@@ -558,7 +562,7 @@
   /** A picture's width in pixels, from the page's real root size, plus a gap for its border. */
   const thumbSpacing = () => {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    return Number.isFinite(root) && root > 0 ? root * 3 + 12 : THUMB_SPACING_PX;
+    return Number.isFinite(root) && root > 0 ? root * 4 * photoScale + 12 : THUMB_SPACING_PX;
   };
   /** When the map last reported that the camera stopped, before it put any picture back. */
   let lastStopAt = 0;
@@ -800,7 +804,8 @@
     const { x, y } = map.project([lon, lat]);
     const w = container.clientWidth;
     // Keep the popover inside the map: nudge it sideways, and open below a marker near the top.
-    stack = { items, x: Math.min(Math.max(x, POPOVER_HALF), w - POPOVER_HALF), y, below: y < POPOVER_HEIGHT };
+    const cardX = Math.min(Math.max(x, POPOVER_HALF), w - POPOVER_HALF);
+    stack = { items, x: cardX, y, below: y < Math.min(items.length * (56 * photoScale + 8) + 40, 320) + 20, aim: x - cardX };
     return true;
   }
 
@@ -880,6 +885,11 @@
     m.touchZoomRotate.disableRotation();
     m.keyboard.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-left');
+    // MapLibre names its zoom buttons with the browser's own tooltip; use the app's instead.
+    for (const button of container.querySelectorAll<HTMLButtonElement>('.maplibregl-ctrl-group button')) {
+      tooltip(button, button.title, 'right');
+      button.removeAttribute('title');
+    }
     m.on('error', (e: { error?: { message?: string }; sourceId?: string }) => {
       if (e.sourceId === 'online') {
         // Only for the map on screen now: switching maps removes the old layer and its notes.
@@ -1083,6 +1093,18 @@
     frameState = nextFrameState(prev, now);
     const box = shouldFrameDrawings(prev, now) ? drawingBounds(list) : null;
     if (box && map) map.fitBounds(box, { padding: 48, maxZoom: 15 });
+  });
+
+  // A new size closes the open cards, which were placed for the old one, and chooses the pictures
+  // again so that they still do not overlap.
+  $effect(() => {
+    void photoScale;
+    untrack(() => {
+      stack = null;
+      tracker.leave();
+      clusterTracker.leave();
+      if (loaded) updateThumbs();
+    });
   });
 
   // A selection made elsewhere (the list) leaves the popover describing stale content.
@@ -1444,6 +1466,7 @@
     x={hover.x}
     y={hover.y}
     below={hover.below}
+    aim={hover.aim}
     onshown={(id, cached, at) => hoverTiming.shown(id, cached, at)}
     onnone={(id) => hoverTiming.none(id)}
   />
@@ -1456,6 +1479,7 @@
     x={clusterCard.x}
     y={clusterCard.y}
     below={clusterCard.below}
+    aim={clusterCard.aim}
   />
 {/if}
 {#if stack}
@@ -1465,6 +1489,7 @@
     y={stack.y}
     {selectedId}
     below={stack.below}
+    aim={stack.aim}
     onpick={(id) => {
       onselect(id);
       closeStack();
@@ -1609,8 +1634,8 @@
   }
   :global(.pm-thumb) {
     cursor: pointer;
-    width: 3rem;
-    height: 3rem;
+    width: calc(4rem * var(--photo-scale, 1));
+    height: calc(4rem * var(--photo-scale, 1));
     padding: 2px;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-control);

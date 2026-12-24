@@ -37,7 +37,8 @@
     map_keys: () => ({ esri: false, maptiler: false }),
     restore_state: () => ({ staged: null, applied: null }),
     list_roots: () => [],
-    list_drawings: () => [],
+    list_drawings: () => opts.drawings || [],
+    list_known_crs: () => [],
     list_groups: () => [],
     list_print_sets: () => opts.printSets || [],
     prepare_print: ({ request }) => {

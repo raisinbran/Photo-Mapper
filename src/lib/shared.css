@@ -1,4 +1,4 @@
-/* Styles for elements created outside Svelte components (the shared tooltip). */
+/* Styles shared beyond one component: the tooltip, and the pointer of every bubble. */
 .pm-tooltip {
   position: fixed;
   z-index: 100;
@@ -7,7 +7,7 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
   background: var(--color-surface-raised);
-  box-shadow: var(--shadow-overlay);
+  filter: var(--shadow-bubble);
   color: var(--color-text);
   font-size: var(--text-xs);
   pointer-events: none;
@@ -23,4 +23,39 @@
   .pm-tooltip {
     transition: none;
   }
+}
+
+/* The pointer of a tooltip or a photo card: a rotated square carrying the bubble's fill and its
+   border on the two outer edges, so both read as one shape and one shadow wraps them. It aims away
+   from the bubble's `data-side`, at `--arrow-pos` along that edge (the middle when unset). The
+   offsets include the bubble's 1px border. */
+.pm-arrow {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: inherit;
+  border: 0 solid var(--color-border);
+}
+[data-side='below'] > .pm-arrow,
+[data-side='above'] > .pm-arrow {
+  left: calc(clamp(10px, var(--arrow-pos, 50%), 100% - 10px) - 1px);
+}
+[data-side='below'] > .pm-arrow {
+  top: -6px;
+  border-width: 1px 0 0 1px;
+  border-top-left-radius: 2px;
+  transform: translateX(-50%) rotate(45deg);
+}
+[data-side='above'] > .pm-arrow {
+  bottom: -6px;
+  border-width: 0 1px 1px 0;
+  border-bottom-right-radius: 2px;
+  transform: translateX(-50%) rotate(45deg);
+}
+[data-side='right'] > .pm-arrow {
+  top: calc(var(--arrow-pos, 50%) - 1px);
+  left: -6px;
+  border-width: 0 0 1px 1px;
+  border-bottom-left-radius: 2px;
+  transform: translateY(-50%) rotate(45deg);
 }

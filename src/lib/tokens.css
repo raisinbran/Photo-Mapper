@@ -64,6 +64,7 @@
   --color-warning: #8a5a00;
   --color-danger: #b42020;
   --shadow-overlay: 0 4px 16px #0000002e;
+  --shadow-bubble: drop-shadow(0 2px 6px #0000002e);
 }
 
 :root[data-theme='dark'] {
@@ -93,6 +94,7 @@
   --color-warning: #f0b232;
   --color-danger: #f58585;
   --shadow-overlay: 0 4px 16px #00000080;
+  --shadow-bubble: drop-shadow(0 2px 6px #00000080);
 }
 
 * {

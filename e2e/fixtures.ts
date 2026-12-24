@@ -41,4 +41,6 @@ export type MockOptions = {
   interruptedExport?: { folder: string | null; checked: string; possibleLeftovers: string[] };
   /** The online-map setting the library holds; off by default. */
   onlineMaps?: 'off' | 'all';
+  /** Drawings in the library, as list_drawings answers. */
+  drawings?: unknown[];
 };
