@@ -6,6 +6,10 @@ mod decode;
 mod drawing_import;
 mod drawing_store;
 mod export;
+/// The build script's icon drawing, compiled here only so that `cargo test` covers it.
+#[cfg(test)]
+#[path = "../icon.rs"]
+mod icon;
 mod import;
 mod link;
 mod lock;

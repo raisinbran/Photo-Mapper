@@ -2515,6 +2515,7 @@ dependencies = [
  "image",
  "imagesize",
  "kamadak-exif",
+ "miniz_oxide 0.8.9",
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
