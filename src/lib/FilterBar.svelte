@@ -223,7 +223,8 @@
     opacity: 0.6;
   }
   .search {
-    flex: 1 1 9rem;
+    /* Small enough to share its row with More filters in the narrowest column. */
+    flex: 1 1 5rem;
   }
   /* The box's placeholder says it on screen; this keeps the label for screen readers. */
   .name {
