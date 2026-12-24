@@ -91,3 +91,14 @@ for (const size of [{ width: 960, height: 600 }, { width: 1083, height: 683 }]) 
     expect((await box(card.getByRole('listbox'))).height).toBeGreaterThanOrEqual(3 * 44);
   });
 }
+
+test('an area’s name is not cut in the publish settings column', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const area = { id: 1, setId: 1, name: 'North loading yard', extent: { west: -82.34, south: 29.64, east: -82.3, north: 29.66 }, paper: 'letter', landscape: true, margin: '0.5in', scale: null, included: true, revision: 1 };
+  await openApp(page, { printSets: [{ id: 1, name: 'Site sheets', areas: [area] }] });
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.getByRole('button', { name: 'Several areas' }).click();
+  const name = page.getByRole('button', { name: '1. North loading yard' });
+  await expect(name).toBeVisible();
+  expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
