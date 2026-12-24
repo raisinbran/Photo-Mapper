@@ -125,6 +125,10 @@ pub fn render(bytes: &[u8], orientation: Option<u8>) -> Result<Vec<u8>, ThumbErr
         crate::decode::DecodeError::TooLarge => ThumbError::TooLarge,
         _ => ThumbError::Undecodable,
     })?;
+    encode(&img, orientation)
+}
+
+fn encode(img: &image::DynamicImage, orientation: Option<u8>) -> Result<Vec<u8>, ThumbError> {
     let mut thumb = img.thumbnail(EDGE, EDGE);
     if let Some(o) = orientation.and_then(Orientation::from_exif) {
         thumb.apply_orientation(o);
@@ -172,6 +176,23 @@ pub fn get(store: &Mutex<Store>, cache: &Path, id: i64) -> Result<Vec<u8>, Thumb
         write_atomic(&path, &thumb).map_err(|e| ThumbError::Io(e.to_string()))?;
     }
     Ok(thumb)
+}
+
+/// Saves the preview of an image already decoded, so that showing it later never needs the
+/// original. A failure is left for `get` to make good from the original.
+pub fn store_preview(cache: &Path, hash: &str, img: &image::DynamicImage, orientation: Option<u8>) {
+    let Some(path) = cache_path(cache, hash) else {
+        return;
+    };
+    let _slot = Slot::take();
+    if read_cached(cache, &path).is_some() {
+        return;
+    }
+    if let Ok(thumb) = encode(img, orientation) {
+        if cache_dir_ok(cache, &path, true) {
+            let _ = write_atomic(&path, &thumb);
+        }
+    }
 }
 
 /// Reads a regular file of at most `cap` bytes. `Ok(None)` when it is larger: the size is checked
@@ -489,6 +510,7 @@ mod tests {
             &store,
             std::slice::from_ref(&path),
             &std::sync::atomic::AtomicBool::new(false),
+            &lib.path().join("import-previews"),
             |_| {},
         );
         assert_eq!(report.added, 1, "the preview file imports as photo B");

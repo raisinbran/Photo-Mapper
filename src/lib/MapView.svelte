@@ -818,6 +818,9 @@
     try {
       map = new MapLibreMap({
         container,
+        // With nothing to frame, the whole world; bounds, when there are some, win over these.
+        center: [0, 20],
+        zoom: 1,
         bounds: frame.length > 0 ? dataBounds(frame) : (drawingBounds(drawings) ?? undefined),
         fitBoundsOptions: { padding: 48, maxZoom: 15 },
         attributionControl: false,

@@ -214,7 +214,9 @@
   const offPage = new SvelteSet<number>();
   const onPage = $derived(printOpen ? plottable.filter((p) => !offPage.has(p.id)) : plottable);
   const offCount = $derived(plottable.filter((p) => offPage.has(p.id)).length);
-  const mapMounted = $derived(framed.length > 0 || mapLayers.length > 0 || holdsMap(drawings));
+  const hasContent = $derived(framed.length > 0 || mapLayers.length > 0 || holdsMap(drawings));
+  // The map is there even when empty, once the photos are read, so that it starts on them.
+  const mapMounted = $derived(counts !== null || hasContent);
   // Bounds belong to a mounted map; with nothing to draw there is no map and so no view.
   // Sorting orders the list only: the map draws `shown` as is, and export copies in catalog order.
   const sorted = $derived(source === 'fixtures' ? shown : sortPoints(shown, sort));
@@ -239,7 +241,7 @@
   const printLayout = $derived(
     printOpen && printMode === 'view' ? pageLayout(stageW, stageH, printSettings.paper, printSettings.landscape, printSettings.margin) : null,
   );
-  const printWhyNot = $derived(printBlocked(fixtures, mapMounted));
+  const printWhyNot = $derived(printBlocked(fixtures, hasContent));
 
   $effect(() => applyTheme(theme));
   $effect(() => localStorage.setItem('pm.scope', scope));
@@ -541,7 +543,7 @@
    */
   function printRequest() {
     void bounds;
-    const why = printBlocked(fixtures, mapMounted);
+    const why = printBlocked(fixtures, hasContent);
     if (why) return why;
     const area = printArea(mapView?.camera() ?? null);
     if (typeof area === 'string') return area;
@@ -550,7 +552,7 @@
 
   /** What the map draws now, for publishing a sheet set; each sheet keeps what is inside its area. */
   function printContent() {
-    const why = printBlocked(fixtures, mapMounted);
+    const why = printBlocked(fixtures, hasContent);
     if (why) return why;
     return {
       photos: onPage.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
@@ -1008,7 +1010,7 @@
           {/key}
         {/if}
         </div>
-        {#if info && !mapMounted && !openError && !error}
+        {#if info && !hasContent && !openError && !error}
           <p class="empty map-empty">
             {#if counts && counts.total > 0 && points.some(isLocated)}
               The photos with a location all have a missing original, and those are hidden.
@@ -1520,9 +1522,16 @@
   }
   .map-empty {
     position: absolute;
-    inset: 0;
-    display: grid;
-    place-content: center;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: max-content;
+    max-width: 80%;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-control);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-overlay);
+    pointer-events: none;
   }
   .list-card {
     display: flex;

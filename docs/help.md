@@ -21,6 +21,8 @@ This is needed once per copy. Never turn off Gatekeeper, SmartScreen or your ant
 
 The catalog references your files rather than copying them. Identical files under different names are detected as duplicates. If an original is moved, changed or unavailable, the catalog can retain its location but mark the original missing. Reimport an intentionally changed photo to update its record. For moved folders, use the relink steps below. Keep separate copies of the originals if they matter to you.
 
+Photos can stay in a cloud folder such as OneDrive or iCloud Drive. Import reads every photo you pick, so the sync service downloads them all, and saves a small preview of each; afterwards you can free the space (in OneDrive, **Free up space** on the folder). The map and the previews then work without the originals. When the app starts it does not read an online-only file of the recorded size, so it is not downloaded and is not checked again until it is on this computer. Export reads the originals, so it downloads the ones you export. A photo imported by an earlier version may have no saved preview, and showing it downloads it; importing it again saves one. A backup holds no previews, so after a restore they are made from the originals again.
+
 ## Manage photos
 
 **Photos** shows every photo as a grid of pictures.
@@ -39,7 +41,7 @@ The catalog references your files rather than copying them. Identical files unde
 - Select a photo and click **Flag** to mark it for later, or **Flagged** to unmark it. Flags are saved locally.
 - If originals are missing, **Show photos whose original is missing** controls whether their records are included in the map and list. A cached preview may still be available; that is not a copy of the full original.
 
-If the map has no points, check the import summary, the missing-original toggle and the filters. If there are no located photos to show and no placed drawing, the map area has no map; a placed, visible drawing brings the map up and the view is framed on it; photos without GPS still appear in **All**. If the filters alone hide the points, clear the filters. Drawings are not a way to add photo locations.
+If the map has no points, check the import summary, the missing-original toggle and the filters. With no located photos to show and no placed drawing, the map shows the whole world with a short note; a placed, visible drawing is framed on it; photos without GPS still appear in **All**. If the filters alone hide the points, clear the filters. Drawings are not a way to add photo locations.
 
 ## Filter photos
 
