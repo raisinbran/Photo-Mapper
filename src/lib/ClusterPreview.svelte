@@ -11,8 +11,10 @@
     x: number;
     y: number;
     below: boolean;
+    /** How far the marker is from the card's middle, when the card was kept inside the map. */
+    aim?: number;
   };
-  let { cache, items, count, x, y, below }: Props = $props();
+  let { cache, items, count, x, y, below, aim = 0 }: Props = $props();
 
   /** One entry per item: an address, `null` while loading, `false` when no preview exists. */
   let urls = $state<(string | null | false)[]>([]);
@@ -50,7 +52,15 @@
 
 <!-- Decorative help only, like the single-photo card: it takes no focus or pointer events, and the
      list and the click path give the same information. -->
-<div class="card" class:below style:left="{x}px" style:top="{y}px" aria-hidden="true">
+<div
+  class="card"
+  class:below
+  data-side={below ? 'below' : 'above'}
+  style:left="{x}px"
+  style:top="{y}px"
+  style:--arrow-pos="calc(50% + {aim}px)"
+  aria-hidden="true"
+>
   <div class="row">
     {#each items as it, i (it.id)}
       {#if urls[i]}
@@ -65,6 +75,7 @@
     {/each}
   </div>
   <p>{count} photos{more > 0 ? `, ${more} more not shown` : ''}</p>
+  <span class="pm-arrow"></span>
 </div>
 
 <style>
@@ -75,6 +86,7 @@
     border: 1px solid var(--color-border);
     border-radius: var(--radius-control);
     background: var(--color-card);
+    filter: var(--shadow-bubble);
     color: var(--color-text);
     pointer-events: none;
     z-index: 2;
@@ -89,8 +101,8 @@
   img,
   .tile {
     display: block;
-    width: 4rem;
-    height: 4rem;
+    width: calc(5.5rem * var(--photo-scale, 1));
+    height: calc(5.5rem * var(--photo-scale, 1));
     border-radius: var(--radius-control);
     background: var(--color-card-inset);
     object-fit: contain;

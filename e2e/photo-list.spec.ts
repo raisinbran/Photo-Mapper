@@ -36,7 +36,8 @@ test('one photo can be switched off the page and back on', async ({ page }) => {
   await mapSettled(page);
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   const printed = async () =>
-    ((await calls(page, 'prepare_print')).at(-1) as { request: { photos: unknown[] } }).request.photos.length;
+    // Undefined until the first call, so that the poll waits for it instead of failing.
+    ((await calls(page, 'prepare_print')).at(-1) as { request: { photos: unknown[] } } | undefined)?.request.photos.length;
   await expect.poll(printed).toBe(1000);
   await page.getByRole('checkbox', { name: 'Show SYN_0001.jpg on the page' }).click();
   await expect.poll(printed).toBe(999);
