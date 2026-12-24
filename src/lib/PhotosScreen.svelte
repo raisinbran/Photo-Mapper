@@ -63,6 +63,8 @@
     notes,
   }: Props = $props();
 
+  /** The Mac adds to a selection with Command, not Ctrl. */
+  const toggleKey = navigator.userAgent.includes('Mac') ? 'Command' : 'Ctrl';
   let collection = $state<Collection>('all');
   let selection = $state.raw<Selection>(noSelection);
   let busy = $state(false);
@@ -198,7 +200,7 @@
       </div>
       <div class="line bar">
         {#if ids.length === 0}
-          <span class="muted grow">{note?.text ?? 'Click, Ctrl-click or Shift-click to select.'}</span>
+          <span class="muted grow">{note?.text ?? `Click, ${toggleKey}-click or Shift-click to select.`}</span>
           <button disabled={items.length === 0} onclick={() => change(selectAll(order))}>Select all</button>
         {:else}
           <strong class="grow" aria-live="polite">{ids.length.toLocaleString('en-US')} selected</strong>
@@ -287,19 +289,25 @@
     font-size: var(--text-sm);
     color: var(--color-text-muted);
   }
+  /* The filters have a line to themselves; the match count and Sort share the next. */
   .filter-line {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-start;
+    align-items: center;
     gap: var(--space-2);
   }
   .filter-line > :global(.filters) {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .filter-line > :global(.hint) {
     flex: 1;
     min-width: 0;
   }
   .sort {
     display: flex;
     min-width: 0;
+    margin-left: auto;
   }
   /* One height whether photos are selected or not, so the grid never jumps. */
   .bar {

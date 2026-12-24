@@ -49,6 +49,27 @@ for (const [width, height, least] of [
   });
 }
 
+for (const [width, height] of [
+  [1280, 800],
+  [960, 600],
+] as const) {
+  test(`a search keeps the search box usable at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await openApp(page, { points: many });
+    await open(page);
+    const search = page.getByRole('searchbox', { name: 'File name contains' });
+    await search.fill('002');
+    await expect(page.locator('.photos').getByText(/of 1000 match/)).toBeVisible();
+    expect((await search.boundingBox())!.width).toBeGreaterThanOrEqual(150);
+    // Each button keeps its label on one line.
+    for (const name of [/^More filters/, /^Clear$/]) {
+      const button = page.locator('.photos').getByRole('button', { name });
+      expect((await button.boundingBox())!.height).toBeLessThanOrEqual(32);
+    }
+    await page.screenshot({ path: `test-results/photos-search-${width}.png` });
+  });
+}
+
 test('the More menu closes on Escape and when something else is opened', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   await openApp(page);
