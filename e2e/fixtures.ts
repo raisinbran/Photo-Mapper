@@ -29,6 +29,8 @@ export const COUNTS = { total: 6, located: 5, absent: 1, invalid: 0, missing: 0 
 
 export type MockOptions = {
   points?: FixturePoint[];
+  /** How long each thumbnail read takes, so reads queue up as on a real disk. */
+  thumbnailDelayMs?: number;
   /** Commands that reject with this message instead of answering. */
   failures?: Record<string, string>;
   /** Folder conflicts the export preview reports. */

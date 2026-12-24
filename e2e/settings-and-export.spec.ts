@@ -1,4 +1,4 @@
-import { test, expect, openApp, calls } from './app';
+import { test, expect, openApp, calls, exportFromPhotos } from './app';
 
 test('Settings opens, shows online maps off, and the theme choice applies', async ({ page }) => {
   await openApp(page);
@@ -15,7 +15,7 @@ test('export previews the folder, lists conflicts, and copies the listed photos'
   await openApp(page, {
     exportConflicts: [{ id: 2, name: 'SYN_0002.jpg', kind: 'different', existingBytes: 2048, newBytes: 4096 }],
   });
-  await page.getByRole('button', { name: /Export originals \(6\)/ }).click();
+  await exportFromPhotos(page);
   await expect(page.getByText('Copy the original files of 6 photos to a folder you choose.')).toBeVisible();
   await page.getByRole('button', { name: 'Choose folder…' }).click();
   await expect(page.getByText('1 file in the folder has the same name but different contents:')).toBeVisible();
@@ -28,10 +28,10 @@ test('export previews the folder, lists conflicts, and copies the listed photos'
   expect(sent).toMatchObject({ ids: [1, 2, 3, 4, 5, 6], onConflict: 'rename' });
 });
 
-test('export covers only the photos the filters leave listed', async ({ page }) => {
+test('export covers only the photos the filters leave selected', async ({ page }) => {
   await openApp(page);
   await page.getByLabel('File name contains').fill('0001');
-  await page.getByRole('button', { name: /Export originals \(1\)/ }).click();
+  await exportFromPhotos(page);
   await page.getByRole('button', { name: 'Choose folder…' }).click();
   await expect(page.getByText('1 file will be copied.')).toBeVisible();
   const [sent] = await calls(page, 'export_preview');

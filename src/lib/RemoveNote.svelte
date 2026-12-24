@@ -8,8 +8,10 @@
     problem: string | null;
     /** Reloads the list and updates `problem` itself; never rejects. */
     onretry: () => Promise<void>;
+    /** Given where the outcome line takes room from other things. */
+    ondismiss?: () => void;
   };
-  let { note, problem, onretry }: Props = $props();
+  let { note, problem, onretry, ondismiss }: Props = $props();
 
   let retrying = $state(false);
   let root = $state<HTMLElement>();
@@ -66,6 +68,9 @@
         {note.text}
       </p>
     {/if}
+    {#if note && !problem && ondismiss}
+      <button type="button" class="dismiss" onclick={ondismiss}>Dismiss</button>
+    {/if}
     {#if problem}
       <p class="hint problem" role="alert">{problem}</p>
       <button data-retry disabled={retrying} onclick={retry}>
@@ -105,5 +110,14 @@
   button:disabled {
     cursor: default;
     opacity: 0.6;
+  }
+  .dismiss {
+    align-self: flex-start;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-accent-text);
+    font-size: var(--text-sm);
+    cursor: pointer;
   }
 </style>

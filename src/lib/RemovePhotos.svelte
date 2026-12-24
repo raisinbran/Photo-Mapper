@@ -5,37 +5,32 @@
   const MAX_BATCH = 10_000;
 
   type Props = {
-    /** Ids of the photos listed now, in list order. */
-    listed: readonly number[];
-    selectedId: number | null;
+    /** Ids of the selected photos. */
+    ids: readonly number[];
     /** True while an import, export, relink, backup, restore or removal runs. */
     blocked: boolean;
     /** Removes the photos, reloads and reports the outcome itself; never rejects. */
     onremove: (ids: number[]) => Promise<void>;
   };
-  let { listed, selectedId, blocked, onremove }: Props = $props();
+  let { ids, blocked, onremove }: Props = $props();
 
   const photos = (n: number) => (n === 1 ? '1 photo' : `${n} photos`);
 
   let asking = $state(false);
-  // Chosen by the person and never switched for them, as in the projects and tags bar.
-  let which = $state<'selected' | 'listed'>('selected');
   let busy = $state(false);
   let note = $state<string | null>(null);
   let root: HTMLElement | undefined;
 
-  const selectedListed = $derived(selectedId !== null && listed.includes(selectedId) ? selectedId : null);
-  const ids = $derived(which === 'selected' ? (selectedListed === null ? [] : [selectedListed]) : [...listed]);
   const tooMany = $derived(ids.length > MAX_BATCH);
 
-  // The photos removed must be the ones the person saw counted: if the list or the selection
-  // changes while the question is open, the question closes and nothing is removed.
-  const seen = $derived(`${selectedId}|${listed.join(',')}`);
+  // The photos removed must be the ones the person saw counted: if the selection changes while the
+  // question is open, the question closes and nothing is removed.
+  const seen = $derived(ids.join(','));
   let askedFor = '';
   $effect(() => {
     if (asking && !busy && seen !== askedFor) {
       void close(false);
-      note = 'The list changed, so nothing was removed.';
+      note = 'The selection changed, so nothing was removed.';
     }
   });
 
@@ -57,10 +52,9 @@
   function open() {
     if (blocked || busy) return;
     note = null;
-    which = 'selected';
     askedFor = seen;
     asking = true;
-    void tick().then(() => root?.querySelector<HTMLElement>('[aria-label="Which photos to remove"]')?.focus());
+    void tick().then(() => root?.querySelector<HTMLElement>('[data-cancel]')?.focus());
   }
 
   async function remove() {
@@ -75,29 +69,33 @@
     }
   }
 
+  /**
+   * The question and its note lie over the page, so using anything else puts them away. A button
+   * pressed with the keyboard sends a click but no pointerdown, so both are heard.
+   */
+  function away(e: Event) {
+    if (busy || root?.contains(e.target as Node)) return;
+    asking = false;
+    note = null;
+  }
+
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && !busy) void close(true);
+    if (e.key === 'Escape' && !busy) {
+      e.stopPropagation();
+      void close(true);
+    }
   }
 </script>
 
+<svelte:window onpointerdown={away} onclickcapture={away} />
+
 <div class="remove" bind:this={root}>
+  <button data-open aria-expanded={asking} disabled={blocked || busy || ids.length === 0} onclick={open}>Remove…</button>
   {#if asking}
     <div class="confirm" role="group" aria-labelledby="remove-question">
-      <select
-        aria-label="Which photos to remove"
-        value={which}
-        disabled={busy}
-        {onkeydown}
-        onchange={(e) => (which = e.currentTarget.value === 'listed' ? 'listed' : 'selected')}
-      >
-        <option value="selected">Selected photo</option>
-        <option value="listed">Listed photos ({listed.length})</option>
-      </select>
       <p id="remove-question">
-        {#if ids.length === 0}
-          Select a photo in the list, or choose the listed photos.
-        {:else if tooMany}
-          That is {ids.length} photos. Filter the list to {MAX_BATCH.toLocaleString('en-US')} or fewer.
+        {#if tooMany}
+          That is {ids.length} photos. Select {MAX_BATCH.toLocaleString('en-US')} or fewer.
         {:else}
           Remove {photos(ids.length)} from the library?
         {/if}
@@ -112,24 +110,36 @@
         <button data-cancel disabled={busy} {onkeydown} onclick={() => close(true)}>Cancel</button>
       </div>
     </div>
-  {:else}
-    <button data-open disabled={blocked || busy || listed.length === 0} onclick={open}>Remove from library…</button>
   {/if}
   {#if note}
-    <p class="hint" role="status">{note}</p>
+    <p class="hint note" role="status">{note}</p>
   {/if}
 </div>
 
 <style>
-  .remove,
+  .remove {
+    position: relative;
+  }
+  /* Over the page, not in it, so the photos never move under the pointer. */
+  .confirm,
+  .note {
+    position: absolute;
+    top: calc(100% + var(--space-1));
+    right: 0;
+    z-index: 3;
+    width: 260px;
+    padding: var(--space-3);
+    border-radius: var(--radius-control);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-overlay);
+  }
   .confirm {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: var(--space-2);
   }
   .row {
     display: flex;
-    flex-wrap: wrap;
     gap: var(--space-2);
   }
   p {
@@ -141,9 +151,7 @@
   .hint {
     color: var(--color-text-muted);
   }
-  select,
   button {
-    align-self: flex-start;
     height: var(--control-height);
     padding: 0 var(--space-2);
     border: 1px solid var(--color-border);
@@ -151,15 +159,13 @@
     background: var(--color-card-inset);
     color: var(--color-text);
     font: inherit;
-    max-width: 100%;
-    min-width: 0;
+    white-space: nowrap;
     cursor: pointer;
   }
   button.danger {
     border-color: var(--color-danger);
     color: var(--color-danger);
   }
-  select:disabled,
   button:disabled {
     cursor: default;
     opacity: 0.6;
