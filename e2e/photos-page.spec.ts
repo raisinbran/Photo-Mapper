@@ -49,6 +49,15 @@ for (const [width, height, least] of [
   });
 }
 
+test('every picture in a large window loads, though reads are slow', async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await openApp(page, { points: many, thumbnailDelayMs: 40 });
+  await open(page);
+  const tiles = page.getByRole('listbox', { name: 'All photos' }).getByRole('option');
+  await expect(tiles.first()).toBeVisible();
+  await expect.poll(async () => (await tiles.count()) - (await tiles.locator('img').count()), { timeout: 15_000 }).toBe(0);
+});
+
 test('selected photos are exported and flagged; a filter drops what it hides from the selection', async ({ page }) => {
   await openApp(page);
   await open(page);
