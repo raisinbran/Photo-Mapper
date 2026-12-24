@@ -16,8 +16,8 @@ that past reviews met it or that future reviews cannot miss a defect.
 - A review that is not posted on the PR as a comment does not count, whatever was
   concluded elsewhere. The reviewer posts it before ending the session (section 4).
 - Every review starts with exactly one of three statuses: `APPROVED`,
-  `CONDITIONALLY APPROVED — CI PENDING` or `REJECTED`. The conditional status
-  is never merge-ready, and a verdict is not merge readiness (section 4).
+  `APPROVED PENDING CHECKS` or `REJECTED`. `APPROVED PENDING CHECKS` counts only
+  once every check passes, and a verdict is not merge readiness (section 4).
 
 ## For authors
 
@@ -107,9 +107,9 @@ Pending, failed, cancelled or unexplained skipped checks do not qualify. A
 documented path exclusion can make a non-required check inapplicable; it
 cannot waive a required check. Read-only preparation may happen earlier.
 An explicit owner request can authorize review before CI finishes. Record
-that exception and the pending evidence. It does not authorize merge or an
-`APPROVED` verdict while required checks remain unproven; use
-`CONDITIONALLY APPROVED — CI PENDING` when the source review is otherwise clean.
+that exception and the pending evidence. It does not authorize an `APPROVED`
+verdict while required checks remain unproven. A clean review that finishes
+while checks are still queued or running uses `APPROVED PENDING CHECKS`.
 
 If the change cannot be read completely in one assignment, divide review
 coverage between reviewers or recommend a coherent PR split before issuing a
@@ -211,15 +211,24 @@ If the target changed, assess the new integration and refresh evidence that
 depends on it. Required up-to-date checks still apply.
 
 Every review has exactly one of three statuses, written in capitals as the
-first words of the review comment: `APPROVED`, `CONDITIONALLY APPROVED — CI
-PENDING` or `REJECTED`, followed by the full reviewed head SHA. No other
+first words of the review comment: `APPROVED`, `APPROVED PENDING CHECKS`
+or `REJECTED`, followed by the full reviewed head SHA. No other
 wording is a status, and anything else, such as "looks good" or "approved with
 notes", authorizes nothing. Non-blocking notes go after the status.
-The conditional status is only for a completed source review with no
-outstanding blocker other than named checks that are still pending, as in the
-early-review exception in section 1. It is not permission to merge, and it
-cannot cover failed or cancelled checks or missing substantive evidence; those
-require `REJECTED` or a withheld verdict. A review is not complete until its comment is
+`APPROVED PENDING CHECKS <full head SHA>` is for a review finished while checks
+at that head are still queued or running:
+
+- It counts as `APPROVED` once every check at that same SHA has passed, with no
+  second review. Until then it approves nothing.
+- If a check has already failed or been cancelled, do not use it. A check that
+  fails or is cancelled later voids it until that check passes at the same SHA.
+- Unfinished checks are the only condition allowed. An approval that depends on
+  anything else, such as a fix, an answer or missing evidence, is not a status:
+  use `REJECTED` or withhold the verdict.
+- It applies to reviews posted after this rule is on `main`. "Conditionally
+  approved" reviews, in any form, do not count.
+
+A review is not complete until its comment is
 posted on the PR: a verdict given only in chat, a report, a file or a summary is not a review
 and authorizes nothing. The reviewer posts it before ending the session, and if posting fails,
 reports that the review is unposted rather than stating a verdict. Submit it as a PR review with the
@@ -258,17 +267,16 @@ PR's accepted scope; name that limit without claiming native acceptance.
 approval. It must not imply uninspected areas passed.
 
 A verdict is not merge readiness. Readiness also requires, checked live at
-that time: a current `APPROVED` at the current head (a conditional verdict
-does not count), passing exact-head checks, a current target and an up-to-date
-branch, not a draft, passing privacy checks and the other merge conditions in
-`AGENTS.md`. When every pending check named in an existing `CONDITIONALLY APPROVED`
-finishes green and the reviewed evidence is unchanged, the reviewer posts a new
-`APPROVED` for that head; that promotion is not a new substantive round.
-Passing checks never clear a `REJECTED`. Failed checks, a changed head or a changed target make the earlier
-verdict historical even if the head SHA is unchanged, and the latest current
-verdict supersedes it, except for a clean update merge as defined below. A review of a draft is a scoped verdict only and never
-makes the PR ready. When a PR is actually ready, state the merge type and
-whether to delete the branch.
+that time: a current `APPROVED` at the current head (or an
+`APPROVED PENDING CHECKS` whose checks have all passed at that SHA), passing
+exact-head checks, a current target and an up-to-date branch, not a draft,
+passing privacy checks and the other merge conditions in `AGENTS.md`. Passing
+checks never clear a `REJECTED`. A changed head, or a changed target even with
+the same head, makes the earlier verdict historical, and so does a failed check
+after an `APPROVED`. The latest current verdict supersedes earlier ones. The
+exception is a clean update merge as defined below.
+A review of a draft is a scoped verdict only and never makes the PR ready. When
+a PR is actually ready, state the merge type and whether to delete the branch.
 
 **Clean update merge (owner decision, 2026-12-17).** An `APPROVED` verdict
 carries to a newer head, with no new review, when all of these hold, checked
@@ -297,13 +305,14 @@ live by whoever reports readiness:
    at the new head.
 
 Any other head change, a conflict resolution, a retarget or a failed check
-still makes the approval historical. The report that calls the PR ready names
-the approved head, the new head and that the approval carried by this rule.
+still makes the approval historical. An `APPROVED PENDING CHECKS` verdict
+carries only if every check had passed at the head it names. The report that
+calls the PR ready names the approved head, the new head and that the approval carried by this rule.
 
 Use this compact record, expanding only the applicable evidence:
 
 ```text
-APPROVED, REJECTED or CONDITIONALLY APPROVED — CI PENDING — <full head SHA>
+APPROVED, APPROVED PENDING CHECKS or REJECTED <full head SHA>
 Round: <substantive round number>
 Base: <branch and SHA>; merge base: <SHA>; parent PR/head if stacked
 Scope and accepted requirements: <links>
@@ -454,9 +463,9 @@ decision and any ambiguity. These are procedure checks, not application tests.
 | A high-risk first review with only one independent session available | Complete the review, record the missing second read, and ask the owner for a decision on scope, assignment or deferral. Merge gates stay (sections 3 and 6). |
 | A second review still rejects and only one independent session exists | Publish the full set and cause analysis, then the owner route applies before another ordinary correction. No merge gate is relaxed (section 6). |
 | A fourth round is needed and only one independent session exists | Record why the third-round plan failed. The owner decides the recovery approach before the fourth cycle. Real findings stay (section 6). |
-| Early review is clean while checks are pending | Post `CONDITIONALLY APPROVED — CI PENDING` naming the checks. It is not ready (section 4). |
-| Checks later pass on unchanged evidence | Post a new `APPROVED` for that head and verify readiness live. It is not a new round (section 4). |
-| Checks later fail | The conditional verdict is historical. Post `REJECTED` or withhold the verdict, with the failure named (section 4). |
+| Review finishes clean while checks are queued or running | Post `APPROVED PENDING CHECKS` with the head SHA. It is not ready until they pass (section 4). |
+| Checks later pass on unchanged evidence | The verdict now counts as `APPROVED`; no new review. Verify readiness live (section 4). |
+| Checks later fail | The verdict is void until that check passes at the same SHA. A real defect behind the failure gets `REJECTED` (section 4). |
 | The target changes while the head is unchanged | The earlier verdict is superseded. Reassess integration and post a current verdict before readiness, unless the PR is then brought up to date by a clean update merge (section 4). |
 | A review comment lacks one of the three statuses as its first words, or uses another wording | It is not a review status and authorizes nothing; the reviewer posts a corrected review with a status and the full head SHA (section 4). |
 | The author omits the pre-review record, or marks an applicable item N/A without a reason | The reviewer does not complete an approval; the missing item is a finding (For authors). |
