@@ -40,8 +40,8 @@ for (const [width, height] of [[1280, 800], [960, 600]]) {
     await expect(preview).toBeInViewport({ ratio: 1 });
     await expect(page.getByLabel('Paper')).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('button', { name: 'Save PDF…' })).toBeInViewport({ ratio: 1 });
-    const panel = page.getByRole('dialog', { name: 'Publish map to PDF' });
-    expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+    const settings = page.locator('.pub-settings');
+    expect(await settings.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
     if (process.env.PM_SHOTS) await page.screenshot({ path: `${process.env.PM_SHOTS}/panel-${width}.png` });
   });
 }
