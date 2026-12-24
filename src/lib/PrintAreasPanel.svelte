@@ -93,6 +93,8 @@
   let title = $state('');
   let titleFor = $state<number | null>(null);
   let keyPage = $state(true);
+  /** Brings a note that appears below the fold of the settings column into sight. */
+  const reveal = (node: HTMLElement) => void node.scrollIntoView?.({ block: 'nearest' });
   let keyPaper = $state<Paper>('letter');
   let keyLandscape = $state(true);
   let keyMargin = $state<Margin>(DEFAULT_MARGIN);
@@ -579,7 +581,7 @@
       </fieldset>
     {/if}
     {#if changedNote}
-      <p class="muted" role="status">{changedNote}</p>
+      <p class="muted" role="status" use:reveal>{changedNote}</p>
     {/if}
     {#if error}
       <p class="error" role="alert">{error}</p>
@@ -678,9 +680,10 @@
     align-items: flex-end;
     gap: var(--space-2);
   }
+  /* Wide enough to read its choice; the boxes beside it wrap instead. */
   .grow {
     flex: 1;
-    min-width: 0;
+    min-width: 9rem;
   }
   .center {
     text-align: center;
@@ -727,6 +730,8 @@
   }
   .areas li {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: var(--space-1);
     padding: 2px var(--space-1);
@@ -735,8 +740,9 @@
   .areas li.chosen {
     background: var(--color-surface-selected);
   }
+  /* The name takes its own line, so the column's buttons never cut it. */
   .name {
-    flex: 1;
+    flex: 1 1 calc(100% - 2.5rem);
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

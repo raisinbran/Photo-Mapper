@@ -2,6 +2,7 @@
 // single (unclustered) photo dots; they take no pointer events, so hover and click still reach the dot.
 
 import { loadPreview, type PreviewResult, type ThumbCache } from './thumbCache';
+import { inBackground } from './background';
 
 export const MAX_THUMB_MARKERS = 24;
 /**
@@ -202,9 +203,12 @@ export class MarkerLoader {
   }
 }
 
-/** Automatic loading: it starts nothing, and retries nothing, while a card the person asked for is showing. */
+/**
+ * Automatic loading: it takes its turn with the other background reads, and starts nothing, and
+ * retries nothing, while a card the person asked for is showing.
+ */
 export const loadForMarker = (cache: ThumbCache) => (id: number, rev: string | null, stale: () => boolean) =>
-  loadPreview(cache, id, rev, () => stale() || cache.foregroundActive);
+  inBackground(() => loadPreview(cache, id, rev, () => stale() || cache.foregroundActive));
 
 /** The copy of a longitude, a whole number of worlds away, that is nearest `centreLon`. */
 export function nearestCopy(lon: number, centreLon: number): number {

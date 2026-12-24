@@ -76,3 +76,29 @@ test('the paper name stays readable on the publish panel in a 960 x 600 window',
   const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
   expect((await box(paper)).width).toBeGreaterThanOrEqual(10 * rem);
 });
+
+for (const size of [{ width: 960, height: 600 }, { width: 1083, height: 683 }]) {
+  test(`the selected photo shows whole with its name and Flag at ${size.width} x ${size.height}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await openApp(page);
+    await page.getByRole('option', { name: /SYN_0001/ }).click();
+    const card = page.locator('.list-card');
+    for (const part of [card.locator('.preview'), card.locator('.sel-label'), card.getByRole('button', { name: 'Flag' })]) {
+      await expect(part).toBeInViewport({ ratio: 1 });
+    }
+    expect((await box(card.locator('.preview'))).height).toBeGreaterThanOrEqual(72);
+    // The list still shows at least three whole rows.
+    expect((await box(card.getByRole('listbox'))).height).toBeGreaterThanOrEqual(3 * 44);
+  });
+}
+
+test('an area’s name is not cut in the publish settings column', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const area = { id: 1, setId: 1, name: 'North loading yard', extent: { west: -82.34, south: 29.64, east: -82.3, north: 29.66 }, paper: 'letter', landscape: true, margin: '0.5in', scale: null, included: true, revision: 1 };
+  await openApp(page, { printSets: [{ id: 1, name: 'Site sheets', areas: [area] }] });
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.getByRole('button', { name: 'Several areas' }).click();
+  const name = page.getByRole('button', { name: '1. North loading yard' });
+  await expect(name).toBeVisible();
+  expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
