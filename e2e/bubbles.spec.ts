@@ -66,3 +66,16 @@ test('a switched-off Zoom to drawing still says why', async ({ page }) => {
   await page.mouse.move(0, 0);
   await expect(tip).toBeHidden();
 });
+
+test('Photo size changes the pictures on the map and is kept', async ({ page }) => {
+  await openApp(page);
+  const picture = page.locator('.pm-thumb').first();
+  await expect(picture).toBeVisible();
+  const width = async () => (await picture.boundingBox())!.width;
+  expect(await width()).toBeCloseTo(64, 0);
+  const slider = page.getByRole('slider', { name: 'Photo size' });
+  await slider.fill('1.4');
+  await expect.poll(width).toBeCloseTo(89.6, 0);
+  await page.reload();
+  await expect(slider).toHaveValue('1.4');
+});

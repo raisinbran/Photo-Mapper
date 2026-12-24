@@ -125,7 +125,7 @@
   .hover {
     position: absolute;
     transform: translate(-50%, calc(-100% - 14px));
-    width: 9rem;
+    width: calc(13rem * var(--photo-scale, 1));
     padding: var(--space-1);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-control);
@@ -142,7 +142,7 @@
   .wait {
     display: block;
     width: 100%;
-    height: 6rem;
+    height: calc(9rem * var(--photo-scale, 1));
     border-radius: var(--radius-control);
     background: var(--color-card-inset);
     object-fit: contain;

@@ -63,6 +63,7 @@
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
   import { applyTheme, loadThemeSetting } from './lib/theme';
+  import { applyPhotoSize, loadPhotoSize, PHOTO_SIZE_MAX, PHOTO_SIZE_MIN, PHOTO_SIZE_STEP } from './lib/photoSize';
   import { tooltip } from './lib/tooltip';
   import {
     NO_KEYS,
@@ -86,6 +87,7 @@
 
   let screen = $state<'map' | 'settings' | 'drawings' | 'photos'>('map');
   let theme = $state(loadThemeSetting());
+  let photoSize = $state(applyPhotoSize(loadPhotoSize()));
   let info = $state<AppInfo | null>(null);
   let points = $state.raw<Point[]>([]);
   let source = $state<PointSource>('photos');
@@ -1004,10 +1006,25 @@
               onmoving={() => (mapMoving = true)}
               {onready}
               onstart={(ms) => (readiness = mapStarted(ms))}
+              photoScale={photoSize}
             />
           {/key}
         {/if}
         </div>
+        {#if mapMounted && !printOpen}
+          <label class="photo-size">
+            Photo size
+            <input
+              type="range"
+              min={PHOTO_SIZE_MIN}
+              max={PHOTO_SIZE_MAX}
+              step={PHOTO_SIZE_STEP}
+              value={photoSize}
+              aria-valuetext="{Math.round(photoSize * 100)}%"
+              oninput={(e) => (photoSize = applyPhotoSize(Number(e.currentTarget.value)))}
+            />
+          </label>
+        {/if}
         {#if info && !mapMounted && !openError && !error}
           <p class="empty map-empty">
             {#if counts && counts.total > 0 && points.some(isLocated)}
@@ -1488,6 +1505,23 @@
   .map-card {
     position: relative;
     overflow: hidden;
+  }
+  .photo-size {
+    position: absolute;
+    left: var(--space-2);
+    bottom: var(--space-2);
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-control);
+    background: var(--color-card);
+    color: var(--color-text);
+    font-size: var(--text-xs);
+  }
+  .photo-size input {
+    width: 7rem;
   }
   .error {
     position: absolute;

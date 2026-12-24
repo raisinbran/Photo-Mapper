@@ -1,2 +1,2 @@
-Kind: patch
-Change: Tooltips and the photo hover cards are rounded bubbles with a pointer to the control or marker, after Scribe (#272).
+Kind: minor
+Change: Tooltips, photo cards and the list of photos at one spot are rounded bubbles with a pointer, the list shows thumbnails, and photos on the map are larger with a size slider (#272).

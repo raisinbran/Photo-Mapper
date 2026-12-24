@@ -10,7 +10,7 @@ export const MAX_THUMB_MARKERS = 24;
  * least a picture's width (and a gap) along one axis. This is that spacing for the default 16 px
  * root size; the map reads the real size from the page's CSS.
  */
-export const THUMB_SPACING_PX = 60;
+export const THUMB_SPACING_PX = 76;
 
 export type Candidate = { id: number; x: number; y: number };
 

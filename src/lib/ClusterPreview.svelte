@@ -101,8 +101,8 @@
   img,
   .tile {
     display: block;
-    width: 4rem;
-    height: 4rem;
+    width: calc(5.5rem * var(--photo-scale, 1));
+    height: calc(5.5rem * var(--photo-scale, 1));
     border-radius: var(--radius-control);
     background: var(--color-card-inset);
     object-fit: contain;
