@@ -59,4 +59,8 @@ before the two linker settings above were added.
 
 Earlier hashes in the results documents come from different commits and machines and were never
 compared with a rebuild.
-
+| macOS arm64 | `5c344b6` | `Photo Mapper.app` (all files) | Executable `327da9cb85b57a5204d6a38e18fee35af057d38172cd955482ae2004cdaf12a4`; Info.plist `9e6b6868dd1b4e26b1333dc42db92e9154d10fd2b1dba8628182020e84b2b29a`; CodeResources `c4900add72921f43eb0b3c4ab880eebd4e92848c2993b681aace155dc64557a6`; icon `45ca0677948122c2c2c58709e09e4e74820f6b8df81bdeb4c03f825f2cf2a453`; licences `abbdd935420261d5a7f9ab3e6e2ed12fc93aefaf18e63a9baf7572a19c5a3708`; notices `4a39c62173eb7fbdbdcbd30660305fcace137a341953767a5dd7e49c72d4fdf9` | RESULT: identical, two clones. |
+| macOS arm64 | `5c344b6` | `.dmg` | `4a2c34c3c09b49cd0d837e7cebd3c587a49e76099ab937266ee58ede7ef2f7ef` | RESULT: different (size). The app, `.DS_Store` and volume icon inside match. |
+| Windows x64 | `5c344b6` | `photo-mapper.exe` | `acf3129d2c545f803552fda2db8710244e940221283ff3169f295526a3194feb` | RESULT: identical, two clones. |
+| Windows x64 | `5c344b6` | setup `.exe` | `3b81f483d79b7bf52a68d3bf77e5cc47751af0ec2d8b2c737814c92405ea1cee` | RESULT: different (size). Cause not determined. |
+| Windows x64 | `5c344b6` | `.msi` | `ed56383d94b460a58b7d44728c26a4f0a285591bd7813b26747a6f7b5835c646` | RESULT: different (335 bytes). The app and notice files inside match. |
