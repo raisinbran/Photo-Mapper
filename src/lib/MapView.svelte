@@ -1412,14 +1412,14 @@
       <p role="status">{linkProblem}</p>
     {/if}
     {#if shown === 'osm'}
-      <p>
+      <p class="links">
         ©
         <button type="button" class="credit-link" onclick={openCredit}
           >OpenStreetMap contributors</button
         >
       </p>
     {:else if keyedService(shown) === 'maptiler'}
-      <p class="maptiler">
+      <p class="links maptiler">
         <button type="button" class="credit-link" onclick={openMaptiler} aria-label="MapTiler (opens maptiler.com)">
           {#if maptilerLogo}<img src={maptilerLogo} alt="MapTiler" height="18" />{:else}MapTiler{/if}
         </button>
@@ -1504,7 +1504,8 @@
   .credit p {
     margin: 0;
   }
-  .credit p:not([role='status']) {
+  /* The link credits. MapCredit's line scrolls inside itself, so its button's target is not clipped. */
+  .credit p.links {
     white-space: nowrap;
     overflow-x: auto;
   }

@@ -64,11 +64,20 @@
   }
   button {
     flex: none;
+    /* A full-size target in a small label: the margins keep it from making the line taller or wider. */
+    width: var(--control-height);
+    height: var(--control-height);
+    margin: calc((1lh - var(--control-height)) / 2) calc((1em - var(--control-height)) / 2);
+    border-radius: var(--radius-control);
     padding: 0;
     border: 0;
     background: none;
     color: inherit;
     font: inherit;
     cursor: pointer;
+  }
+  /* The ring hugs the sign rather than the larger target, so it does not cover the text. */
+  button:focus-visible {
+    outline-offset: calc(-1 * var(--space-2) + var(--space-1) / 2);
   }
 </style>

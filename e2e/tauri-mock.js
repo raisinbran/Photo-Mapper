@@ -59,7 +59,6 @@
     capture_google_view: () => true,
     thumbnail: () =>
       opts.thumbnailDelayMs ? new Promise((r) => setTimeout(() => r(PNG.slice(0)), opts.thumbnailDelayMs)) : PNG.slice(0),
-    online_tile: () => PNG.slice(0),
     export_preview: ({ ids }) => ({ total: ids.length, conflicts: opts.exportConflicts || [], sharedNames: 0 }),
     export_photos: ({ ids, progress }) => {
       const send = callbacks[progress.id];
