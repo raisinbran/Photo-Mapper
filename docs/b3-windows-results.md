@@ -1,4 +1,4 @@
-# B3 Windows results (BCHEN-W10, 2026-12-06)
+# B3 Windows results (BCH-W10, 2026-12-06)
 
 Build: branch `claude/b3-scope-toggle-fit` at 0a61b52 (main's code plus the scope toggle fit fix, PR
 #36), `npx tauri build --no-bundle`. Windows x64, WebView2 (msedgewebview2), WebGL2 through ANGLE on

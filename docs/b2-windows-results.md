@@ -1,6 +1,6 @@
 # B2 Windows results
 
-BCHEN-W10 (Windows 10, MSVC toolchain from the B1 run), 2026-12-05, head `1da4f3c` of
+BCH-W10 (Windows 10, MSVC toolchain from the B1 run), 2026-12-05, head `1da4f3c` of
 `claude/b2-thumbs` (all B2 slices #16–#20), following
 [b2-native-verification.md](b2-native-verification.md). Synthetic photos and a temporary profile
 only; both were deleted afterwards.
