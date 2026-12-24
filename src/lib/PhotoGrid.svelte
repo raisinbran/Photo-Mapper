@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte';
   import type { SvelteSet } from 'svelte/reactivity';
   import { api, type Point } from './api';
+  import { inBackground } from './background';
   import Icon from './Icon.svelte';
   import { gridIndex, pick, selectAll, noSelection, type Selection } from './photoSelect';
   import RowThumb from './RowThumb.svelte';
@@ -21,11 +22,11 @@
   const CAPTION = 20;
   const OVERSCAN = 2;
 
-  // Tiles in sight and just outside it, one read at a time: the library decodes two pictures at
-  // once, so the other place stays free for the preview of a photo the person picks. A large window
+  // Tiles in sight and just outside it, one read at a time, taking turns with the other background
+  // pictures so a place stays free for the preview of a photo the person picks. A large window
   // builds a couple of hundred tiles at once, and a read pushed out of the queue would leave its
   // tile blank, so many may wait.
-  const thumbs = new ThumbCache((id) => api.thumbnail(id), 600, 1, 500);
+  const thumbs = new ThumbCache((id) => inBackground(() => api.thumbnail(id)), 600, 1, 500);
   onDestroy(() => thumbs.clear());
 
   let viewport: HTMLDivElement;
