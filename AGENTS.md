@@ -41,7 +41,8 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   the PR's current head, plus passing CI, not a draft, and passing privacy checks. An approval
   also covers a newer head reached only by a clean update merge from the target branch (see
   "Clean update merge" in `agents/pr-review-standard.md`).
-  `CONDITIONALLY APPROVED — CI PENDING` is never enough to merge.
+  `APPROVED PENDING CHECKS` counts as `APPROVED` only once every check at the head it names has
+  passed.
   - `manual` (default): the owner performs every merge; agents and threads never merge. For each PR
     the agent tells the owner the merge type (merge commit, squash or rebase) and whether to delete
     the branch.
@@ -55,9 +56,10 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   and its code needs extra QA; hand it only tasks judged safe for it. Codex is a fallback only, when
   the owner asks or Claude is unavailable. Do not overlap native or backend edits between agents.
 - Reviewer statuses. Every review begins with exactly one of three statuses, as its first words:
-  `APPROVED`, `CONDITIONALLY APPROVED — CI PENDING` or `REJECTED`, followed by the exact head
-  reviewed. No other wording is a status. `CONDITIONALLY APPROVED — CI PENDING` is never
-  merge-ready. Follow
+  `APPROVED`, `APPROVED PENDING CHECKS` or `REJECTED`, followed by the exact head
+  reviewed. No other wording is a status, and "conditionally approved" approves nothing.
+  `APPROVED PENDING CHECKS` is for a review finished while checks at that head are still running.
+  It counts as `APPROVED` once every check at that SHA passes, with no second review. Follow
   [the PR review standard](agents/pr-review-standard.md) for complete coverage,
   evidence, consolidated findings and verification of corrections.
   A review exists only when its comment is posted on the PR (a formal review where available,
@@ -86,9 +88,10 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
 These apply to every session that reports PR status to the owner, planners included.
 
 1. Call a PR "ready", or list it as a merge for the owner, only after checking GitHub live in
-   that session for all of: an `APPROVED` review at the PR's current head SHA, passing CI at that
-   head, a branch that is up to date, and not a draft. "Conditionally approved", an approval at an
-   older head, or pending CI is not ready. The one exception is an approval carried by a clean
+   that session for all of: an `APPROVED` review at the PR's current head SHA (or an
+   `APPROVED PENDING CHECKS` whose checks have all passed at that SHA), passing CI at that
+   head, a branch that is up to date, and not a draft. An approval at an
+   older head, or pending CI, is not ready. The one exception is an approval carried by a clean
    update merge (`agents/pr-review-standard.md`, section 4), which the report names.
 2. Every status list shows each PR's live state taken from GitHub in that session: open or merged,
    the latest review verdict with its head SHA, and CI. Never take it from memory, earlier chat,
