@@ -22,8 +22,9 @@
   };
   let { items, flagged, selectedId, onselect, onactivate, label, pictures = false, off, ontoggle }: Props = $props();
 
-  // Rows in sight and just outside it, a few reads at a time.
-  const thumbs = new ThumbCache((id) => api.thumbnail(id), 200, 3, 40);
+  // Rows in sight and just outside it, one read at a time: the library decodes two pictures at
+  // once, so the other place stays free for the preview of a photo the person picks.
+  const thumbs = new ThumbCache((id) => api.thumbnail(id), 200, 1, 40);
   onDestroy(() => thumbs.clear());
   /** Only a photo with a location can be on a page. */
   const switchable = (a: Point) => ontoggle !== undefined && a.lat !== null && a.lon !== null;
