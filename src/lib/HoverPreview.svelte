@@ -12,12 +12,14 @@
     x: number;
     y: number;
     below: boolean;
+    /** How far the marker is from the card's middle, when the card was kept inside the map. */
+    aim?: number;
     /** The picture is on screen as of the frame starting at `at` (for the hover timer). */
     onshown?: (id: number, cached: boolean, at: number) => void;
     /** The card shows no picture, so there is nothing to time. */
     onnone?: (id: number) => void;
   };
-  let { cache, id, rev, label, shared, x, y, below, onshown, onnone }: Props = $props();
+  let { cache, id, rev, label, shared, x, y, below, aim = 0, onshown, onnone }: Props = $props();
 
   let url = $state<string | null>(null);
   let failed = $state(false);
@@ -59,7 +61,8 @@
   /** Reports the first frame after the picture has loaded and decoded. A picture that fails to
    *  decode is reported as no picture, so it never counts as a timed sample. */
   function loadedPicture(img: HTMLImageElement) {
-    if (!onshown) return;
+    // A card already removed can still get its picture's load event; its props are gone by then.
+    if (!onshown || !img.isConnected) return;
     const shownId = id;
     const cached = fromCache;
     const src = img.src;
@@ -87,7 +90,15 @@
 
 <!-- Decorative help only: it never takes focus or pointer events, and the list and the click
      path give the same information, so it carries no role. -->
-<div class="hover" class:below style:left="{x}px" style:top="{y}px" aria-hidden="true">
+<div
+  class="hover"
+  class:below
+  data-side={below ? 'below' : 'above'}
+  style:left="{x}px"
+  style:top="{y}px"
+  style:--arrow-pos="calc(50% + {aim}px)"
+  aria-hidden="true"
+>
   {#if shared > 1}
     <p>{shared} photos at this spot</p>
   {:else}
@@ -107,6 +118,7 @@
     {/if}
     <p class="name">{label}</p>
   {/if}
+  <span class="pm-arrow"></span>
 </div>
 
 <style>
@@ -118,6 +130,7 @@
     border: 1px solid var(--color-border);
     border-radius: var(--radius-control);
     background: var(--color-card);
+    filter: var(--shadow-bubble);
     color: var(--color-text);
     pointer-events: none;
     z-index: 2;

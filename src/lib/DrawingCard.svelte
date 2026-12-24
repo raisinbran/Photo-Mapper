@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tooltip } from './tooltip';
   import { untrack } from 'svelte';
   import type { Control, CrsConfirmation, DrawingInfo, KnownPlacement, Registration, UnitChoice } from './api';
   import KnownCrsPicker, { type CrsApi } from './KnownCrsPicker.svelte';
@@ -193,7 +194,7 @@
       class="button"
       onclick={onzoom}
       disabled={!zoomable}
-      title={zoomable ? 'Show this drawing on the map' : 'Place the drawing and show at least one layer first'}
+      use:tooltip={zoomable ? 'Show this drawing on the map' : 'Place the drawing and show at least one layer first'}
       >Zoom to drawing</button
     >
   </div>

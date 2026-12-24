@@ -439,7 +439,7 @@
   const HOVER_HALF = 76;
   const HOVER_HEIGHT = 170;
   const thumbs = new ThumbCache((id) => api.thumbnail(id));
-  let hover = $state<{ p: Located; shared: number; x: number; y: number; below: boolean } | null>(null);
+  let hover = $state<{ p: Located; shared: number; x: number; y: number; below: boolean; aim: number } | null>(null);
 
   function hideHover() {
     if (hover) hoverTiming.close(hover.p.id);
@@ -459,12 +459,14 @@
     const { x, y: dotY } = map.project([p.lon + shift, p.lat]);
     const { y, below } = hoverCardAnchor(dotY, lift, HOVER_HEIGHT);
     const w = container.clientWidth;
+    const cardX = Math.min(Math.max(x, HOVER_HALF), w - HOVER_HALF);
     hover = {
       p,
       shared: coLocated(points, p.lon, p.lat).length,
-      x: Math.min(Math.max(x, HOVER_HALF), w - HOVER_HALF),
+      x: cardX,
       y,
       below,
+      aim: x - cardX,
     };
     hoverTiming.begin(id, pointerAt);
   }
@@ -479,6 +481,7 @@
     x: number;
     y: number;
     below: boolean;
+    aim: number;
   } | null>(null);
 
   async function loadClusterIds(t: ClusterTarget): Promise<number[]> {
@@ -495,12 +498,14 @@
     });
     if (items.length === 0) return;
     const { x, y } = map.project([t.lon + t.shift, t.lat]);
+    const cardX = clampCardX(x, CLUSTER_HALF, container.clientWidth);
     clusterCard = {
       items,
       count: t.count,
-      x: clampCardX(x, CLUSTER_HALF, container.clientWidth),
+      x: cardX,
       y,
       below: y < CLUSTER_HEIGHT,
+      aim: x - cardX,
     };
   }
 
@@ -876,6 +881,11 @@
     m.touchZoomRotate.disableRotation();
     m.keyboard.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-left');
+    // MapLibre names its zoom buttons with the browser's own tooltip; use the app's instead.
+    for (const button of container.querySelectorAll<HTMLButtonElement>('.maplibregl-ctrl-group button')) {
+      tooltip(button, button.title, 'right');
+      button.removeAttribute('title');
+    }
     m.on('error', (e: { error?: { message?: string }; sourceId?: string }) => {
       if (e.sourceId === 'online') {
         // Only for the map on screen now: switching maps removes the old layer and its notes.
@@ -1440,6 +1450,7 @@
     x={hover.x}
     y={hover.y}
     below={hover.below}
+    aim={hover.aim}
     onshown={(id, cached, at) => hoverTiming.shown(id, cached, at)}
     onnone={(id) => hoverTiming.none(id)}
   />
@@ -1452,6 +1463,7 @@
     x={clusterCard.x}
     y={clusterCard.y}
     below={clusterCard.below}
+    aim={clusterCard.aim}
   />
 {/if}
 {#if stack}
