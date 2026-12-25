@@ -31,6 +31,19 @@ describe('MarkerLoader', () => {
     return { loader, gates, load, changed, cached };
   }
 
+  it('reports a picture that arrived after its loop was stopped, when it is wanted again', async () => {
+    const { loader, gates, load, changed } = setup();
+    loader.want(w(1));
+    await flush();
+    loader.stop();
+    gates[0].resolve();
+    await flush();
+    expect(changed).not.toHaveBeenCalled();
+    loader.want(w(1));
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it('loads one at a time, in order, and reports each picture', async () => {
     const { loader, gates, load, changed } = setup();
     loader.want(w(1, 2, 3));
