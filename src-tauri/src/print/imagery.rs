@@ -387,8 +387,7 @@ pub fn credit(source: Source) -> &'static str {
         Source::Osm => "\u{a9} OpenStreetMap contributors, openstreetmap.org/copyright",
         Source::UsgsImagery => USGS_CREDIT,
         Source::Eox2016 => {
-            "EOxCloudless by EOX, cloudless.eox.at (modified Copernicus Sentinel data \
-             2016 & 2017), CC BY 4.0"
+            "EOX cloudless.eox.at, modified Copernicus Sentinel data 2016-2017, CC BY 4.0"
         }
         Source::Esri => {
             "Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community"
