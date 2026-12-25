@@ -8,6 +8,7 @@ These override the proposed behavior below where they differ. This section holds
 
 ### Confirmed
 
+- 2026-12-18, on credits (checked in the project chat): "Never add credit lines outside the map."
 - Point 14: "It appears several requested features of the PDF publisher are entirely missing now....... uh ok? pretty sure this was explicitly documented and affirmed by you earlier too. this includes at least 1 custom logo (typ placed on bottom left corner or bottom right corner of sheet), photo timespan range, print date, etc."
 - Point 25: "why are there only 5 available paper sizes in Publish? There were way, way more that we agreed to..."
 - Point 11: "The North arrow should be in the map window of the pdf, typically in the top right corner and ideally smart enough to not overlap photo pins in which case it can choose the top left corner or bottom left corner, with some leeway for some minor offset if none of those corner positions are perfectly clear. Obviously, this should not actually touch the borders/edges of the map, but have a bit of spacing in between."
