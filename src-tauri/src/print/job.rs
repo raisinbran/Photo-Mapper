@@ -11,8 +11,8 @@
 
 use super::imagery::ImageryChoice;
 use super::{
-    filled_extent, render_pages, Extent, Margin, Marker, Page, Paper, Path as ScenePath, Scene,
-    Summary,
+    filled_extent, ids_on_page, render_pages, Extent, Margin, Marker, Page, Paper,
+    Path as ScenePath, Scene, Summary,
 };
 use super::{Day, Items, Jpeg, PageItems, Picture, MAX_PICTURES};
 use crate::cad::{Feature, Fill};
@@ -90,14 +90,13 @@ impl Draft {
         self.scenes
             .iter()
             .map(|scene| {
-                let mut ids = match &self.content {
-                    _ if scene.items.plain_dots => Vec::new(),
-                    Some(c) => c.ids_in(&scene.extent),
-                    None => scene.photos.iter().map(|p| p.id).collect(),
-                };
-                let mut seen = HashSet::new();
-                ids.retain(|id| seen.insert(*id));
-                ids
+                if scene.items.plain_dots {
+                    return Vec::new();
+                }
+                match &self.content {
+                    Some(c) => ids_on_page(scene, &c.near(&scene.extent)),
+                    None => ids_on_page(scene, &scene.photos),
+                }
             })
             .collect()
     }
@@ -873,6 +872,21 @@ pub(crate) mod tests {
         draft.set_pictures(names, |_| panic!("a numbered page reads no pictures"));
         let made = draft.render().unwrap();
         assert!(made.summaries.len() > 1, "a photo key follows the map");
+    }
+
+    #[test]
+    fn only_the_photos_on_the_page_count_towards_reading_pictures() {
+        let dir = Scratch::new("print-outside-view");
+        let (s, ids, drawing) = library(&dir);
+        let mut d = draft(&s, &request(&s, &ids[..1], drawing)).unwrap();
+        // The one-page print is sent every filtered photo, far more than the page shows.
+        let away = (0..=MAX_PICTURES as i64).map(|i| Marker {
+            id: 1000 + i,
+            lon: 10.0,
+            lat: 10.0,
+        });
+        d.scenes[0].photos.extend(away);
+        assert_eq!(d.photo_ids(), [ids[0]]);
     }
 
     #[test]

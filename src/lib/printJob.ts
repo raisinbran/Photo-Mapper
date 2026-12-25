@@ -183,7 +183,10 @@ export function buildPrintRequest(
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** One line about what the previewed page holds. */
+/**
+ * One line about what the previewed page holds. It is for the one-page publish only, where a
+ * second page can only be the photo key.
+ */
 export function previewLine(p: PrintPreview): string {
   const { photos, paths } = p.summary;
   const parts = [plural(photos, 'photo', 'photos')];
