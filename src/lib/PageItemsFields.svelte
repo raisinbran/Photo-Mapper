@@ -45,8 +45,10 @@
   }
 </script>
 
-<fieldset {disabled}>
-  <legend>On the page</legend>
+<!-- Shut until asked for, so the panel's settings fit a small window. -->
+<details>
+<summary>On the page</summary>
+<fieldset {disabled} aria-label="On the page">
   <label class="opt"><input type="checkbox" bind:checked={items.count} /> Photo count</label>
   <label class="opt"><input type="checkbox" bind:checked={items.dateRange} /> Dates the photos were taken</label>
   <label class="opt"><input type="checkbox" bind:checked={items.printDate} /> Print date</label>
@@ -92,22 +94,29 @@
     </label>
   {/if}
 </fieldset>
+</details>
 
 <style>
+  summary {
+    min-height: var(--control-height);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: calc(var(--control-height) - var(--space-2));
+    cursor: pointer;
+  }
   fieldset {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
     min-width: 0;
-    margin: 0;
+    margin: var(--space-2) 0 0;
     padding: 0;
     border: none;
     font-size: var(--text-sm);
-  }
-  legend {
-    margin-bottom: var(--space-2);
-    padding: 0;
-    font-weight: 600;
   }
   .opt {
     display: flex;
