@@ -50,8 +50,11 @@
     list_roots: () => [],
     list_drawings: () => opts.drawings || [],
     list_known_crs: () => [],
-    list_groups: () => [],
+    list_groups: () => opts.groups || [],
     list_print_sets: () => opts.printSets || [],
+    save_print_set_view: () => null,
+    set_print_set_project: ({ id, project }) => void ((opts.printSets || []).find((s) => s.id === id).project = project),
+    print_logo: () => null,
     prepare_print: ({ request }) => {
       const [w, h] = request.landscape ? [792, 612] : [612, 792];
       return {

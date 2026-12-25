@@ -8,7 +8,6 @@
     inTurn,
     MARGINS,
     pageKey,
-    PAPERS,
     PREVIEW_DELAY_MS,
     PREVIEW_FAILED,
     PRINT_TEXT_MAX,
@@ -20,6 +19,9 @@
   } from './printJob';
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
+  import PageItemsFields from './PageItemsFields.svelte';
+  import ProgressBar from './ProgressBar.svelte';
+  import PaperPicker from './PaperPicker.svelte';
   import type { PrintableMap } from './online';
   import { boxStyle, type PageLayout } from './publishView';
 
@@ -308,14 +310,7 @@
         <span>Subtitle</span>
         <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={settings.subtitle} placeholder="Optional" disabled={busy} />
       </label>
-      <label class="field">
-        <span>Paper</span>
-        <select bind:value={settings.paper} disabled={busy}>
-          {#each PAPERS as p (p.value)}
-            <option value={p.value}>{p.label}</option>
-          {/each}
-        </select>
-      </label>
+      <PaperPicker value={settings.paper} onchange={(paper) => (settings.paper = paper)} disabled={busy} />
       <label class="field">
         <span>Margins</span>
         <select bind:value={settings.margin} disabled={busy}>
@@ -335,6 +330,7 @@
           Portrait
         </label>
       </fieldset>
+      <PageItemsFields bind:items={settings.items} disabled={busy} />
       {@render picker?.()}
       <ImageryOption {map} bind:use={imagery} bind:planPrints disabled={busy} />
       {#if error ?? (image === 'failed' && preview)}
@@ -362,7 +358,7 @@
       />
     {/if}
     {#if stage !== 'done' && error === null && (stale || making)}
-      <span class="pub-updating">Updating…</span>
+      <div class="pub-updating"><ProgressBar label="Updating" /></div>
     {/if}
     {#if stage !== 'done'}
       <div class="pub-tools">{@render tools?.()}</div>
