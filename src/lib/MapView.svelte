@@ -22,7 +22,7 @@
   import type { PictureRun, PictureTimingOutcome } from './pictureBench';
   import { startPictureTiming } from './pictureTiming';
   import { loadForMarker, MarkerLoader, nearestCopy } from './thumbMarkers';
-  import { layoutPins, pinOrder, pinStep, splitZoom, stackPins, type Pin } from './pins';
+  import { newLayout, pinOrder, pinStep, restack, splitZoom, type Layout, type Pin } from './pins';
   import { buildPinElement, fillPinElement, PinLayer, type PinEntry } from './pinLayer';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
@@ -576,7 +576,7 @@
   }
 
   /** Every pin for the view's zoom and turn; only those in sight get an element. */
-  let laid: { key: string; pins: Pin[] } = { key: '', pins: [] };
+  let laid: (Layout & { key: string }) | null = null;
   let ordered: Located[] = [];
   let orderedFor: { points: Located[]; selectedId: number | null } | null = null;
 
@@ -588,25 +588,23 @@
     if (orderedFor?.points !== points || orderedFor.selectedId !== selectedId) {
       orderedFor = { points, selectedId };
       ordered = pinOrder(points, selectedId);
-      laid = { key: '', pins: [] };
+      laid = null;
     }
     const step = pinStep(map.getZoom(), map.getBearing());
     const size = pinSize();
     const key = `${step.zoom} ${step.bearing} ${size}`;
-    const relaid = laid.key !== key;
-    if (relaid) {
-      laid = { key, pins: layoutPins(ordered, { ...step, size }) };
-    }
+    const relaid = laid?.key !== key;
+    if (!laid || relaid) laid = { key, ...newLayout(ordered, { ...step, size }) };
     const margin = size * 2;
     const centreLon = map.getCenter().lng;
-    // On a turned map, which pin is lower depends on which copy of the world each is drawn on.
-    const restacked = (relaid || step.bearing !== 0) && stackPins(laid.pins, { ...step, size }, centreLon);
     const w = container.clientWidth;
     const h = container.clientHeight;
     const inSight = laid.pins.filter((pin) => {
       const at = map!.project([nearestCopy(pin.lon, centreLon), pin.lat]);
       return at.x > -margin && at.x < w + margin && at.y > -margin && at.y < h + margin;
     });
+    // On a turned map, which pin is lower depends on which copy of the world each is drawn on.
+    const restacked = restack(laid, inSight, centreLon);
     // Panning within the same pins changes nothing: MapLibre moves the markers itself.
     const before = pinLayer.shown;
     const same = !relaid && before.length === inSight.length && inSight.every((p) => pinLayer.pin(p.id) === p);
@@ -1004,7 +1002,7 @@
   $effect(() => {
     void selectedId;
     if (loaded) untrack(() => {
-      laid = { key: '', pins: [] };
+      laid = null;
       updatePins();
       renderPins();
     });

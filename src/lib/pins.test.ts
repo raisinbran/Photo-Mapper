@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Located } from './geo';
-import { layoutPins, pinOrder, pinStep, splitZoom, stackPins, worldPx, type PinView } from './pins';
+import { layoutPins, newLayout, pinOrder, pinStep, restack, splitZoom, stackPins, worldPx, type Layout, type PinView } from './pins';
+import { nearestCopy } from './thumbMarkers';
 
 const at = (id: number, lon: number, lat: number, taken: string | null = null): Located => ({
   id, lon, lat, taken, label: `SYN_${id}`, flagged: false, missing: false, rev: null, camera: null,
@@ -84,6 +85,54 @@ describe('layoutPins', () => {
     const pts = Array.from({ length: 500 }, (_, i) => at(i, ((i * 37) % 101) * deg(5), ((i * 53) % 89) * deg(5)));
     const ids = layoutPins(pts, view).flatMap((p) => p.members.map((m) => m.id));
     expect(ids.sort((a, b) => a - b)).toEqual(pts.map((p) => p.id));
+  });
+});
+
+describe('restack', () => {
+  // Scattered over the whole world, both sides of the 180° meridian included.
+  const pts = Array.from({ length: 1000 }, (_, i) => at(i, ((i * 137.508) % 360) - 180, ((i * 53) % 121) - 60));
+  const turned: PinView = { zoom: 5, bearing: 45, size: 56 };
+  const inSight = (laid: Layout, centre: number, half: number) =>
+    laid.pins.filter((p) => Math.abs(nearestCopy(p.lon, centre) - centre) <= half);
+  /** Back to front, as the map draws them with this centre. */
+  const drawn = (pins: Layout['pins']) => [...pins].sort((a, b) => a.front - b.front).map((p) => p.id);
+  const expected = (laid: Layout, centre: number, half: number) => {
+    const fresh = { ...laid, pins: laid.pins.map((p) => ({ ...p })) };
+    stackPins(fresh.pins, laid.view, centre);
+    return drawn(inSight(fresh, centre, half));
+  };
+
+  it('keeps a turned map in order all the way round the world, sorting only a few times', () => {
+    const laid = newLayout(pts, turned);
+    let sorts = 0;
+    for (let centre = -180; centre <= 540; centre += 1.5) {
+      const seen = inSight(laid, centre, 15);
+      if (restack(laid, seen, centre)) sorts++;
+      expect(drawn(seen)).toEqual(expected(laid, centre, 15));
+    }
+    // 481 frames over two turns of the world: once for about every 165°, not once a frame.
+    expect(sorts).toBeGreaterThan(0);
+    expect(sorts).toBeLessThanOrEqual(6);
+  });
+
+  it('sorts again as soon as a pin in sight moves to another copy of the world', () => {
+    // The whole world is in sight, so every pin that changes copy does so in view.
+    const wide = { ...turned, zoom: 1 };
+    const laid = newLayout(pts, wide);
+    for (let centre = 0; centre <= 360; centre += 5) {
+      const seen = inSight(laid, centre, 180);
+      restack(laid, seen, centre);
+      expect(drawn(seen)).toEqual(expected(laid, centre, 180));
+    }
+  });
+
+  it('never sorts with north up, where the copy does not change the order', () => {
+    const laid = newLayout(pts, { ...turned, bearing: 0 });
+    for (let centre = -180; centre <= 180; centre += 10) {
+      const seen = inSight(laid, centre, 180);
+      expect(restack(laid, seen, centre)).toBe(false);
+      expect(drawn(seen)).toEqual(expected(laid, centre, 180));
+    }
   });
 });
 

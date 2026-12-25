@@ -2,6 +2,7 @@
 // mostly hidden share one. Worked out in map pixels, so it does not change while the map is panned.
 
 import type { Located } from './geo';
+import { nearestCopy } from './thumbMarkers';
 
 export type Pin = {
   /** The photo pictured, and whose position the pin marks. */
@@ -116,24 +117,40 @@ export function layoutPins(ordered: Located[], view: PinView): Pin[] {
  * draws each pin on the copy of the world nearest `centreLon`, so the height is that copy's: on a
  * turned map another copy of a pin across the 180° meridian is higher or lower.
  */
-export function stackPins(pins: Pin[], view: PinView, centreLon: number): boolean {
-  let changed = false;
+export function stackPins(pins: Pin[], view: PinView, centreLon: number): void {
   const world = 512 * 2 ** view.zoom;
   const rad = (view.bearing * Math.PI) / 180;
-  const centre = worldPx(centreLon, 0, world)[0];
   pins
     .map((pin, i) => {
-      let [x, y] = worldPx(pin.lon, pin.lat, world);
-      x -= world * Math.round((x - centre) / world);
+      const x = (nearestCopy(pin.lon, centreLon) / 360) * world;
+      const y = worldPx(pin.lon, pin.lat, world)[1];
       return { pin, i, height: y * Math.cos(rad) - x * Math.sin(rad) };
     })
     .sort((a, b) => a.height - b.height || b.i - a.i)
-    .forEach(({ pin }, z) => {
-      if (pin.front === z + 1) return;
-      pin.front = z + 1;
-      changed = true;
-    });
-  return changed;
+    .forEach(({ pin }, z) => (pin.front = z + 1));
+}
+
+/** Pins as laid out for a view, and the centre their stacking was last worked out for. */
+export type Layout = { pins: Pin[]; view: PinView; centreLon: number };
+
+/** Lays the pins out for a view. */
+export function newLayout(ordered: Located[], view: PinView): Layout {
+  return { pins: layoutPins(ordered, view), view, centreLon: 0 };
+}
+
+/**
+ * Numbers the pins again if those in sight are out of order with the map centred on `centreLon`,
+ * and says whether it did. Called on every frame of a move, so it does not sort unless it must: the
+ * order holds while the pins in sight are all drawn the same number of worlds from where they were
+ * when numbered, and at north up it never depends on the copy.
+ */
+export function restack(laid: Layout, inSight: Pin[], centreLon: number): boolean {
+  if (laid.view.bearing === 0) return false;
+  const worlds = (p: Pin) => Math.round((nearestCopy(p.lon, centreLon) - nearestCopy(p.lon, laid.centreLon)) / 360);
+  if (inSight.every((p) => worlds(p) === worlds(inSight[0]))) return false;
+  stackPins(laid.pins, laid.view, centreLon);
+  laid.centreLon = centreLon;
+  return true;
 }
 
 /** The zoom at which a pin's photos first need more than one pin, or null if they never do. */
