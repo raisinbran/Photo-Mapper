@@ -223,14 +223,20 @@ async function capture(
 
 /** Waits until the view shows the picture to take, however long the app stays out of sight. */
 async function shown(host: GoogleHost, view: Parameters<typeof api.showGoogleView>[0], note: string): Promise<void> {
+  let said = note;
   for (;;) {
     if (host.stopped()) throw STOPPED;
-    host.capturing(note);
+    host.capturing(said);
     const answer = await api.showGoogleView(view);
-    if (answer === 'ready') return;
+    if (answer === 'ready') {
+      if (said !== note) host.capturing(note);
+      return;
+    }
     if (answer === 'waiting') {
       throw "Google's map did not finish loading. Check the connection, or untick \"Include the map imagery\" and make the page again.";
     }
-    host.capturing(PAUSED);
+    // Kept until the view is seen again, or the note would be replaced before anyone could read it.
+    said = PAUSED;
+    host.capturing(said);
   }
 }

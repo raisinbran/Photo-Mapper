@@ -177,7 +177,12 @@ describe('captureGoogle', () => {
     capture.mockResolvedValue(true);
     const { h, notes } = host();
     await captureGoogle(h, { print: req() });
-    expect(notes.filter((n) => n === PAUSED)).toHaveLength(2);
+    // Once paused, the note stays until the view is seen again.
+    const first = notes.indexOf(PAUSED);
+    const last = notes.lastIndexOf(PAUSED);
+    expect(first).toBeGreaterThan(-1);
+    expect(notes.slice(first, last + 1).every((n) => n === PAUSED)).toBe(true);
+    expect(notes[last + 1]).toMatch(/picture 1 of/);
     expect(show.mock.calls[2][0]).toEqual(show.mock.calls[0][0]);
     expect(capture).toHaveBeenCalledTimes(show.mock.calls.length - 2);
   });
