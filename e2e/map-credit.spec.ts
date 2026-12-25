@@ -23,6 +23,8 @@ test('the aerial credit is one small line in the corner, with the rest behind a 
   await expect(credit).not.toContainText(FULL);
   const map = (await page.locator('.map').boundingBox())!;
   const closed = (await credit.boundingBox())!;
+  // Owner rule: the text is no larger than Google's own credit, which is 10px.
+  expect(await credit.locator('p.line').evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeLessThan(10);
   expect(closed.height).toBeLessThan(24);
   expect(closed.width).toBeLessThan(map.width / 2);
   const gap = map.y + map.height - (closed.y + closed.height);
