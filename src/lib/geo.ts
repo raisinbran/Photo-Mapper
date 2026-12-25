@@ -21,7 +21,10 @@ const mercatorY = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (Math.max(-89
 /** Whether the point is inside the turned view's corners, on the flat map, in any world copy. */
 function inQuad(a: Located, quad: [number, number][]): boolean {
   const ys = mercatorY(a.lat);
-  return [-360, 0, 360].some((world) => {
+  // The corners can be any number of worlds from the point's stored longitude, after long pans.
+  const mid = quad.reduce((sum, [x]) => sum + x, 0) / quad.length;
+  const near = 360 * Math.round((mid - a.lon) / 360);
+  return [near - 360, near, near + 360].some((world) => {
     const x = a.lon + world;
     let inside = false;
     for (let i = 0, j = quad.length - 1; i < quad.length; j = i++) {

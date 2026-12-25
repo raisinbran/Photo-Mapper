@@ -90,9 +90,11 @@ describe('inBounds on a turned view', () => {
     expect(inBounds(at(8, 8), view)).toBe(false);
   });
 
-  it('finds a point in another world copy of the view', () => {
-    const over = { ...view, quad: view.quad.map(([x, y]) => [x + 180, y] as [number, number]) };
-    expect(inBounds(at(-179, 0), over)).toBe(true);
+  it('finds a point in another world copy of the view, however far it was panned', () => {
+    for (const shift of [180, 540, 900, -900]) {
+      const over = { ...view, quad: view.quad.map(([x, y]) => [x + shift, y] as [number, number]) };
+      expect(inBounds(at(-179, 0), over), `${shift}`).toBe(true);
+    }
   });
 });
 
