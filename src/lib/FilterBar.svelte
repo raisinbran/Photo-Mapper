@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import type { PhotoGroup } from './api';
   import type { Bounds } from './geo';
   import { isActive, noFilters, type Filters } from './filters';
@@ -16,8 +16,12 @@
     takearea?: () => Bounds | string;
     /** Moves the map to show the area that is set. */
     onshowarea?: (area: Bounds) => void;
+    /** Controls that share the search row, at its end. */
+    trailing?: Snippet;
+    /** Leaves the match count to the page, which shows its own. */
+    countShown?: boolean;
   };
-  let { filters = $bindable(), cameras, matched, total, groups = [], takearea, onshowarea }: Props = $props();
+  let { filters = $bindable(), cameras, matched, total, groups = [], takearea, onshowarea, trailing, countShown = false }: Props = $props();
 
   let areaNote = $state<string | null>(null);
   let areaBox = $state<HTMLElement>();
@@ -60,6 +64,17 @@
     return [f.camera !== '', f.project !== null, dates && f.from !== '', dates && f.to !== '', f.undated !== 'hide', f.area !== null, f.tags.length > 0].filter(Boolean).length;
   }
 
+  const notes = $derived(
+    [
+      filters.undated === 'only'
+        ? 'From and To are ignored.'
+        : filters.undated === 'hide' && (filters.from !== '' || filters.to !== '')
+          ? 'Photos without a date are hidden.'
+          : null,
+      filters.tags.length > 1 ? 'Photos need every chosen tag.' : null,
+      filters.area ? 'Photos without a location are hidden.' : null,
+    ].filter((n) => n !== null),
+  );
   const projects = $derived(groups.filter((g) => g.kind === 'project'));
   const tags = $derived(groups.filter((g) => g.kind === 'tag'));
   const projectValue = $derived(filters.project === null ? '' : String(filters.project));
@@ -83,6 +98,9 @@
   </button>
   {#if isActive(filters)}
     <button onclick={clearAll}>Clear</button>
+  {/if}
+  {#if trailing}
+    <div class="trailing">{@render trailing()}</div>
   {/if}
   {#if open}
     <div class="more-filters" id={moreId}>
@@ -169,20 +187,10 @@
     </div>
   {/if}
 </div>
-<p class="hint" class:empty={!isActive(filters)} role="status">
+<p class="hint" class:empty={!isActive(filters) || (countShown && notes.length === 0)} role="status">
   {#if isActive(filters)}
-    {matched} of {total} match.
-    {#if filters.undated === 'only'}
-      From and To are ignored.
-    {:else if filters.undated === 'hide' && (filters.from !== '' || filters.to !== '')}
-      Photos without a date are hidden.
-    {/if}
-    {#if filters.tags.length > 1}
-      Photos need every chosen tag.
-    {/if}
-    {#if filters.area}
-      Photos without a location are hidden.
-    {/if}
+    {#if !countShown}{matched} of {total} match.{/if}
+    {notes.join(' ')}
   {/if}
 </p>
 
@@ -225,6 +233,19 @@
   .search {
     /* Small enough to share its row with More filters in the narrowest column. */
     flex: 1 1 5rem;
+    max-width: 28rem;
+  }
+  .trailing {
+    display: flex;
+    min-width: 0;
+    margin-left: auto;
+  }
+  /* Fields as wide as what they hold, not as wide as the panel. */
+  .more-filters select {
+    width: 11rem;
+  }
+  .dates input {
+    width: 9.5rem;
   }
   /* The box's placeholder says it on screen; this keeps the label for screen readers. */
   .name {
@@ -252,17 +273,16 @@
     /* Open filters scroll rather than push the list off the column. */
     max-height: 30vh;
     overflow-y: auto;
-    /* Room for a focus ring, which a scrolling box cuts off; the margin takes the room back. */
-    padding: var(--space-1);
-    margin: calc(-1 * var(--space-1));
+    /* Room for the focus ring, which a scrolling box would otherwise cut off. */
+    margin: calc(-1 * var(--focus-room));
+    padding: var(--focus-room);
   }
   /* From and To share one row, so the open filters stay short, and each take a row of their own
      where the panel is too narrow to show a whole date in both (seen cut to "mm/dd/y" at 1000 px). */
   .dates {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: var(--space-2);
-    flex: 1 1 100%;
     min-width: 0;
   }
   /* macOS shows today as an empty box's hint, and after a screen switch draws it in the full text
@@ -295,8 +315,10 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-1);
-    max-height: calc(2 * var(--control-height) + var(--space-1));
+    max-height: calc(2 * var(--control-height) + var(--space-1) + 2 * var(--focus-room));
     overflow-y: auto;
+    margin: calc(-1 * var(--focus-room));
+    padding: var(--focus-room);
     min-width: 0;
     max-width: 100%;
   }

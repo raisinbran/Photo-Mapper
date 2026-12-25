@@ -19,9 +19,18 @@ describe('sortPoints', () => {
     expect(ids(sortPoints(all, 'added'))).toEqual([1, 2, 3, 4]);
     expect(all).toEqual(copy);
   });
-  it('sorts by date either way, with undated photos last and ties by order added', () => {
+  it('orders photos from one day by the time they were taken', () => {
+    const day = [['10:00:00', 1], ['08:30:00', 2], ['16:05:00', 3]].map(([time, id]) => ({
+      ...pt(id as number, `p${id}`, null, '2024-06-01'),
+      takenAt: `2024:06:01 ${time}`,
+    }));
+    expect(ids(sortPoints(day, 'taken-asc'))).toEqual([2, 1, 3]);
+    expect(ids(sortPoints(day, 'taken-desc'))).toEqual([3, 1, 2]);
+  });
+
+  it('sorts by date either way, with undated photos last and ties following the direction', () => {
     expect(ids(sortPoints(all, 'taken-asc'))).toEqual([1, 2, 4, 3]);
-    expect(ids(sortPoints(all, 'taken-desc'))).toEqual([2, 4, 1, 3]);
+    expect(ids(sortPoints(all, 'taken-desc'))).toEqual([4, 2, 1, 3]);
   });
   it('sorts file names by number value and letter case (accents as the test locale sees them)', () => {
     expect(ids(sortPoints(all, 'name-asc'))).toEqual([3, 1, 2, 4]);
