@@ -2576,6 +2576,7 @@ mod tests {
                 landscape: false,
                 margin_pt: 36.0,
             },
+            bearing: 0.0,
             extent: print::Extent {
                 west: 0.0,
                 south: 0.0,
