@@ -59,7 +59,7 @@ for (const [width, height] of [
     await open(page);
     const search = page.getByRole('searchbox', { name: 'File name contains' });
     await search.fill('002');
-    await expect(page.locator('.photos').getByText(/of 1000 match/)).toBeVisible();
+    await expect(page.locator('.photos').getByText(/ of 1,000/)).toBeVisible();
     expect((await search.boundingBox())!.width).toBeGreaterThanOrEqual(150);
     // Each button keeps its label on one line.
     for (const name of [/^More filters/, /^Clear$/]) {
@@ -157,4 +157,45 @@ test('Show on map leaves the page with that photo selected', async ({ page }) =>
   await page.getByRole('button', { name: 'Show on map' }).click();
   await expect(page.getByRole('option', { name: /SYN_0003/ })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('button', { name: 'Map', exact: true })).toHaveAttribute('aria-current', 'page');
+});
+
+test('a click selects and deselects, Escape puts everything down, and a double click shows the photo large', async ({ page }) => {
+  await openApp(page);
+  await open(page);
+  const tiles = page.getByRole('listbox', { name: 'All photos' }).getByRole('option');
+  await tiles.first().click();
+  await expect(page.getByText('1 selected')).toBeVisible();
+  await page.waitForTimeout(600);
+  await tiles.first().click();
+  await expect(page.getByText('1 selected')).toBeHidden();
+  await page.getByRole('button', { name: 'Select all' }).click();
+  await page.getByRole('button', { name: 'Clear selection' }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Clear selection (Esc)');
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('6 selected')).toBeHidden();
+  await tiles.nth(1).dblclick();
+  const viewer = page.getByRole('dialog', { name: 'SYN_0002.jpg' });
+  await expect(viewer).toBeVisible();
+  expect(await calls(page, 'photo_view')).toEqual([{ id: 2 }]);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('dialog', { name: 'SYN_0003.jpg' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(page.getByText('1 selected')).toBeVisible();
+});
+
+test('coming back to Photos finds it as it was left, with its pictures already there', async ({ page }) => {
+  await openApp(page);
+  await open(page);
+  const tiles = page.getByRole('listbox', { name: 'All photos' }).getByRole('option');
+  await expect(tiles.locator('img')).toHaveCount(6);
+  await tiles.first().click();
+  const pictures = () => tiles.locator('img').evaluateAll((all) => all.map((i) => (i as HTMLImageElement).src));
+  const before = await pictures();
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  await expect(tiles.first()).toBeHidden();
+  await open(page);
+  // Read at once, with no waiting: the same pictures, not new ones.
+  expect(await pictures()).toEqual(before);
+  await expect(page.getByText('1 selected')).toBeVisible();
 });
