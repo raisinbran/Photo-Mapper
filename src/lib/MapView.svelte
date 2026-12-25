@@ -14,21 +14,16 @@
   import MapControls from './MapControls.svelte';
   import { wrapBearing } from './turn';
   import type { Located } from './geo';
-  import { coLocated, percentile, type Bounds } from './geo';
+  import { percentile, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
   import MapCredit from './MapCredit.svelte';
   import { api } from './api';
-  import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
-  import { HoverTracker, hoverCardAnchor } from './hover';
-  import { hoverTiming } from './hoverTiming.svelte';
-  import ClusterPreview from './ClusterPreview.svelte';
   import type { PictureRun, PictureTimingOutcome } from './pictureBench';
   import { startPictureTiming } from './pictureTiming';
   import { loadForMarker, MarkerLoader, nearestCopy } from './thumbMarkers';
-  import { layoutPins, pinOrder, pinStep, splitZoom, type Pin } from './pins';
+  import { newLayout, pinOrder, pinStep, restack, splitZoom, type Layout, type Pin } from './pins';
   import { buildPinElement, fillPinElement, PinLayer, type PinEntry } from './pinLayer';
-  import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
@@ -506,120 +501,26 @@
   const MOVE_MS = 500;
   // Room for a picture on every pin in sight.
   const thumbs = new ThumbCache((id) => api.thumbnail(id), 600);
-  let hover = $state<{ p: Located; shared: number; x: number; y: number; below: boolean; aim: number } | null>(null);
-
-  function hideHover() {
-    if (hover) hoverTiming.close(hover.p.id);
-    hover = null;
-  }
-
-  /** When the pointer last moved over the map or a picture on it; a hover card is timed from here. */
-  let pointerAt = 0;
-  const notePointer = (e: PointerEvent) => {
-    pointerAt = e.timeStamp;
-  };
-
-  /** Shows the card for the photo under the pointer, on the world copy under the pointer. */
-  function showHover({ id, shift, lift }: { id: number; shift: number; lift: number }) {
-    const p = points.find((x) => x.id === id);
-    if (!map || !p || stack) return;
-    const { x, y: dotY } = map.project([p.lon + shift, p.lat]);
-    // A 13rem card with a 9rem picture and the name under it.
-    const half = 110;
-    const { y, below } = hoverCardAnchor(dotY, lift, 194);
-    const w = container.clientWidth;
-    const cardX = Math.min(Math.max(x, half), w - half);
-    hover = {
-      p,
-      shared: coLocated(points, p.lon, p.lat).length,
-      x: cardX,
-      y,
-      below,
-      aim: x - cardX,
-    };
-    hoverTiming.begin(id, pointerAt);
-  }
-
-  const tracker = new HoverTracker(showHover, hideHover);
-
-  let clusterCard = $state<{
-    items: { id: number; rev: string | null; label: string }[];
-    count: number;
-    x: number;
-    y: number;
-    below: boolean;
-    aim: number;
-  } | null>(null);
-
-  async function loadClusterIds(t: ClusterTarget): Promise<number[]> {
-    return (pinLayer.pin(t.clusterId)?.members ?? []).slice(0, CLUSTER_PREVIEW_MAX).map((p) => p.id);
-  }
-
-  function showCluster(t: ClusterTarget, ids: number[]) {
-    if (!map || stack) return;
-    const items = ids.flatMap((id) => {
-      const p = points.find((x) => x.id === id);
-      return p ? [{ id: p.id, rev: p.rev, label: p.label }] : [];
-    });
-    if (items.length === 0) return;
-    const { x, y: tipY } = map.project([t.lon + t.shift, t.lat]);
-    const cardX = clampCardX(x, 142, container.clientWidth);
-    const below = tipY - pinHeight() < 154;
-    clusterCard = {
-      items,
-      count: t.count,
-      x: cardX,
-      y: below ? tipY : tipY - pinHeight(),
-      below,
-      aim: x - cardX,
-    };
-  }
-
-  const clusterTracker = new ClusterHover(loadClusterIds, showCluster, () => (clusterCard = null));
-  const leaveHover = () => {
-    tracker.leave();
-    clusterTracker.leave();
-  };
-
   const POPOVER_HALF = 150;
   /** A pin's picture with its frame, in rem at size 1, and the pointer under it in px. */
   const PIN_REM = 3.5;
-  const PIN_TAIL_PX = 7;
+  /** How long a pin takes to fade away, as its CSS transition does; timed from Photos on a Mac. */
+  const PIN_FADE_OUT_MS = 250;
+  /** The pointer under a pin, as `--pin-tail` sizes it. */
+  const pinTail = (size: number) => Math.max(9, size * 0.18);
   const pinSize = () => {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
     return (Number.isFinite(root) && root > 0 ? root : 16) * PIN_REM * pinScale;
   };
-  const pinHeight = () => pinSize() + PIN_TAIL_PX;
+  const pinHeight = () => pinSize() + pinTail(pinSize());
 
-  /** The pin the pointer is over; its card goes if the pin does. */
-  let pinUnderPointer: number | null = null;
   /** Where the pointer went down, to tell a click on a pin from a drag that starts on one. */
   let pressedAt: { x: number; y: number } | null = null;
-
-  function enterPin(id: number) {
-    const pin = pinLayer.pin(id);
-    if (!map || !pin || map.isMoving()) return;
-    pinUnderPointer = id;
-    const drawn = nearestCopy(pin.lon, map.getCenter().lng);
-    if (pin.members.length === 1) {
-      clusterTracker.leave();
-      tracker.move(id, drawn - pin.lon, pinHeight());
-    } else {
-      tracker.leave();
-      clusterTracker.move({ clusterId: id, count: pin.members.length, lon: pin.lon, lat: pin.lat, shift: drawn - pin.lon });
-    }
-  }
-
-  function leavePin() {
-    pinUnderPointer = null;
-    leaveHover();
-  }
 
   /** A single photo is selected; several are zoomed apart, or listed when no zoom would part them. */
   function openPin(id: number) {
     const pin = pinLayer.pin(id);
     if (!map || !pin) return;
-    leavePin();
     if (pin.members.length === 1) {
       onselect(id);
       return;
@@ -644,8 +545,6 @@
     create(pin) {
       const entry = buildPinElement() as MapPin;
       const id = pin.id;
-      entry.el.addEventListener('pointerenter', () => enterPin(id));
-      entry.el.addEventListener('pointerleave', leavePin);
       entry.el.addEventListener('pointerdown', (e) => (pressedAt = { x: e.clientX, y: e.clientY }));
       entry.el.addEventListener('click', (e) => {
         // The map's own click handling must not also run for this click.
@@ -662,21 +561,22 @@
       fill(e, pin);
     },
     remove(e) {
-      // Fades where it stands rather than blinking out; it takes no pointer meanwhile.
+      // Fades where it stands, under the pins that stay; it takes no pointer meanwhile.
       e.el.classList.add('leaving');
+      e.el.style.zIndex = '0';
       const marker = e.marker;
-      setTimeout(() => marker.remove(), 150);
+      setTimeout(() => marker.remove(), PIN_FADE_OUT_MS);
     },
   });
 
   function fill(e: MapPin, pin: Pin) {
     const p = pin.members[0];
     fillPinElement(e, pin, thumbs.peek(p.id, p.rev), selectedId);
-    e.el.style.zIndex = String(100000 - pin.rank);
+    e.el.style.zIndex = String(pin.front);
   }
 
   /** Every pin for the view's zoom and turn; only those in sight get an element. */
-  let laid: { key: string; pins: Pin[] } = { key: '', pins: [] };
+  let laid: (Layout & { key: string }) | null = null;
   let ordered: Located[] = [];
   let orderedFor: { points: Located[]; selectedId: number | null } | null = null;
 
@@ -688,17 +588,13 @@
     if (orderedFor?.points !== points || orderedFor.selectedId !== selectedId) {
       orderedFor = { points, selectedId };
       ordered = pinOrder(points, selectedId);
-      laid = { key: '', pins: [] };
+      laid = null;
     }
     const step = pinStep(map.getZoom(), map.getBearing());
     const size = pinSize();
     const key = `${step.zoom} ${step.bearing} ${size}`;
-    const relaid = laid.key !== key;
-    if (relaid) {
-      laid = { key, pins: layoutPins(ordered, { ...step, size }) };
-      // The card was about a pin that may no longer exist.
-      if (pinUnderPointer !== null) leavePin();
-    }
+    const relaid = laid?.key !== key;
+    if (!laid || relaid) laid = { key, ...newLayout(ordered, { ...step, size }) };
     const margin = size * 2;
     const centreLon = map.getCenter().lng;
     const w = container.clientWidth;
@@ -707,10 +603,15 @@
       const at = map!.project([nearestCopy(pin.lon, centreLon), pin.lat]);
       return at.x > -margin && at.x < w + margin && at.y > -margin && at.y < h + margin;
     });
+    // On a turned map, which pin is lower depends on which copy of the world each is drawn on.
+    const restacked = restack(laid, inSight, centreLon);
     // Panning within the same pins changes nothing: MapLibre moves the markers itself.
     const before = pinLayer.shown;
     const same = !relaid && before.length === inSight.length && inSight.every((p) => pinLayer.pin(p.id) === p);
-    if (same) return;
+    if (same) {
+      if (restacked) renderPins();
+      return;
+    }
     pinLayer.show(inSight);
     loadPinPictures();
   }
@@ -985,7 +886,6 @@
     m.on('movestart', () => {
       onmoving?.();
       stack = null;
-      leavePin();
     });
     m.on('moveend', () => {
       // First, before any picture is put back: the picture timing test measures from here.
@@ -999,7 +899,6 @@
     m.on('click', () => closeStack());
     m.on('resize', () => {
       closeStack();
-      leavePin();
       if (loaded) {
         updatePins();
         loadPinPictures();
@@ -1016,25 +915,11 @@
         embedResizeTimer = setTimeout(embedAfterMove, 200);
       }
     });
-    m.on('mousedown', leavePin);
     const themeWatch = new MutationObserver(applyPalette);
     themeWatch.observe(document.documentElement, { attributeFilter: ['data-theme'] });
-    // Picture loading that gave way to a hover card starts again shortly after the last card goes,
-    // not between two cards the pointer is sliding across.
-    let resume: ReturnType<typeof setTimeout> | undefined;
-    const stopWatchingCards = thumbs.onForegroundIdle(() => {
-      clearTimeout(resume);
-      resume = setTimeout(() => {
-        if (!thumbs.foregroundActive) loadPinPictures();
-      }, 250);
-    });
     return () => {
-      clearTimeout(resume);
-      stopWatchingCards();
       startGuard.dispose();
       themeWatch.disconnect();
-      tracker.leave();
-      clusterTracker.leave();
       pictureRun?.stop('The map was closed while the test was running.');
       markerLoader.stop();
       pinLayer.clear();
@@ -1052,8 +937,6 @@
   $effect(() => {
     if (!loaded) return;
     stack = null;
-    tracker.leave();
-    clusterTracker.leave();
     pictureRun?.stop('The photos changed while the test was running.');
     markerLoader.forgetMissing();
     void points;
@@ -1093,7 +976,6 @@
     void pinScale;
     untrack(() => {
       stack = null;
-      leavePin();
       // The page's own size for a pin is set before the layout reads it.
       container?.style.setProperty('--pin-scale', String(pinScale));
       if (loaded) updatePins();
@@ -1120,7 +1002,7 @@
   $effect(() => {
     void selectedId;
     if (loaded) untrack(() => {
-      laid = { key: '', pins: [] };
+      laid = null;
       updatePins();
       renderPins();
     });
@@ -1315,7 +1197,6 @@
       },
       reads: () => markerLoader.reads,
       hidden: () => document.hidden || container.clientWidth === 0 || container.clientHeight === 0,
-      hoverOpen: () => thumbs.foregroundActive,
       onInput: (fn) => {
         const types = ['pointerdown', 'wheel', 'keydown', 'touchstart'] as const;
         for (const t of types) container.addEventListener(t, fn, { capture: true });
@@ -1378,11 +1259,7 @@
   }
 </script>
 
-<svelte:window onmessage={embedMessage} onkeydown={(e) => {
-    if (e.key !== 'Escape') return;
-    tracker.dismiss();
-    clusterTracker.dismiss();
-  }} />
+<svelte:window onmessage={embedMessage} />
 {#if embedPages.length > 0}
   <div class="embed" aria-hidden="true" bind:this={embedBox}>
     {#each embedPages as page (page.key)}
@@ -1407,8 +1284,6 @@
   bind:clientWidth={mapWidth}
   role="region"
   aria-label={label}
-  onpointerovercapture={notePointer}
-  onpointermovecapture={notePointer}
   onpointermove={hintPointer}
   onpointerdown={hintPointer}
   onpointerleave={hintPointer}
@@ -1473,32 +1348,6 @@
     {/if}
   </div>
   {/if}
-{/if}
-{#if hover && !stack}
-  <HoverPreview
-    cache={thumbs}
-    id={hover.p.id}
-    rev={hover.p.rev}
-    label={hover.p.label}
-    shared={hover.shared}
-    x={hover.x}
-    y={hover.y}
-    below={hover.below}
-    aim={hover.aim}
-    onshown={(id, cached, at) => hoverTiming.shown(id, cached, at)}
-    onnone={(id) => hoverTiming.none(id)}
-  />
-{/if}
-{#if clusterCard && !stack}
-  <ClusterPreview
-    cache={thumbs}
-    items={clusterCard.items}
-    count={clusterCard.count}
-    x={clusterCard.x}
-    y={clusterCard.y}
-    below={clusterCard.below}
-    aim={clusterCard.aim}
-  />
 {/if}
 {#if stack}
   <StackPopover
@@ -1652,31 +1501,48 @@
     text-align: center;
     color: var(--color-danger);
   }
+  /* The pins stack among themselves here, under the map's cards and controls. */
+  :global(.maplibregl-canvas-container) {
+    isolation: isolate;
+  }
   /* A photo pin: the picture in a frame, with a pointer down to the place. MapLibre owns the
      element's transform and position, so the look is all on its children. */
+  /* Pointing at a pin brings it in front of the pins over it and deepens its shadow, so the person
+     sees what a click will pick. MapView sets each pin's order inline, hence `!important`. Only the
+     frame and its pointer take the mouse: the empty corners beside the pointer belong to whatever
+     is under. */
+  :global(.pm-pin:not(.leaving):hover) {
+    z-index: 100000 !important;
+    filter: var(--shadow-pin-hover);
+  }
   :global(.pm-pin) {
     --pin: calc(3.5rem * var(--pin-scale, 1));
+    --pin-tail: max(9px, calc(var(--pin) * 0.18));
     cursor: pointer;
     width: var(--pin);
-    height: calc(var(--pin) + 7px);
-    filter: var(--shadow-bubble);
+    height: calc(var(--pin) + var(--pin-tail));
+    filter: var(--shadow-pin);
+    transition: filter 120ms ease-out;
+    pointer-events: none;
   }
   :global(.pm-pin-frame) {
+    pointer-events: auto;
     position: relative;
     width: var(--pin);
     height: var(--pin);
     padding: 3px;
-    border-radius: var(--radius-control);
+    border-radius: calc(var(--pin) * 0.13);
     background: var(--color-pin-frame);
-    animation: pm-pin-in 150ms ease-out;
+    animation: pm-pin-in 200ms ease-out;
   }
   :global(.pm-pin-frame::after) {
     content: '';
     position: absolute;
     left: 50%;
-    top: 100%;
+    /* A pixel under the frame, so no seam shows between the two. */
+    top: calc(100% - 1px);
     transform: translateX(-50%);
-    border: 7px solid transparent;
+    border: calc(var(--pin-tail) + 1px) solid transparent;
     border-bottom: 0;
     border-top-color: var(--color-pin-frame);
   }
@@ -1685,7 +1551,8 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    border-radius: 3px;
+    border-radius: calc(var(--pin) * 0.13 - 3px);
+    animation: pm-pin-in 200ms ease-out;
   }
   :global(.pm-pin.selected .pm-pin-frame) {
     background: var(--color-accent);
@@ -1694,33 +1561,49 @@
     border-top-color: var(--color-accent);
   }
   /* The number of photos, in the picture's lower left corner, as in Photos on a Mac. */
-  :global(.pm-pin-count) {
+  :global(.pm-pin-count),
+  :global(.pm-pin-count-going) {
     position: absolute;
-    left: 5px;
+    left: 7px;
     bottom: 5px;
-    min-width: 1.25rem;
-    padding: 0 var(--space-1);
-    border-radius: var(--radius-control);
-    background: var(--color-accent);
-    color: var(--color-on-accent);
-    font-size: var(--text-xs);
-    font-weight: 600;
-    line-height: 1.25rem;
-    text-align: center;
+    color: var(--color-pin-count);
+    font-size: var(--text-sm);
+    font-weight: 700;
+    line-height: 1;
+    text-shadow: var(--shadow-pin-count);
+    animation: pm-pin-in 250ms ease-in-out;
   }
-  :global(.pm-pin.leaving) {
-    pointer-events: none;
+  :global(.pm-pin-count-going) {
     opacity: 0;
-    transition: opacity 150ms ease-in;
+    animation: pm-pin-out 250ms ease-in-out;
+  }
+  /* The fade is on the child: MapLibre sets the marker element's own opacity inline. */
+  :global(.pm-pin.leaving .pm-pin-frame) {
+    pointer-events: none;
+  }
+  :global(.pm-pin.leaving .pm-pin-frame) {
+    opacity: 0;
+    transition: opacity 250ms ease-in-out;
   }
   @keyframes -global-pm-pin-in {
     from {
       opacity: 0;
     }
   }
+  @keyframes -global-pm-pin-out {
+    from {
+      opacity: 1;
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
-    :global(.pm-pin-frame) {
+    :global(.pm-pin),
+    :global(.pm-pin-frame),
+    :global(.pm-pin.leaving .pm-pin-frame),
+    :global(.pm-pin img),
+    :global(.pm-pin-count),
+    :global(.pm-pin-count-going) {
       animation: none;
+      transition: none;
     }
   }
 </style>
