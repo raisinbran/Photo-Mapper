@@ -50,7 +50,7 @@
   --color-control-hover: #e2e5ea;
   --color-text: #1f2328;
   --color-text-muted: #4e5560;
-  /* The app icon's bright blue (#20b8f0) is too light for text and lines on a light surface. */
+  /* The Dark theme's bright blue (#20b8f0) is too light for text and lines on a light surface. */
   --color-accent: #0077b6;
   /* Links and pressed tags: a shade darker, to reach AA as text on the grey surfaces too. */
   --color-accent-text: #0070ad;
