@@ -1,2 +1,2 @@
-Kind: patch
-Change: Photo pins have a larger pointer, and pins and their counts fade smoothly as they split and join while zooming (#290).
+Kind: minor
+Change: Photo pins have a larger pointer and fade smoothly as they split and join while zooming, and pointing at one brings it forward instead of opening a popup (#290).

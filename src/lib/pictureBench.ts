@@ -1,8 +1,6 @@
 // A diagnostic for the small map pictures: how long after the map reports that the camera stopped
 // until every picture chosen for the new view is on the map with its image decoded, seen on a
-// later animation frame. It does not see when the screen physically shows that frame, and it is not
-// the hover check (pointer to larger cached preview, 150 ms at the 95th percentile), which is timed
-// separately in hoverTiming.svelte.ts. Kept free of Svelte and MapLibre so the sequencing can be tested with fakes.
+// later animation frame. It does not see when the screen physically shows that frame. Kept free of Svelte and MapLibre so the sequencing can be tested with fakes.
 
 import { percentile } from './geo';
 

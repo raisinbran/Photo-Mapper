@@ -39,7 +39,6 @@ Use a disclosed reference PC and laptop on each supported OS; capture exact buil
 | Print/PDF | Current/custom extent, page sizes/orientation, photo filters, CAD visibility, clipping, scale, attribution, provider denial and cancel/error handling; inspect rendered PDFs and OS print on each supported platform. High-priority trial: local licensed/public-domain aerial imagery with CAD and markers, including a print/PDF at A3 or Tabloid where allowed; record effective imagery resolution and rights. |
 | Responsive map | 1,000 plotted photos; aim p95 frame interval <= 33 ms while panning/zooming on reference hardware after map initialization. 10,000 catalog stress test; no freeze or crash. |
 | Filter response | Warm indexed 10,000-photo catalog, p95 <= 250 ms from filter submission to updated list/counts, measured independently of online tile loading. |
-| Hover | Cached preview p95 <= 150 ms from pointer enter to display; no intentional delay; uncached preview shows thumbnail immediately and upgrades asynchronously. |
 | Import/export reliability | Corrupt files, missing originals, duplicate paths, disk full, denied permission, cancel and forced termination; no source mutation, no silently lost completed items or corrupt final exports. |
 | Export | Byte-for-byte matching hashes for all successful original copies; no unapproved overwrite. |
 | Offline privacy | Zero application-initiated outbound requests during first launch, import, browsing, filter, preview, export and restart, with local archive or blank map. |
