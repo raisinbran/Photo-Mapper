@@ -39,8 +39,8 @@
 <div class="screen">
   <h1>Drawings</h1>
   <p class="intro">
-    Show a CAD drawing on the map, under your photos. In your CAD program, save it as ASCII DXF or
-    LandXML, then add it here.
+    Show a CAD drawing on the map, under your photos. Add a DWG (AutoCAD 2000 or newer), an ASCII
+    DXF or a LandXML file.
   </p>
   <div class="line">
     <button class="button primary" onclick={onimport} disabled={busy}>

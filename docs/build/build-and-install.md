@@ -27,6 +27,18 @@ npm ci
 npx tauri --version    # should print 2.13.0
 ```
 
+## Build the DWG converter
+
+Do this before building the app, or the app cannot open DWG files (it says so when you try). The
+script downloads the pinned GNU LibreDWG release, checks its hash, and puts the converter, its
+licence and its source in `src-tauri/converter/`. The app build copies that folder into the app,
+and beside `photo-mapper.exe` in `src-tauri\target\release\converter`; keep the two together.
+
+- macOS: `python3 tools/build_dwg_converter.py`
+- Windows: install [MSYS2](https://www.msys2.org/), open its **MINGW64** shell, run
+  `pacman -S make mingw-w64-x86_64-gcc mingw-w64-x86_64-python`, go to the project folder and run
+  `python tools/build_dwg_converter.py`. Then build the app in PowerShell as below.
+
 ## Windows (PowerShell)
 
 ```powershell
