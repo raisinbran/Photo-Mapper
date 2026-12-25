@@ -17,14 +17,6 @@ export const defaultPrintSettings = (): PrintSettings => ({
   margin: DEFAULT_MARGIN,
 });
 
-export const PAPERS: { value: Paper; label: string }[] = [
-  { value: 'letter', label: 'Letter (8.5 × 11 in)' },
-  { value: 'legal', label: 'Legal (8.5 × 14 in)' },
-  { value: 'tabloid', label: 'Tabloid (11 × 17 in)' },
-  { value: 'a4', label: 'A4 (210 × 297 mm)' },
-  { value: 'a3', label: 'A3 (297 × 420 mm)' },
-];
-
 /** The margins on offer: inch steps, then their nearest whole millimetres. */
 export const MARGINS: { value: Margin; label: string }[] = [
   ...[0.25, 0.5, 0.75, 1, 1.25].map((i) => ({ value: `${i}in` as Margin, label: `${i} in` })),

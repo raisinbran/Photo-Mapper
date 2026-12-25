@@ -409,7 +409,7 @@ impl Store {
                 extent.south,
                 extent.east,
                 extent.north,
-                input.paper.as_str(),
+                input.paper.name(),
                 i64::from(input.landscape),
                 input.scale,
                 i64::from(input.included),
@@ -610,7 +610,7 @@ fn insert_area(
             extent.south,
             extent.east,
             extent.north,
-            input.paper.as_str(),
+            input.paper.name(),
             i64::from(input.landscape),
             input.scale,
             i64::from(input.included),
@@ -858,15 +858,40 @@ mod tests {
             .execute("UPDATE print_area SET north = 40.01 WHERE id = ?1", [a.id])
             .unwrap();
         assert!(s.print_sets().is_ok());
-        // The table itself refuses a scale or paper the app does not offer.
+        // The table itself refuses a scale the app does not offer; a paper name it does not know
+        // is refused when read.
         assert!(s
             .conn()
             .execute("UPDATE print_area SET scale = 250 WHERE id = ?1", [a.id])
             .is_err());
-        assert!(s
-            .conn()
-            .execute("UPDATE print_area SET paper = 'a5' WHERE id = ?1", [a.id])
-            .is_err());
+        s.conn()
+            .execute(
+                "UPDATE print_area SET paper = 'poster' WHERE id = ?1",
+                [a.id],
+            )
+            .unwrap();
+        assert!(s.print_sets().is_err());
+    }
+
+    #[test]
+    fn every_paper_size_and_a_custom_one_can_be_saved() {
+        let dir = Scratch::new("areas-paper");
+        let mut s = store(&dir);
+        let set = s.create_print_set("Sheets").unwrap().id;
+        let names = ["arch_e1", "jis_b3", "custom:30x100in"];
+        for (i, name) in names.into_iter().enumerate() {
+            let mut input = area(name, f64::from(i as u32));
+            input.paper = Paper::parse(name).unwrap();
+            s.add_print_area(set, &input).unwrap();
+        }
+        let saved: Vec<String> = s
+            .print_set(set)
+            .unwrap()
+            .areas
+            .iter()
+            .map(|a| a.paper.name())
+            .collect();
+        assert_eq!(saved, names);
     }
 
     #[test]
