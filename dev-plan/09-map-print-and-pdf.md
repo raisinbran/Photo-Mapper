@@ -26,6 +26,7 @@ So: title, print date, last revised date (separate from print date), logo, capti
 - 2026-12-25 (later, controls): credits in the very bottom right corner of the map, with the scale bar somewhat above them, right-justified. Paraphrase of the owner's answer.
 - 2026-12-25 (points 11 to 13): the north arrow, scale bar and credits are inside the map, spaced from its edges; the arrow is typically top right and moves to another corner, or slightly off it, to avoid photo pins; the credits are much shorter.
 - 2026-12-25 (point 24): "there MUST be a way for the map view to be rotated and for the map in the PDF to be rotated too". Print areas are freely rotatable and "somewhat freely sizable".
+- 2026-12-25 (later, comment on the scope document): "If you think this is not practical to implement, that is fine; but it MUST be possible to rotate the map in the publisher/output PDF." Rotation in Publish and the PDF is required; turning the on-screen map is wanted but may be left out if impractical.
 
 ### Preview and other rules
 

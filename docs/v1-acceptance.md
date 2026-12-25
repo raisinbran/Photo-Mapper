@@ -62,7 +62,7 @@ The owner reviewed the macOS V1 build and rejected it with these points. Each is
 | 21 | DWG drawings can be added | V1 | Not built (D15) |
 | 22 | Google capture does not take over the window | V1 | Not tested. The owner "understand[s] if there is no better solution" |
 | 23 | "Updating" as a loading bar in the middle of the preview | V1 | Not built |
-| 24 | Compass; rotate the map, PDF map and print areas | V1 | Not built |
+| 24 | Rotate the PDF map and print areas (required); compass and on-screen rotation (may be left out if impractical) | V1 | Not built |
 | 25 | Many more paper sizes, and custom | V1 | Not built |
 | 26 | Thumbnail size slider and select all / deselect all in Publish | V1 | Not built |
 | 27 | Dropdown lists line up with their buttons (macOS) | V1 | Not built |
@@ -86,7 +86,7 @@ Checked against main [5ca7098][base23] on 2026-12-23. No pull request was open. 
 
 ### Owner decisions
 
-- [x] 2026-12-25 ([D14-D17][decisions]): PDF layout, paper sizes and credit placement in V1; DWG in V1 after a LibreDWG trial; map, PDF and print-area rotation in V1; sheet sets belong to a project and remember filters, map and title text.
+- [x] 2026-12-25 ([D14-D17][decisions]): PDF layout, paper sizes and credit placement in V1; DWG in V1 after a LibreDWG trial; PDF and print-area rotation required in V1, on-screen rotation wanted if practical; sheet sets belong to a project and remember filters, map and title text.
 - [ ] GeoPackage import: V1, later or dropped.
 - [x] R04 terrain and hybrid layers in V1 (2026-12-20, "Add it, test on desktop"; built in [#241][p241], checked in the final runs). Intel Mac out of V1; Apple silicon only (D06; owner, 2026-12-20: "you/claude and i had both agreed to remove intel mac compatibility/checks earlier"). Radius filter and metadata filters beyond R07 out of V1 (owner, 2026-12-20: "go with your rec"). Linux deferred past V1 (2026-12-19). Truncated JPEGs refused (2026-12-20). WebView2 egress uncertainty accepted (2026-12-13). CAD checks on synthetic drawings (2026-12-19).
 
