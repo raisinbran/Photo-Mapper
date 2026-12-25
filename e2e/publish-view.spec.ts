@@ -27,6 +27,8 @@ test('the live map sits in the page’s map box, and a drag on it moves the page
 });
 
 test('filters stay beside the page, and Cancel puts the map back', async ({ page }) => {
+  // A pin's fade-in would draw its text a shade differently in the first picture.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await openApp(page);
   await mapSettled(page);
   const was = await page.locator('.maplibregl-canvas').screenshot();
