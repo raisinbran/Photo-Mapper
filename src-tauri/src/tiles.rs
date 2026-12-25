@@ -171,6 +171,13 @@ impl Source {
         }
     }
 
+    /// The deepest zoom at which a partly empty service still pictures the whole world. USGS's
+    /// aerial photos from zoom 9 on are see-through or absent offshore and abroad (seen on
+    /// 2026-12-25); to zoom 8 they show land and sea everywhere.
+    pub fn world_zoom(self) -> Option<u32> {
+        (self == Source::UsgsImagery).then_some(8)
+    }
+
     /// The request path for a tile; numbers only.
     fn path(self, key: TileKey) -> String {
         let TileKey { z, x, y } = key;

@@ -32,7 +32,18 @@
     report_metrics: () => null,
     // As the app: a setting never saved means every online map is allowed.
     online_maps: () => opts.onlineMaps || 'all',
-    online_tile: () => PNG.slice(0),
+    // 'coast' stands in for USGS off a shore: see-through everywhere but the zoom 8 world picture, which is blue.
+    online_tile: ({ source, z }) => {
+      if (opts.tiles !== 'coast') return PNG.slice(0);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 256;
+      const ink = canvas.getContext('2d');
+      if (source === 'usgs' && z === 8) {
+        ink.fillStyle = '#0000ff';
+        ink.fillRect(0, 0, 256, 256);
+      }
+      return new Promise((done) => canvas.toBlob((blob) => done(blob.arrayBuffer()), 'image/png'));
+    },
     custom_imagery: () => null,
     map_keys: () => ({ esri: false, maptiler: false }),
     restore_state: () => ({ staged: null, applied: null }),
