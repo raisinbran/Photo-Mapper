@@ -24,7 +24,7 @@ test('each date box keeps room for a whole date in a narrow window', async ({ pa
 
 test('a panel over the top of the map leaves the zoom buttons uncovered', async ({ page }) => {
   await openApp(page);
-  const zoom = await box(page.locator('.maplibregl-ctrl-top-left .maplibregl-ctrl-group').first());
+  const zoom = await box(page.locator('.map-controls').first());
   // Export starts on the Photos page; its panel stays up when the person goes back to the map.
   await exportFromPhotos(page);
   await page.getByRole('button', { name: 'Map', exact: true }).click();

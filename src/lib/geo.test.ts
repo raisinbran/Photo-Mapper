@@ -81,6 +81,21 @@ describe('inBounds', () => {
   });
 });
 
+describe('inBounds on a turned view', () => {
+  // A square on its corner around 0,0.
+  const view = { west: -10, south: -10, east: 10, north: 10, quad: [[0, 10], [10, 0], [0, -10], [-10, 0]] as [number, number][] };
+
+  it('leaves out what is only inside the box around the view', () => {
+    expect(inBounds(at(0, 0), view)).toBe(true);
+    expect(inBounds(at(8, 8), view)).toBe(false);
+  });
+
+  it('finds a point in another world copy of the view', () => {
+    const over = { ...view, quad: view.quad.map(([x, y]) => [x + 180, y] as [number, number]) };
+    expect(inBounds(at(-179, 0), over)).toBe(true);
+  });
+});
+
 describe('percentile', () => {
   it('uses nearest rank', () => {
     const v = Array.from({ length: 100 }, (_, i) => i + 1);

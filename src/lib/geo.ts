@@ -5,16 +5,40 @@ export type Located = Point & { lon: number; lat: number };
 
 export const isLocated = (p: Point): p is Located => p.lat !== null && p.lon !== null;
 
-export type Bounds = { west: number; south: number; east: number; north: number };
+export type Bounds = {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+  /** The view's corners as [lon, lat] while the map is turned; the box above is then larger than the view. */
+  quad?: [number, number][];
+};
 
 const wrap = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180;
 
+const mercatorY = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (Math.max(-89.9, Math.min(89.9, lat)) * Math.PI) / 360));
+
+/** Whether the point is inside the turned view's corners, on the flat map, in any world copy. */
+function inQuad(a: Located, quad: [number, number][]): boolean {
+  const ys = mercatorY(a.lat);
+  return [-360, 0, 360].some((world) => {
+    const x = a.lon + world;
+    let inside = false;
+    for (let i = 0, j = quad.length - 1; i < quad.length; j = i++) {
+      const [xi, yi] = [quad[i][0], mercatorY(quad[i][1])];
+      const [xj, yj] = [quad[j][0], mercatorY(quad[j][1])];
+      if (yi > ys !== yj > ys && x < ((xj - xi) * (ys - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  });
+}
+
 /**
- * Bounding-box membership for a north-up, unpitched camera (MapView locks rotation and pitch).
- * Point and view longitudes are both normalised to [-180, 180), so +180 and -180 are the same
+ * Whether a point is in an unpitched view or a box. Point and view longitudes are both normalised to [-180, 180), so +180 and -180 are the same
  * meridian and a view across the antimeridian still matches.
  */
 export function inBounds(a: Located, b: Bounds): boolean {
+  if (b.quad) return inQuad(a, b.quad);
   if (a.lat < b.south || a.lat > b.north) return false;
   if (b.east - b.west >= 360) return true;
   const lon = wrap(a.lon);
