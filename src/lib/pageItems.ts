@@ -1,5 +1,5 @@
 /** What a person can add to every page, each optional, as the Publish view holds it. */
-import type { CaptionCorner, PageItems } from './api';
+import type { CaptionCorner, PageItems, Slot } from './api';
 
 export type ItemSettings = {
   count: boolean;
@@ -13,6 +13,7 @@ export type ItemSettings = {
   logo: '' | 'left' | 'right';
   /** Counts choices of logo file. */
   logoVersion: number;
+  places: PageItems['places'];
 };
 
 export const defaultItems = (): ItemSettings => ({
@@ -24,6 +25,7 @@ export const defaultItems = (): ItemSettings => ({
   corner: 'topLeft',
   logo: '',
   logoVersion: 0,
+  places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' },
 });
 
 /** The composer's limit for the caption, in characters. */
@@ -33,6 +35,12 @@ export const CORNERS: { value: CaptionCorner; label: string }[] = [
   { value: 'topLeft', label: 'Top left' },
   { value: 'topRight', label: 'Top right' },
   { value: 'bottomLeft', label: 'Bottom left' },
+];
+
+export const SLOTS: { value: Slot; label: string }[] = [
+  { value: 'left', label: 'Left' },
+  { value: 'centre', label: 'Centre' },
+  { value: 'right', label: 'Right' },
 ];
 
 /** The computer's local date, as a date field writes it. */
@@ -49,5 +57,6 @@ export function pageItems(s: ItemSettings, now = new Date()): PageItems {
     revised: s.revised || null,
     caption: s.caption.trim() ? { text: s.caption, corner: s.corner } : null,
     logo: s.logo ? { side: s.logo, version: s.logoVersion } : null,
+    places: { ...s.places },
   };
 }

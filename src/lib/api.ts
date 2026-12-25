@@ -275,6 +275,7 @@ export type Paper = string;
 export type Margin = '0.25in' | '0.5in' | '0.75in' | '1in' | '1.25in' | '6mm' | '13mm' | '19mm' | '25mm' | '32mm';
 export type CaptionCorner = 'topLeft' | 'topRight' | 'bottomLeft';
 /** What is added to every page besides the title and the map. Dates are "2026-12-25". */
+export type Slot = 'left' | 'centre' | 'right';
 export type PageItems = {
   count: boolean;
   dateRange: boolean;
@@ -283,6 +284,8 @@ export type PageItems = {
   caption: { text: string; corner: CaptionCorner } | null;
   /** The kept logo's corner; `version` changes with the file, so the preview is made again. */
   logo: { side: 'left' | 'right'; version: number } | null;
+  /** Where each detail stands under the map. */
+  places: Record<'count' | 'dateRange' | 'printed' | 'revised', Slot>;
 };
 /** What the window asks to print: typed settings, and what it showed. Never a path. */
 export type PrintRequest = {

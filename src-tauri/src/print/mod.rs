@@ -20,7 +20,7 @@ pub mod preview;
 pub mod publish;
 
 use crate::cad::Fill;
-pub use items::{Caption, Corner, Day, Items, PageItems, Side};
+pub use items::{Caption, Corner, Day, Items, PageItems, Places, Side, Slot};
 pub use paper::Paper;
 pub use pdf::Jpeg;
 use pdf::{encodable, fit_text, text_width, Canvas};
@@ -980,43 +980,94 @@ fn footer_room(scene: &Scene) -> (f64, f64) {
     (left, width)
 }
 
-/// The one or two lines under the map, `width` points across with the legend dot. The page is
-/// refused rather than leave out or cut anything the person asked for.
-fn footer_lines(parts: &[String], legend: bool, width: f64) -> Result<Vec<String>, PrintError> {
-    let room = width - if legend { 10.0 } else { 0.0 };
-    let mut lines: Vec<String> = Vec::new();
-    for part in parts {
-        match lines.last_mut() {
-            Some(line) if text_width(&format!("{line}   \u{b7}   {part}"), LEGEND_SIZE) <= room => {
-                line.push_str("   \u{b7}   ");
-                line.push_str(part);
-            }
-            _ => lines.push(part.clone()),
-        }
-    }
-    if lines.len() > 2 || lines.iter().any(|l| text_width(l, LEGEND_SIZE) > room) {
-        return Err(invalid(
-            "the details under the map do not fit on this page; turn some off or use a wider paper",
-        ));
-    }
-    Ok(lines)
+/// The details under the map as drawn: offsets from the left of the room they have.
+struct Footer {
+    /// Where the legend dot's space starts, when the photo count is shown.
+    dot: Option<f64>,
+    /// Each line's offset, row (0 or 1) and text.
+    lines: Vec<(f64, usize, String)>,
 }
 
-/// The line under the map: what the person asked to have about the photos and the page, on a
-/// second line where one is too narrow.
-fn draw_footer(c: &mut Canvas, lines: &[String], legend: bool, left: f64, m: f64) {
-    let mut x = left;
-    if legend {
+/// Fits the details into `width` points, up to two lines at the left, the centre and the right.
+/// The page is refused rather than leave out, cut or overprint anything the person asked for.
+fn footer_lines(parts: &[(Slot, String)], legend: bool, width: f64) -> Result<Footer, PrintError> {
+    let refused = || {
+        invalid(
+            "the details under the map do not fit on this page; move or turn some off, \
+             or use a wider paper",
+        )
+    };
+    let mut footer = Footer {
+        dot: None,
+        lines: Vec::new(),
+    };
+    // The room each row has in use, so that two places never print over each other.
+    let mut used: [Vec<(f64, f64)>; 2] = [Vec::new(), Vec::new()];
+    for slot in [Slot::Left, Slot::Centre, Slot::Right] {
+        // The count comes first in the parts, and its place carries the legend dot.
+        let indent = match parts.first() {
+            Some(first) if legend && first.0 == slot => 10.0,
+            _ => 0.0,
+        };
+        let room = width - indent;
+        let mut lines: Vec<String> = Vec::new();
+        for (_, part) in parts.iter().filter(|p| p.0 == slot) {
+            match lines.last_mut() {
+                Some(line)
+                    if text_width(&format!("{line}   \u{b7}   {part}"), LEGEND_SIZE) <= room =>
+                {
+                    line.push_str("   \u{b7}   ");
+                    line.push_str(part);
+                }
+                _ => lines.push(part.clone()),
+            }
+        }
+        if lines.is_empty() {
+            continue;
+        }
+        let widest = lines
+            .iter()
+            .map(|l| text_width(l, LEGEND_SIZE))
+            .fold(0.0, f64::max);
+        if lines.len() > 2 || widest > room {
+            return Err(refused());
+        }
+        for (row, line) in lines.into_iter().enumerate() {
+            let w = text_width(&line, LEGEND_SIZE);
+            let start = match slot {
+                Slot::Left => 0.0,
+                Slot::Centre => (width - w - indent) / 2.0,
+                Slot::Right => width - w - indent,
+            };
+            let end = start + indent + w;
+            if used[row]
+                .iter()
+                .any(|&(a, b)| start < b + 8.0 && a < end + 8.0)
+            {
+                return Err(refused());
+            }
+            used[row].push((start, end));
+            if indent > 0.0 && row == 0 {
+                footer.dot = Some(start);
+            }
+            footer.lines.push((start + indent, row, line));
+        }
+    }
+    Ok(footer)
+}
+
+/// What the person asked to have about the photos and the page, under the map.
+fn draw_footer(c: &mut Canvas, footer: &Footer, left: f64, m: f64) {
+    if let Some(dot) = footer.dot {
         c.fill_rgb(MARKER_COLOUR);
         c.stroke_rgb([255, 255, 255]);
         c.line_width(0.75);
-        c.circle([left + 3.0, m + 17.0], 3.0);
+        c.circle([left + dot + 3.0, m + 17.0], 3.0);
         c.fill_nonzero(true);
-        x += 10.0;
     }
     c.fill_rgb(TEXT_BLACK);
-    for (i, line) in lines.iter().enumerate() {
-        c.text(x, m + 14.0 - 10.0 * i as f64, LEGEND_SIZE, line);
+    for (x, row, line) in &footer.lines {
+        c.text(left + x, m + 14.0 - 10.0 * *row as f64, LEGEND_SIZE, line);
     }
 }
 
@@ -1138,7 +1189,7 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
     let legend = !scene.items.hide_count;
     let (left, room) = footer_room(scene);
     let lines = footer_lines(&scene.items.footer_parts(&shown), legend, room)?;
-    draw_footer(&mut c, &lines, legend, left, m);
+    draw_footer(&mut c, &lines, left, m);
 
     let summary = Summary {
         photos,
@@ -2276,18 +2327,37 @@ mod tests {
 
     #[test]
     fn details_that_do_not_fit_under_the_map_are_refused_not_dropped() {
-        let parts: Vec<String> = [
-            "Photos taken Dec 25, 2025 to Dec 25, 2026",
-            "Printed Dec 25, 2026",
-            "Last revised Dec 25, 2026",
-        ]
-        .map(String::from)
-        .to_vec();
-        assert_eq!(footer_lines(&parts, true, 600.0).unwrap().len(), 1);
-        assert_eq!(footer_lines(&parts, true, 300.0).unwrap().len(), 2);
+        let at = |slot: Slot| {
+            [
+                "Photos taken Dec 25, 2025 to Dec 25, 2026",
+                "Printed Dec 25, 2026",
+                "Last revised Dec 25, 2026",
+            ]
+            .map(|p| (slot, p.to_string()))
+            .to_vec()
+        };
+        let parts = at(Slot::Left);
+        assert_eq!(footer_lines(&parts, true, 600.0).unwrap().lines.len(), 1);
+        assert_eq!(footer_lines(&parts, true, 300.0).unwrap().lines.len(), 2);
         for width in [180.0, 100.0] {
-            let err = footer_lines(&parts, true, width).unwrap_err().to_string();
+            let err = footer_lines(&parts, true, width).err().unwrap().to_string();
             assert!(err.contains("do not fit"), "{err}");
         }
+    }
+
+    #[test]
+    fn each_detail_stands_where_it_was_put_and_none_overprints_another() {
+        let parts = [
+            (Slot::Right, "14 photos".to_string()),
+            (Slot::Left, "Printed Dec 25, 2026".to_string()),
+            (Slot::Centre, "Last revised Dec 24, 2026".to_string()),
+        ];
+        let footer = footer_lines(&parts, true, 700.0).unwrap();
+        let w = |s: &str| text_width(s, LEGEND_SIZE);
+        assert_eq!(footer.lines[0].0, 0.0);
+        assert_eq!(footer.lines[1].0, (700.0 - w(&parts[2].1)) / 2.0);
+        assert_eq!(footer.lines[2].0, 700.0 - w("14 photos"));
+        assert_eq!(footer.dot, Some(700.0 - w("14 photos") - 10.0));
+        assert!(footer_lines(&parts, true, 200.0).is_err());
     }
 }

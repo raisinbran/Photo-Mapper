@@ -96,6 +96,26 @@ pub struct Caption {
     pub corner: Corner,
 }
 
+/// Where a detail stands in the band under the map.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Slot {
+    #[default]
+    Left,
+    Centre,
+    Right,
+}
+
+/// The place of each detail under the map.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct Places {
+    pub count: Slot,
+    pub date_range: Slot,
+    pub printed: Slot,
+    pub revised: Slot,
+}
+
 /// What the window asks for.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
@@ -107,6 +127,7 @@ pub struct PageItems {
     pub revised: Option<String>,
     pub caption: Option<Caption>,
     pub logo: Option<LogoRef>,
+    pub places: Places,
 }
 
 impl Default for PageItems {
@@ -118,6 +139,7 @@ impl Default for PageItems {
             revised: None,
             caption: None,
             logo: None,
+            places: Places::default(),
         }
     }
 }
@@ -132,6 +154,7 @@ pub struct Items {
     pub caption: Option<Caption>,
     /// The logo's picture and corner, put here by the command that reads it from the folder.
     pub logo: Option<(Side, Jpeg)>,
+    pub places: Places,
     /// The day each photo was taken, for the photos that have one.
     pub days: Arc<HashMap<i64, Day>>,
 }
@@ -163,32 +186,35 @@ impl Items {
             revised: day(&asked.revised, "last revised")?,
             caption,
             logo: None,
+            places: asked.places,
             days: Arc::new(days),
         })
     }
 
-    /// The line under the map for the photos shown on a page, in parts.
-    pub(super) fn footer_parts(&self, shown: &[i64]) -> Vec<String> {
+    /// The details under the map for the photos shown on a page, each with its place. The photo
+    /// count, when on, comes first.
+    pub(super) fn footer_parts(&self, shown: &[i64]) -> Vec<(Slot, String)> {
         let mut parts = Vec::new();
         if !self.hide_count {
             let noun = if shown.len() == 1 { "photo" } else { "photos" };
-            parts.push(format!("{} {noun}", shown.len()));
+            parts.push((self.places.count, format!("{} {noun}", shown.len())));
         }
         if self.date_range {
             let days = shown.iter().filter_map(|id| self.days.get(id));
             if let (Some(a), Some(b)) = (days.clone().min(), days.max()) {
-                parts.push(if a == b {
+                let text = if a == b {
                     format!("Photos taken {}", a.label())
                 } else {
                     format!("Photos taken {} to {}", a.label(), b.label())
-                });
+                };
+                parts.push((self.places.date_range, text));
             }
         }
         if let Some(d) = self.printed {
-            parts.push(format!("Printed {}", d.label()));
+            parts.push((self.places.printed, format!("Printed {}", d.label())));
         }
         if let Some(d) = self.revised {
-            parts.push(format!("Last revised {}", d.label()));
+            parts.push((self.places.revised, format!("Last revised {}", d.label())));
         }
         parts
     }
@@ -215,6 +241,10 @@ impl Items {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn texts(parts: Vec<(Slot, String)>) -> Vec<String> {
+        parts.into_iter().map(|p| p.1).collect()
+    }
 
     #[test]
     fn days_are_checked_and_written_out() {
@@ -247,7 +277,7 @@ mod tests {
         };
         let items = Items::new(&asked, days.into()).unwrap();
         assert_eq!(
-            items.footer_parts(&[1, 2, 4]),
+            texts(items.footer_parts(&[1, 2, 4])),
             [
                 "3 photos",
                 "Photos taken Jun 3, 2026 to Jun 9, 2026",
@@ -259,7 +289,10 @@ mod tests {
         asked.printed = None;
         asked.revised = None;
         let items = Items::new(&asked, days.into()).unwrap();
-        assert_eq!(items.footer_parts(&[1]), ["Photos taken Jun 9, 2026"]);
+        assert_eq!(
+            texts(items.footer_parts(&[1])),
+            ["Photos taken Jun 9, 2026"]
+        );
         assert!(items.footer_parts(&[4]).is_empty());
         asked.printed = Some("today".into());
         assert!(Items::new(&asked, HashMap::new()).is_err());
