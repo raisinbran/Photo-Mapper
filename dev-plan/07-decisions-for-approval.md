@@ -60,3 +60,15 @@ The expected authoring tools are AutoCAD/Civil 3D, and installed licensed hosts 
 ## Owner clarification: read-only CAD (2026-12-02)
 
 CAD drawings are reference overlays only. Direct DWG/DGN import is desirable, not a strict prerequisite when commonly used nonproprietary or publicly documented interchange works. Prioritize open/free readers and existing local exports, not a full CAD engine or custom proprietary-object SDK. Alignment display geometry remains in scope; station/offset analysis (F16) is still optional. D13 remains mandatory. No new expenditure or optional feature approval.
+
+## Owner decisions recorded 2026-12-25
+
+| ID | Decision | Owner's words or choice | Notes |
+| --- | --- | --- | --- |
+| D14 | PDF layout, paper sizes, credits and scale bar | See [Owner requirements](09-map-print-and-pdf.md#owner-requirements-recorded-2026-12-25). | In V1. |
+| D15 | DWG import | Chose "Trial LibreDWG, then add". | In V1. The trial reports which DWG versions open, what geometry is lost, the licence effect (LibreDWG is GPLv3 or later) and the installer size. GDAL's CAD driver (libopencad) is not a substitute: it [reads only R2000 DWG](https://github.com/nextgis-borsch/lib_opencad). |
+| D16 | Rotation | "there MUST be a way for the map view to be rotated and for the map in the PDF to be rotated too" | In V1, with a compass that turns the map back to north. |
+| D17 | Sheet sets and projects | Chose "Yes, belongs to a project" when asked "Should a saved sheet set belong to a project and remember its filters, map and title text?" | Replaces the reading of the 2026-12-15 handoff that sets are not linked to projects. That came from "Note that multiple projects, with no relation to or intended interaction with each other, may exist simultaneously in the app." (quoted through Claude Duet), which is about unrelated projects not affecting each other. |
+
+GeoPackage, proposed in [drawing overlays](08-cad-overlays.md) and not implemented, has no owner decision yet.
+

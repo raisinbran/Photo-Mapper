@@ -2,6 +2,49 @@
 
 Status: required map print/PDF feature. Owner identifies printable satellite/aerial imagery as a major plus; prioritize a lawful, local printable imagery path in V1. Provider rights, composition method and exact output options must be verified. Optional photo reports/contact sheets are separate.
 
+## Owner requirements (recorded 2026-12-25)
+
+These override the proposed behavior below where they differ. Quotes dated 2026-12-25 are the owner's words as received. Quotes dated 2026-12-17, 18 and 21 reached the repository through another planning agent's (Claude Duet's) summary of the project chat and have not been re-read at source.
+
+### Layout items
+
+- 2026-12-17: "I hope the PDF has more customization options such as title, print date and/or last revised date, user logo on bottom left or bottom right, and caption box (and all of these are optional for the user; and possible these elements having a customizable position in the PDF), and the size of the PDF paper/page e.g. ANSI A, B, C, D, 8.5x11, 11x17, A4, B3, etc (with the map scaling correspondingly to the paper size). These should all be available in the dedicated PDF export menu."
+- 2026-12-25 (point 14): "this includes at least 1 custom logo (typ placed on bottom left corner or bottom right corner of sheet), photo timespan range, print date, etc."
+
+So: title, print date, last revised date (separate from print date), logo, caption box and photo date range. Each can be switched off, and the user can choose positions.
+
+### Paper
+
+- 2026-12-18: "the sizes I named were only examples and not an exhaustive list. You should include all standard sizes used for construction and engineering in north america and globally. There should also be a custom size option for the user to manually input."
+- The user controls portrait or landscape and margins (0.25 to 1.25 in, and metric equivalents).
+
+### The map on the page
+
+- 2026-12-21: "The map is the centerpiece of this app and any PDF/print".
+- 2026-12-17: "Stop taking valuable real estate from the actual map, the whole point of this app"
+- 2026-12-18: "You can only either show credits in the bottom right of the map or in the bottom right of the PDF. You are forbidden from showing similar credits twice in both locations." and "Credits would be better on the bottom right of the map."
+- 2026-12-25 (later, controls): credits in the very bottom right corner of the map, with the scale bar somewhat above them, right-justified. Paraphrase of the owner's answer.
+- 2026-12-25 (points 11 to 13): the north arrow, scale bar and credits are inside the map, spaced from its edges; the arrow is typically top right and moves to another corner, or slightly off it, to avoid photo pins; the credits are much shorter.
+- 2026-12-25 (point 24): "there MUST be a way for the map view to be rotated and for the map in the PDF to be rotated too". Print areas are freely rotatable and "somewhat freely sizable".
+
+### Preview and other rules
+
+- 2026-12-18: "User should always have a visual reference, even if blurry and rough, rather than relying on trial-and-error / guessing."
+- Menus show labels and controls only; explanations go in Help. A print is not refused because there are several credit lines.
+
+### Agent proposals, not confirmed by the owner
+
+- Print date fills in automatically; last revised date is picked and saved with the set; the logo is PNG or JPEG and the app keeps its own copy; none of these items shrinks the map.
+- Paper list: every ANSI, Arch, ISO A, ISO B and JIS B size, plus custom width and height from 4 to 200 in.
+- Photo date range covers the photos printed on that page.
+
+### Known technical constraints
+
+- Saved areas accept only five paper values (`src-tauri/src/db.rs`), so more sizes need a schema migration.
+- MapTiler's terms allow prints up to A4 ([print limits](../docs/print-limits.md)).
+- A Google file takes at most 600 pictures, so large pages reach the limit sooner, and imagery gets less sharp on large sheets.
+- Google's embedded map is not known to support rotation on screen; how a rotated Google page is made is untested.
+
 ## Workflow
 
 Print / Save as PDF on Map opens a Scribe-style local print preview. Choose Current view (snapshot of actual visible map extent, excluding application chrome/right-hand list) or Select area (draw or adjust a rectangular print frame). Do not change the live map simply to preview. Fit the entire selected geographic extent within the printable page while maintaining aspect ratio; use padding where necessary. If a scale/aspect-ratio change would crop or alter the extent, show the change and obtain explicit confirmation. Keep preview stable until deliberately refreshed.
