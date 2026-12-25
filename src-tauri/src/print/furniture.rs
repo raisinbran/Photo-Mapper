@@ -3,6 +3,7 @@
 //! edges and stands on white, so it reads over dark imagery. All of it is laid out before anything
 //! is drawn, so the pieces can keep out of each other's way.
 
+use super::items::{Corner, CAPTION_SIZE};
 use super::pdf::{text_width, wrap, Canvas};
 use super::{invalid, MapCredit, PrintError, MAX_ATTRIBUTION_LINES};
 
@@ -43,6 +44,10 @@ pub(super) struct Rect {
 }
 
 impl Rect {
+    fn overlaps(&self, o: &Rect) -> bool {
+        self.x < o.x + o.w && o.x < self.x + self.w && self.y < o.y + o.h && o.y < self.y + self.h
+    }
+
     fn overlaps_disc(&self, c: [f64; 2], r: f64) -> bool {
         let dx = c[0] - c[0].clamp(self.x, self.x + self.w);
         let dy = c[1] - c[1].clamp(self.y, self.y + self.h);
@@ -70,6 +75,63 @@ pub(super) struct Layout {
     pub credits: Option<(Rect, Vec<String>)>,
     pub captured: Option<Captured>,
     pub scale: Rect,
+    /// The person's caption and the white box behind it.
+    pub caption: Option<(Rect, Vec<String>)>,
+}
+
+const CAPTION_LEADING: f64 = 10.0;
+
+/// The widest a caption's text may be on this map.
+pub(super) fn caption_width(map: [f64; 4]) -> f64 {
+    (map[2] * 0.4).clamp(1.0, 240.0)
+}
+
+impl Layout {
+    /// Puts the caption in its corner, or refuses when it would cover the scale bar or a credit.
+    pub(super) fn place_caption(
+        &mut self,
+        map: [f64; 4],
+        corner: Corner,
+        lines: Vec<String>,
+    ) -> Result<(), PrintError> {
+        let [bx, by, bw, bh] = map;
+        let w = lines
+            .iter()
+            .map(|l| text_width(l, CAPTION_SIZE))
+            .fold(0.0, f64::max)
+            + 4.0 * PAD;
+        let h = CAPTION_LEADING * lines.len() as f64 + 2.0 * PAD;
+        let x = match corner {
+            Corner::TopRight => bx + bw - INSET - w,
+            Corner::TopLeft | Corner::BottomLeft => bx + INSET,
+        };
+        let y = match corner {
+            Corner::BottomLeft => by + INSET,
+            Corner::TopLeft | Corner::TopRight => by + bh - INSET - h,
+        };
+        let r = Rect { x, y, w, h };
+        let fits = w + 2.0 * INSET <= bw && h + 2.0 * INSET <= bh;
+        if !fits || self.taken().iter().any(|t| t.overlaps(&r)) {
+            return Err(invalid(
+                "the caption does not fit in that corner of this page; shorten it or move it",
+            ));
+        }
+        self.caption = Some((r, lines));
+        Ok(())
+    }
+
+    /// What already stands on the map.
+    fn taken(&self) -> Vec<Rect> {
+        [
+            Some(self.scale),
+            self.credits.as_ref().map(|c| c.0),
+            self.captured.as_ref().map(|c| c.strip),
+            self.caption.as_ref().map(|c| c.0),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
 }
 
 /// The note under the scale bar, on more than one line where the map is narrower than it.
@@ -196,6 +258,7 @@ pub(super) fn layout(
         credits,
         captured,
         scale,
+        caption: None,
     })
 }
 
@@ -214,21 +277,14 @@ pub(super) fn north_spot(map: [f64; 4], taken: &Layout, photos: &[[f64; 2]]) -> 
         (left, top, 1.0, -1.0),
         (left, low, 1.0, 1.0),
     ];
-    let furniture: Vec<Rect> = [
-        Some(taken.scale),
-        taken.credits.as_ref().map(|c| c.0),
-        taken.captured.as_ref().map(|c| c.strip),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let furniture = taken.taken();
     let covered = |c: [f64; 2]| {
         let reach = NORTH_R + MARKER_CLEARANCE;
         let hidden = photos
             .iter()
             .filter(|p| (p[0] - c[0]).hypot(p[1] - c[1]) < reach)
             .count();
-        // Never over the scale bar or a credit, however clear of photos it is.
+        // Never over the scale bar, a credit or the caption, however clear of photos it is.
         if furniture.iter().any(|r| r.overlaps_disc(c, NORTH_R)) {
             hidden + photos.len() + 1
         } else {
@@ -341,6 +397,18 @@ pub(super) fn draw(
                 CREDIT_SIZE,
                 line,
             );
+        }
+    }
+    if let Some((r, lines)) = &at.caption {
+        white_box(c, *r);
+        c.stroke_rgb(GREY);
+        c.line_width(0.5);
+        c.rect(r.x, r.y, r.w, r.h);
+        c.stroke();
+        c.fill_rgb(BLACK);
+        for (i, line) in lines.iter().enumerate() {
+            let y = r.y + r.h - PAD - CAPTION_LEADING * (i as f64 + 1.0) + 2.0;
+            c.text(r.x + 2.0 * PAD, y, CAPTION_SIZE, line);
         }
     }
     if let (Some(at), Some(credit)) = (&at.captured, captured) {

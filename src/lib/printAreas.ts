@@ -183,6 +183,7 @@ export function buildPublishRequest(
   photos: PrintRequest['photos'],
   drawings: PrintRequest['drawings'],
   imagery: PublishRequest['imagery'] = null,
+  items?: PublishRequest['items'],
 ): PublishRequest {
   return {
     setId: set.id,
@@ -192,6 +193,7 @@ export function buildPublishRequest(
     photos,
     drawings,
     imagery,
+    ...(items && { items }),
   };
 }
 

@@ -2,9 +2,10 @@ import type { ImageryChoice, Margin, Paper, Point, PrintPreview, PrintRequest, P
 import type { MapDrawing } from './drawings';
 import type { Bounds } from './geo';
 import type { PrintableMap } from './online';
+import { defaultItems, pageItems, type ItemSettings } from './pageItems';
 
 /** What the person sets in the print panel. Everything else comes from what the map shows. */
-export type PrintSettings = { title: string; subtitle: string; paper: Paper; landscape: boolean; margin: Margin };
+export type PrintSettings = { title: string; subtitle: string; paper: Paper; landscape: boolean; margin: Margin; items: ItemSettings };
 
 /** Half an inch, which every office and plotter printer prints inside. */
 export const DEFAULT_MARGIN: Margin = '0.5in';
@@ -15,6 +16,7 @@ export const defaultPrintSettings = (): PrintSettings => ({
   paper: 'letter',
   landscape: true,
   margin: DEFAULT_MARGIN,
+  items: defaultItems(),
 });
 
 /** The margins on offer: inch steps, then their nearest whole millimetres. */
@@ -175,6 +177,7 @@ export function buildPrintRequest(
     photos: photos.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
     drawings: drawings.map((d) => ({ id: d.id, display: d.display })),
     imagery,
+    items: pageItems(settings.items),
   };
 }
 

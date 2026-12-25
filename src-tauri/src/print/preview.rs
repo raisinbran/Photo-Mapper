@@ -515,6 +515,7 @@ mod tests {
             backdrop: None,
             map_credit: None,
             outlines: vec![],
+            items: Default::default(),
         };
         let (pdf, _) = render(&scene).unwrap();
         let p = preview(&pdf).unwrap();

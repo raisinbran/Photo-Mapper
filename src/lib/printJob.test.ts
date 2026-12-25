@@ -15,6 +15,7 @@ import {
   MARGINS,
   savedLines,
 } from './printJob';
+import { defaultItems, pageItems } from './pageItems';
 
 const pt = (id: number, lon: number, lat: number): Point & { lon: number; lat: number } => ({
   id,
@@ -124,7 +125,7 @@ describe('canSavePreview', () => {
 describe('buildPrintRequest', () => {
   it('sends ids and shown positions only, with each drawing as the map drew it', () => {
     const r = buildPrintRequest(
-      { title: '  Site walk ', subtitle: ' North lot ', paper: 'tabloid', landscape: false, margin: '13mm' },
+      { title: '  Site walk ', subtitle: ' North lot ', paper: 'tabloid', landscape: false, margin: '13mm', items: defaultItems() },
       { west: -190, south: 1, east: -170, north: 2 },
       [pt(3, 1.5, 2.5), pt(9, -1, -2)],
       [layer(4, 'shown-4')],
@@ -142,12 +143,13 @@ describe('buildPrintRequest', () => {
       ],
       drawings: [{ id: 4, display: 'shown-4' }],
       imagery: null,
+      items: pageItems(defaultItems()),
     });
     // Nothing else about a photo (its label, camera or file) goes into the request.
     expect(JSON.stringify(r)).not.toContain('p3');
   });
   it('starts from a landscape letter page titled "Photo map"', () => {
-    expect(defaultPrintSettings()).toEqual({ title: 'Photo map', subtitle: '', paper: 'letter', landscape: true, margin: '0.5in' });
+    expect(defaultPrintSettings()).toEqual({ title: 'Photo map', subtitle: '', paper: 'letter', landscape: true, margin: '0.5in', items: defaultItems() });
   });
   it('offers the inch steps and their nearest whole millimetres', () => {
     expect(MARGINS.map((m) => m.label)).toEqual(['0.25 in', '0.5 in', '0.75 in', '1 in', '1.25 in', '6 mm', '13 mm', '19 mm', '25 mm', '32 mm']);

@@ -273,6 +273,15 @@ export type Relinked = {
 export type Paper = string;
 /** The page margins the app offers: inch steps and their nearest whole millimetres. */
 export type Margin = '0.25in' | '0.5in' | '0.75in' | '1in' | '1.25in' | '6mm' | '13mm' | '19mm' | '25mm' | '32mm';
+export type CaptionCorner = 'topLeft' | 'topRight' | 'bottomLeft';
+/** What is added to every page besides the title and the map. Dates are "2026-12-25". */
+export type PageItems = {
+  count: boolean;
+  dateRange: boolean;
+  printed: string | null;
+  revised: string | null;
+  caption: { text: string; corner: CaptionCorner } | null;
+};
 /** What the window asks to print: typed settings, and what it showed. Never a path. */
 export type PrintRequest = {
   title: string;
@@ -288,6 +297,7 @@ export type PrintRequest = {
   drawings: { id: number; display: string }[];
   /** The online map to print under the page, or null for a page on white. */
   imagery: ImageryChoice | null;
+  items?: PageItems;
 };
 /**
  * The online map to print under a page, named the way its map layer is (`usgs`, `custom-<id>`...).
@@ -346,6 +356,7 @@ export type PublishRequest = {
   photos: PrintRequest['photos'];
   drawings: PrintRequest['drawings'];
   imagery: ImageryChoice | null;
+  items?: PageItems;
 };
 /** The area one page's map shows (degrees; east may pass 180) and its imagery's size in pixels. */
 export type GooglePagePlan = { west: number; south: number; east: number; north: number; width: number; height: number };

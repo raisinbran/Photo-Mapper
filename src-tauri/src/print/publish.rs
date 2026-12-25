@@ -13,10 +13,12 @@
 //! with when it is saved, so the stored box is the printed box.
 
 use super::imagery::ImageryChoice;
+use super::job::freeze_items;
 use super::job::{
     freeze_content, suggested_name, Draft, DrawingRef, PhotoRef, Prepared, PAGE_BUDGET,
 };
 use super::pdf::{fit_text, text_width};
+use super::PageItems;
 use super::{
     filled_extent, subtitle_room, Extent, Margin, Marker, Outline, Page, Paper, Path as ScenePath,
     Scene, MAX_LAT, SUBTITLE_PT,
@@ -71,6 +73,9 @@ pub struct PublishRequest {
     /// The online map to print under every page, or `None` for pages on white.
     #[serde(default)]
     pub imagery: Option<ImageryChoice>,
+    /// The same extras on every page.
+    #[serde(default)]
+    pub items: PageItems,
 }
 
 fn areas_changed() -> String {
@@ -330,6 +335,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
     let (photos, drawings) =
         freeze_content(store, &request.photos, &request.drawings, PAGE_BUDGET)?;
 
+    let items = freeze_items(store, &request.items, &photos)?;
     let pages: Vec<Page> = included.iter().map(PrintArea::page).collect();
     let extents: Vec<Extent> = included.iter().map(|a| a.extent).collect();
     let count = included.len();
@@ -362,6 +368,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
             backdrop: None,
             map_credit: None,
             outlines,
+            items: items.clone(),
         }
     };
     let key = request.key_page.map(|choice| {
@@ -393,6 +400,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
                     extent: *e,
                 })
                 .collect(),
+            items: items.clone(),
         }
     });
     let scenes = key.into_iter().chain((0..count).map(sheet)).collect();
@@ -472,6 +480,7 @@ pub(crate) mod tests {
             photos: single.photos,
             imagery: None,
             drawings: single.drawings,
+            items: Default::default(),
         };
         (s, r)
     }
@@ -863,6 +872,7 @@ pub(crate) mod tests {
             photos: vec![],
             imagery: None,
             drawings: vec![],
+            items: Default::default(),
         };
         let p = prepare_publish(&s, &r).unwrap();
         (p.pdf, p.summaries[0].map_box)
@@ -1048,6 +1058,7 @@ pub(crate) mod tests {
                 backdrop: None,
                 map_credit: None,
                 outlines: vec![],
+                items: Default::default(),
             };
             let whole = render(&scene(photos.to_vec(), paths.to_vec())).unwrap();
             let pruned = render(&scene(

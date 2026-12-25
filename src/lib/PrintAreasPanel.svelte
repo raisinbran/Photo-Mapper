@@ -23,6 +23,8 @@
   import { canSavePreview, checkPagesLine, DEFAULT_MARGIN, inTurn, MARGINS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
+  import PageItemsFields from './PageItemsFields.svelte';
+  import { defaultItems, pageItems, type ItemSettings } from './pageItems';
   import PaperPicker from './PaperPicker.svelte';
   import type { PrintableMap } from './online';
 
@@ -33,6 +35,7 @@
     map,
     imagery = $bindable(),
     planPrints = $bindable(),
+    items = $bindable(defaultItems()),
     before,
     onshow,
     ondismiss,
@@ -52,6 +55,8 @@
     imagery: boolean;
     /** The person's word that their MapTiler plan includes printing. */
     planPrints: boolean;
+    /** What is added to every page. */
+    items?: ItemSettings;
     /** Work done before the pages are made, such as capturing Google's map; throws why it failed. */
     before?: (r: PublishRequest) => Promise<void>;
     /** Frames the map on an area. */
@@ -293,7 +298,7 @@
     prepared = JSON.stringify(c);
     stage = 'preparing';
     const key = keyPage ? { paper: keyPaper, landscape: keyLandscape, margin: keyMargin } : null;
-    const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery);
+    const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery, pageItems(items));
     try {
       const p = await inTurn(async () => {
         if (before) await before(request);
@@ -562,6 +567,7 @@
             </label>
           </div>
         {/if}
+        <PageItemsFields bind:items />
         {@render picker?.()}
         <ImageryOption {map} bind:use={imagery} bind:planPrints />
         {#if why}<p class="muted">{why}</p>{/if}

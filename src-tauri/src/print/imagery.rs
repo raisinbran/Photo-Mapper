@@ -472,6 +472,7 @@ mod tests {
             outlines: Vec::new(),
             backdrop: None,
             map_credit: None,
+            items: Default::default(),
         }
     }
 
