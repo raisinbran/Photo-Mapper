@@ -135,10 +135,12 @@ export function installDropdowns(doc: Document = document): () => void {
   }
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.ctrlKey || e.metaKey) return;
+    // Alt+F4 is the window's own.
+    if (e.ctrlKey || e.metaKey || (e.altKey && e.key === 'F4')) return;
     if (!open) {
       const select = dropdownOf(e.target);
-      if (!select || !['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
+      // F4 is how Windows opens a dropdown.
+      if (!select || !['Enter', ' ', 'ArrowDown', 'ArrowUp', 'F4'].includes(e.key)) return;
       e.preventDefault();
       e.stopPropagation();
       return show(select);
@@ -148,7 +150,7 @@ export function installDropdowns(doc: Document = document): () => void {
     // Every other key belongs to the list: Escape closes it and nothing behind it.
     e.preventDefault();
     e.stopPropagation();
-    if (e.key === 'Escape') close(true);
+    if (e.key === 'Escape' || e.key === 'F4') close(true);
     else if (e.key === 'Enter' || (e.key === ' ' && !typed)) {
       const row = doc.activeElement as HTMLElement;
       if (open.rows.includes(row)) choose(row);

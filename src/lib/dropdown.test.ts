@@ -94,3 +94,20 @@ it('leaves a list box and a disabled dropdown to the browser', () => {
   expect(mouse().defaultPrevented).toBe(false);
   expect(list()).toBeNull();
 });
+
+it('opens and closes on F4, as Windows does, and leaves Alt+F4 to the window', () => {
+  select.focus();
+  const altF4 = () => {
+    const e = new KeyboardEvent('keydown', { key: 'F4', altKey: true, bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(e);
+    return e;
+  };
+  expect(altF4().defaultPrevented).toBe(false);
+  expect(list()).toBeNull();
+  expect(press('F4').defaultPrevented).toBe(true);
+  expect(list()).not.toBeNull();
+  expect(altF4().defaultPrevented).toBe(false);
+  press('F4');
+  expect(list()).toBeNull();
+  expect(document.activeElement).toBe(select);
+});
