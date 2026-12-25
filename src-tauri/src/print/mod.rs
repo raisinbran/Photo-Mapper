@@ -1184,7 +1184,7 @@ pub fn check_layout(scene: &Scene) -> Result<(), PrintError> {
 /// The ids of those of `photos` that show on the scene's map, once each, by the test that draws
 /// their dots.
 pub(crate) fn ids_on_page(scene: &Scene, photos: &[Marker]) -> Vec<i64> {
-    let v = View::new(map_frame(scene.page), scene.extent);
+    let v = View::new(map_frame(scene.page), scene.extent, scene.bearing);
     marker_points(&v, photos).into_iter().map(|p| p.0).collect()
 }
 
