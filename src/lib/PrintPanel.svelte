@@ -20,6 +20,7 @@
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
   import PageItemsFields from './PageItemsFields.svelte';
+  import ProgressBar from './ProgressBar.svelte';
   import PaperPicker from './PaperPicker.svelte';
   import type { PrintableMap } from './online';
   import { boxStyle, type PageLayout } from './publishView';
@@ -357,7 +358,7 @@
       />
     {/if}
     {#if stage !== 'done' && error === null && (stale || making)}
-      <span class="pub-updating">Updating…</span>
+      <div class="pub-updating"><ProgressBar label="Updating" /></div>
     {/if}
     {#if stage !== 'done'}
       <div class="pub-tools">{@render tools?.()}</div>

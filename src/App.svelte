@@ -1396,13 +1396,10 @@
   }
   .publishing .map-card {
     grid-area: stage;
-    border-radius: 0;
     background: var(--color-card-inset);
   }
   .publishing .list-card {
     grid-area: side;
-    border-radius: 0;
-    border-left: 1px solid var(--color-border);
   }
   .sheet {
     position: absolute;
