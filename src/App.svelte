@@ -238,6 +238,22 @@
   let capturing = $state(false);
   /** The narrow window keeps the photos and drawings behind a button. */
   let sideOpen = $state(false);
+  /** The side of the pictures in the Publish view's photo list. */
+  const PICTURE = { min: 36, max: 112, step: 4 };
+  let pictureSize = $state(
+    Math.min(PICTURE.max, Math.max(PICTURE.min, Number(localStorage.getItem('pm.publishPicture')) || 56)),
+  );
+  $effect(() => localStorage.setItem('pm.publishPicture', String(pictureSize)));
+  /** Set once the Photos page has been opened; it then stays, so coming back shows it at once. */
+  let photosOpened = $state(false);
+  $effect(() => {
+    if (screen === 'photos') photosOpened = true;
+  });
+  /** Escape puts down the photo selected on the map. */
+  function onescape(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented || screen !== 'map' || printOpen) return;
+    if (!(e.target as Element).closest?.('input, select, textarea, [role="dialog"]')) selectedId = null;
+  }
   let printView = $state<{ idle: () => boolean }>();
   let restoreView: (() => void) | null = null;
   /** The map is still taking the page's size; no page is made from it until it has. */
@@ -939,6 +955,8 @@
   </button>
 {/snippet}
 
+<svelte:window onkeydown={onescape} />
+
 <div class="shell" class:publishing={printOpen && screen === 'map'}>
   <nav class="sidebar" aria-label="Main">
     <div class="brand">Photo Mapper</div>
@@ -1011,14 +1029,16 @@
               onmoving={() => (mapMoving = true)}
               {onready}
               onstart={(ms) => (readiness = mapStarted(ms))}
-              photoScale={photoSize}
+              pinScale={photoSize}
+              active={screen === 'map'}
+              turnable={!printOpen}
             />
           {/key}
         {/if}
         </div>
         {#if framed.length > 0 && !printOpen}
           <label class="photo-size">
-            Photo size
+            Pin size
             <input
               type="range"
               min={PHOTO_SIZE_MIN}
@@ -1086,6 +1106,14 @@
               map={printMap}
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
+              bind:items={printSettings.items}
+              projects={groups.filter((g) => g.kind === 'project')}
+              {filters}
+              {basemap}
+              onrestore={(f, b) => {
+                filters = pruneGroups(f, groups).filters;
+                if (b && permits(mapScope, b as Basemap)) basemap = b as Basemap;
+              }}
               before={(r) => beforePrint({ publish: r })}
               onsingle={() => (printMode = 'view')}
               picker={mapPicker}
@@ -1143,11 +1171,20 @@
           <div class="count-row">
             <p class="hint count">{visible.length} of {points.length} shown</p>
           </div>
-          {#if printOpen && offCount > 0}
-            <p class="hint">
-              {offCount} switched off.
-              <button class="link" onclick={() => offPage.clear()}>Turn all on</button>
-            </p>
+          {#if printOpen && plottable.length > 0}
+            <div class="page-tools">
+              <button disabled={offCount === 0} onclick={() => offPage.clear()}>Select all</button>
+              <button disabled={offCount === plottable.length} onclick={() => plottable.forEach((p) => offPage.add(p.id))}
+                >Deselect all</button
+              >
+              {#if offCount > 0}<span class="hint">{offCount} switched off.</span>{/if}
+            </div>
+            {#if !fixtures}
+              <label class="picture-size">
+                Thumbnail size
+                <input type="range" min={PICTURE.min} max={PICTURE.max} step={PICTURE.step} bind:value={pictureSize} />
+              </label>
+            {/if}
           {/if}
         </header>
         <!-- Outside the header, which scrolls: the selected photo is whole on screen in a small window. -->
@@ -1185,6 +1222,7 @@
             }}
             label={listName}
             pictures={!fixtures}
+            pictureSize={printOpen ? pictureSize : undefined}
             off={printOpen ? offPage : undefined}
             ontoggle={printOpen ? (id) => (offPage.has(id) ? offPage.delete(id) : offPage.add(id)) : undefined}
           />
@@ -1239,9 +1277,10 @@
       />
     {/if}
 
-    {#if screen === 'photos'}
-      <div class="photos-screen">
+    {#if photosOpened || screen === 'photos'}
+      <div class="photos-screen" class:hidden={screen !== 'photos'}>
         <PhotosScreen
+          active={screen === 'photos'}
           {points}
           {groups}
           {flagged}
@@ -1267,8 +1306,8 @@
             <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} ondismiss={() => (removeNote = null)} />
           {/snippet}
         </PhotosScreen>
-        {@render jobPanels()}
-        {#if openError || error}
+        {#if screen === 'photos'}{@render jobPanels()}{/if}
+        {#if screen === 'photos' && (openError || error)}
           <div class="error" role="alert">
             <span>{openError ?? error}</span>
             {#if !openError}
@@ -1395,13 +1434,10 @@
   }
   .publishing .map-card {
     grid-area: stage;
-    border-radius: 0;
     background: var(--color-card-inset);
   }
   .publishing .list-card {
     grid-area: side;
-    border-radius: 0;
-    border-left: 1px solid var(--color-border);
   }
   .sheet {
     position: absolute;
@@ -1413,7 +1449,7 @@
     line-height: 1.2;
   }
   /* The app's own map controls and credit would sit on the page; it carries its own credit. */
-  .publishing .map-holder :global(.maplibregl-ctrl-top-left),
+  .publishing .map-holder :global(.map-controls),
   .publishing .map-holder :global(.basemap),
   .publishing .map-holder :global(.credit p:not([role='status'])) {
     display: none;
@@ -1454,8 +1490,8 @@
     flex: none;
     max-height: 30%;
     overflow: auto;
-    margin: 0;
-    padding: var(--space-2) 0 0;
+    margin: 0 calc(-1 * var(--focus-room)) calc(-1 * var(--focus-room));
+    padding: var(--space-2) var(--focus-room) var(--focus-room);
     border: none;
     border-top: 1px solid var(--color-border);
   }
@@ -1503,10 +1539,40 @@
     position: relative;
     height: 100%;
   }
-  .map-screen.hidden {
+  .map-screen.hidden,
+  .photos-screen.hidden {
     visibility: hidden;
     position: absolute;
     inset: 0;
+  }
+  .page-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .page-tools button {
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: var(--color-control);
+    cursor: pointer;
+  }
+  .page-tools button:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+  .picture-size {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+  }
+  .picture-size input {
+    flex: 1;
+    min-width: 0;
   }
   .card {
     background: var(--color-card);
@@ -1646,6 +1712,8 @@
     flex: 0 1 auto;
     min-height: 0;
     overflow-y: auto;
+    margin: calc(-1 * var(--focus-room));
+    padding: var(--focus-room);
   }
   h1 {
     font-size: var(--text-lg);
@@ -1733,14 +1801,5 @@
   }
   .count {
     margin-left: auto;
-  }
-  .link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--color-accent-text);
-    font: inherit;
-    font-size: var(--text-sm);
-    cursor: pointer;
   }
 </style>

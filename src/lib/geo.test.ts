@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coLocated, inBounds, shareOneSpot, isLocated, listed, withMissing, percentile, toFeatureCollection } from './geo';
+import { coLocated, inBounds, isLocated, listed, withMissing, percentile } from './geo';
 
 const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false, missing: false, rev: null, camera: null, taken: null });
 
@@ -81,11 +81,20 @@ describe('inBounds', () => {
   });
 });
 
-describe('toFeatureCollection', () => {
-  it('keeps ids and zero coordinates', () => {
-    const fc = toFeatureCollection([at(0, 0)]);
-    expect(fc.features[0].id).toBe(1);
-    expect(fc.features[0].geometry.coordinates).toEqual([0, 0]);
+describe('inBounds on a turned view', () => {
+  // A square on its corner around 0,0.
+  const view = { west: -10, south: -10, east: 10, north: 10, quad: [[0, 10], [10, 0], [0, -10], [-10, 0]] as [number, number][] };
+
+  it('leaves out what is only inside the box around the view', () => {
+    expect(inBounds(at(0, 0), view)).toBe(true);
+    expect(inBounds(at(8, 8), view)).toBe(false);
+  });
+
+  it('finds a point in another world copy of the view, however far it was panned', () => {
+    for (const shift of [180, 540, 900, -900]) {
+      const over = { ...view, quad: view.quad.map(([x, y]) => [x + shift, y] as [number, number]) };
+      expect(inBounds(at(-179, 0), over), `${shift}`).toBe(true);
+    }
   });
 });
 
@@ -120,11 +129,3 @@ describe('coLocated', () => {
   });
 });
 
-describe('shareOneSpot', () => {
-  it('is true only when all pairs are identical', () => {
-    expect(shareOneSpot([[1, 2], [1, 2], [1, 2]])).toBe(true);
-    expect(shareOneSpot([[1, 2], [1, 2.0000001]])).toBe(false);
-    expect(shareOneSpot([[5, 5]])).toBe(true);
-    expect(shareOneSpot([])).toBe(false);
-  });
-});

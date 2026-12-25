@@ -5,6 +5,7 @@ mod db;
 mod decode;
 mod drawing_import;
 mod drawing_store;
+mod dwg;
 mod export;
 /// The build script's icon drawing, compiled here only so that `cargo test` covers it.
 #[cfg(test)]
@@ -364,6 +365,8 @@ struct MapPoint {
     camera: Option<String>,
     /// Camera calendar date, `YYYY-MM-DD`, with no time zone applied.
     taken: Option<String>,
+    /// The camera's date and time text, so photos from one day still sort in the order taken.
+    taken_at: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -395,6 +398,7 @@ fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
                 rev: None,
                 camera: None,
                 taken: None,
+                taken_at: None,
             })
             .collect();
         return Ok(MapPoints {
@@ -416,6 +420,7 @@ fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
             rev: Some(p.content_hash),
             camera: p.camera,
             taken: p.taken,
+            taken_at: p.taken_at,
         })
         .collect();
     Ok(MapPoints {
@@ -678,6 +683,19 @@ async fn thumbnail(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Resp
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         thumbs::get(&state.store, &state.thumbs_dir, id)
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A larger picture of one photo for the viewer, read from the original and not kept.
+#[tauri::command]
+async fn photo_view(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Response> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        thumbs::view(&state.store, id)
             .map(tauri::ipc::Response::new)
             .map_err(|e| e.to_string())
     })
@@ -1015,6 +1033,9 @@ impl print::imagery::TileSource for PrintTiles<'_> {
     fn max_zoom(&self) -> u32 {
         self.source.max_zoom()
     }
+    fn floor_zoom(&self) -> Option<u32> {
+        self.source.world_zoom()
+    }
     fn fetch(&self, z: u32, x: u32, y: u32) -> Result<print::imagery::Fetched, String> {
         let key = tiles::TileKey::new(self.source, z, x, y).map_err(|e| e.to_string())?;
         let allowed = || self.consent.allows(self.source, self.epoch);
@@ -1339,6 +1360,68 @@ async fn capture_google_view(
     .map_err(|e| format!("Capturing the map stopped unexpectedly: {e}"))?
 }
 
+/// Puts the kept logo on every page that asks for it.
+fn set_logo(
+    state: &AppState,
+    draft: &mut print::job::Draft,
+    asked: &print::PageItems,
+) -> CmdResult<()> {
+    let Some(asked) = asked.logo else {
+        return Ok(());
+    };
+    let logo = print::logo::load(&state.dir)?.ok_or("Choose a logo file first.")?;
+    for scene in &mut draft.scenes {
+        scene.items.logo = Some((asked.side, logo.clone()));
+    }
+    Ok(())
+}
+
+/// Asks for a picture file and keeps a copy of it as the logo. `None` when the picker is closed.
+#[tauri::command]
+async fn choose_print_logo(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> CmdResult<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choose a logo")
+            .add_filter(
+                "PNG or JPEG picture",
+                &["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"],
+            )
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        let logo = print::logo::choose(&app.state::<AppState>().dir, &path)?;
+        Ok(Some(print::preview::jpeg_address(&logo)))
+    })
+    .await
+    .map_err(|e| format!("Choosing the logo stopped unexpectedly: {e}"))?
+}
+
+/// The kept logo as the window shows it, or `None`.
+#[tauri::command]
+async fn print_logo(app: tauri::AppHandle) -> CmdResult<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let logo = print::logo::load(&app.state::<AppState>().dir)?;
+        Ok(logo.map(|l| print::preview::jpeg_address(&l)))
+    })
+    .await
+    .map_err(|e| format!("Reading the logo stopped unexpectedly: {e}"))?
+}
+
+#[tauri::command]
+async fn remove_print_logo(app: tauri::AppHandle) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || print::logo::remove(&app.state::<AppState>().dir))
+        .await
+        .map_err(|e| format!("Removing the logo stopped unexpectedly: {e}"))?
+}
+
 /// Composes the page from the library as it is now (refusing it if anything differs from what
 /// the window showed) and keeps the PDF for saving. A newer page replaces an older one. Refused
 /// while another page is being made or saved.
@@ -1361,6 +1444,7 @@ async fn prepare_print(
         let _admitted = print_admit(&state.print_busy)?;
         // The library lock covers reading only; map imagery downloads without it.
         let mut draft = print::job::draft(&*lock(&state)?, &request)?;
+        set_logo(&state, &mut draft, &request.items)?;
         let check = match (&request.imagery, grant) {
             (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant)?,
             _ => Vec::new(),
@@ -1391,6 +1475,7 @@ async fn prepare_publish(
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
         let mut draft = print::publish::draft_publish(&*lock(&state)?, &request)?;
+        set_logo(&state, &mut draft, &request.items)?;
         let check = match (&request.imagery, grant) {
             (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant)?,
             _ => Vec::new(),
@@ -1583,7 +1668,7 @@ async fn relink_root(
     .map_err(|e| format!("The relink stopped unexpectedly: {e}"))?
 }
 
-/// Opens the native file picker for an ASCII DXF or LandXML drawing and adds it to the library, or refreshes
+/// Opens the native file picker for a DWG, ASCII DXF or LandXML drawing and adds it to the library, or refreshes
 /// it if it is already there. The file is only read. Returns `None` when the picker is closed.
 #[tauri::command]
 async fn import_drawing(
@@ -1596,7 +1681,7 @@ async fn import_drawing(
             .file()
             .set_parent(&window)
             .set_title("Choose a drawing")
-            .add_filter("Drawing (ASCII DXF or LandXML)", drawing_import::EXTENSIONS)
+            .add_filter("Drawing (DWG, DXF or LandXML)", drawing_import::EXTENSIONS)
             .blocking_pick_file()
         else {
             return Ok(None);
@@ -1604,7 +1689,8 @@ async fn import_drawing(
         let file = picked.into_path().map_err(|e| e.to_string())?;
         let state = app.state::<AppState>();
         let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
-        drawing_import::import(&state.store, &file).map(Some)
+        let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+        drawing_import::import(&state.store, &file, &dwg::converter_in(&resources)).map(Some)
     })
     .await
     .map_err(|e| format!("The drawing import stopped unexpectedly: {e}"))?
@@ -1875,6 +1961,28 @@ fn rename_print_set(state: tauri::State<'_, AppState>, id: i64, name: String) ->
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn set_print_set_project(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    project: Option<i64>,
+) -> CmdResult<()> {
+    lock(&state)?
+        .set_print_set_project(id, project)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_print_set_view(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    view: print::setview::SetView,
+) -> CmdResult<()> {
+    lock(&state)?
+        .save_print_set_view(id, &view)
+        .map_err(|e| e.to_string())
+}
+
 /// Removes the set and its areas; nothing else changes.
 #[tauri::command]
 fn delete_print_set(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
@@ -2137,6 +2245,7 @@ pub fn run() {
             cancel_export,
             check_files,
             thumbnail,
+            photo_view,
             online_maps,
             set_online_maps,
             online_tile,
@@ -2181,10 +2290,15 @@ pub fn run() {
             drawing_map_geometry,
             prepare_print,
             save_print,
+            choose_print_logo,
+            print_logo,
+            remove_print_logo,
             list_print_sets,
             create_print_set,
             rename_print_set,
             delete_print_set,
+            set_print_set_project,
+            save_print_set_view,
             add_print_area,
             update_print_area,
             delete_print_area,
@@ -2450,6 +2564,7 @@ mod tests {
             backdrop: None,
             map_credit: None,
             outlines: vec![],
+            items: Default::default(),
         };
         let (pdf, summaries) = print::render_pages([&page, &page]).unwrap();
         let mut slot = PrintSlot::default();

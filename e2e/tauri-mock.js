@@ -32,15 +32,29 @@
     report_metrics: () => null,
     // As the app: a setting never saved means every online map is allowed.
     online_maps: () => opts.onlineMaps || 'all',
-    online_tile: () => PNG.slice(0),
+    // 'coast' stands in for USGS off a shore: see-through everywhere but the zoom 8 world picture, which is blue.
+    online_tile: ({ source, z }) => {
+      if (opts.tiles !== 'coast') return PNG.slice(0);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 256;
+      const ink = canvas.getContext('2d');
+      if (source === 'usgs' && z === 8) {
+        ink.fillStyle = '#0000ff';
+        ink.fillRect(0, 0, 256, 256);
+      }
+      return new Promise((done) => canvas.toBlob((blob) => done(blob.arrayBuffer()), 'image/png'));
+    },
     custom_imagery: () => null,
     map_keys: () => ({ esri: false, maptiler: false }),
     restore_state: () => ({ staged: null, applied: null }),
     list_roots: () => [],
     list_drawings: () => opts.drawings || [],
     list_known_crs: () => [],
-    list_groups: () => [],
+    list_groups: () => opts.groups || [],
     list_print_sets: () => opts.printSets || [],
+    save_print_set_view: () => null,
+    set_print_set_project: ({ id, project }) => void ((opts.printSets || []).find((s) => s.id === id).project = project),
+    print_logo: () => null,
     prepare_print: ({ request }) => {
       const [w, h] = request.landscape ? [792, 612] : [612, 792];
       return {
@@ -60,6 +74,7 @@
     capture_google_view: () => true,
     thumbnail: () =>
       opts.thumbnailDelayMs ? new Promise((r) => setTimeout(() => r(PNG.slice(0)), opts.thumbnailDelayMs)) : PNG.slice(0),
+    photo_view: () => PNG.slice(0),
     export_preview: ({ ids }) => ({ total: ids.length, conflicts: opts.exportConflicts || [], sharedNames: 0 }),
     export_photos: ({ ids, progress }) => {
       const send = callbacks[progress.id];

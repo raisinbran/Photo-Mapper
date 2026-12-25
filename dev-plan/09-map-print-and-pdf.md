@@ -2,6 +2,46 @@
 
 Status: required map print/PDF feature. Owner identifies printable satellite/aerial imagery as a major plus; prioritize a lawful, local printable imagery path in V1. Provider rights, composition method and exact output options must be verified. Optional photo reports/contact sheets are separate.
 
+## Owner requirements (recorded 2026-12-25)
+
+These override the proposed behavior below where they differ. This section holds only the owner's own words or choices as received on 2026-12-25. Earlier wording that could not be checked at source is kept apart, under "Reported, not confirmed".
+
+### Confirmed
+
+- 2026-12-18, on credits (checked in the project chat): "Never add credit lines outside the map."
+- Point 14: "It appears several requested features of the PDF publisher are entirely missing now....... uh ok? pretty sure this was explicitly documented and affirmed by you earlier too. this includes at least 1 custom logo (typ placed on bottom left corner or bottom right corner of sheet), photo timespan range, print date, etc."
+- Point 25: "why are there only 5 available paper sizes in Publish? There were way, way more that we agreed to..."
+- Point 11: "The North arrow should be in the map window of the pdf, typically in the top right corner and ideally smart enough to not overlap photo pins in which case it can choose the top left corner or bottom left corner, with some leeway for some minor offset if none of those corner positions are perfectly clear. Obviously, this should not actually touch the borders/edges of the map, but have a bit of spacing in between."
+- Point 13: "map credits in the PDF are unacceptably long. Also, they should be in the bottom left or bottom right corners of the map, not outside the map."
+- Later, on credits and the scale bar: "Credits can occupy the very bottom right corner, with the scale bar somewhat above it (justified to the right side of the map window, of course)"
+- Point 24: "there MUST be a way for the map view to be rotated and for the map in the PDF to be rotated too". Print bounds "should be freely rotatable and somewhat freely sizable".
+- Later, on rotation: "If you think this is not practical to implement, that is fine; but it MUST be possible to rotate the map in the publisher/output PDF."
+
+- 2026-12-25, asked "Are these on the PDF? They're only known through Duet: a last revised date, a caption box, turning each layout item on or off and placing it, and custom paper size." The owner answered: "All of them--yes."
+
+### Reported, not confirmed
+
+Another planning agent (Claude Duet) summarised these from the project chat, and the owner passed that summary on. The wording and dates have not been re-read at source, so none is quoted here as the owner's. Confirm each before relying on it.
+
+- 2026-12-17: title, print date and last revised date, logo, caption box, each optional and possibly positionable; paper sizes such as ANSI A to D, 8.5x11, 11x17, A4 and B3, with the map scaling to the paper; all in the PDF export menu.
+- 2026-12-18: all standard construction and engineering sizes, North American and global, plus a custom size.
+- 2026-12-17 and 21: the map is the centre of the app and of any print, and page items should not take space from it.
+- 2026-12-18: credits appear once, bottom right of the map; a preview is always visible.
+- Undated: the user controls orientation and margins (0.25 to 1.25 in, and metric); menus show labels and controls only; a print is not refused for having several credit lines.
+
+### Agent proposals, not confirmed by the owner
+
+- Print date fills in automatically; last revised date is picked and saved with the set; the logo is PNG or JPEG and the app keeps its own copy; none of these items shrinks the map.
+- Paper list: every ANSI, Arch, ISO A, ISO B and JIS B size, plus custom width and height from 4 to 200 in.
+- Photo date range covers the photos printed on that page.
+
+### Known technical constraints
+
+- Saved areas accept only five paper values (`src-tauri/src/db.rs`), so more sizes need a schema migration.
+- MapTiler's terms allow prints up to A4 ([print limits](../docs/print-limits.md)).
+- A Google file takes at most 600 pictures, so large pages reach the limit sooner, and imagery gets less sharp on large sheets.
+- Google's embedded map is not known to support rotation on screen; how a rotated Google page is made is untested.
+
 ## Workflow
 
 Print / Save as PDF on Map opens a Scribe-style local print preview. Choose Current view (snapshot of actual visible map extent, excluding application chrome/right-hand list) or Select area (draw or adjust a rectangular print frame). Do not change the live map simply to preview. Fit the entire selected geographic extent within the printable page while maintaining aspect ratio; use padding where necessary. If a scale/aspect-ratio change would crop or alter the extent, show the change and obtain explicit confirmation. Keep preview stable until deliberately refreshed.

@@ -66,6 +66,8 @@ pub struct MapPhoto {
     pub camera: Option<String>,
     /// Calendar date as printed by the camera (`YYYY-MM-DD`), with no time zone applied.
     pub taken: Option<String>,
+    /// The capture date and time as the camera wrote it, only when `taken` could be read from it.
+    pub taken_at: Option<String>,
 }
 
 /// Make and model as one label. Many cameras repeat the make inside the model ("Canon" and
@@ -468,6 +470,25 @@ impl Store {
         Ok(out)
     }
 
+    /// The camera's local date and time of each photo that has one.
+    pub fn photo_walls(&self, ids: &[i64]) -> Result<Vec<(i64, String)>> {
+        let mut out = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut stmt = self.conn().prepare(&format!(
+                "SELECT id, captured_wall FROM photo
+                 WHERE id IN ({marks}) AND captured_wall IS NOT NULL"
+            ))?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(chunk), |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+
     /// Distinct `[longitude, latitude]` cells (rounded to 0.001 degree, about 100 m) of photos that
     /// have a location, at most `limit`. The flag is true when there were more, so the answer is
     /// from a part of the library.
@@ -498,6 +519,7 @@ impl Store {
             Ok(MapPhoto {
                 camera: camera_label(make.as_deref(), model.as_deref()),
                 taken: wall.as_deref().and_then(wall_date),
+                taken_at: wall.filter(|w| wall_date(w).is_some()),
                 id: r.get(0)?,
                 name: rel.rsplit('/').next().unwrap_or(&rel).to_string(),
                 lat: r.get(2)?,
@@ -600,6 +622,10 @@ mod tests {
         let rows = s.all_photos().unwrap();
         assert_eq!(rows[0].camera.as_deref(), Some("Canon EOS R5"));
         assert_eq!(rows[0].taken.as_deref(), Some("2024-06-01"));
+        assert!(rows[0]
+            .taken_at
+            .as_deref()
+            .is_some_and(|t| t.starts_with("2024:06:01 ")));
         assert_eq!(
             (rows[1].camera.clone(), rows[1].taken.clone()),
             (None, None)

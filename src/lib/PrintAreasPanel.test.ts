@@ -9,6 +9,8 @@ import type { CameraState } from './printJob';
 vi.mock('./api', () => ({
   api: {
     listPrintSets: vi.fn(),
+    savePrintSetView: vi.fn(),
+    setPrintSetProject: vi.fn(),
     createPrintSet: vi.fn(),
     renamePrintSet: vi.fn(),
     deletePrintSet: vi.fn(),
@@ -37,7 +39,7 @@ const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
   revision: id * 10,
   ...over,
 });
-const site: PrintSet = { id: 1, name: 'Site', areas: [area(1), area(2, { included: false }), area(3)] };
+const site: PrintSet = { id: 1, name: 'Site', project: null, view: null, areas: [area(1), area(2, { included: false }), area(3)] };
 const file: PrintPreview = {
   token: 9,
   svg: '<svg xmlns="http://www.w3.org/2000/svg"/>',
@@ -179,6 +181,7 @@ describe('PrintAreasPanel', () => {
       photos: [{ id: 5, lon: 0.5, lat: 0.5 }],
       drawings: [],
       imagery: { source: 'usgs', planPrints: false },
+      items: { count: true, dateRange: false, printed: null, revised: null, caption: null, logo: null, places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' } },
     });
     expect(text()).toContain('Page 1 of 3: Key page');
     expect(text()).toContain('Viewed 0 of 3 pages.');
@@ -269,7 +272,7 @@ describe('PrintAreasPanel', () => {
   });
 
   it('never deletes a set other than the one the question named', async () => {
-    const other: PrintSet = { id: 2, name: 'Yard', areas: [area(8, { setId: 2 })] };
+    const other: PrintSet = { id: 2, name: 'Yard', project: null, view: null, areas: [area(8, { setId: 2 })] };
     m.listPrintSets.mockResolvedValue([site, other]);
     await mountPanel();
     button('Delete set').click();
@@ -320,8 +323,8 @@ describe('PrintAreasPanel', () => {
   });
 
   it('drops a pending delete question when its own set changes, so the text never goes stale', async () => {
-    const one: PrintSet = { id: 1, name: 'Site', areas: [area(1)] };
-    const two: PrintSet = { id: 1, name: 'Site', areas: [area(1), area(4)] };
+    const one: PrintSet = { id: 1, name: 'Site', project: null, view: null, areas: [area(1)] };
+    const two: PrintSet = { id: 1, name: 'Site', project: null, view: null, areas: [area(1), area(4)] };
     m.listPrintSets.mockResolvedValueOnce([one]).mockResolvedValue([two]);
     m.addPrintArea.mockResolvedValue(area(4));
     await mountPanel();
@@ -376,7 +379,7 @@ describe('PrintAreasPanel', () => {
     button('Add current view').click();
     await mounted!.settle();
     expect(button('Cancel').disabled).toBe(true);
-    created({ id: 7, name: 'Sheet set 1', areas: [] });
+    created({ id: 7, name: 'Sheet set 1', project: null, view: null, areas: [] });
     await mounted!.settle();
     expect(button('Cancel').disabled).toBe(true);
     added(area(1, { setId: 7 }));
@@ -397,7 +400,7 @@ describe('PrintAreasPanel', () => {
 
   it('starts a set with the first area when there is none yet', async () => {
     m.listPrintSets.mockResolvedValue([]);
-    m.createPrintSet.mockResolvedValue({ id: 7, name: 'Sheet set 1', areas: [] });
+    m.createPrintSet.mockResolvedValue({ id: 7, name: 'Sheet set 1', project: null, view: null, areas: [] });
     m.addPrintArea.mockResolvedValue(area(1, { setId: 7 }));
     await mountPanel();
     expect(text()).toContain('No sets yet');

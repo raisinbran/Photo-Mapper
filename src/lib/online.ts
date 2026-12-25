@@ -66,6 +66,11 @@ export type BasemapInfo = {
    * native side, which reports a 404 as missing for these services only.
    */
   gaps: boolean;
+  /**
+   * The deepest tile zoom that pictures the whole world, for a service whose deeper tiles are
+   * see-through or absent in places. A layer at this zoom shows through from underneath.
+   */
+  floor?: number;
   /** Google's own map page shown under the app's map, rather than tiles through native code. */
   embed: boolean;
   /** Shown only once the person saved their own key for it in Settings. */
@@ -106,11 +111,13 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     id: 'usgs',
     label: 'Aerial photos (US)',
     maxzoom: 16,
-    // The service's own credit, then the acknowledgement USGS asks for (issue 196). Printing uses the same.
+    // The service's own credit, then the acknowledgement USGS asks for (issue 196). A page prints the first part only.
     credit:
       'USDA, USGS The National Map: Orthoimagery. Map services and data available from U.S. Geological Survey, National Geospatial Program.',
     short: 'USDA, USGS The National Map',
     gaps: true,
+    // Offshore and abroad, zoom 9 and deeper come back see-through or not at all (2026-12-25).
+    floor: 8,
     embed: false,
     needsKey: false,
   },

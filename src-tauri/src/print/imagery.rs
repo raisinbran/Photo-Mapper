@@ -58,6 +58,11 @@ pub enum Fetched {
 /// A tile service as the printer sees it: the map's own client, under the person's consent.
 pub trait TileSource: Sync {
     fn max_zoom(&self) -> u32;
+    /// A zoom at which the service covers the whole world, for one whose deeper tiles are partly
+    /// empty. Its picture from there shows wherever a deeper tile is see-through or missing.
+    fn floor_zoom(&self) -> Option<u32> {
+        None
+    }
     fn fetch(&self, z: u32, x: u32, y: u32) -> Result<Fetched, String>;
     /// Drops a kept copy of a tile that turned out not to decode, so a later try fetches it again.
     fn forget(&self, _z: u32, _x: u32, _y: u32) {}
@@ -195,10 +200,10 @@ fn decode(bytes: &[u8]) -> Result<RgbImage, String> {
 /// the rest.
 fn fetch_all<T: Send>(
     source: &dyn TileSource,
-    plan: &Plan,
+    z: u32,
+    wanted: &[(u32, u32)],
     read: fn(&[u8]) -> Result<T, String>,
 ) -> Result<HashMap<(u32, u32), T>, String> {
-    let wanted = plan.tiles();
     let next = AtomicUsize::new(0);
     let got = Mutex::new(HashMap::new());
     let failed: Mutex<Option<String>> = Mutex::new(None);
@@ -211,10 +216,10 @@ fn fetch_all<T: Send>(
                 let Some(&(x, y)) = wanted.get(next.fetch_add(1, Ordering::Relaxed)) else {
                     return;
                 };
-                let result = match source.fetch(plan.z, x, y) {
+                let result = match source.fetch(z, x, y) {
                     Ok(Fetched::Image(bytes)) => read(&bytes).map(Some).inspect_err(|_| {
                         // A damaged tile (cut short, say) must not be served again on a retry.
-                        source.forget(plan.z, x, y);
+                        source.forget(z, x, y);
                     }),
                     Ok(Fetched::Missing) => Ok(None),
                     Err(e) => Err(e),
@@ -241,6 +246,56 @@ fn fetch_all<T: Send>(
         Some(e) => Err(e),
         None => Ok(got.into_inner().unwrap_or_else(|e| e.into_inner())),
     }
+}
+
+/// The plan's tiles with the service's coarse world picture showing wherever they are see-through
+/// or missing, as off the coast in USGS's aerial photos. Parent tiles are fetched only for those.
+fn fetch_floored(
+    source: &dyn TileSource,
+    plan: &Plan,
+    floor: u32,
+) -> Result<HashMap<(u32, u32), RgbImage>, String> {
+    let wanted = plan.tiles();
+    let detail = fetch_all(source, plan.z, &wanted, decode_rgba)?;
+    let down = plan.z - floor;
+    let holed: Vec<(u32, u32)> = wanted
+        .iter()
+        .copied()
+        .filter(|key| {
+            detail
+                .get(key)
+                .is_none_or(|tile| tile.pixels().any(|p| p.0[3] < 255))
+        })
+        .collect();
+    let mut parents: Vec<(u32, u32)> = holed.iter().map(|&(x, y)| (x >> down, y >> down)).collect();
+    parents.sort_unstable();
+    parents.dedup();
+    let coarse = fetch_all(source, floor, &parents, decode)?;
+    // The part of a parent one tile covers, in the parent's pixels.
+    let side = (TILE_PX >> down).max(1);
+    let within = |v: u32| ((v & ((1 << down) - 1)) * TILE_PX) >> down;
+    let mut tiles = HashMap::new();
+    for key in wanted {
+        let mut tile = match coarse.get(&(key.0 >> down, key.1 >> down)) {
+            Some(parent) if holed.contains(&key) => {
+                let part =
+                    image::imageops::crop_imm(parent, within(key.0), within(key.1), side, side)
+                        .to_image();
+                image::imageops::resize(
+                    &part,
+                    TILE_PX,
+                    TILE_PX,
+                    image::imageops::FilterType::Triangle,
+                )
+            }
+            _ => RgbImage::from_pixel(TILE_PX, TILE_PX, image::Rgb(WHITE)),
+        };
+        if let Some(over) = detail.get(&key) {
+            lay_over(&mut tile, over);
+        }
+        tiles.insert(key, tile);
+    }
+    Ok(tiles)
 }
 
 /// The page's image: each pixel sampled from the tiles with bilinear filtering. Pixels where the
@@ -343,9 +398,15 @@ pub fn underlay(
                  connection, or untick \"Include the map imagery\" and make the page again."
             )
         };
-        let mut tiles = fetch_all(source, &plan, decode).map_err(failed)?;
+        let mut tiles = match source.floor_zoom() {
+            Some(floor) if plan.z > floor => fetch_floored(source, &plan, floor),
+            _ => fetch_all(source, plan.z, &plan.tiles(), decode),
+        }
+        .map_err(failed)?;
         if let Some(labels) = labels {
-            for (key, over) in fetch_all(labels, &plan, decode_rgba).map_err(failed)? {
+            for (key, over) in
+                fetch_all(labels, plan.z, &plan.tiles(), decode_rgba).map_err(failed)?
+            {
                 let under = tiles
                     .entry(key)
                     .or_insert_with(|| RgbImage::from_pixel(TILE_PX, TILE_PX, image::Rgb(WHITE)));
@@ -373,22 +434,21 @@ pub fn service_name(source: Source) -> &'static str {
     }
 }
 
-/// The USGS aerial layer's credit: the map service's own credit text, which names USDA (whose
-/// aerial photos it shows), then the acknowledgement USGS's terms ask for. The window shows the same.
-pub const USGS_CREDIT: &str = "USDA, USGS The National Map: Orthoimagery. Map services and data \
-     available from U.S. Geological Survey, National Geospatial Program.";
+/// The USGS aerial layer's printed credit: the map service's own credit text, which names USDA
+/// (whose aerial photos it shows). The service is public domain; the longer acknowledgement USGS
+/// also asks for stays on screen and in the docs.
+pub const USGS_CREDIT: &str = "USDA, USGS The National Map: Orthoimagery";
 
-/// The credit each service asks for on a printed map. The person's own source prints the
+/// The credit each service asks for on a printed map, as short as its terms allow (owner rule,
+/// 2026-12-25). The person's own source prints the
 /// credit they entered for it.
 pub fn credit(source: Source) -> &'static str {
     match source {
         // Printed works carry the full address, as OpenStreetMap's copyright page asks.
-        Source::Osm => "\u{a9} OpenStreetMap contributors https://www.openstreetmap.org/copyright",
-        // The service's own credit, then the acknowledgement USGS asks for (#196).
+        Source::Osm => "\u{a9} OpenStreetMap contributors, openstreetmap.org/copyright",
         Source::UsgsImagery => USGS_CREDIT,
         Source::Eox2016 => {
-            "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified \
-             Copernicus Sentinel data 2016 & 2017), CC BY 4.0"
+            "EOX cloudless.eox.at, modified Copernicus Sentinel data 2016-2017, CC BY 4.0"
         }
         Source::Esri => {
             "Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community"
@@ -404,14 +464,12 @@ pub fn credit(source: Source) -> &'static str {
 }
 
 /// Esri's Outdoor map: "Powered by Esri" and the sources its service metadata names.
-pub const ESRI_OUTDOOR_CREDIT: &str =
-    "Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, \
-     USGS, \u{a9} OpenStreetMap contributors, and the GIS User Community";
+pub const ESRI_OUTDOOR_CREDIT: &str = "Powered by Esri | Esri, TomTom, Garmin, FAO, NOAA, USGS, \
+     \u{a9} OpenStreetMap contributors, GIS User Community";
 
-/// Esri World Imagery with Esri's imagery labels over it: both layers' sources.
-pub const ESRI_HYBRID_CREDIT: &str = "Powered by Esri | Esri, Vantor, Earthstar Geographics, and \
-     the GIS User Community; labels: Esri, TomTom, Garmin, FAO, NOAA, USGS, \u{a9} OpenStreetMap \
-     contributors, and the GIS User Community";
+/// Esri World Imagery with Esri's imagery labels over it: both layers' sources, each once.
+pub const ESRI_HYBRID_CREDIT: &str = "Powered by Esri | Esri, Vantor, Earthstar Geographics, \
+     TomTom, Garmin, FAO, NOAA, USGS, \u{a9} OpenStreetMap contributors, GIS User Community";
 
 /// The map a print names, as (imagery, labels over it). `esri-hybrid` is Esri World Imagery with
 /// Esri's imagery labels; any other name is one service (`tiles::Source::parse`).
@@ -438,7 +496,12 @@ pub fn maptiler_allows(scenes: &[Scene], plan_prints: bool, dpi: f64) -> Result<
     if dpi > MAPTILER_MAX_DPI {
         return Err("MapTiler allows printing at up to 300 DPI.".into());
     }
-    if scenes.iter().any(|s| !matches!(s.page.paper, Paper::A4)) {
+    let a4 = Paper::A4.size();
+    let over_a4 = |p: Paper| {
+        let (w, h) = p.size();
+        w > a4.0 + 0.5 || h > a4.1 + 0.5
+    };
+    if scenes.iter().any(|s| over_a4(s.page.paper)) {
         return Err(
             "MapTiler allows printed maps up to A4 size (Letter is slightly wider). Choose A4 \
              paper, or pick another map to print over."
@@ -470,6 +533,7 @@ mod tests {
             outlines: Vec::new(),
             backdrop: None,
             map_credit: None,
+            items: Default::default(),
         }
     }
 
@@ -822,7 +886,7 @@ mod tests {
         let p = plan(&s, 16, PRINT_DPI, MAX_PAGE_TILES);
         let first = p.tiles()[0].0;
         fake.missing = Some(first);
-        let tiles = fetch_all(&fake, &p, decode).unwrap();
+        let tiles = fetch_all(&fake, p.z, &p.tiles(), decode).unwrap();
         assert!(!tiles.keys().any(|&(x, _)| x == first));
         let img = stitch(&p, &tiles);
         assert_eq!(img.get_pixel(0, 0).0, WHITE);
@@ -924,12 +988,67 @@ mod tests {
     }
 
     #[test]
-    fn the_usgs_layer_prints_its_service_credit_and_the_acknowledgement_usgs_asks_for() {
-        // #196. The window's credit (online.ts) is the same string; its test checks that side.
+    fn the_usgs_layer_prints_its_short_service_credit() {
+        // Owner rule, 2026-12-25: printed credits are short. The window's full credit (online.ts)
+        // keeps the acknowledgement USGS asks for (#196).
         assert_eq!(
             credit(Source::UsgsImagery),
-            "USDA, USGS The National Map: Orthoimagery. Map services and data available from \
-             U.S. Geological Survey, National Geospatial Program."
+            "USDA, USGS The National Map: Orthoimagery"
         );
+    }
+
+    /// Like USGS off a coast: the west half of each deep tile is see-through, and one column of
+    /// tiles is missing; the floor's tiles are all blue.
+    struct Coast {
+        asked: Mutex<Vec<(u32, u32, u32)>>,
+    }
+
+    impl TileSource for Coast {
+        fn max_zoom(&self) -> u32 {
+            16
+        }
+        fn floor_zoom(&self) -> Option<u32> {
+            Some(8)
+        }
+        fn fetch(&self, z: u32, x: u32, y: u32) -> Result<Fetched, String> {
+            self.asked.lock().unwrap().push((z, x, y));
+            if z == 8 {
+                return Ok(Fetched::Image(png([0, 0, 255, 255], TILE_PX)));
+            }
+            if x % 2 == 1 {
+                return Ok(Fetched::Missing);
+            }
+            let tile = RgbaImage::from_fn(TILE_PX, TILE_PX, |px, _| {
+                image::Rgba([0, 255, 0, if px < TILE_PX / 2 { 0 } else { 255 }])
+            });
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            tile.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            Ok(Fetched::Image(bytes.into_inner()))
+        }
+    }
+
+    #[test]
+    fn see_through_and_missing_tiles_show_the_world_picture_from_the_floor() {
+        let s = scene(town(), Paper::Letter);
+        let p = plan(&s, 16, PRINT_DPI, MAX_PAGE_TILES);
+        assert!(p.z > 8);
+        let source = Coast {
+            asked: Mutex::new(Vec::new()),
+        };
+        let tiles = fetch_floored(&source, &p, 8).unwrap();
+        for (&(x, _), tile) in &tiles {
+            let west = tile.get_pixel(1, 1).0;
+            let east = tile.get_pixel(TILE_PX - 2, 1).0;
+            assert_eq!(west, [0, 0, 255]);
+            assert_eq!(east, if x % 2 == 1 { [0, 0, 255] } else { [0, 255, 0] });
+        }
+        assert_eq!(tiles.len(), p.tiles().len());
+        // Each parent once, however many tiles share it.
+        let mut parents: Vec<_> = source.asked.lock().unwrap().clone();
+        parents.retain(|k| k.0 == 8);
+        let count = parents.len();
+        parents.sort_unstable();
+        parents.dedup();
+        assert_eq!(parents.len(), count);
     }
 }

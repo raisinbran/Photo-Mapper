@@ -28,6 +28,8 @@ export const POINTS: FixturePoint[] = [
 export const COUNTS = { total: 6, located: 5, absent: 1, invalid: 0, missing: 0 };
 
 export type MockOptions = {
+  /** 'coast': tiles that are empty except the zoom 8 USGS picture. */
+  tiles?: 'coast';
   points?: FixturePoint[];
   /** How long each thumbnail read takes, so reads queue up as on a real disk. */
   thumbnailDelayMs?: number;
@@ -43,4 +45,6 @@ export type MockOptions = {
   onlineMaps?: 'off' | 'all';
   /** Drawings in the library, as list_drawings answers. */
   drawings?: unknown[];
+  /** Projects and tags, as list_groups answers. */
+  groups?: { id: number; kind: 'project' | 'tag'; name: string; photoIds: number[] }[];
 };

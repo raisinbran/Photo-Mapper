@@ -14,6 +14,7 @@ use super::{
     filled_extent, render_pages, Extent, Margin, Marker, Page, Paper, Path as ScenePath, Scene,
     Summary,
 };
+use super::{Day, Items, PageItems};
 use crate::cad::{Feature, Fill};
 use crate::db::Store;
 use crate::export::{
@@ -65,6 +66,8 @@ pub struct PrintRequest {
     /// The online map to print under the page, or `None` for a page on white.
     #[serde(default)]
     pub imagery: Option<ImageryChoice>,
+    #[serde(default)]
+    pub items: PageItems,
 }
 
 /// The pages of a file, frozen from the library but not yet drawn, so map imagery can be added
@@ -158,6 +161,7 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         .unchecked_transaction()
         .map_err(|e| e.to_string())?;
     let (photos, drawings) = freeze_content(store, &request.photos, &request.drawings, budget)?;
+    let items = freeze_items(store, &request.items, &photos)?;
     let page = Page {
         paper: request.paper,
         landscape: request.landscape,
@@ -175,7 +179,28 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         backdrop: None,
         map_credit: None,
         outlines: Vec::new(),
+        items,
     })
+}
+
+/// The page's extras, with the day each photo was taken where the date range is asked for.
+pub(super) fn freeze_items(
+    store: &Store,
+    asked: &PageItems,
+    photos: &[Marker],
+) -> Result<Items, String> {
+    let days = if asked.date_range {
+        let ids: Vec<i64> = photos.iter().map(|p| p.id).collect();
+        store
+            .photo_walls(&ids)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter_map(|(id, wall)| Some((id, Day::parse(&wall)?)))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    Items::new(asked, days)
 }
 
 /// The requested photos and drawings as the library holds them now. Call it inside a read
@@ -737,6 +762,7 @@ pub(crate) mod tests {
                 id: drawing,
                 display: display(s, drawing),
             }],
+            items: Default::default(),
         }
     }
 
@@ -1004,6 +1030,7 @@ pub(crate) mod tests {
                 id,
                 display: display(&s, id),
             }],
+            items: Default::default(),
         };
         let prepared = prepare(&s, &r).unwrap();
         assert_eq!(prepared.summaries[0].paths, 3);
