@@ -2122,7 +2122,7 @@ pub fn run() {
             }
             let _window = window.build()?;
             #[cfg(windows)]
-            window_icon::set(&_window)?;
+            window_icon::keep_sized(&_window)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

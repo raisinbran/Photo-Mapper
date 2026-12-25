@@ -113,7 +113,11 @@ fn parse(text: &str) -> f64 {
 }
 
 fn color(text: &str) -> [u8; 3] {
-    let value = u32::from_str_radix(text.strip_prefix('#').expect("#rrggbb"), 16).expect("color");
+    let digits = text
+        .strip_prefix('#')
+        .filter(|d| d.len() == 6 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+        .unwrap_or_else(|| panic!("icon color {text} is not #rrggbb"));
+    let value = u32::from_str_radix(digits, 16).expect("color");
     let [_, r, g, b] = value.to_be_bytes();
     [r, g, b]
 }
@@ -511,6 +515,21 @@ mod tests {
     #[should_panic(expected = "icon viewBox")]
     fn another_view_box_stops_the_build() {
         shapes(r##"<svg viewBox="0 0 256 256"></svg>"##);
+    }
+
+    #[test]
+    fn other_color_forms_stop_the_build() {
+        for form in [
+            "#fff",
+            "#ffffff80",
+            "#+fffff",
+            "white",
+            "rgb(0,0,0)",
+            "url(#a)",
+        ] {
+            let shape = format!(r##"<path d="M 0 0 L 1 1 Z" fill="{form}" />"##);
+            assert!(std::panic::catch_unwind(|| read(&shape)).is_err(), "{form}");
+        }
     }
 
     #[test]
