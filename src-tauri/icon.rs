@@ -23,13 +23,18 @@ struct Rect {
 impl Rect {
     fn read(tag: &str) -> Rect {
         let number = |name| attr(tag, name).map_or(0.0, parse);
-        Rect {
+        let rect = Rect {
             x: number("x"),
             y: number("y"),
             w: number("width"),
             h: number("height"),
             r: number("rx"),
-        }
+        };
+        assert!(
+            rect.w >= 0.0 && rect.h >= 0.0 && rect.r >= 0.0 && 2.0 * rect.r <= rect.w.min(rect.h),
+            "icon rectangle size"
+        );
+        rect
     }
 
     /// The part of the horizontal line at `y` that is inside.
@@ -103,13 +108,18 @@ fn check(tag: &str, required: &[&str], optional: &[&str]) {
             "icon.rs does not read the attribute {name} in <{tag}>"
         );
     }
+    for (i, name) in names.iter().enumerate() {
+        assert!(!names[..i].contains(name), "{name} is twice in <{tag}>");
+    }
     for name in required {
         assert!(names.contains(name), "missing {name} in <{tag}>");
     }
 }
 
 fn parse(text: &str) -> f64 {
-    text.parse().expect("icon number")
+    let number: f64 = text.parse().expect("icon number");
+    assert!(number.is_finite(), "icon number {text}");
+    number
 }
 
 fn color(text: &str) -> [u8; 3] {
@@ -126,7 +136,9 @@ fn shapes(svg: &str) -> Vec<Shape> {
     let mut clip_paths: Vec<(&str, Rect)> = Vec::new();
     let mut shapes = Vec::new();
     let mut groups: Vec<Option<Rect>> = Vec::new();
-    let mut defining: Option<&str> = None;
+    // The open `clipPath`: its ID and how many rectangles it has had.
+    let mut defining: Option<(&str, usize)> = None;
+    let (mut in_defs, mut roots) = (false, 0);
     for tag in svg.split('<').filter_map(|part| part.split('>').next()) {
         let name = tag.split([' ', '/']).next().unwrap_or_default();
         let name = if name.is_empty() { tag } else { name };
@@ -135,31 +147,54 @@ fn shapes(svg: &str) -> Vec<Shape> {
         let paint: &[&str] = &["stroke", "stroke-width", "id"];
         match name {
             "" => {}
-            "/svg" | "defs" | "/defs" => check(tag, &[], &[]),
+            "/svg" => check(tag, &[], &[]),
+            "defs" | "/defs" => {
+                check(tag, &[], &[]);
+                in_defs = name == "defs";
+            }
             "svg" => {
+                roots += 1;
+                assert_eq!(roots, 1, "one <svg> to a drawing");
                 check(tag, &["viewBox"], &["xmlns"]);
                 assert_eq!(attr(tag, "viewBox"), Some("0 0 512 512"), "icon viewBox");
             }
             "clipPath" => {
                 check(tag, &["id"], &[]);
-                defining = attr(tag, "id");
+                let id = attr(tag, "id").unwrap_or_default();
+                assert!(defining.is_none(), "a clipPath inside a clipPath");
+                assert!(
+                    clip_paths.iter().all(|c| c.0 != id),
+                    "clip id {id} is twice"
+                );
+                defining = Some((id, 0));
             }
-            "/clipPath" => defining = None,
+            "/clipPath" => {
+                let rects = defining.take().map(|d| d.1);
+                assert_eq!(rects, Some(1), "a clipPath holds one rect");
+            }
             "g" => {
                 check(tag, &[], &["clip-path"]);
+                assert!(!tag.ends_with('/'), "an empty <g />");
+                assert!(defining.is_none() && !in_defs, "a group inside defs");
                 groups.push(attr(tag, "clip-path").map(|url| {
-                    let id = url.trim_start_matches("url(#").trim_end_matches(')');
+                    let id = url
+                        .strip_prefix("url(#")
+                        .and_then(|u| u.strip_suffix(')'))
+                        .expect("clip-path is url(#id)");
                     clip_paths.iter().find(|c| c.0 == id).expect("clip path").1
                 }));
             }
             "/g" => {
-                groups.pop();
+                groups.pop().expect("an open group");
             }
             "rect" if defining.is_some() => {
                 check(tag, &["x", "y", "width", "height"], &["rx"]);
-                clip_paths.push((defining.unwrap_or_default(), Rect::read(tag)));
+                if let Some((id, rects)) = &mut defining {
+                    *rects += 1;
+                    clip_paths.push((*id, Rect::read(tag)));
+                }
             }
-            "rect" | "path" if defining.is_none() => {
+            "rect" | "path" if defining.is_none() && !in_defs => {
                 if name == "rect" {
                     check(tag, &["x", "y", "width", "height", "fill"], &["rx"]);
                 } else {
@@ -170,6 +205,14 @@ fn shapes(svg: &str) -> Vec<Shape> {
                 } else {
                     path(attr(tag, "d").expect("path data"))
                 };
+                // Caps and corners are drawn round, which matches SVG only on a closed curve.
+                assert!(
+                    attr(tag, "stroke").is_none()
+                        || (closed
+                            && attr(tag, "d")
+                                .is_some_and(|d| !d.contains('L') && !d.contains('A'))),
+                    "a stroke is only drawn on a closed curve"
+                );
                 shapes.push(Shape {
                     points,
                     closed,
@@ -182,6 +225,10 @@ fn shapes(svg: &str) -> Vec<Shape> {
             other => panic!("icon drawing uses <{other}>, which icon.rs does not read"),
         }
     }
+    assert!(
+        defining.is_none() && groups.is_empty(),
+        "unclosed clipPath or group"
+    );
     shapes
 }
 
@@ -529,6 +576,28 @@ mod tests {
         ] {
             let shape = format!(r##"<path d="M 0 0 L 1 1 Z" fill="{form}" />"##);
             assert!(std::panic::catch_unwind(|| read(&shape)).is_err(), "{form}");
+        }
+    }
+
+    #[test]
+    fn markup_that_would_draw_differently_stops_the_build() {
+        const CLIP: &str = r##"<rect x="0" y="0" width="9" height="9" />"##;
+        const LINE: &str = r##"<path d="M 0 0 L 1 0 L 1 1 Z" fill="#000000" />"##;
+        let bodies = [
+            format!(r##"<clipPath id="a">{CLIP}{CLIP}</clipPath>"##),
+            r##"<clipPath id="a"></clipPath>"##.to_string(),
+            format!(r##"<clipPath id="a">{CLIP}</clipPath><clipPath id="a">{CLIP}</clipPath>"##),
+            format!(r##"<defs>{LINE}</defs>"##),
+            format!(r##"<g />{LINE}"##),
+            "<g>".to_string(),
+            "</g>".to_string(),
+            r##"<path d="M 0 0 L 1 0 Z" fill="none" stroke="#000000" />"##.to_string(),
+            r##"<path d="M 0 0 C 1 0 1 1 0 1" fill="none" stroke="#000000" />"##.to_string(),
+            r##"<path d="M 0 0 Z" fill="#000000" fill="#ffffff" />"##.to_string(),
+            r##"<rect x="0" y="0" width="4" height="4" rx="3" fill="#000000" />"##.to_string(),
+        ];
+        for body in bodies {
+            assert!(std::panic::catch_unwind(|| read(&body)).is_err(), "{body}");
         }
     }
 
