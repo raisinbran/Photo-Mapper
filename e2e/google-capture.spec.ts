@@ -56,7 +56,9 @@ test('a capture loads pages ahead, unseen, and shows each one alone for its own 
     return { shots: w.__shots, most: w.__most };
   });
   const places = (await calls(page, 'capture_google_view')) as { capture: { bounds: { west: number; east: number } } }[];
-  expect(shots).toHaveLength(PICTURES);
+  // A second capture means the page's request changed: the requests say how.
+  const plans = JSON.stringify(await calls(page, 'plan_google_print'));
+  expect(shots, plans).toHaveLength(PICTURES);
   expect(most).toBe(4);
   shots.forEach((s, i) => {
     expect(s.seen, `pages on screen in picture ${i + 1}`).toHaveLength(1);

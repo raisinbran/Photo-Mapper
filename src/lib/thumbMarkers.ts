@@ -39,10 +39,14 @@ export class MarkerLoader {
     return this.missing.has(this.key(w));
   }
 
-  /** Starts loading the pictures not yet in the cache, in order. */
+  /**
+   * Starts loading the pictures not yet in the cache, in order. One already there may have arrived
+   * after its loop was stopped, unseen, so it is reported at once.
+   */
   want(list: Wanted[]): void {
     const mine = ++this.turn;
     const stale = () => mine !== this.turn;
+    if (list.some((w) => this.cache.peek(w.id, w.rev) !== undefined)) this.changed();
     void (async () => {
       for (const w of list) {
         if (stale()) return;
