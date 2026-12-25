@@ -2450,6 +2450,7 @@ mod tests {
             backdrop: None,
             map_credit: None,
             outlines: vec![],
+            items: Default::default(),
         };
         let (pdf, summaries) = print::render_pages([&page, &page]).unwrap();
         let mut slot = PrintSlot::default();

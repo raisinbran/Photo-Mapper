@@ -11,6 +11,7 @@ pub mod areas;
 mod furniture;
 pub mod google;
 pub mod imagery;
+mod items;
 pub mod job;
 mod paper;
 mod pdf;
@@ -18,6 +19,7 @@ pub mod preview;
 pub mod publish;
 
 use crate::cad::Fill;
+pub use items::{Caption, Corner, Day, Items, PageItems};
 pub use paper::Paper;
 pub use pdf::Jpeg;
 use pdf::{encodable, fit_text, text_width, Canvas};
@@ -205,6 +207,7 @@ pub struct Scene {
     /// A credit captured as a picture (Google's map, `google`), printed where the `attribution`
     /// lines go: the bottom right of the map.
     pub map_credit: Option<MapCredit>,
+    pub items: Items,
 }
 
 /// A map credit printed over the bottom-right corner of the map, on top of everything drawn
@@ -795,13 +798,13 @@ fn draw_drawings(c: &mut Canvas, v: &View, drawings: &[Path]) -> usize {
 
 /// Where each photo's marker goes on the page: one per photo id, on the copy of the world that
 /// puts it inside the map.
-fn marker_points(v: &View, photos: &[Marker]) -> Vec<[f64; 2]> {
+fn marker_points(v: &View, photos: &[Marker]) -> Vec<(i64, [f64; 2])> {
     let mut seen = std::collections::HashSet::new();
     let mut points = Vec::new();
     for p in photos {
         let at = v.page(p.lon + v.wrap(p.lon), p.lat);
         if v.inside(at) && seen.insert(p.id) {
-            points.push(at);
+            points.push((p.id, at));
         }
     }
     points
@@ -905,24 +908,51 @@ impl Bar {
 /// Places the credits and the scale bar on the map, or refuses when the credits cannot all be
 /// printed in full.
 fn place(scene: &Scene, v: &View, bar: &Bar) -> Result<furniture::Layout, PrintError> {
-    furniture::layout(
+    let mut layout = furniture::layout(
         v.map_box,
         &scene.attribution,
         scene.map_credit.as_ref(),
         &bar.scale(),
-    )
+    )?;
+    let width = furniture::caption_width(v.map_box);
+    let lines = scene
+        .items
+        .caption_lines(width)
+        .ok_or_else(|| invalid("the caption does not fit on this page; shorten it"))?;
+    if let (Some(caption), Some(lines)) = (&scene.items.caption, lines) {
+        layout.place_caption(v.map_box, caption.corner, lines)?;
+    }
+    Ok(layout)
 }
 
-/// The line under the map: how many photos are on it.
-fn draw_footer(c: &mut Canvas, photos: usize, m: f64) {
-    c.fill_rgb(MARKER_COLOUR);
-    c.stroke_rgb([255, 255, 255]);
-    c.line_width(0.75);
-    c.circle([m + 3.0, m + 11.0], 3.0);
-    c.fill_nonzero(true);
+/// The line under the map: what the person asked to have about the photos and the page, on a
+/// second line where one is too narrow.
+fn draw_footer(c: &mut Canvas, parts: &[String], legend: bool, m: f64, width: f64) {
+    let mut x = m;
+    if legend {
+        c.fill_rgb(MARKER_COLOUR);
+        c.stroke_rgb([255, 255, 255]);
+        c.line_width(0.75);
+        c.circle([m + 3.0, m + 17.0], 3.0);
+        c.fill_nonzero(true);
+        x += 10.0;
+    }
     c.fill_rgb(TEXT_BLACK);
-    let noun = if photos == 1 { "photo" } else { "photos" };
-    c.text(m + 10.0, m + 8.0, LEGEND_SIZE, &format!("{photos} {noun}"));
+    let room = width - (x - m);
+    let mut lines: Vec<String> = Vec::new();
+    for part in parts {
+        match lines.last_mut() {
+            Some(line) if text_width(&format!("{line}   \u{b7}   {part}"), LEGEND_SIZE) <= room => {
+                line.push_str("   \u{b7}   ");
+                line.push_str(part);
+            }
+            _ => lines.push(part.clone()),
+        }
+    }
+    for (i, line) in lines.iter().take(2).enumerate() {
+        let y = m + 14.0 - 10.0 * i as f64;
+        c.text(x, y, LEGEND_SIZE, &fit_text(line, LEGEND_SIZE, room));
+    }
 }
 
 /// Composes a one-page file. The PDF and the summary depend only on the scene.
@@ -1003,7 +1033,8 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
         c.image(image.clone(), bx, by, bw, bh);
     }
     let paths = draw_drawings(&mut c, &v, &scene.drawings);
-    let points = marker_points(&v, &scene.photos);
+    let (shown, points): (Vec<i64>, Vec<[f64; 2]>) =
+        marker_points(&v, &scene.photos).into_iter().unzip();
     let photos = points.len();
     draw_markers(&mut c, &points);
     draw_outlines(&mut c, &v, &scene.outlines);
@@ -1035,7 +1066,8 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
             &fit_text(&scene.subtitle, SUBTITLE_PT, title_w),
         );
     }
-    draw_footer(&mut c, photos, m);
+    let parts = scene.items.footer_parts(&shown);
+    draw_footer(&mut c, &parts, !scene.items.hide_count, m, w - 2.0 * m);
 
     let summary = Summary {
         photos,
@@ -1142,6 +1174,7 @@ mod tests {
             backdrop: None,
             map_credit: None,
             outlines: vec![],
+            items: Default::default(),
         }
     }
 
@@ -1802,6 +1835,37 @@ mod tests {
             lat: s.extent.north - 0.055,
         }];
         assert!(pdf_text(&s).0.contains(&label(left)));
+    }
+
+    #[test]
+    fn the_asked_items_are_printed_and_the_caption_stays_off_the_arrow() {
+        let mut s = scene();
+        s.items = Items::new(
+            &PageItems {
+                printed: Some("2026-12-25".into()),
+                caption: Some(Caption {
+                    text: "North lot".into(),
+                    corner: Corner::TopRight,
+                }),
+                ..PageItems::default()
+            },
+            Default::default(),
+        )
+        .unwrap();
+        let (text, summary) = pdf_text(&s);
+        assert!(
+            text.contains("(0 photos   \\267   Printed Dec 25, 2026) Tj"),
+            "{text}"
+        );
+        assert!(text.contains("(North lot) Tj"));
+        // The arrow leaves the top right corner to the caption.
+        let [x, _, _, _] = summary.map_box;
+        let n = x + INSET + NORTH_R - text_width("N", 7.0) / 2.0;
+        assert!(text.contains(&format!(" Tf {} ", pdf::num_for_test(n))));
+        // Nothing asked for leaves the band under the map empty.
+        s.items.hide_count = true;
+        s.items.printed = None;
+        assert!(!pdf_text(&s).0.contains("photos"));
     }
 
     #[test]

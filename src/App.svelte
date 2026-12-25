@@ -1086,6 +1086,7 @@
               map={printMap}
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
+              bind:items={printSettings.items}
               before={(r) => beforePrint({ publish: r })}
               onsingle={() => (printMode = 'view')}
               picker={mapPicker}

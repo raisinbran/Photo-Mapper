@@ -468,6 +468,25 @@ impl Store {
         Ok(out)
     }
 
+    /// The camera's local date and time of each photo that has one.
+    pub fn photo_walls(&self, ids: &[i64]) -> Result<Vec<(i64, String)>> {
+        let mut out = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut stmt = self.conn().prepare(&format!(
+                "SELECT id, captured_wall FROM photo
+                 WHERE id IN ({marks}) AND captured_wall IS NOT NULL"
+            ))?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(chunk), |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+
     /// Distinct `[longitude, latitude]` cells (rounded to 0.001 degree, about 100 m) of photos that
     /// have a location, at most `limit`. The flag is true when there were more, so the answer is
     /// from a part of the library.

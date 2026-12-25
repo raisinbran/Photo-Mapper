@@ -1,0 +1,261 @@
+//! What a person can add to every page, each optional: how many photos it shows, the dates they
+//! were taken, a print date, a last revised date and a caption box. The window sends
+//! [`PageItems`]; the composer draws [`Items`].
+
+use super::pdf::{text_width, wrap};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Longest caption, in characters.
+pub const MAX_CAPTION_CHARS: usize = 500;
+/// Most lines a caption takes on a page; a longer one is refused, never cut.
+const MAX_CAPTION_LINES: usize = 12;
+pub(super) const CAPTION_SIZE: f64 = 8.0;
+
+/// A calendar day, checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Day {
+    year: u16,
+    month: u8,
+    day: u8,
+}
+
+impl Day {
+    fn new(year: u16, month: u8, day: u8) -> Option<Day> {
+        let leap =
+            (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+        let days = match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 => 28 + u8::from(leap),
+            _ => return None,
+        };
+        (year > 0 && day >= 1 && day <= days).then_some(Day { year, month, day })
+    }
+
+    /// "2026-12-25" from a date field, or the start of a photo's "2026:12:25 10:00:00".
+    pub fn parse(s: &str) -> Option<Day> {
+        let b = s.as_bytes();
+        if b.len() < 10 || !matches!(b[4], b'-' | b':') || b[4] != b[7] {
+            return None;
+        }
+        let digits = |r: std::ops::Range<usize>| {
+            let t = s.get(r)?;
+            t.bytes().all(|c| c.is_ascii_digit()).then_some(t)
+        };
+        Day::new(
+            digits(0..4)?.parse().ok()?,
+            digits(5..7)?.parse().ok()?,
+            digits(8..10)?.parse().ok()?,
+        )
+    }
+
+    /// "Dec 25, 2026".
+    pub fn label(self) -> String {
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let month = MONTHS[usize::from(self.month) - 1];
+        format!("{month} {}, {}", self.day, self.year)
+    }
+}
+
+/// Where the caption box sits on the map. The bottom right is the credit's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Corner {
+    #[default]
+    TopLeft,
+    TopRight,
+    BottomLeft,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Caption {
+    pub text: String,
+    pub corner: Corner,
+}
+
+/// What the window asks for.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct PageItems {
+    pub count: bool,
+    pub date_range: bool,
+    /// Today, as the window reads it, or `None` to leave it off.
+    pub printed: Option<String>,
+    pub revised: Option<String>,
+    pub caption: Option<Caption>,
+}
+
+impl Default for PageItems {
+    fn default() -> Self {
+        PageItems {
+            count: true,
+            date_range: false,
+            printed: None,
+            revised: None,
+            caption: None,
+        }
+    }
+}
+
+/// What the composer draws besides the title and the map.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Items {
+    pub hide_count: bool,
+    pub date_range: bool,
+    pub printed: Option<Day>,
+    pub revised: Option<Day>,
+    pub caption: Option<Caption>,
+    /// The day each photo was taken, for the photos that have one.
+    pub days: Arc<HashMap<i64, Day>>,
+}
+
+impl Items {
+    /// Checks what the window sent; `days` is read from the library.
+    pub fn new(asked: &PageItems, days: HashMap<i64, Day>) -> Result<Items, String> {
+        let day = |s: &Option<String>, what: &str| match s {
+            None => Ok(None),
+            Some(s) => (s.len() == 10)
+                .then(|| Day::parse(s))
+                .flatten()
+                .map(Some)
+                .ok_or_else(|| format!("The {what} date is not a date.")),
+        };
+        let caption = asked.caption.clone().filter(|c| !c.text.trim().is_empty());
+        if caption
+            .as_ref()
+            .is_some_and(|c| c.text.chars().count() > MAX_CAPTION_CHARS)
+        {
+            return Err(format!(
+                "The caption is over {MAX_CAPTION_CHARS} characters."
+            ));
+        }
+        Ok(Items {
+            hide_count: !asked.count,
+            date_range: asked.date_range,
+            printed: day(&asked.printed, "print")?,
+            revised: day(&asked.revised, "last revised")?,
+            caption,
+            days: Arc::new(days),
+        })
+    }
+
+    /// The line under the map for the photos shown on a page, in parts.
+    pub(super) fn footer_parts(&self, shown: &[i64]) -> Vec<String> {
+        let mut parts = Vec::new();
+        if !self.hide_count {
+            let noun = if shown.len() == 1 { "photo" } else { "photos" };
+            parts.push(format!("{} {noun}", shown.len()));
+        }
+        if self.date_range {
+            let days = shown.iter().filter_map(|id| self.days.get(id));
+            if let (Some(a), Some(b)) = (days.clone().min(), days.max()) {
+                parts.push(if a == b {
+                    format!("Photos taken {}", a.label())
+                } else {
+                    format!("Photos taken {} to {}", a.label(), b.label())
+                });
+            }
+        }
+        if let Some(d) = self.printed {
+            parts.push(format!("Printed {}", d.label()));
+        }
+        if let Some(d) = self.revised {
+            parts.push(format!("Last revised {}", d.label()));
+        }
+        parts
+    }
+
+    /// The caption's lines within `width` points, keeping the person's own line breaks, or
+    /// `None` when it does not fit.
+    pub(super) fn caption_lines(&self, width: f64) -> Option<Option<Vec<String>>> {
+        let Some(caption) = &self.caption else {
+            return Some(None);
+        };
+        let mut lines = Vec::new();
+        for paragraph in caption.text.trim().lines() {
+            if paragraph.trim().is_empty() {
+                lines.push(String::new());
+                continue;
+            }
+            lines.extend(wrap(paragraph, CAPTION_SIZE, width)?);
+        }
+        debug_assert!(lines.iter().all(|l| text_width(l, CAPTION_SIZE) <= width));
+        (lines.len() <= MAX_CAPTION_LINES).then_some(Some(lines))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn days_are_checked_and_written_out() {
+        assert_eq!(Day::parse("2026-12-25").unwrap().label(), "Dec 25, 2026");
+        assert_eq!(
+            Day::parse("2024:02:29 14:30:05").unwrap().label(),
+            "Feb 29, 2024"
+        );
+        for bad in [
+            "2026-02-29",
+            "2026-13-01",
+            "2026-1-01",
+            "2026-12:25",
+            "0000:00:00",
+            "é026-12-25",
+        ] {
+            assert_eq!(Day::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_footer_holds_only_what_was_asked_for_about_the_photos_shown() {
+        let days = [(1, "2026-06-09"), (2, "2026-06-03"), (3, "2026-01-01")]
+            .map(|(id, d)| (id, Day::parse(d).unwrap()));
+        let mut asked = PageItems {
+            date_range: true,
+            printed: Some("2026-12-25".into()),
+            revised: Some("2026-12-20".into()),
+            ..PageItems::default()
+        };
+        let items = Items::new(&asked, days.into()).unwrap();
+        assert_eq!(
+            items.footer_parts(&[1, 2, 4]),
+            [
+                "3 photos",
+                "Photos taken Jun 3, 2026 to Jun 9, 2026",
+                "Printed Dec 25, 2026",
+                "Last revised Dec 20, 2026"
+            ]
+        );
+        asked.count = false;
+        asked.printed = None;
+        asked.revised = None;
+        let items = Items::new(&asked, days.into()).unwrap();
+        assert_eq!(items.footer_parts(&[1]), ["Photos taken Jun 9, 2026"]);
+        assert!(items.footer_parts(&[4]).is_empty());
+        asked.printed = Some("today".into());
+        assert!(Items::new(&asked, HashMap::new()).is_err());
+    }
+
+    #[test]
+    fn a_caption_keeps_its_lines_and_is_never_cut() {
+        let caption = |text: &str| Items {
+            caption: Some(Caption {
+                text: text.into(),
+                corner: Corner::TopLeft,
+            }),
+            ..Items::default()
+        };
+        assert_eq!(
+            caption("North lot\n\nPhase 2").caption_lines(200.0),
+            Some(Some(vec!["North lot".into(), "".into(), "Phase 2".into()]))
+        );
+        assert_eq!(caption(&"word ".repeat(99)).caption_lines(40.0), None);
+        assert_eq!(Items::default().caption_lines(40.0), Some(None));
+    }
+}

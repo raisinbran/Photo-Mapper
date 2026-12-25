@@ -19,6 +19,7 @@
   } from './printJob';
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
+  import PageItemsFields from './PageItemsFields.svelte';
   import PaperPicker from './PaperPicker.svelte';
   import type { PrintableMap } from './online';
   import { boxStyle, type PageLayout } from './publishView';
@@ -328,6 +329,7 @@
           Portrait
         </label>
       </fieldset>
+      <PageItemsFields bind:items={settings.items} disabled={busy} />
       {@render picker?.()}
       <ImageryOption {map} bind:use={imagery} bind:planPrints disabled={busy} />
       {#if error ?? (image === 'failed' && preview)}
