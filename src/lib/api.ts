@@ -281,6 +281,8 @@ export type PageItems = {
   printed: string | null;
   revised: string | null;
   caption: { text: string; corner: CaptionCorner } | null;
+  /** The kept logo's corner; `version` changes with the file, so the preview is made again. */
+  logo: { side: 'left' | 'right'; version: number } | null;
 };
 /** What the window asks to print: typed settings, and what it showed. Never a path. */
 export type PrintRequest = {
@@ -479,6 +481,10 @@ export const api = {
   preparePrint: (request: PrintRequest) => invoke<PrintPreview>('prepare_print', { request }),
   /** Saves the previewed page through the native dialog; null when the person cancels. */
   savePrint: (token: number) => invoke<PrintSaved | null>('save_print', { token }),
+  /** Opens a file picker; resolves to the kept logo as a data address, or null if closed. */
+  choosePrintLogo: () => invoke<string | null>('choose_print_logo'),
+  printLogo: () => invoke<string | null>('print_logo'),
+  removePrintLogo: () => invoke<void>('remove_print_logo'),
   /** Every sheet set with its areas in sheet order, sets in name order. */
   listPrintSets: () => invoke<PrintSet[]>('list_print_sets'),
   /** Rejects an empty, over-long or already used name (letter case ignored). */

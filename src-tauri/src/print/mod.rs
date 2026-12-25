@@ -13,13 +13,14 @@ pub mod google;
 pub mod imagery;
 mod items;
 pub mod job;
+pub mod logo;
 mod paper;
 mod pdf;
 pub mod preview;
 pub mod publish;
 
 use crate::cad::Fill;
-pub use items::{Caption, Corner, Day, Items, PageItems};
+pub use items::{Caption, Corner, Day, Items, PageItems, Side};
 pub use paper::Paper;
 pub use pdf::Jpeg;
 use pdf::{encodable, fit_text, text_width, Canvas};
@@ -925,20 +926,46 @@ fn place(scene: &Scene, v: &View, bar: &Bar) -> Result<furniture::Layout, PrintE
     Ok(layout)
 }
 
+/// Tallest the logo is printed, and widest, in points.
+const LOGO_MAX_W: f64 = 180.0;
+/// How near the page's edge the logo may reach into the margin: a quarter inch.
+const LOGO_EDGE: f64 = 18.0;
+
+/// The box the logo takes at its bottom corner of the sheet: up to the foot of the map, and
+/// down into the margin where the margin is wider than a quarter inch.
+fn logo_box(page: Page, side: Side, logo: &Jpeg) -> [f64; 4] {
+    let (w, _) = page.size();
+    let m = page.margin_pt;
+    let bottom = (m - LOGO_EDGE).max(LOGO_EDGE).min(m);
+    let mut height = m + FOOTER_PT - 2.0 - bottom;
+    let shape = f64::from(logo.width.max(1)) / f64::from(logo.height.max(1));
+    let mut width = height * shape;
+    let most = LOGO_MAX_W.min((w - 2.0 * m) / 2.0);
+    if width > most {
+        width = most;
+        height = width / shape;
+    }
+    let x = match side {
+        Side::Left => m,
+        Side::Right => w - m - width,
+    };
+    [x, bottom, width, height]
+}
+
 /// The line under the map: what the person asked to have about the photos and the page, on a
-/// second line where one is too narrow.
-fn draw_footer(c: &mut Canvas, parts: &[String], legend: bool, m: f64, width: f64) {
-    let mut x = m;
+/// second line where one is too narrow. `left` and `width` are the room the logo leaves it.
+fn draw_footer(c: &mut Canvas, parts: &[String], legend: bool, left: f64, m: f64, width: f64) {
+    let mut x = left;
     if legend {
         c.fill_rgb(MARKER_COLOUR);
         c.stroke_rgb([255, 255, 255]);
         c.line_width(0.75);
-        c.circle([m + 3.0, m + 17.0], 3.0);
+        c.circle([left + 3.0, m + 17.0], 3.0);
         c.fill_nonzero(true);
         x += 10.0;
     }
     c.fill_rgb(TEXT_BLACK);
-    let room = width - (x - m);
+    let room = width - (x - left);
     let mut lines: Vec<String> = Vec::new();
     for part in parts {
         match lines.last_mut() {
@@ -1067,7 +1094,16 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
         );
     }
     let parts = scene.items.footer_parts(&shown);
-    draw_footer(&mut c, &parts, !scene.items.hide_count, m, w - 2.0 * m);
+    let (mut left, mut room) = (m, w - 2.0 * m);
+    if let Some((side, logo)) = &scene.items.logo {
+        let [x, y, lw, lh] = logo_box(scene.page, *side, logo);
+        c.image(logo.clone(), x, y, lw, lh);
+        room -= lw + 8.0;
+        if *side == Side::Left {
+            left += lw + 8.0;
+        }
+    }
+    draw_footer(&mut c, &parts, !scene.items.hide_count, left, m, room);
 
     let summary = Summary {
         photos,
@@ -1866,6 +1902,33 @@ mod tests {
         s.items.hide_count = true;
         s.items.printed = None;
         assert!(!pdf_text(&s).0.contains("photos"));
+    }
+
+    #[test]
+    fn the_logo_takes_a_bottom_corner_of_the_sheet_and_the_line_keeps_clear() {
+        let logo = Jpeg {
+            bytes: vec![0xff, 0xd8, 0xff, 0xd9],
+            width: 300,
+            height: 100,
+        };
+        let mut s = scene();
+        s.page = letter(true);
+        s.page.margin_pt = 36.0;
+        let right = logo_box(s.page, Side::Right, &logo);
+        assert_eq!(right, [792.0 - 36.0 - 126.0, 18.0, 126.0, 42.0]);
+        // A quarter-inch margin is not reached into.
+        let tight = Page {
+            margin_pt: 18.0,
+            ..s.page
+        };
+        assert_eq!(logo_box(tight, Side::Left, &logo), [18.0, 18.0, 72.0, 24.0]);
+        s.items.logo = Some((Side::Left, logo));
+        let (text, summary) = pdf_text(&s);
+        assert!(text.contains("q\n126 0 0 42 36 18 cm\n/Im0 Do"));
+        assert!(summary.map_box[1] >= 18.0 + 42.0);
+        // The photo count starts to the logo's right.
+        assert!(text.contains(&format!(" {} 50 Td (0 photos) Tj", 36 + 126 + 8 + 10)));
+        assert!(preview::preview(&render(&s).unwrap().0).is_ok());
     }
 
     #[test]

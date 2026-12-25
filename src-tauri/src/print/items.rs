@@ -3,6 +3,7 @@
 //! [`PageItems`]; the composer draws [`Items`].
 
 use super::pdf::{text_width, wrap};
+use super::Jpeg;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -71,6 +72,23 @@ pub enum Corner {
     BottomLeft,
 }
 
+/// Which bottom corner of the sheet the logo takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// The window's ask for the kept logo. `version` only marks a new choice of file, so the
+/// preview is made again; the app prints the logo it holds.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LogoRef {
+    pub side: Side,
+    pub version: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Caption {
@@ -88,6 +106,7 @@ pub struct PageItems {
     pub printed: Option<String>,
     pub revised: Option<String>,
     pub caption: Option<Caption>,
+    pub logo: Option<LogoRef>,
 }
 
 impl Default for PageItems {
@@ -98,6 +117,7 @@ impl Default for PageItems {
             printed: None,
             revised: None,
             caption: None,
+            logo: None,
         }
     }
 }
@@ -110,6 +130,8 @@ pub struct Items {
     pub printed: Option<Day>,
     pub revised: Option<Day>,
     pub caption: Option<Caption>,
+    /// The logo's picture and corner, put here by the command that reads it from the folder.
+    pub logo: Option<(Side, Jpeg)>,
     /// The day each photo was taken, for the photos that have one.
     pub days: Arc<HashMap<i64, Day>>,
 }
@@ -140,6 +162,7 @@ impl Items {
             printed: day(&asked.printed, "print")?,
             revised: day(&asked.revised, "last revised")?,
             caption,
+            logo: None,
             days: Arc::new(days),
         })
     }
