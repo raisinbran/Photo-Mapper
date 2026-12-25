@@ -1227,7 +1227,7 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
         .items
         .pictures
         .as_ref()
-        .filter(|_| scene.outlines.is_empty());
+        .filter(|_| !scene.items.plain_dots);
     let marks = pictures.map(|pictures| {
         let dots: Vec<(i64, [f64; 2])> = shown.iter().copied().zip(points.clone()).collect();
         let mut avoid = layout.taken();

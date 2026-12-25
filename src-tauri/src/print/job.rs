@@ -94,7 +94,7 @@ impl Draft {
             .iter()
             .map(|scene| {
                 let mut ids = match &self.content {
-                    _ if !scene.outlines.is_empty() => Vec::new(),
+                    _ if scene.items.plain_dots => Vec::new(),
                     Some(c) => c.ids_in(&scene.extent),
                     None => scene.photos.iter().map(|p| p.id).collect(),
                 };
@@ -1407,5 +1407,19 @@ pub(crate) mod tests {
         let err = publish_with(PAGE, &dest, &steps).unwrap_err();
         assert!(err.contains("hard links"), "{err}");
         assert!(listing(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn only_the_key_page_keeps_plain_dots_not_a_sheet_with_its_area_framed() {
+        let dir = Scratch::new("publish-framed-pictures");
+        let (s, r) = crate::print::publish::tests::set_up(&dir);
+        let d = crate::print::publish::draft_publish(&s, &r).unwrap();
+        let pages = d.page_photos();
+        assert!(pages[0].is_empty(), "the key page");
+        let framed: Vec<usize> = (1..pages.len())
+            .filter(|&i| !d.scenes[i].outlines.is_empty())
+            .collect();
+        assert!(!framed.is_empty(), "no sheet has a frame");
+        assert!(framed.iter().any(|&i| !pages[i].is_empty()), "{pages:?}");
     }
 }
