@@ -792,6 +792,10 @@
         map.removeLayer('online-labels');
         map.removeSource('online-labels');
       }
+      if (map.getLayer('online-base')) {
+        map.removeLayer('online-base');
+        map.removeSource('online-base');
+      }
       map.removeLayer('online');
       map.removeSource('online');
     }
@@ -801,6 +805,13 @@
     shownBasemap = null;
     if (want !== null) {
       const info = basemapInfo(want, own);
+      if (info.floor !== undefined) {
+        // The same service's coarse world picture, showing wherever its deeper tiles have nothing:
+        // without it the sea off a coast is a square of the app's background.
+        map.addSource('online-base', { type: 'raster', tiles: [tileUrl(want, own)], tileSize: 256, maxzoom: info.floor });
+        // A 256 px tile is one zoom past the map's, rounded: deeper tiles start half a step early.
+        map.addLayer({ id: 'online-base', type: 'raster', source: 'online-base', minzoom: info.floor - 0.5 }, 'graticule');
+      }
       map.addSource('online', {
         type: 'raster',
         tiles: [tileUrl(want, own)],
