@@ -74,7 +74,7 @@ Owner request: the credit must not take up the foot of the map. It is a see-thro
 
 ## Printing map imagery (2026-12-16)
 
-**Shorter printed credits (owner rule, 2026-12-25).** A page prints each credit at the bottom right of its map, as short as the terms allow. USGS prints "USDA, USGS The National Map: Orthoimagery" (its longer acknowledgement is asked, not required, and stays on screen); OpenStreetMap prints the address without "https://www."; EOX prints its name, address, data years and licence; Esri's imagery-with-labels credit names each source once.
+**Shorter printed credits (owner rule, 2026-12-25).** A page prints each credit at the bottom right of its map, as short as the terms allow. USGS prints "USDA, USGS The National Map: Orthoimagery" (its longer acknowledgement is asked, not required, and stays on screen); OpenStreetMap prints the address without "https://www."; EOX prints its name and address, that the Copernicus Sentinel data of 2016 and 2017 is modified, and the licence; Esri's imagery-with-labels credit names each source once.
 
 Project goal (2026-12-15): every map goes into the app's PDFs where the terms allow. Terms read on 2026-12-15 and 2026-12-16:
 
