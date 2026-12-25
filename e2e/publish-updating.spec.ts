@@ -1,0 +1,25 @@
+import { test, expect, openApp } from './app';
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`a change shows a labelled Updating bar in the middle of the page view (motion: ${reducedMotion})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await openApp(page);
+    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    const bar = page.getByRole('progressbar', { name: 'Updating' });
+    await expect(page.getByRole('button', { name: 'Save PDF…' })).toBeEnabled();
+    await expect(bar).toHaveCount(0);
+
+    await page.getByLabel('Title', { exact: true }).fill('North site');
+    await expect(bar).toBeVisible();
+    await expect(bar).toHaveText('Updating');
+    const sweep = await bar.locator('span').first().evaluate((el) => getComputedStyle(el).animationName);
+    if (reducedMotion === 'reduce') expect(sweep).toBe('none');
+    else expect(sweep).toContain('sweep');
+    const stage = (await page.locator('.pub-stage').boundingBox())!;
+    const box = (await bar.boundingBox())!;
+    expect(Math.abs(box.x + box.width / 2 - (stage.x + stage.width / 2))).toBeLessThan(2);
+    expect(Math.abs(box.y + box.height / 2 - (stage.y + stage.height / 2))).toBeLessThan(2);
+
+    await expect(bar).toHaveCount(0);
+  });
+}
