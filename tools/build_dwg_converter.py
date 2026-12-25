@@ -33,6 +33,9 @@ CONFIGURE = [
     "--disable-docs",
     # Without this an installed libiconv is linked in, and its source would have to ship too.
     "am_cv_func_iconv=no",
+    # configure insists on pkg-config, which a stock Mac and MSYS2 lack, but uses it only for a
+    # library that dwg2dxf does not link.
+    "PKG_CONFIG=true",
     "CFLAGS=-O2",
 ]
 SYSTEM_DLLS = {"advapi32.dll", "kernel32.dll", "msvcrt.dll"}
