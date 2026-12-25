@@ -449,4 +449,44 @@ mod tests {
             assert!(err.contains("too small"), "{err}");
         }
     }
+
+    #[test]
+    fn photos_never_push_the_north_arrow_off_a_shallow_map() {
+        let s = Scale {
+            bar_len: 1.0,
+            label: "5 m",
+            note: "Scale true at latitude 0.0",
+        };
+        let inside = |map: [f64; 4], [x, y]: [f64; 2]| {
+            x - NORTH_R >= 0.0
+                && x + NORTH_R <= map[2]
+                && y - NORTH_R >= 0.0
+                && y + NORTH_R <= map[3]
+        };
+        let shallow = [0.0, 0.0, 120.0, 31.0];
+        let at = layout(shallow, &[], None, &s).expect("the scale fits");
+        assert!(inside(shallow, north_spot(shallow, &at, &[[20.0, 31.0]])));
+        // Every accepted map up to 100 pt, with photos in none, some and all of the arrow's spots.
+        for w in 1..=100 {
+            for h in 1..=100 {
+                let (w, h) = (f64::from(w), f64::from(h));
+                let map = [0.0, 0.0, w, h];
+                let Ok(at) = layout(map, &[], None, &s) else {
+                    continue;
+                };
+                let grid: Vec<[f64; 2]> = (0..=4)
+                    .flat_map(|i| (0..=4).map(move |j| (f64::from(i), f64::from(j))))
+                    .map(|(i, j)| [w * i / 4.0, h * j / 4.0])
+                    .collect();
+                for n in 0..=grid.len() {
+                    let spot = north_spot(map, &at, &grid[..n]);
+                    assert!(inside(map, spot), "{w}x{h}, {n} photos: {spot:?}");
+                }
+                for photo in &grid {
+                    let spot = north_spot(map, &at, std::slice::from_ref(photo));
+                    assert!(inside(map, spot), "{w}x{h}, photo {photo:?}: {spot:?}");
+                }
+            }
+        }
+    }
 }
