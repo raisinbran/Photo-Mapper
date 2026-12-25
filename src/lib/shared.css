@@ -84,6 +84,8 @@
 }
 .pm-option[aria-selected='true']::before {
   content: '✓';
+  /* The mark is for the eye only; without the empty name it is read as part of the choice. */
+  content: '✓' / '';
   position: absolute;
   left: var(--space-2);
 }

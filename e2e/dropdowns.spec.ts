@@ -7,6 +7,8 @@ test('a dropdown opens straight under its button, by mouse and by keyboard', asy
   await select.click();
   const list = page.getByRole('listbox', { name: 'Sort' });
   await expect(list).toBeVisible();
+  // The tick is drawn, and is not part of the chosen item's name.
+  await expect(list.getByRole('option', { name: 'Order added', exact: true })).toHaveAttribute('aria-selected', 'true');
   const button = (await select.boundingBox())!;
   const box = (await list.boundingBox())!;
   expect(Math.abs(box.x - button.x)).toBeLessThanOrEqual(1);
