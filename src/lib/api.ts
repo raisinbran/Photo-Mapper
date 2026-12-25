@@ -271,9 +271,24 @@ export type Relinked = {
   reason: string | null;
 };
 
-export type Paper = 'letter' | 'legal' | 'tabloid' | 'a4' | 'a3';
+/** A standard size's name (see `paper.ts`), or a typed one such as `custom:24x36in`. */
+export type Paper = string;
 /** The page margins the app offers: inch steps and their nearest whole millimetres. */
 export type Margin = '0.25in' | '0.5in' | '0.75in' | '1in' | '1.25in' | '6mm' | '13mm' | '19mm' | '25mm' | '32mm';
+export type CaptionCorner = 'topLeft' | 'topRight' | 'bottomLeft';
+/** What is added to every page besides the title and the map. Dates are "2026-12-25". */
+export type Slot = 'left' | 'centre' | 'right';
+export type PageItems = {
+  count: boolean;
+  dateRange: boolean;
+  printed: string | null;
+  revised: string | null;
+  caption: { text: string; corner: CaptionCorner } | null;
+  /** The kept logo's corner; `version` changes with the file, so the preview is made again. */
+  logo: { side: 'left' | 'right'; version: number } | null;
+  /** Where each detail stands under the map. */
+  places: Record<'count' | 'dateRange' | 'printed' | 'revised', Slot>;
+};
 /** What the window asks to print: typed settings, and what it showed. Never a path. */
 export type PrintRequest = {
   title: string;
@@ -289,6 +304,7 @@ export type PrintRequest = {
   drawings: { id: number; display: string }[];
   /** The online map to print under the page, or null for a page on white. */
   imagery: ImageryChoice | null;
+  items?: PageItems;
 };
 /**
  * The online map to print under a page, named the way its map layer is (`usgs`, `custom-<id>`...).
@@ -334,7 +350,40 @@ export type PrintArea = {
   revision: number;
 };
 /** A named list of areas printed together; independent of projects, tags and other sets. */
-export type PrintSet = { id: number; name: string; areas: PrintArea[] };
+export type PrintSet = {
+  id: number;
+  name: string;
+  /** The project the set belongs to. */
+  project: number | null;
+  /** What the set remembers, once something has been saved. */
+  view: SetView | null;
+  areas: PrintArea[];
+};
+/** A sheet set's filters (without the project, which is the set's), map, title and page items. */
+export type SetView = {
+  title: string;
+  basemap: string;
+  imagery: boolean;
+  filters: {
+    camera: string;
+    from: string;
+    to: string;
+    undated: 'hide' | 'include' | 'only';
+    tags: number[];
+    search: string;
+    area: { west: number; south: number; east: number; north: number } | null;
+  };
+  items: {
+    count: boolean;
+    dateRange: boolean;
+    printDate: boolean;
+    revised: string;
+    caption: string;
+    corner: CaptionCorner;
+    logo: 'off' | 'left' | 'right';
+    places: PageItems['places'];
+  };
+};
 /** Every setting of an area. A fixed-scale box is sized for its page around the box's centre. */
 export type AreaInput = Omit<PrintArea, 'id' | 'setId' | 'revision'>;
 /** Publishes the set's included areas, in order, at the revisions the window showed. */
@@ -347,6 +396,7 @@ export type PublishRequest = {
   photos: PrintRequest['photos'];
   drawings: PrintRequest['drawings'];
   imagery: ImageryChoice | null;
+  items?: PageItems;
 };
 /** The area one page's map shows (degrees; east may pass 180) and its imagery's size in pixels. */
 export type GooglePagePlan = { west: number; south: number; east: number; north: number; width: number; height: number };
@@ -471,11 +521,17 @@ export const api = {
   preparePrint: (request: PrintRequest) => invoke<PrintPreview>('prepare_print', { request }),
   /** Saves the previewed page through the native dialog; null when the person cancels. */
   savePrint: (token: number) => invoke<PrintSaved | null>('save_print', { token }),
+  /** Opens a file picker; resolves to the kept logo as a data address, or null if closed. */
+  choosePrintLogo: () => invoke<string | null>('choose_print_logo'),
+  printLogo: () => invoke<string | null>('print_logo'),
+  removePrintLogo: () => invoke<void>('remove_print_logo'),
   /** Every sheet set with its areas in sheet order, sets in name order. */
   listPrintSets: () => invoke<PrintSet[]>('list_print_sets'),
   /** Rejects an empty, over-long or already used name (letter case ignored). */
   createPrintSet: (name: string) => invoke<PrintSet>('create_print_set', { name }),
   renamePrintSet: (id: number, name: string) => invoke<string>('rename_print_set', { id, name }),
+  setPrintSetProject: (id: number, project: number | null) => invoke<void>('set_print_set_project', { id, project }),
+  savePrintSetView: (id: number, view: SetView) => invoke<void>('save_print_set_view', { id, view }),
   /** Removes the set and its areas; nothing else changes. */
   deletePrintSet: (id: number) => invoke<void>('delete_print_set', { id }),
   /** Adds the area at the end of the set; resolves to it as stored. */

@@ -4,6 +4,7 @@
 //! file does not hold. Only the operations the composer writes are understood; any other content
 //! is refused rather than guessed at.
 
+use super::pdf::{SEE_THROUGH_ALPHA, SEE_THROUGH_OP};
 use std::fmt::Write as _;
 
 /// A page preview: an SVG document with the page's size in PDF points.
@@ -20,6 +21,7 @@ struct Style {
     fill: String,
     stroke: String,
     width: f64,
+    see_through: bool,
 }
 
 struct Level {
@@ -59,6 +61,7 @@ pub fn preview_page(pdf: &[u8], index: usize) -> Result<Preview, String> {
             fill: "rgb(0,0,0)".into(),
             stroke: "rgb(0,0,0)".into(),
             width: 1.0,
+            see_through: false,
         },
         clips: 0,
     };
@@ -85,6 +88,10 @@ pub fn preview_page(pdf: &[u8], index: usize) -> Result<Preview, String> {
                 fmt(m[5] + m[3]),
                 base64(data)
             );
+            continue;
+        }
+        if line == SEE_THROUGH_OP {
+            level.style.see_through = true;
             continue;
         }
         let words: Vec<&str> = line.split(' ').collect();
@@ -156,6 +163,9 @@ pub fn preview_page(pdf: &[u8], index: usize) -> Result<Preview, String> {
                     r#"<path d="{path}" fill="{}" fill-rule="{rule}""#,
                     level.style.fill
                 );
+                if level.style.see_through {
+                    let _ = write!(body, r#" fill-opacity="{}""#, fmt(SEE_THROUGH_ALPHA));
+                }
                 if *op == "B" {
                     let _ = write!(
                         body,
@@ -292,6 +302,11 @@ fn xml_escape(s: &str) -> String {
         }
     }
     out
+}
+
+/// A JPEG as a data address, for the window to show.
+pub fn jpeg_address(jpeg: &super::Jpeg) -> String {
+    format!("data:image/jpeg;base64,{}", base64(&jpeg.bytes))
 }
 
 /// Standard base64, for an image written into the SVG as a data address.
@@ -505,6 +520,7 @@ mod tests {
             backdrop: None,
             map_credit: None,
             outlines: vec![],
+            items: Default::default(),
         };
         let (pdf, _) = render(&scene).unwrap();
         let p = preview(&pdf).unwrap();
@@ -567,5 +583,21 @@ mod tests {
         assert_eq!(unescape(r"caf\351").unwrap(), "café");
         assert!(unescape("unbalanced (").is_none());
         assert!(unescape(r"\x").is_none());
+    }
+
+    #[test]
+    fn a_see_through_box_shows_so_and_what_follows_is_solid() {
+        let mut c = crate::print::pdf::Canvas::default();
+        c.save();
+        c.see_through();
+        c.rect(1.0, 1.0, 5.0, 5.0);
+        c.fill_nonzero(false);
+        c.restore();
+        c.rect(9.0, 9.0, 5.0, 5.0);
+        c.fill_nonzero(false);
+        let pdf = crate::print::pdf::document(100.0, 100.0, &c);
+        assert!(String::from_utf8_lossy(&pdf).contains("/See << /Type /ExtGState /ca 0.65 >>"));
+        let svg = preview(&pdf).unwrap().svg;
+        assert_eq!(svg.matches(r#"fill-opacity="0.65""#).count(), 1);
     }
 }

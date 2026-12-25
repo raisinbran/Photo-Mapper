@@ -31,7 +31,7 @@ const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
   revision: id * 10,
   ...over,
 });
-const set = (areas: PrintArea[]): PrintSet => ({ id: 1, name: 'Site', areas });
+const set = (areas: PrintArea[]): PrintSet => ({ id: 1, name: 'Site', project: null, view: null, areas });
 
 /** A flat map: 100 pixels a degree, x from longitude 0, y from latitude 0 downwards, centred at `c`. */
 const flat = (c = 0): Projector => ({

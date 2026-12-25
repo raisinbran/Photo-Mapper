@@ -1360,6 +1360,68 @@ async fn capture_google_view(
     .map_err(|e| format!("Capturing the map stopped unexpectedly: {e}"))?
 }
 
+/// Puts the kept logo on every page that asks for it.
+fn set_logo(
+    state: &AppState,
+    draft: &mut print::job::Draft,
+    asked: &print::PageItems,
+) -> CmdResult<()> {
+    let Some(asked) = asked.logo else {
+        return Ok(());
+    };
+    let logo = print::logo::load(&state.dir)?.ok_or("Choose a logo file first.")?;
+    for scene in &mut draft.scenes {
+        scene.items.logo = Some((asked.side, logo.clone()));
+    }
+    Ok(())
+}
+
+/// Asks for a picture file and keeps a copy of it as the logo. `None` when the picker is closed.
+#[tauri::command]
+async fn choose_print_logo(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> CmdResult<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choose a logo")
+            .add_filter(
+                "PNG or JPEG picture",
+                &["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"],
+            )
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        let logo = print::logo::choose(&app.state::<AppState>().dir, &path)?;
+        Ok(Some(print::preview::jpeg_address(&logo)))
+    })
+    .await
+    .map_err(|e| format!("Choosing the logo stopped unexpectedly: {e}"))?
+}
+
+/// The kept logo as the window shows it, or `None`.
+#[tauri::command]
+async fn print_logo(app: tauri::AppHandle) -> CmdResult<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let logo = print::logo::load(&app.state::<AppState>().dir)?;
+        Ok(logo.map(|l| print::preview::jpeg_address(&l)))
+    })
+    .await
+    .map_err(|e| format!("Reading the logo stopped unexpectedly: {e}"))?
+}
+
+#[tauri::command]
+async fn remove_print_logo(app: tauri::AppHandle) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || print::logo::remove(&app.state::<AppState>().dir))
+        .await
+        .map_err(|e| format!("Removing the logo stopped unexpectedly: {e}"))?
+}
+
 /// Composes the page from the library as it is now (refusing it if anything differs from what
 /// the window showed) and keeps the PDF for saving. A newer page replaces an older one. Refused
 /// while another page is being made or saved.
@@ -1382,6 +1444,7 @@ async fn prepare_print(
         let _admitted = print_admit(&state.print_busy)?;
         // The library lock covers reading only; map imagery downloads without it.
         let mut draft = print::job::draft(&*lock(&state)?, &request)?;
+        set_logo(&state, &mut draft, &request.items)?;
         let check = match (&request.imagery, grant) {
             (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant)?,
             _ => Vec::new(),
@@ -1412,6 +1475,7 @@ async fn prepare_publish(
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
         let mut draft = print::publish::draft_publish(&*lock(&state)?, &request)?;
+        set_logo(&state, &mut draft, &request.items)?;
         let check = match (&request.imagery, grant) {
             (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant)?,
             _ => Vec::new(),
@@ -1897,6 +1961,28 @@ fn rename_print_set(state: tauri::State<'_, AppState>, id: i64, name: String) ->
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn set_print_set_project(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    project: Option<i64>,
+) -> CmdResult<()> {
+    lock(&state)?
+        .set_print_set_project(id, project)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_print_set_view(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    view: print::setview::SetView,
+) -> CmdResult<()> {
+    lock(&state)?
+        .save_print_set_view(id, &view)
+        .map_err(|e| e.to_string())
+}
+
 /// Removes the set and its areas; nothing else changes.
 #[tauri::command]
 fn delete_print_set(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
@@ -2204,10 +2290,15 @@ pub fn run() {
             drawing_map_geometry,
             prepare_print,
             save_print,
+            choose_print_logo,
+            print_logo,
+            remove_print_logo,
             list_print_sets,
             create_print_set,
             rename_print_set,
             delete_print_set,
+            set_print_set_project,
+            save_print_set_view,
             add_print_area,
             update_print_area,
             delete_print_area,
@@ -2473,6 +2564,7 @@ mod tests {
             backdrop: None,
             map_credit: None,
             outlines: vec![],
+            items: Default::default(),
         };
         let (pdf, summaries) = print::render_pages([&page, &page]).unwrap();
         let mut slot = PrintSlot::default();

@@ -1,14 +1,7 @@
 /** Where the page sits in the Publish view, and the map box on it. */
 import type { Margin, Paper } from './api';
+import { paperPoints } from './paper';
 
-/** Paper sizes in points, portrait, as the composer uses them (`src-tauri/src/print/mod.rs`). */
-const SIZES: Record<Paper, [number, number]> = {
-  letter: [612, 792],
-  legal: [612, 1008],
-  tabloid: [792, 1224],
-  a4: [595.28, 841.89],
-  a3: [841.89, 1190.55],
-};
 /** The composer's title and footer heights, in points. */
 const TITLE_PT = 30;
 const FOOTER_PT = 26;
@@ -29,7 +22,7 @@ export function marginPt(m: Margin): number {
  * map under the preview shows exactly what the page will. Null until the stage has a size.
  */
 export function pageLayout(width: number, height: number, paper: Paper, landscape: boolean, margin: Margin): PageLayout | null {
-  const [short, long] = SIZES[paper];
+  const [short, long] = paperPoints(paper);
   const [w, h] = landscape ? [long, short] : [short, long];
   const scale = Math.min((width - 2 * GAP) / w, (height - 2 * GAP - TOOLS) / h);
   if (!(scale > 0)) return null;
