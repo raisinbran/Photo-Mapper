@@ -79,6 +79,9 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
 - `pde-gh-write` is permanently forbidden for this repository (see `agents/agent_task_allocation.md`).
 - Cleanup: delete your own temporary files, folders and worktrees when done, and delete merged
   `claude/*` branches. Never run `git worktree prune` from a cloud or sandboxed session.
+- Write each owner decision into the repository in the session it is made (`dev-plan/`, and
+  `docs/v1-acceptance.md` if it changes V1 scope). Never cite a decision as the owner's without
+  their words or the option they chose, with the date; keep agent suggestions separate.
 - No paid services for this app: ad-hoc signing only unless the owner decides to pay.
 - Differences from the Scribe repo's agent docs are listed, with reasons, in
   `agents/scribe-alignment.md`.

@@ -2,6 +2,8 @@
 
 Status: required map overlay capability, clarified by the owner on 2026-12-02. Direct DWG/DGN import is desirable, not a release prerequisite if commonly used interchange formats meet the geometry requirement. Zero additional expenditure (R18/D13) is mandatory.
 
+Owner update (2026-12-25): LibreDWG is to be trialled and then added for DWG import in V1 (decision D15 in [decisions](07-decisions-for-approval.md)). This supersedes the "not a release prerequisite" line above for DWG only.
+
 ## Scope
 
 Photo Mapper is a geographic reference viewer, not a CAD editor. Read a supported local file, display its existing two-dimensional geometry over the map, and include it in permitted print/PDF output. Do not create, edit, snap, dimension, regenerate, design or save CAD entities; do not implement a CAD drafting engine or require native Civil 3D/OpenRoads object semantics. Display-only visibility, opacity, color and weight overrides and local geographic registration do not modify the input drawing.
