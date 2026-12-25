@@ -59,7 +59,7 @@ export async function mapSettled(page: Page) {
 }
 
 /** How far above its spot the middle of a pin's picture is, at size 1. */
-export const PIN_MIDDLE = 35;
+export const PIN_MIDDLE = 38;
 
 /** Flies the map to a listed photo (Enter on its row) and clicks the map centre, where it lands. */
 export async function clickPhotoOnMap(page: Page, label: RegExp) {

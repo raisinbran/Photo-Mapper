@@ -66,12 +66,9 @@ export class MarkerLoader {
   }
 }
 
-/**
- * Automatic loading: it takes its turn with the other background reads, and starts nothing, and
- * retries nothing, while a card the person asked for is showing.
- */
+/** Automatic loading: it takes its turn with the other background reads. */
 export const loadForMarker = (cache: ThumbCache) => (id: number, rev: string | null, stale: () => boolean) =>
-  inBackground(() => loadPreview(cache, id, rev, () => stale() || cache.foregroundActive));
+  inBackground(() => loadPreview(cache, id, rev, stale));
 
 /** The copy of a longitude, a whole number of worlds away, that is nearest `centreLon`. */
 export function nearestCopy(lon: number, centreLon: number): number {
