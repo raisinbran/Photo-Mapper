@@ -301,12 +301,9 @@ pub struct Content {
 }
 
 impl Content {
-    /// The ids of the photos that could show within `extent`.
-    pub(super) fn ids_in(&self, extent: &Extent, bearing: f64) -> Vec<i64> {
-        photos_in(&self.photos, &turned_extent(*extent, bearing))
-            .iter()
-            .map(|p| p.id)
-            .collect()
+    /// The photos that could show within `extent`.
+    pub(super) fn near(&self, extent: &Extent) -> Vec<Marker> {
+        photos_in(&self.photos, extent)
     }
 
     /// Puts on `scene` the photos and paths that could show within its extent.
@@ -454,6 +451,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
 pub(crate) mod tests {
     use super::*;
     use crate::print::areas::{AreaInput, DEFAULT_MARGIN};
+    use crate::print::ids_on_page;
     use crate::print::job::tests::{library, request};
     use crate::print::preview::preview_page;
     use crate::print::render;
@@ -1219,6 +1217,20 @@ pub(crate) mod tests {
         let e = d.scenes[1].extent;
         let wider = turned_extent(e, 40.0);
         assert!(wider.west < e.west && wider.north > e.north);
+        // Just inside a corner of the upright box: within reach of the turned sheet's own
+        // north-up box, but off the sheet. It must not count, or be read for a picture.
+        let off = Marker {
+            id: 9999,
+            lon: e.west + (e.east - e.west) * 0.02,
+            lat: e.north - (e.north - e.south) * 0.02,
+        };
+        let mut one = d.scenes[1].clone();
+        one.photos = vec![off];
+        assert!(ids_on_page(&one, &one.photos).is_empty());
+        assert_eq!(photos_in(&one.photos, &wider).len(), 1);
+        assert_eq!(crate::print::render(&one).unwrap().1.photos, 0);
+        one.bearing = 0.0;
+        assert_eq!(ids_on_page(&one, &one.photos), [9999]);
         assert!(d.render().is_ok());
     }
 }
