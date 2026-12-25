@@ -32,6 +32,11 @@ fn num(v: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+/// How solid a see-through fill is: a little clearer than the on-screen credit's 75% (owner
+/// rule, 2026-12-25).
+pub(crate) const SEE_THROUGH_ALPHA: f64 = 0.65;
+pub(crate) const SEE_THROUGH_OP: &str = "/See gs";
+
 impl Canvas {
     /// Size of the content stream so far, in bytes.
     pub(crate) fn byte_len(&self) -> usize {
@@ -73,6 +78,10 @@ impl Canvas {
     pub(crate) fn fill_rgb(&mut self, c: [u8; 3]) {
         let [r, g, b] = c.map(|v| num(f64::from(v) / 255.0));
         self.op(&format!("{r} {g} {b} rg"));
+    }
+    /// Fills after this let what is under them show through, until the state is restored.
+    pub(crate) fn see_through(&mut self) {
+        self.op(SEE_THROUGH_OP);
     }
     pub(crate) fn line_width(&mut self, w: f64) {
         self.op(&format!("{} w", num(w)));
@@ -266,10 +275,15 @@ pub(crate) fn document_pages(pages: &[((f64, f64), Canvas)]) -> Vec<u8> {
         } else {
             format!(" /XObject << {} >>", xobjects.join(" "))
         };
+        let states = if canvas.ops.lines().any(|l| l == SEE_THROUGH_OP) {
+            format!(" /ExtGState << /See << /Type /ExtGState /ca {SEE_THROUGH_ALPHA} >> >>")
+        } else {
+            String::new()
+        };
         objects.push(
             format!(
                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] \
-                 /Resources << /Font << /F1 3 0 R >>{xobjects} >> /Contents {} 0 R >>",
+                 /Resources << /Font << /F1 3 0 R >>{xobjects}{states} >> /Contents {} 0 R >>",
                 num(*width),
                 num(*height),
                 id + 1
