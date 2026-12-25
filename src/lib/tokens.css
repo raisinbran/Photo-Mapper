@@ -10,6 +10,8 @@
   --space-6: 32px;
 
   --text-xs: 12px;
+  /* The map credit only: under the 10px of Google's own. */
+  --text-credit: 9px;
   --text-sm: 13px;
   --text-md: 14px;
   --text-lg: 18px;
@@ -61,6 +63,8 @@
   --color-paper: #ffffff;
   --color-paper-text: #16181d;
   --color-drawing: #d9480f;
+  /* A photo pin's frame: white on any map, in either theme. */
+  --color-pin-frame: #ffffff;
   --color-focus: #0077b6;
   --color-ok: #16703b;
   --color-warning: #8a5a00;
@@ -91,6 +95,8 @@
   --color-paper: #ffffff;
   --color-paper-text: #16181d;
   --color-drawing: #d9480f;
+  /* A photo pin's frame: white on any map, in either theme. */
+  --color-pin-frame: #ffffff;
   --color-focus: #20b8f0;
   --color-ok: #57c98a;
   --color-warning: #f0b232;

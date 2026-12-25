@@ -4,3 +4,7 @@ __pycache__/
 test-results/
 playwright-report/
 .DS_Store
+
+# Built by tools/build_dwg_converter.py and bundled into the app.
+src-tauri/converter/*
+!src-tauri/converter/README.txt
