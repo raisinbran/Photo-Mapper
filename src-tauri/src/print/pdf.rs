@@ -9,6 +9,23 @@ pub struct Jpeg {
     pub height: u32,
 }
 
+impl Jpeg {
+    /// The picture as a page holds it, or `None` when the bytes are not a colour JPEG.
+    pub fn from_bytes(bytes: Vec<u8>) -> Option<Jpeg> {
+        let decoder =
+            image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes.as_slice())).ok()?;
+        if image::ImageDecoder::color_type(&decoder) != image::ColorType::Rgb8 {
+            return None;
+        }
+        let (width, height) = image::ImageDecoder::dimensions(&decoder);
+        Some(Jpeg {
+            bytes,
+            width,
+            height,
+        })
+    }
+}
+
 /// Builds one page's content stream in PDF points (72 per inch, origin at the bottom left).
 #[derive(Default, Clone)]
 pub(crate) struct Canvas {

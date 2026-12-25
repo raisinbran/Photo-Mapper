@@ -181,7 +181,7 @@ describe('PrintAreasPanel', () => {
       photos: [{ id: 5, lon: 0.5, lat: 0.5 }],
       drawings: [],
       imagery: { source: 'usgs', planPrints: false },
-      items: { count: true, dateRange: false, printed: null, revised: null, caption: null, logo: null, places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' } },
+      items: { count: true, dateRange: false, printed: null, revised: null, caption: null, logo: null, places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' }, pictures: true },
     });
     expect(text()).toContain('Page 1 of 3: Key page');
     expect(text()).toContain('Viewed 0 of 3 pages.');

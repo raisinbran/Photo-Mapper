@@ -14,7 +14,7 @@ use super::{
     filled_extent, render_pages, Extent, Margin, Marker, Page, Paper, Path as ScenePath, Scene,
     Summary,
 };
-use super::{Day, Items, PageItems};
+use super::{Day, Items, Jpeg, PageItems, Picture, MAX_PICTURES};
 use crate::cad::{Feature, Fill};
 use crate::db::Store;
 use crate::export::{
@@ -84,6 +84,58 @@ pub struct Draft {
 }
 
 impl Draft {
+    /// The ids of the photos each page could show, once each, in page order. The page that shows
+    /// where the sheets are keeps plain dots, so it has none.
+    fn page_photos(&self) -> Vec<Vec<i64>> {
+        self.scenes
+            .iter()
+            .map(|scene| {
+                let mut ids = match &self.content {
+                    _ if !scene.outlines.is_empty() => Vec::new(),
+                    Some(c) => c.ids_in(&scene.extent),
+                    None => scene.photos.iter().map(|p| p.id).collect(),
+                };
+                let mut seen = HashSet::new();
+                ids.retain(|id| seen.insert(*id));
+                ids
+            })
+            .collect()
+    }
+
+    /// Every photo a page could show, once each.
+    pub fn photo_ids(&self) -> Vec<i64> {
+        let mut ids: Vec<i64> = self.page_photos().into_iter().flatten().collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    /// Gives every page the photos' `names`, and their pictures from `picture` for the pages that
+    /// can carry them: a page with more photos is numbered, so its pictures are never read.
+    pub fn set_pictures(
+        &mut self,
+        names: Vec<(i64, String)>,
+        picture: impl Fn(i64) -> Option<Jpeg>,
+    ) {
+        let shown: HashSet<i64> = self
+            .page_photos()
+            .into_iter()
+            .filter(|p| p.len() <= MAX_PICTURES)
+            .flatten()
+            .collect();
+        let pictures: HashMap<i64, Picture> = names
+            .into_iter()
+            .map(|(id, name)| {
+                let jpeg = shown.contains(&id).then(|| picture(id)).flatten();
+                (id, Picture { jpeg, name })
+            })
+            .collect();
+        let pictures = std::sync::Arc::new(pictures);
+        for scene in &mut self.scenes {
+            scene.items.pictures = Some(pictures.clone());
+        }
+    }
+
     /// Draws every page into one file.
     pub fn render(self) -> Result<Prepared, String> {
         let content = self.content;
@@ -782,6 +834,45 @@ pub(crate) mod tests {
         );
         let with_path = json.replace(r#""title":"T""#, r#""title":"T","path":"/tmp/x.pdf""#);
         assert!(serde_json::from_str::<PrintRequest>(&with_path).is_err());
+    }
+
+    #[test]
+    fn pictures_and_names_are_put_on_the_page_and_a_crowded_page_reads_none() {
+        let dir = Scratch::new("job-pictures");
+        let (s, ids, drawing) = library(&dir);
+        let mut draft = draft(&s, &request(&s, &ids[..2], drawing)).unwrap();
+        let wanted = draft.photo_ids();
+        assert_eq!(wanted.len(), 2);
+        let names = s.photo_names(&wanted).unwrap();
+        assert!(names.iter().all(|(_, n)| !n.contains('/') && !n.is_empty()));
+        let jpeg = Jpeg::from_bytes(
+            super::super::imagery::encode(&image::RgbImage::new(32, 24))
+                .unwrap()
+                .bytes,
+        )
+        .unwrap();
+        assert_eq!((jpeg.width, jpeg.height), (32, 24));
+        let asked = std::cell::Cell::new(0);
+        draft.set_pictures(names.clone(), |_| {
+            asked.set(asked.get() + 1);
+            Some(jpeg.clone())
+        });
+        assert_eq!(asked.get(), 2);
+        let pdf = draft.clone().render().unwrap().pdf;
+        let svg = crate::print::preview::preview(&pdf).unwrap().svg;
+        assert_eq!(svg.matches("<image ").count(), 2);
+
+        let crowded: Vec<Marker> = (0..=MAX_PICTURES as i64)
+            .map(|i| Marker {
+                id: 1000 + i,
+                lon: -73.9,
+                lat: 40.7,
+            })
+            .collect();
+        draft.scenes[0].photos = crowded;
+        draft.set_pictures(names, |_| panic!("a numbered page reads no pictures"));
+        let made = draft.render().unwrap();
+        assert!(made.summaries.len() > 1, "a photo key follows the map");
     }
 
     #[test]

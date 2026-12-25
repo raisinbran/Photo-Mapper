@@ -288,6 +288,8 @@ export type PageItems = {
   logo: { side: 'left' | 'right'; version: number } | null;
   /** Where each detail stands under the map. */
   places: Record<'count' | 'dateRange' | 'printed' | 'revised', Slot>;
+  /** Each photo's picture by its dot; numbers and a key page when they cannot fit. */
+  pictures: boolean;
 };
 /** What the window asks to print: typed settings, and what it showed. Never a path. */
 export type PrintRequest = {
@@ -382,6 +384,7 @@ export type SetView = {
     corner: CaptionCorner;
     logo: 'off' | 'left' | 'right';
     places: PageItems['places'];
+    pictures: boolean;
   };
 };
 /** Every setting of an area. A fixed-scale box is sized for its page around the box's centre. */

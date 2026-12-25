@@ -300,6 +300,14 @@ pub struct Content {
 }
 
 impl Content {
+    /// The ids of the photos that could show within `extent`.
+    pub(super) fn ids_in(&self, extent: &Extent) -> Vec<i64> {
+        photos_in(&self.photos, extent)
+            .iter()
+            .map(|p| p.id)
+            .collect()
+    }
+
     /// Puts on `scene` the photos and paths that could show within its extent.
     pub(super) fn fill(&self, scene: &mut Scene) {
         scene.photos = photos_in(&self.photos, &scene.extent);

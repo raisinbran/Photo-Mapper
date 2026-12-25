@@ -44,7 +44,7 @@ pub(super) struct Rect {
 }
 
 impl Rect {
-    fn overlaps(&self, o: &Rect) -> bool {
+    pub(super) fn overlaps(&self, o: &Rect) -> bool {
         self.x < o.x + o.w && o.x < self.x + self.w && self.y < o.y + o.h && o.y < self.y + self.h
     }
 
@@ -121,7 +121,7 @@ impl Layout {
     }
 
     /// What already stands on the map.
-    fn taken(&self) -> Vec<Rect> {
+    pub(super) fn taken(&self) -> Vec<Rect> {
         [
             Some(self.scale),
             self.credits.as_ref().map(|c| c.0),
@@ -260,6 +260,16 @@ pub(super) fn layout(
         scale,
         caption: None,
     })
+}
+
+/// The room the north arrow at `c` takes.
+pub(super) fn north_box(c: [f64; 2]) -> Rect {
+    Rect {
+        x: c[0] - NORTH_R,
+        y: c[1] - NORTH_R,
+        w: 2.0 * NORTH_R,
+        h: 2.0 * NORTH_R,
+    }
 }
 
 /// The centre of the north arrow: the top right corner if no photo is under it, else the top left,

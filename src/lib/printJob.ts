@@ -188,7 +188,8 @@ export function previewLine(p: PrintPreview): string {
   const { photos, paths } = p.summary;
   const parts = [plural(photos, 'photo', 'photos')];
   if (paths > 0) parts.push(plural(paths, 'drawing line or area', 'drawing lines and areas'));
-  return `${parts.join(', ')}.`;
+  const key = p.pages > 1 ? ' The photos are numbered; a key follows the map.' : '';
+  return `${parts.join(', ')}.${key}`;
 }
 
 /** What saving did, in a sentence, and a note when a temporary copy was left behind. */

@@ -8,6 +8,7 @@
 //! outside the printed area.
 
 pub mod areas;
+mod callouts;
 mod furniture;
 pub mod google;
 pub mod imagery;
@@ -21,6 +22,7 @@ pub mod publish;
 pub mod setview;
 
 use crate::cad::Fill;
+pub use callouts::{Picture, MAX_PICTURES};
 pub use items::{Caption, Corner, Day, Items, PageItems, Places, Side, Slot};
 pub use paper::Paper;
 pub use pdf::Jpeg;
@@ -1087,6 +1089,7 @@ where
 {
     let mut pages = Vec::new();
     let mut summaries = Vec::new();
+    let mut keys = Vec::new();
     let mut bytes = 0usize;
     for scene in scenes {
         if pages.len() == MAX_PAGES {
@@ -1094,7 +1097,8 @@ where
                 "a file can hold at most {MAX_PAGES} pages"
             )));
         }
-        let (size, canvas, summary) = compose(std::borrow::Borrow::borrow(&scene))?;
+        let scene = std::borrow::Borrow::borrow(&scene);
+        let (size, canvas, summary, names) = compose(scene)?;
         bytes = bytes.saturating_add(canvas.byte_len());
         if bytes > MAX_DOCUMENT_BYTES {
             return Err(invalid(
@@ -1104,9 +1108,33 @@ where
         }
         pages.push((size, canvas));
         summaries.push(summary);
+        if !names.is_empty() {
+            let heading = [scene.title.as_str(), scene.subtitle.as_str()]
+                .into_iter()
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            keys.extend(callouts::key_pages(
+                size,
+                scene.page.margin_pt,
+                &heading,
+                &names,
+            ));
+        }
     }
     if pages.is_empty() {
         return Err(invalid("there is no page to make"));
+    }
+    // After every map, so a map page keeps its place in the file.
+    for (size, canvas, summary) in keys {
+        bytes = bytes.saturating_add(canvas.byte_len());
+        pages.push((size, canvas));
+        summaries.push(summary);
+    }
+    if bytes > MAX_DOCUMENT_BYTES {
+        return Err(invalid(
+            "the pages hold too much to save in one file; print fewer areas",
+        ));
     }
     Ok((pdf::document_pages(&pages), summaries))
 }
@@ -1126,7 +1154,10 @@ pub fn check_layout(scene: &Scene) -> Result<(), PrintError> {
     place(scene, &v, &Bar::new(scene, &v)).map(|_| ())
 }
 
-fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
+type Composed = ((f64, f64), Canvas, Summary, Vec<String>);
+
+/// One page, and the names its key lists when its photos are numbered.
+fn compose(scene: &Scene) -> Result<Composed, PrintError> {
     validate(scene)?;
     let (w, h) = scene.page.size();
     let m = scene.page.margin_pt;
@@ -1153,6 +1184,22 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
     let (shown, points): (Vec<i64>, Vec<[f64; 2]>) =
         marker_points(&v, &scene.photos).into_iter().unzip();
     let photos = points.len();
+    let north = furniture::north_spot(v.map_box, &layout, &points);
+    // The page that shows where the sheets are keeps plain dots.
+    let pictures = scene
+        .items
+        .pictures
+        .as_ref()
+        .filter(|_| scene.outlines.is_empty());
+    let marks = pictures.map(|pictures| {
+        let dots: Vec<(i64, [f64; 2])> = shown.iter().copied().zip(points.clone()).collect();
+        let mut avoid = layout.taken();
+        avoid.push(furniture::north_box(north));
+        callouts::plan(v.map_box, &dots, pictures, &avoid)
+    });
+    if let Some(marks) = &marks {
+        callouts::draw(&mut c, marks);
+    }
     draw_markers(&mut c, &points);
     draw_outlines(&mut c, &v, &scene.outlines);
     c.restore();
@@ -1166,7 +1213,7 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
         &layout,
         &bar.scale(),
         scene.map_credit.as_ref(),
-        furniture::north_spot(v.map_box, &layout, &points),
+        north,
     );
 
     let top = h - m;
@@ -1198,7 +1245,11 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
         map_box: v.map_box,
         scale_bar_m: metres(bar.length),
     };
-    Ok(((w, h), c, summary))
+    let names = match marks {
+        Some(callouts::Marks::Numbers { names, .. }) => names,
+        _ => Vec::new(),
+    };
+    Ok(((w, h), c, summary, names))
 }
 
 /// Each outline as a blue rectangle with its number, and its name where the name fits, inside
