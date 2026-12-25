@@ -301,12 +301,9 @@ pub struct Content {
 }
 
 impl Content {
-    /// The ids of the photos that could show within `extent`.
-    pub(super) fn ids_in(&self, extent: &Extent) -> Vec<i64> {
+    /// The photos that could show within `extent`.
+    pub(super) fn near(&self, extent: &Extent) -> Vec<Marker> {
         photos_in(&self.photos, extent)
-            .iter()
-            .map(|p| p.id)
-            .collect()
     }
 
     /// Puts on `scene` the photos and paths that could show within its extent.

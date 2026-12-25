@@ -1181,6 +1181,13 @@ pub fn check_layout(scene: &Scene) -> Result<(), PrintError> {
     place(scene, &v, &Bar::new(scene, &v)).map(|_| ())
 }
 
+/// The ids of those of `photos` that show on the scene's map, once each, by the test that draws
+/// their dots.
+pub(crate) fn ids_on_page(scene: &Scene, photos: &[Marker]) -> Vec<i64> {
+    let v = View::new(map_frame(scene.page), scene.extent);
+    marker_points(&v, photos).into_iter().map(|p| p.0).collect()
+}
+
 type Composed = ((f64, f64), Canvas, Summary, Vec<String>);
 
 /// One page, and the names its key lists when its photos are numbered.
