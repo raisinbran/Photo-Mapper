@@ -18,6 +18,7 @@ mod paper;
 mod pdf;
 pub mod preview;
 pub mod publish;
+pub mod setview;
 
 use crate::cad::Fill;
 pub use items::{Caption, Corner, Day, Items, PageItems, Places, Side, Slot};

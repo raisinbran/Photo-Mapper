@@ -348,7 +348,40 @@ export type PrintArea = {
   revision: number;
 };
 /** A named list of areas printed together; independent of projects, tags and other sets. */
-export type PrintSet = { id: number; name: string; areas: PrintArea[] };
+export type PrintSet = {
+  id: number;
+  name: string;
+  /** The project the set belongs to. */
+  project: number | null;
+  /** What the set remembers, once something has been saved. */
+  view: SetView | null;
+  areas: PrintArea[];
+};
+/** A sheet set's filters (without the project, which is the set's), map, title and page items. */
+export type SetView = {
+  title: string;
+  basemap: string;
+  imagery: boolean;
+  filters: {
+    camera: string;
+    from: string;
+    to: string;
+    undated: 'hide' | 'include' | 'only';
+    tags: number[];
+    search: string;
+    area: { west: number; south: number; east: number; north: number } | null;
+  };
+  items: {
+    count: boolean;
+    dateRange: boolean;
+    printDate: boolean;
+    revised: string;
+    caption: string;
+    corner: CaptionCorner;
+    logo: 'off' | 'left' | 'right';
+    places: PageItems['places'];
+  };
+};
 /** Every setting of an area. A fixed-scale box is sized for its page around the box's centre. */
 export type AreaInput = Omit<PrintArea, 'id' | 'setId' | 'revision'>;
 /** Publishes the set's included areas, in order, at the revisions the window showed. */
@@ -493,6 +526,8 @@ export const api = {
   /** Rejects an empty, over-long or already used name (letter case ignored). */
   createPrintSet: (name: string) => invoke<PrintSet>('create_print_set', { name }),
   renamePrintSet: (id: number, name: string) => invoke<string>('rename_print_set', { id, name }),
+  setPrintSetProject: (id: number, project: number | null) => invoke<void>('set_print_set_project', { id, project }),
+  savePrintSetView: (id: number, view: SetView) => invoke<void>('save_print_set_view', { id, view }),
   /** Removes the set and its areas; nothing else changes. */
   deletePrintSet: (id: number) => invoke<void>('delete_print_set', { id }),
   /** Adds the area at the end of the set; resolves to it as stored. */

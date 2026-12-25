@@ -4,7 +4,7 @@
 
 use super::pdf::{text_width, wrap};
 use super::Jpeg;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -63,7 +63,7 @@ impl Day {
 }
 
 /// Where the caption box sits on the map. The bottom right is the credit's.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Corner {
     #[default]
@@ -97,7 +97,7 @@ pub struct Caption {
 }
 
 /// Where a detail stands in the band under the map.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Slot {
     #[default]
@@ -107,7 +107,7 @@ pub enum Slot {
 }
 
 /// The place of each detail under the map.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Places {
     pub count: Slot,

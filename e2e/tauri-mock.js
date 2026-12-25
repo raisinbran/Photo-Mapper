@@ -41,6 +41,8 @@
     list_known_crs: () => [],
     list_groups: () => [],
     list_print_sets: () => opts.printSets || [],
+    save_print_set_view: () => null,
+    set_print_set_project: () => null,
     print_logo: () => null,
     prepare_print: ({ request }) => {
       const [w, h] = request.landscape ? [792, 612] : [612, 792];

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onMount, type Snippet } from 'svelte';
-  import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type PublishRequest } from './api';
+  import { onMount, type Snippet, untrack } from 'svelte';
+  import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type SetView, type PublishRequest } from './api';
   import AreaOverlay from './AreaOverlay.svelte';
   import {
     buildPublishRequest,
@@ -24,6 +24,8 @@
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
   import PageItemsFields from './PageItemsFields.svelte';
+  import { noFilters, type Filters } from './filters';
+  import { captureView, viewFilters, viewItems } from './sheetView';
   import ProgressBar from './ProgressBar.svelte';
   import { defaultItems, pageItems, type ItemSettings } from './pageItems';
   import PaperPicker from './PaperPicker.svelte';
@@ -37,6 +39,10 @@
     imagery = $bindable(),
     planPrints = $bindable(),
     items = $bindable(defaultItems()),
+    projects = [],
+    filters = noFilters,
+    basemap = '',
+    onrestore,
     before,
     onshow,
     ondismiss,
@@ -58,6 +64,13 @@
     planPrints: boolean;
     /** What is added to every page. */
     items?: ItemSettings;
+    /** The projects a sheet set can belong to. */
+    projects?: { id: number; name: string }[];
+    /** The photo filters and map as they are now, which the chosen set remembers. */
+    filters?: Filters;
+    basemap?: string;
+    /** Puts a set's filters and map back. */
+    onrestore?: (filters: Filters, basemap: string | null) => void;
     /** Work done before the pages are made, such as capturing Google's map; throws why it failed. */
     before?: (r: PublishRequest) => Promise<void>;
     /** Frames the map on an area. */
@@ -99,6 +112,10 @@
 
   let title = $state('');
   let titleFor = $state<number | null>(null);
+  /** The view last kept for the chosen set, and one waiting to be. */
+  let lastView = '';
+  let pending: { id: number; view: SetView } | null = null;
+  let viewTimer: ReturnType<typeof setTimeout> | undefined;
   let keyPage = $state(true);
   /** Brings a note that appears below the fold of the settings column into sight. */
   const reveal = (node: HTMLElement) => void node.scrollIntoView?.({ block: 'nearest' });
@@ -132,13 +149,62 @@
   const why = $derived(publishBlocked(set));
   const sheets = $derived(set ? includedAreas(set).length : 0);
 
-  // The title starts as the set's name each time another set is chosen.
+  // Choosing a set brings back what it remembers; a set with nothing saved takes its name as the
+  // title and keeps the screen as it is, but for its project.
   $effect(() => {
-    if (set && titleFor !== set.id) {
-      title = set.name;
-      titleFor = set.id;
-    }
+    const s = set;
+    if (!s || titleFor === s.id) return;
+    untrack(() => {
+      flushView();
+      const view = s.view ?? null;
+      const project = s.project ?? null;
+      title = view ? view.title : s.name;
+      if (view) {
+        items = viewItems(view, items);
+        imagery = view.imagery;
+      }
+      lastView = view ? JSON.stringify(view) : '';
+      onrestore?.(viewFilters(view, project, filters), view?.basemap ?? null);
+      titleFor = s.id;
+    });
   });
+
+  // What the chosen set remembers is kept a moment after it changes.
+  $effect(() => {
+    const view = captureView(title, filters, basemap, imagery, items);
+    const id = titleFor;
+    if (id === null || id !== setId) return;
+    const text = JSON.stringify(view);
+    untrack(() => {
+      if (text === (pending ? JSON.stringify(pending.view) : lastView)) return;
+      clearTimeout(viewTimer);
+      pending = { id, view };
+      viewTimer = setTimeout(flushView, 600);
+    });
+  });
+
+  function flushView() {
+    clearTimeout(viewTimer);
+    const next = pending;
+    if (!next) return;
+    pending = null;
+    lastView = JSON.stringify(next.view);
+    sets = sets.map((s) => (s.id === next.id ? { ...s, view: next.view } : s));
+    void (async () => {
+      try {
+        await api.savePrintSetView(next.id, next.view);
+      } catch (e) {
+        error = `The sheet set's filters and text could not be kept: ${e}`;
+      }
+    })();
+  }
+
+  const moveSet = (project: number | null) =>
+    run(async () => {
+      if (!set) return;
+      await api.setPrintSetProject(set.id, project);
+      if (project !== null) onrestore?.({ ...filters, project }, null);
+    });
 
   $effect(() => {
     if (!pageSvg) return;
@@ -206,7 +272,10 @@
 
   onMount(() => {
     void retryLoad();
-    return () => dropThumbs();
+    return () => {
+      flushView();
+      dropThumbs();
+    };
   });
 
   function choose(a: PrintArea) {
@@ -445,6 +514,17 @@
           disabled={locked}>Delete set</button
         >
       </div>
+      {#if projects.length > 0}
+        <label class="field">
+          <span>Project</span>
+          <select value={set.project ?? ''} onchange={(e) => moveSet(e.currentTarget.value === '' ? null : Number(e.currentTarget.value))} disabled={locked}>
+            <option value="">No project</option>
+            {#each projects as p (p.id)}
+              <option value={p.id}>{p.name}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
     {/if}
     {/key}
     {#if confirming?.kind === 'set'}

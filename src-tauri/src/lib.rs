@@ -1939,6 +1939,28 @@ fn rename_print_set(state: tauri::State<'_, AppState>, id: i64, name: String) ->
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn set_print_set_project(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    project: Option<i64>,
+) -> CmdResult<()> {
+    lock(&state)?
+        .set_print_set_project(id, project)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_print_set_view(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    view: print::setview::SetView,
+) -> CmdResult<()> {
+    lock(&state)?
+        .save_print_set_view(id, &view)
+        .map_err(|e| e.to_string())
+}
+
 /// Removes the set and its areas; nothing else changes.
 #[tauri::command]
 fn delete_print_set(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
@@ -2252,6 +2274,8 @@ pub fn run() {
             create_print_set,
             rename_print_set,
             delete_print_set,
+            set_print_set_project,
+            save_print_set_view,
             add_print_area,
             update_print_area,
             delete_print_area,

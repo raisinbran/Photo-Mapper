@@ -3,6 +3,7 @@
 //! only. Sets are independent of each other and of projects and tags, so unrelated work can keep
 //! its own sets side by side.
 
+use super::setview::SetView;
 use super::{
     centre, fixed_extent, projects_large_enough, Extent, Margin, Page, Paper, FIXED_SCALES, MAX_LAT,
 };
@@ -31,6 +32,10 @@ const MIN_SPAN_DEG: f64 = 1e-5;
 pub struct PrintSet {
     pub id: i64,
     pub name: String,
+    /// The project the set belongs to.
+    pub project: Option<i64>,
+    /// What the set remembers, once something has been saved.
+    pub view: Option<SetView>,
     /// The set's areas in sheet order.
     pub areas: Vec<PrintArea>,
 }
@@ -272,18 +277,28 @@ impl Store {
     /// 0, 1, 2 and on, or more areas in a set than it may hold. Nothing is changed or dropped.
     pub fn print_sets(&self) -> Result<Vec<PrintSet>> {
         let conn = self.conn();
-        let mut stmt =
-            conn.prepare("SELECT id, name, name_key FROM print_set ORDER BY name_key, id")?;
+        let mut stmt = conn.prepare(
+            "SELECT id, name, name_key, project_id, view FROM print_set ORDER BY name_key, id",
+        )?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, Option<String>>(4)?,
             ))
         })?;
         let mut sets = Vec::new();
         for row in rows {
-            let (id, name, key) = row?;
+            let (id, name, key, project, view) = row?;
+            let view = view
+                .map(|v| {
+                    SetView::from_stored(&v).ok_or(StoreError::InvalidValue(
+                        "A sheet set's saved view in this library is not valid.",
+                    ))
+                })
+                .transpose()?;
             match clean_name(&name) {
                 Ok(clean) if clean == (name.clone(), key) => {}
                 _ => {
@@ -295,6 +310,8 @@ impl Store {
             sets.push(PrintSet {
                 id,
                 name,
+                project,
+                view,
                 areas: Vec::new(),
             });
         }
@@ -349,8 +366,43 @@ impl Store {
         Ok(PrintSet {
             id: self.conn().last_insert_rowid(),
             name,
+            project: None,
+            view: None,
             areas: Vec::new(),
         })
+    }
+
+    /// Puts the set in a project, or in none.
+    pub fn set_print_set_project(&self, id: i64, project: Option<i64>) -> Result<()> {
+        self.require_set(id)?;
+        if let Some(p) = project {
+            let found: bool = self.conn().query_row(
+                "SELECT EXISTS (SELECT 1 FROM photo_group WHERE id = ?1 AND kind = 'project')",
+                [p],
+                |r| r.get(0),
+            )?;
+            if !found {
+                return Err(StoreError::UnknownId(p));
+            }
+        }
+        self.conn().execute(
+            "UPDATE print_set SET project_id = ?2 WHERE id = ?1",
+            params![id, project],
+        )?;
+        Ok(())
+    }
+
+    /// Keeps what the set remembers.
+    pub fn save_print_set_view(&self, id: i64, view: &SetView) -> Result<()> {
+        let stored = view.to_stored().ok_or(StoreError::InvalidValue(
+            "That text or filter is too long to keep with the sheet set.",
+        ))?;
+        self.require_set(id)?;
+        self.conn().execute(
+            "UPDATE print_set SET view = ?2 WHERE id = ?1",
+            params![id, stored],
+        )?;
+        Ok(())
     }
 
     /// Renaming to a different letter case of the same name is allowed.
@@ -632,6 +684,7 @@ fn area_taken() -> StoreError {
 mod tests {
     use super::*;
     use crate::db::MIGRATIONS;
+    use crate::organize::GroupKind;
     use crate::test_support::Scratch;
     use rusqlite::Connection;
 
@@ -1093,5 +1146,37 @@ mod tests {
             input.margin = m;
             assert_eq!(s.update_print_area(wide.id, &input).unwrap().margin, m);
         }
+    }
+
+    #[test]
+    fn a_sheet_set_belongs_to_a_project_and_remembers_its_view() {
+        let dir = Scratch::new("set-view");
+        let s = store(&dir);
+        let set = s.create_print_set("Sheets").unwrap().id;
+        let project = s.create_group(GroupKind::Project, "Site A").unwrap().id;
+        let tag = s.create_group(GroupKind::Tag, "Roof").unwrap().id;
+        assert!(s.set_print_set_project(set, Some(tag)).is_err());
+        s.set_print_set_project(set, Some(project)).unwrap();
+        let view: SetView = serde_json::from_str(
+            r#"{"title":"North","basemap":"usgs","imagery":true,
+                "filters":{"camera":"","from":"2026-01-01","to":"","undated":"hide","tags":[2],"search":"roof","area":null},
+                "items":{"count":true,"dateRange":false,"printDate":true,"revised":"2026-12-24","caption":"","corner":"topLeft","logo":"off",
+                         "places":{"count":"left","dateRange":"left","printed":"right","revised":"left"}}}"#,
+        )
+        .unwrap();
+        s.save_print_set_view(set, &view).unwrap();
+        let read = &s.print_sets().unwrap()[0];
+        assert_eq!(
+            (read.project, read.view.as_ref()),
+            (Some(project), Some(&view))
+        );
+        let long = SetView {
+            title: "x".repeat(501),
+            ..view.clone()
+        };
+        assert!(s.save_print_set_view(set, &long).is_err());
+        s.delete_group(GroupKind::Project, project).unwrap();
+        let read = &s.print_sets().unwrap()[0];
+        assert_eq!((read.project, read.view.as_ref()), (None, Some(&view)));
     }
 }

@@ -62,6 +62,8 @@ const COMMANDS: &[&str] = &[
     "create_print_set",
     "rename_print_set",
     "delete_print_set",
+    "set_print_set_project",
+    "save_print_set_view",
     "add_print_area",
     "update_print_area",
     "delete_print_area",
