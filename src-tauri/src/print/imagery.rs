@@ -58,6 +58,11 @@ pub enum Fetched {
 /// A tile service as the printer sees it: the map's own client, under the person's consent.
 pub trait TileSource: Sync {
     fn max_zoom(&self) -> u32;
+    /// A zoom at which the service covers the whole world, for one whose deeper tiles are partly
+    /// empty. Its picture from there shows wherever a deeper tile is see-through or missing.
+    fn floor_zoom(&self) -> Option<u32> {
+        None
+    }
     fn fetch(&self, z: u32, x: u32, y: u32) -> Result<Fetched, String>;
     /// Drops a kept copy of a tile that turned out not to decode, so a later try fetches it again.
     fn forget(&self, _z: u32, _x: u32, _y: u32) {}
@@ -195,10 +200,10 @@ fn decode(bytes: &[u8]) -> Result<RgbImage, String> {
 /// the rest.
 fn fetch_all<T: Send>(
     source: &dyn TileSource,
-    plan: &Plan,
+    z: u32,
+    wanted: &[(u32, u32)],
     read: fn(&[u8]) -> Result<T, String>,
 ) -> Result<HashMap<(u32, u32), T>, String> {
-    let wanted = plan.tiles();
     let next = AtomicUsize::new(0);
     let got = Mutex::new(HashMap::new());
     let failed: Mutex<Option<String>> = Mutex::new(None);
@@ -211,10 +216,10 @@ fn fetch_all<T: Send>(
                 let Some(&(x, y)) = wanted.get(next.fetch_add(1, Ordering::Relaxed)) else {
                     return;
                 };
-                let result = match source.fetch(plan.z, x, y) {
+                let result = match source.fetch(z, x, y) {
                     Ok(Fetched::Image(bytes)) => read(&bytes).map(Some).inspect_err(|_| {
                         // A damaged tile (cut short, say) must not be served again on a retry.
-                        source.forget(plan.z, x, y);
+                        source.forget(z, x, y);
                     }),
                     Ok(Fetched::Missing) => Ok(None),
                     Err(e) => Err(e),
@@ -241,6 +246,56 @@ fn fetch_all<T: Send>(
         Some(e) => Err(e),
         None => Ok(got.into_inner().unwrap_or_else(|e| e.into_inner())),
     }
+}
+
+/// The plan's tiles with the service's coarse world picture showing wherever they are see-through
+/// or missing, as off the coast in USGS's aerial photos. Parent tiles are fetched only for those.
+fn fetch_floored(
+    source: &dyn TileSource,
+    plan: &Plan,
+    floor: u32,
+) -> Result<HashMap<(u32, u32), RgbImage>, String> {
+    let wanted = plan.tiles();
+    let detail = fetch_all(source, plan.z, &wanted, decode_rgba)?;
+    let down = plan.z - floor;
+    let holed: Vec<(u32, u32)> = wanted
+        .iter()
+        .copied()
+        .filter(|key| {
+            detail
+                .get(key)
+                .is_none_or(|tile| tile.pixels().any(|p| p.0[3] < 255))
+        })
+        .collect();
+    let mut parents: Vec<(u32, u32)> = holed.iter().map(|&(x, y)| (x >> down, y >> down)).collect();
+    parents.sort_unstable();
+    parents.dedup();
+    let coarse = fetch_all(source, floor, &parents, decode)?;
+    // The part of a parent one tile covers, in the parent's pixels.
+    let side = (TILE_PX >> down).max(1);
+    let within = |v: u32| ((v & ((1 << down) - 1)) * TILE_PX) >> down;
+    let mut tiles = HashMap::new();
+    for key in wanted {
+        let mut tile = match coarse.get(&(key.0 >> down, key.1 >> down)) {
+            Some(parent) if holed.contains(&key) => {
+                let part =
+                    image::imageops::crop_imm(parent, within(key.0), within(key.1), side, side)
+                        .to_image();
+                image::imageops::resize(
+                    &part,
+                    TILE_PX,
+                    TILE_PX,
+                    image::imageops::FilterType::Triangle,
+                )
+            }
+            _ => RgbImage::from_pixel(TILE_PX, TILE_PX, image::Rgb(WHITE)),
+        };
+        if let Some(over) = detail.get(&key) {
+            lay_over(&mut tile, over);
+        }
+        tiles.insert(key, tile);
+    }
+    Ok(tiles)
 }
 
 /// The page's image: each pixel sampled from the tiles with bilinear filtering. Pixels where the
@@ -343,9 +398,15 @@ pub fn underlay(
                  connection, or untick \"Include the map imagery\" and make the page again."
             )
         };
-        let mut tiles = fetch_all(source, &plan, decode).map_err(failed)?;
+        let mut tiles = match source.floor_zoom() {
+            Some(floor) if plan.z > floor => fetch_floored(source, &plan, floor),
+            _ => fetch_all(source, plan.z, &plan.tiles(), decode),
+        }
+        .map_err(failed)?;
         if let Some(labels) = labels {
-            for (key, over) in fetch_all(labels, &plan, decode_rgba).map_err(failed)? {
+            for (key, over) in
+                fetch_all(labels, plan.z, &plan.tiles(), decode_rgba).map_err(failed)?
+            {
                 let under = tiles
                     .entry(key)
                     .or_insert_with(|| RgbImage::from_pixel(TILE_PX, TILE_PX, image::Rgb(WHITE)));
@@ -825,7 +886,7 @@ mod tests {
         let p = plan(&s, 16, PRINT_DPI, MAX_PAGE_TILES);
         let first = p.tiles()[0].0;
         fake.missing = Some(first);
-        let tiles = fetch_all(&fake, &p, decode).unwrap();
+        let tiles = fetch_all(&fake, p.z, &p.tiles(), decode).unwrap();
         assert!(!tiles.keys().any(|&(x, _)| x == first));
         let img = stitch(&p, &tiles);
         assert_eq!(img.get_pixel(0, 0).0, WHITE);
@@ -934,5 +995,60 @@ mod tests {
             credit(Source::UsgsImagery),
             "USDA, USGS The National Map: Orthoimagery"
         );
+    }
+
+    /// Like USGS off a coast: the west half of each deep tile is see-through, and one column of
+    /// tiles is missing; the floor's tiles are all blue.
+    struct Coast {
+        asked: Mutex<Vec<(u32, u32, u32)>>,
+    }
+
+    impl TileSource for Coast {
+        fn max_zoom(&self) -> u32 {
+            16
+        }
+        fn floor_zoom(&self) -> Option<u32> {
+            Some(8)
+        }
+        fn fetch(&self, z: u32, x: u32, y: u32) -> Result<Fetched, String> {
+            self.asked.lock().unwrap().push((z, x, y));
+            if z == 8 {
+                return Ok(Fetched::Image(png([0, 0, 255, 255], TILE_PX)));
+            }
+            if x % 2 == 1 {
+                return Ok(Fetched::Missing);
+            }
+            let tile = RgbaImage::from_fn(TILE_PX, TILE_PX, |px, _| {
+                image::Rgba([0, 255, 0, if px < TILE_PX / 2 { 0 } else { 255 }])
+            });
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            tile.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            Ok(Fetched::Image(bytes.into_inner()))
+        }
+    }
+
+    #[test]
+    fn see_through_and_missing_tiles_show_the_world_picture_from_the_floor() {
+        let s = scene(town(), Paper::Letter);
+        let p = plan(&s, 16, PRINT_DPI, MAX_PAGE_TILES);
+        assert!(p.z > 8);
+        let source = Coast {
+            asked: Mutex::new(Vec::new()),
+        };
+        let tiles = fetch_floored(&source, &p, 8).unwrap();
+        for (&(x, _), tile) in &tiles {
+            let west = tile.get_pixel(1, 1).0;
+            let east = tile.get_pixel(TILE_PX - 2, 1).0;
+            assert_eq!(west, [0, 0, 255]);
+            assert_eq!(east, if x % 2 == 1 { [0, 0, 255] } else { [0, 255, 0] });
+        }
+        assert_eq!(tiles.len(), p.tiles().len());
+        // Each parent once, however many tiles share it.
+        let mut parents: Vec<_> = source.asked.lock().unwrap().clone();
+        parents.retain(|k| k.0 == 8);
+        let count = parents.len();
+        parents.sort_unstable();
+        parents.dedup();
+        assert_eq!(parents.len(), count);
     }
 }

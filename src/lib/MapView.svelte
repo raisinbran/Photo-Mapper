@@ -2,7 +2,6 @@
   import {
     Map as MapLibreMap,
     Marker,
-    NavigationControl,
     addProtocol,
     setWorkerUrl,
     type GeoJSONSource,
@@ -12,6 +11,8 @@
   import { onMount, untrack } from 'svelte';
   import { EMBED_TOP_CUT, TERMS_HINT, leftCut, pageAtRest, termsLink, termsPlace, type TermsPlace } from './embedCover';
   import { tooltip } from './tooltip';
+  import MapControls from './MapControls.svelte';
+  import { wrapBearing } from './turn';
   import type { Located } from './geo';
   import { coLocated, percentile, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
@@ -76,6 +77,8 @@
     pinScale?: number;
     /** False while another screen covers the map; pin pictures wait. */
     active?: boolean;
+    /** False while the map must stay north up (Publish draws its page that way). */
+    turnable?: boolean;
     /** The person's own imagery source, if they added one. */
     custom: CustomImagery | null;
     /** Which map services with the person's own key have one saved; the others are not offered. */
@@ -87,7 +90,7 @@
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, frame, selectedId, onselect, onbounds, onmoving, onready, onstart, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label, pinScale = 1, active = true }: Props =
+  let { points, frame, selectedId, onselect, onbounds, onmoving, onready, onstart, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label, pinScale = 1, active = true, turnable = true }: Props =
     $props();
   const online = $derived(scope !== 'off');
   /** The map on screen: the pick, or the street map while only that is agreed to. */
@@ -393,11 +396,64 @@
 
   /** Which Google map is shown under the app's map, or null. */
   let embedShown: GoogleMap | null = null;
+  /** Degrees the map is turned, for the compass. */
+  let bearing = $state(0);
+  const GOOGLE_NO_TURN = "Nonfunctional: Google's map can't be turned.";
+  const PUBLISH_NO_TURN = 'Nonfunctional: the page is published north up.';
+  /** Why the map can't be turned now, or null. Google's page under the map only moves and scales. */
+  const turnLocked = $derived(online && credit.embed ? GOOGLE_NO_TURN : turnable ? null : PUBLISH_NO_TURN);
+
+  /** Switches MapLibre's own turning gestures: right or Ctrl drag, two fingers, Shift and arrows. */
+  function applyTurning(m: MapLibreMap, locked: boolean) {
+    if (locked) {
+      m.dragRotate.disable();
+      m.touchZoomRotate.disableRotation();
+      m.keyboard.disableRotation();
+      return;
+    }
+    m.dragRotate.enable();
+    m.touchZoomRotate.enableRotation();
+    m.keyboard.enableRotation();
+  }
+
+  function turnTo(to: number, ease: boolean) {
+    if (!map || turnLocked) return;
+    personMoves();
+    if (ease) map.easeTo({ bearing: wrapBearing(to), duration: 250 });
+    else map.setBearing(wrapBearing(to));
+  }
+
+  /**
+   * A two-finger twist on a Mac trackpad, which WebKit reports as gesture events that MapLibre
+   * does not read. Other engines never send them.
+   */
+  function twist(node: HTMLElement) {
+    let from: number | null = null;
+    const start = (e: Event) => {
+      e.preventDefault();
+      from = map && !turnLocked ? map.getBearing() : null;
+    };
+    const change = (e: Event) => {
+      e.preventDefault();
+      const turned = (e as Event & { rotation?: number }).rotation;
+      // A pinch carries a little twist with it; only a clear one turns the map.
+      if (map && from !== null && typeof turned === 'number' && Math.abs(turned) > 8) map.setBearing(wrapBearing(from - turned));
+    };
+    node.addEventListener('gesturestart', start);
+    node.addEventListener('gesturechange', change);
+    return {
+      destroy() {
+        node.removeEventListener('gesturestart', start);
+        node.removeEventListener('gesturechange', change);
+      },
+    };
+  }
 
   function applyEmbed(which: GoogleMap | null) {
     if (!map || which === embedShown) return;
     embedShown = which;
     embedEase = null;
+    if (which && map.getBearing() !== 0) map.jumpTo({ bearing: 0 });
     clearTimeout(embedTimer);
     embedPages = [];
     // The app's own background would hide the page underneath; the map's camera keeps whole
@@ -788,6 +844,10 @@
         map.removeLayer('online-labels');
         map.removeSource('online-labels');
       }
+      if (map.getLayer('online-base')) {
+        map.removeLayer('online-base');
+        map.removeSource('online-base');
+      }
       map.removeLayer('online');
       map.removeSource('online');
     }
@@ -797,6 +857,13 @@
     shownBasemap = null;
     if (want !== null) {
       const info = basemapInfo(want, own);
+      if (info.floor !== undefined) {
+        // The same service's coarse world picture, showing wherever its deeper tiles have nothing:
+        // without it the sea off a coast is a square of the app's background.
+        map.addSource('online-base', { type: 'raster', tiles: [tileUrl(want, own)], tileSize: 256, maxzoom: info.floor });
+        // A 256 px tile is one zoom past the map's, rounded: deeper tiles start half a step early.
+        map.addLayer({ id: 'online-base', type: 'raster', source: 'online-base', minzoom: info.floor - 0.5 }, 'graticule');
+      }
       map.addSource('online', {
         type: 'raster',
         tiles: [tileUrl(want, own)],
@@ -820,7 +887,14 @@
   function emitBounds() {
     if (!map) return;
     const b = map.getBounds();
-    onbounds({ west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
+    const box = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
+    if (map.getBearing() === 0) return onbounds(box);
+    const [w, h] = [container.clientWidth, container.clientHeight];
+    const quad = ([[0, 0], [w, 0], [w, h], [0, h]] as [number, number][]).map((c) => {
+      const at = map!.unproject(c);
+      return [at.lng, at.lat] as [number, number];
+    });
+    onbounds({ ...box, quad });
   }
 
   /** Lists a pin's photos, when zooming cannot part them. */
@@ -855,9 +929,8 @@
         bounds: frame.length > 0 ? dataBounds(frame) : (drawingBounds(drawings) ?? undefined),
         fitBoundsOptions: { padding: 48, maxZoom: 15 },
         attributionControl: false,
-        // North-up and flat, so the list's bounding-box In view check matches what is visible.
+        // Flat: it turns, but never tilts.
         maxPitch: 0,
-        dragRotate: false,
         pitchWithRotate: false,
         touchPitch: false,
         style: {
@@ -876,14 +949,8 @@
       return;
     }
     const m = map;
-    m.touchZoomRotate.disableRotation();
-    m.keyboard.disableRotation();
-    m.addControl(new NavigationControl({ showCompass: false }), 'top-left');
-    // MapLibre names its zoom buttons with the browser's own tooltip; use the app's instead.
-    for (const button of container.querySelectorAll<HTMLButtonElement>('.maplibregl-ctrl-group button')) {
-      tooltip(button, button.title, 'right');
-      button.removeAttribute('title');
-    }
+    applyTurning(m, turnLocked !== null);
+    m.on('rotate', () => (bearing = m.getBearing()));
     m.on('error', (e: { error?: { message?: string }; sourceId?: string }) => {
       if (e.sourceId === 'online') {
         // Only for the map on screen now: switching maps removes the old layer and its notes.
@@ -995,7 +1062,7 @@
   $effect(() => {
     const list = frame;
     if (!loaded || !map || list === initialFrame) return;
-    if (list.length > 0) map.fitBounds(dataBounds(list), { padding: 48, maxZoom: 15 });
+    if (list.length > 0) fitBox(dataBounds(list));
   });
 
   $effect(() => {
@@ -1018,7 +1085,7 @@
     const prev = frameState;
     frameState = nextFrameState(prev, now);
     const box = shouldFrameDrawings(prev, now) ? drawingBounds(list) : null;
-    if (box && map) map.fitBounds(box, { padding: 48, maxZoom: 15 });
+    if (box && map) fitBox(box);
   });
 
   // A new size closes the open cards, which were placed for the old one, and lays the pins out again.
@@ -1031,6 +1098,11 @@
       container?.style.setProperty('--pin-scale', String(pinScale));
       if (loaded) updatePins();
     });
+  });
+
+  $effect(() => {
+    const locked = turnLocked !== null;
+    if (loaded && map) applyTurning(map, locked);
   });
 
   $effect(() => {
@@ -1081,12 +1153,17 @@
     if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15), duration: MOVE_MS });
   }
 
+  /** Frames a box without turning the map back to north. */
+  function fitBox(box: [[number, number], [number, number]], padding = 48) {
+    map?.fitBounds(box, { padding, maxZoom: 15, bearing: map.getBearing() });
+  }
+
   /** Frames the camera on a box; resizes first because the map may have been hidden behind another screen. */
   export function frameBox(box: [[number, number], [number, number]]) {
     personMoves();
     if (!map) return;
     map.resize();
-    map.fitBounds(box, { padding: 48, maxZoom: 15 });
+    fitBox(box);
   }
 
   /** One zoom step in or out, for the Publish view's own buttons. */
@@ -1099,10 +1176,10 @@
   /** Frames every photo on the map now. */
   export function fitPoints() {
     personMoves();
-    if (points.length > 0) map?.fitBounds(dataBounds(points), { padding: 24, maxZoom: 15 });
+    if (points.length > 0) fitBox(dataBounds(points), 24);
   }
 
-  /** Takes the map's new size now, then shows a box in the whole of it at once. */
+  /** Takes the map's new size now, then shows a box in the whole of it at once, north up. */
   export function fitView(b: Bounds) {
     if (!map) return;
     map.resize();
@@ -1114,7 +1191,7 @@
   export function keepView(): () => void {
     if (!map) return () => {};
     const m = map;
-    const view = { center: m.getCenter(), zoom: m.getZoom() };
+    const view = { center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing() };
     return () => {
       m.resize();
       m.jumpTo(view);
@@ -1335,7 +1412,9 @@
   onpointermove={hintPointer}
   onpointerdown={hintPointer}
   onpointerleave={hintPointer}
+  use:twist
 ></div>
+<MapControls {bearing} locked={turnLocked} onzoom={zoomBy} onturn={turnTo} />
 {#if termsHint(cameraTick)}
   {@const terms = termsHint(cameraTick)!}
   <!-- Above the app's map, so pointing at Google's Terms link shows why it does nothing. -->

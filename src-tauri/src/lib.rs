@@ -1033,6 +1033,9 @@ impl print::imagery::TileSource for PrintTiles<'_> {
     fn max_zoom(&self) -> u32 {
         self.source.max_zoom()
     }
+    fn floor_zoom(&self) -> Option<u32> {
+        self.source.world_zoom()
+    }
     fn fetch(&self, z: u32, x: u32, y: u32) -> Result<print::imagery::Fetched, String> {
         let key = tiles::TileKey::new(self.source, z, x, y).map_err(|e| e.to_string())?;
         let allowed = || self.consent.allows(self.source, self.epoch);
