@@ -1,8 +1,48 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { CAPTION_MAX, CORNERS, type ItemSettings } from './pageItems';
-  import type { CaptionCorner } from './api';
+  import { api, type CaptionCorner } from './api';
 
   let { items = $bindable(), disabled = false }: { items: ItemSettings; disabled?: boolean } = $props();
+
+  /** The kept logo as a data address, or null. */
+  let logo = $state<string | null>(null);
+  let choosing = $state(false);
+  let problem = $state('');
+  onMount(async () => {
+    try {
+      logo = (await api.printLogo()) ?? null;
+    } catch (e) {
+      problem = `${e}`;
+    }
+  });
+
+  async function choose() {
+    choosing = true;
+    problem = '';
+    try {
+      const chosen = await api.choosePrintLogo();
+      if (chosen) {
+        logo = chosen;
+        items.logoVersion += 1;
+        if (!items.logo) items.logo = 'right';
+      }
+    } catch (e) {
+      problem = `${e}`;
+    }
+    choosing = false;
+  }
+
+  async function remove() {
+    problem = '';
+    try {
+      await api.removePrintLogo();
+      logo = null;
+      items.logo = '';
+    } catch (e) {
+      problem = `${e}`;
+    }
+  }
 </script>
 
 <!-- Shut until asked for, so the panel's settings fit a small window. -->
@@ -16,6 +56,29 @@
     <span>Last revised</span>
     <input type="date" bind:value={items.revised} />
   </label>
+  <div class="field">
+    <span>Logo</span>
+    {#if logo}
+      <img src={logo} alt="Your logo" />
+    {/if}
+    <div class="buttons">
+      <button type="button" class="btn" onclick={choose} disabled={disabled || choosing}>{logo ? 'Change…' : 'Choose file…'}</button>
+      {#if logo}
+        <button type="button" class="btn" onclick={remove} disabled={disabled || choosing}>Remove</button>
+      {/if}
+    </div>
+    {#if problem}<p class="error" role="alert">{problem}</p>{/if}
+  </div>
+  {#if logo}
+    <label class="field">
+      <span>Logo position</span>
+      <select value={items.logo} onchange={(e) => (items.logo = e.currentTarget.value as ItemSettings['logo'])}>
+        <option value="">Off</option>
+        <option value="left">Bottom left</option>
+        <option value="right">Bottom right</option>
+      </select>
+    </label>
+  {/if}
   <label class="field">
     <span>Caption box</span>
     <textarea rows="3" maxlength={CAPTION_MAX} placeholder="Optional" bind:value={items.caption}></textarea>
@@ -79,6 +142,34 @@
   input[type='date'],
   select {
     height: var(--control-height);
+  }
+  img {
+    align-self: flex-start;
+    max-width: 100%;
+    max-height: 3rem;
+    background: var(--color-paper);
+    border-radius: var(--radius-control);
+  }
+  .buttons {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .btn {
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text);
+    cursor: pointer;
+  }
+  .btn:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+  .error {
+    margin: 0;
+    color: var(--color-danger);
   }
   textarea {
     padding: var(--space-1) var(--space-2);

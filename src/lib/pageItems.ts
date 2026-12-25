@@ -9,6 +9,10 @@ export type ItemSettings = {
   revised: string;
   caption: string;
   corner: CaptionCorner;
+  /** Where the logo goes, or empty to leave it off. */
+  logo: '' | 'left' | 'right';
+  /** Counts choices of logo file. */
+  logoVersion: number;
 };
 
 export const defaultItems = (): ItemSettings => ({
@@ -18,6 +22,8 @@ export const defaultItems = (): ItemSettings => ({
   revised: '',
   caption: '',
   corner: 'topLeft',
+  logo: '',
+  logoVersion: 0,
 });
 
 /** The composer's limit for the caption, in characters. */
@@ -42,5 +48,6 @@ export function pageItems(s: ItemSettings, now = new Date()): PageItems {
     printed: s.printDate ? today(now) : null,
     revised: s.revised || null,
     caption: s.caption.trim() ? { text: s.caption, corner: s.corner } : null,
+    logo: s.logo ? { side: s.logo, version: s.logoVersion } : null,
   };
 }

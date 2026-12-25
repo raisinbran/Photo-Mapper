@@ -13,13 +13,14 @@ pub mod google;
 pub mod imagery;
 mod items;
 pub mod job;
+pub mod logo;
 mod paper;
 mod pdf;
 pub mod preview;
 pub mod publish;
 
 use crate::cad::Fill;
-pub use items::{Caption, Corner, Day, Items, PageItems};
+pub use items::{Caption, Corner, Day, Items, PageItems, Side};
 pub use paper::Paper;
 pub use pdf::Jpeg;
 use pdf::{encodable, fit_text, text_width, Canvas};
@@ -930,13 +931,53 @@ fn place(scene: &Scene, v: &View, bar: &Bar) -> Result<furniture::Layout, PrintE
         .into_iter()
         .map(|p| p.0)
         .collect();
-    let page = scene.page;
     footer_lines(
         &scene.items.footer_parts(&shown),
         !scene.items.hide_count,
-        page.size().0 - 2.0 * page.margin_pt,
+        footer_room(scene).1,
     )?;
     Ok(layout)
+}
+
+/// Tallest the logo is printed, and widest, in points.
+const LOGO_MAX_W: f64 = 180.0;
+/// How near the page's edge the logo may reach into the margin: a quarter inch.
+const LOGO_EDGE: f64 = 18.0;
+
+/// The box the logo takes at its bottom corner of the sheet: up to the foot of the map, and
+/// down into the margin where the margin is wider than a quarter inch.
+fn logo_box(page: Page, side: Side, logo: &Jpeg) -> [f64; 4] {
+    let (w, _) = page.size();
+    let m = page.margin_pt;
+    let bottom = (m - LOGO_EDGE).max(LOGO_EDGE).min(m);
+    let mut height = m + FOOTER_PT - 2.0 - bottom;
+    let shape = f64::from(logo.width.max(1)) / f64::from(logo.height.max(1));
+    let mut width = height * shape;
+    let most = LOGO_MAX_W.min((w - 2.0 * m) / 2.0);
+    if width > most {
+        width = most;
+        height = width / shape;
+    }
+    let x = match side {
+        Side::Left => m,
+        Side::Right => w - m - width,
+    };
+    [x, bottom, width, height]
+}
+
+/// Where the line under the map starts and how wide it may be: the page between its margins,
+/// less the logo's corner.
+fn footer_room(scene: &Scene) -> (f64, f64) {
+    let m = scene.page.margin_pt;
+    let (mut left, mut width) = (m, scene.page.size().0 - 2.0 * m);
+    if let Some((side, logo)) = &scene.items.logo {
+        let taken = logo_box(scene.page, *side, logo)[2] + 8.0;
+        width -= taken;
+        if *side == Side::Left {
+            left += taken;
+        }
+    }
+    (left, width)
 }
 
 /// The one or two lines under the map, `width` points across with the legend dot. The page is
@@ -963,13 +1004,13 @@ fn footer_lines(parts: &[String], legend: bool, width: f64) -> Result<Vec<String
 
 /// The line under the map: what the person asked to have about the photos and the page, on a
 /// second line where one is too narrow.
-fn draw_footer(c: &mut Canvas, lines: &[String], legend: bool, m: f64) {
-    let mut x = m;
+fn draw_footer(c: &mut Canvas, lines: &[String], legend: bool, left: f64, m: f64) {
+    let mut x = left;
     if legend {
         c.fill_rgb(MARKER_COLOUR);
         c.stroke_rgb([255, 255, 255]);
         c.line_width(0.75);
-        c.circle([m + 3.0, m + 17.0], 3.0);
+        c.circle([left + 3.0, m + 17.0], 3.0);
         c.fill_nonzero(true);
         x += 10.0;
     }
@@ -1090,9 +1131,14 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
             &fit_text(&scene.subtitle, SUBTITLE_PT, title_w),
         );
     }
+    if let Some((side, logo)) = &scene.items.logo {
+        let [x, y, lw, lh] = logo_box(scene.page, *side, logo);
+        c.image(logo.clone(), x, y, lw, lh);
+    }
     let legend = !scene.items.hide_count;
-    let lines = footer_lines(&scene.items.footer_parts(&shown), legend, w - 2.0 * m)?;
-    draw_footer(&mut c, &lines, legend, m);
+    let (left, room) = footer_room(scene);
+    let lines = footer_lines(&scene.items.footer_parts(&shown), legend, room)?;
+    draw_footer(&mut c, &lines, legend, left, m);
 
     let summary = Summary {
         photos,
@@ -1891,6 +1937,57 @@ mod tests {
         s.items.hide_count = true;
         s.items.printed = None;
         assert!(!pdf_text(&s).0.contains("photos"));
+    }
+
+    #[test]
+    fn the_logo_takes_a_bottom_corner_of_the_sheet_and_the_line_keeps_clear() {
+        let logo = Jpeg {
+            bytes: vec![0xff, 0xd8, 0xff, 0xd9],
+            width: 300,
+            height: 100,
+        };
+        let mut s = scene();
+        s.page = letter(true);
+        s.page.margin_pt = 36.0;
+        let right = logo_box(s.page, Side::Right, &logo);
+        assert_eq!(right, [792.0 - 36.0 - 126.0, 18.0, 126.0, 42.0]);
+        // A quarter-inch margin is not reached into.
+        let tight = Page {
+            margin_pt: 18.0,
+            ..s.page
+        };
+        assert_eq!(logo_box(tight, Side::Left, &logo), [18.0, 18.0, 72.0, 24.0]);
+        s.items.logo = Some((Side::Left, logo));
+        let (text, summary) = pdf_text(&s);
+        assert!(text.contains("q\n126 0 0 42 36 18 cm\n/Im0 Do"));
+        assert!(summary.map_box[1] >= 18.0 + 42.0);
+        // The photo count starts to the logo's right.
+        assert!(text.contains(&format!(" {} 50 Td (0 photos) Tj", 36 + 126 + 8 + 10)));
+        assert!(preview::preview(&render(&s).unwrap().0).is_ok());
+    }
+
+    #[test]
+    fn a_logo_on_the_narrowest_sheet_never_drops_details_under_the_map() {
+        let mut s = scene();
+        s.page = Page {
+            paper: Paper::parse("custom:4x8in").unwrap(),
+            landscape: false,
+            margin_pt: 18.0,
+        };
+        s.items.printed = items::Day::parse("2026-12-25");
+        s.items.revised = items::Day::parse("2026-12-24");
+        assert!(render(&s).is_ok(), "they fit without a logo");
+        s.items.logo = Some((
+            Side::Right,
+            Jpeg {
+                bytes: vec![0xff, 0xd8, 0xff, 0xd9],
+                width: 900,
+                height: 100,
+            },
+        ));
+        let err = render(&s).unwrap_err().to_string();
+        assert!(err.contains("do not fit"), "{err}");
+        assert!(check_layout(&s).is_err());
     }
 
     #[test]

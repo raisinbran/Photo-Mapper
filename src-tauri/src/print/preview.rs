@@ -304,6 +304,11 @@ fn xml_escape(s: &str) -> String {
     out
 }
 
+/// A JPEG as a data address, for the window to show.
+pub fn jpeg_address(jpeg: &super::Jpeg) -> String {
+    format!("data:image/jpeg;base64,{}", base64(&jpeg.bytes))
+}
+
 /// Standard base64, for an image written into the SVG as a data address.
 fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
