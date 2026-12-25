@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::tiles::Scope;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 15;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -312,6 +312,40 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     // (`print::areas::resize_fixed_boxes`, run by `migrate` in this step's transaction).
     "ALTER TABLE print_area ADD COLUMN margin TEXT NOT NULL DEFAULT '0.5in' CHECK (margin IN
          ('0.25in', '0.5in', '0.75in', '1in', '1.25in', '6mm', '13mm', '19mm', '25mm', '32mm'));",
+    // v14: every standard paper size and custom sizes. SQLite cannot change a CHECK in place, so
+    // the table is rebuilt with the same ids; nothing references it. The app checks the paper
+    // name (`print::Paper::parse`) on every write and read.
+    "CREATE TABLE print_area_v14 (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         set_id INTEGER NOT NULL REFERENCES print_set(id) ON DELETE CASCADE,
+         position INTEGER NOT NULL CHECK (position >= 0),
+         name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+         name_key TEXT NOT NULL CHECK (name_key <> ''),
+         west REAL NOT NULL CHECK (west >= -180 AND west < 180),
+         south REAL NOT NULL CHECK (south >= -90),
+         east REAL NOT NULL CHECK (east > west AND east - west <= 360),
+         north REAL NOT NULL CHECK (north > south AND north <= 90),
+         paper TEXT NOT NULL CHECK (length(paper) BETWEEN 2 AND 40),
+         landscape INTEGER NOT NULL CHECK (landscape IN (0, 1)),
+         scale INTEGER CHECK (scale IS NULL OR scale IN (240, 480, 600, 1200, 500, 1000)),
+         included INTEGER NOT NULL DEFAULT 1 CHECK (included IN (0, 1)),
+         revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+         margin TEXT NOT NULL DEFAULT '0.5in' CHECK (margin IN
+             ('0.25in', '0.5in', '0.75in', '1in', '1.25in', '6mm', '13mm', '19mm', '25mm', '32mm')),
+         UNIQUE (set_id, name_key)
+     );
+     INSERT INTO print_area_v14 (id, set_id, position, name, name_key, west, south, east, north,
+         paper, landscape, scale, included, revision, margin)
+     SELECT id, set_id, position, name, name_key, west, south, east, north, paper, landscape,
+         scale, included, revision, margin
+     FROM print_area;
+     DROP TABLE print_area;
+     ALTER TABLE print_area_v14 RENAME TO print_area;
+     CREATE INDEX print_area_set ON print_area (set_id, position);",
+    // v15: a sheet set belongs to a project and remembers its filters, map and page text. A
+    // deleted project leaves its sets, without one.
+    "ALTER TABLE print_set ADD COLUMN project_id INTEGER REFERENCES photo_group(id) ON DELETE SET NULL;
+     ALTER TABLE print_set ADD COLUMN view TEXT;",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.

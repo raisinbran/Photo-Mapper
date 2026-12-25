@@ -163,6 +163,16 @@ h1[tabindex='-1']:focus-visible {
   font-weight: 600;
 }
 
+/* The closed dropdown's box, so none is left with the engine's own. A component's rule still wins.
+   A list with a `size` is not a dropdown and keeps its height. */
+select:where(:not([size])) {
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background-color: var(--color-card-inset);
+}
+
 /* The one dropdown look: no native arrow, the shared caret on the right, and the text cut with an
    ellipsis before it can run under the caret. The doubled :root keeps this above each component's
    own select padding. */

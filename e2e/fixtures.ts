@@ -45,4 +45,6 @@ export type MockOptions = {
   onlineMaps?: 'off' | 'all';
   /** Drawings in the library, as list_drawings answers. */
   drawings?: unknown[];
+  /** Projects and tags, as list_groups answers. */
+  groups?: { id: number; kind: 'project' | 'tag'; name: string; photoIds: number[] }[];
 };
