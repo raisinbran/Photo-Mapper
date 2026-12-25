@@ -373,22 +373,22 @@ pub fn service_name(source: Source) -> &'static str {
     }
 }
 
-/// The USGS aerial layer's credit: the map service's own credit text, which names USDA (whose
-/// aerial photos it shows), then the acknowledgement USGS's terms ask for. The window shows the same.
-pub const USGS_CREDIT: &str = "USDA, USGS The National Map: Orthoimagery. Map services and data \
-     available from U.S. Geological Survey, National Geospatial Program.";
+/// The USGS aerial layer's printed credit: the map service's own credit text, which names USDA
+/// (whose aerial photos it shows). The service is public domain; the longer acknowledgement USGS
+/// also asks for stays on screen and in the docs.
+pub const USGS_CREDIT: &str = "USDA, USGS The National Map: Orthoimagery";
 
-/// The credit each service asks for on a printed map. The person's own source prints the
+/// The credit each service asks for on a printed map, as short as its terms allow (owner rule,
+/// 2026-12-25). The person's own source prints the
 /// credit they entered for it.
 pub fn credit(source: Source) -> &'static str {
     match source {
         // Printed works carry the full address, as OpenStreetMap's copyright page asks.
-        Source::Osm => "\u{a9} OpenStreetMap contributors https://www.openstreetmap.org/copyright",
-        // The service's own credit, then the acknowledgement USGS asks for (#196).
+        Source::Osm => "\u{a9} OpenStreetMap contributors, openstreetmap.org/copyright",
         Source::UsgsImagery => USGS_CREDIT,
         Source::Eox2016 => {
-            "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified \
-             Copernicus Sentinel data 2016 & 2017), CC BY 4.0"
+            "EOxCloudless by EOX, cloudless.eox.at (modified Copernicus Sentinel data \
+             2016 & 2017), CC BY 4.0"
         }
         Source::Esri => {
             "Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community"
@@ -404,14 +404,12 @@ pub fn credit(source: Source) -> &'static str {
 }
 
 /// Esri's Outdoor map: "Powered by Esri" and the sources its service metadata names.
-pub const ESRI_OUTDOOR_CREDIT: &str =
-    "Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, \
-     USGS, \u{a9} OpenStreetMap contributors, and the GIS User Community";
+pub const ESRI_OUTDOOR_CREDIT: &str = "Powered by Esri | Esri, TomTom, Garmin, FAO, NOAA, USGS, \
+     \u{a9} OpenStreetMap contributors, GIS User Community";
 
-/// Esri World Imagery with Esri's imagery labels over it: both layers' sources.
-pub const ESRI_HYBRID_CREDIT: &str = "Powered by Esri | Esri, Vantor, Earthstar Geographics, and \
-     the GIS User Community; labels: Esri, TomTom, Garmin, FAO, NOAA, USGS, \u{a9} OpenStreetMap \
-     contributors, and the GIS User Community";
+/// Esri World Imagery with Esri's imagery labels over it: both layers' sources, each once.
+pub const ESRI_HYBRID_CREDIT: &str = "Powered by Esri | Esri, Vantor, Earthstar Geographics, \
+     TomTom, Garmin, FAO, NOAA, USGS, \u{a9} OpenStreetMap contributors, GIS User Community";
 
 /// The map a print names, as (imagery, labels over it). `esri-hybrid` is Esri World Imagery with
 /// Esri's imagery labels; any other name is one service (`tiles::Source::parse`).
@@ -924,12 +922,12 @@ mod tests {
     }
 
     #[test]
-    fn the_usgs_layer_prints_its_service_credit_and_the_acknowledgement_usgs_asks_for() {
-        // #196. The window's credit (online.ts) is the same string; its test checks that side.
+    fn the_usgs_layer_prints_its_short_service_credit() {
+        // Owner rule, 2026-12-25: printed credits are short. The window's full credit (online.ts)
+        // keeps the acknowledgement USGS asks for (#196).
         assert_eq!(
             credit(Source::UsgsImagery),
-            "USDA, USGS The National Map: Orthoimagery. Map services and data available from \
-             U.S. Geological Survey, National Geospatial Program."
+            "USDA, USGS The National Map: Orthoimagery"
         );
     }
 }

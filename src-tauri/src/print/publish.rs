@@ -899,7 +899,8 @@ pub(crate) mod tests {
                     casing.push((r, i));
                 } else if width == "1.25" && next == "S" {
                     frames.push((r, i));
-                } else if white_fill && next == "f" {
+                } else if white_fill && next == "f" && first_text.is_none() {
+                    // Boxes after the first text belong to the scale bar and north arrow.
                     boxes.push((r, i));
                 }
             }

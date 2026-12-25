@@ -106,7 +106,7 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     id: 'usgs',
     label: 'Aerial photos (US)',
     maxzoom: 16,
-    // The service's own credit, then the acknowledgement USGS asks for (issue 196). Printing uses the same.
+    // The service's own credit, then the acknowledgement USGS asks for (issue 196). A page prints the first part only.
     credit:
       'USDA, USGS The National Map: Orthoimagery. Map services and data available from U.S. Geological Survey, National Geospatial Program.',
     short: 'USDA, USGS The National Map',
