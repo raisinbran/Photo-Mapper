@@ -130,6 +130,8 @@
   let cameraTick = $state(0);
   /** Waits for a window resize to settle before Google's page is reloaded for the new size. */
   let embedResizeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Google's view has a new size and has not settled on its grid yet, though the camera is still. */
+  let embedSettling = false;
   /** The map's width, for the hint over Google's Terms link. */
   let mapWidth = $state(0);
   let embedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -250,6 +252,11 @@
       return;
     }
     embedNudged = false;
+    if (embedSettling) {
+      embedSettling = false;
+      // A page asked for while the view settled was refused as moving; let it ask again.
+      emitBounds();
+    }
     clearTimeout(embedTimer);
     embedTimer = setTimeout(loadEmbedPage, 250);
   }
@@ -936,6 +943,9 @@
       if (embedShown) {
         cameraTick++;
         clearTimeout(embedResizeTimer);
+        embedSettling = true;
+        // A nudge cut short by the new size says nothing about the new size's grid.
+        embedNudged = false;
         embedResizeTimer = setTimeout(embedAfterMove, 200);
       }
     });
@@ -1053,7 +1063,8 @@
     if (!map || !loaded) return null;
     const b = map.getBounds();
     return {
-      moving: map.isMoving(),
+      // A still map that has yet to settle would be published, then moved, then published again.
+      moving: map.isMoving() || (embedShown !== null && embedSettling),
       bearing: map.getBearing(),
       pitch: map.getPitch(),
       bounds: { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() },
@@ -1095,6 +1106,7 @@
   export function fitView(b: Bounds) {
     if (!map) return;
     map.resize();
+    embedNudged = false;
     map.fitBounds([[b.west, b.south], [b.east, b.north]], { padding: 0, duration: 0 });
   }
 

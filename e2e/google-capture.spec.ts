@@ -4,7 +4,13 @@ import { test, expect, openApp, calls } from './app';
 // which page was on screen. These check the order and timing of a capture, not Google's drawing.
 const PICTURES = 8;
 
-test('a capture loads pages ahead, unseen, and shows each one alone for its own picture', async ({ page }) => {
+// The second case holds back the map's look at its new size, as a slow machine does: Publish then
+// meets a view still settling on Google's grid, which it must neither print nor leave off the grid.
+for (const settle of [200, 700]) test(`a capture loads pages ahead, unseen, and shows each one alone for its own picture (resize settles in ${settle} ms)`, async ({ page }) => {
+  await page.addInitScript((ms) => {
+    const real = window.setTimeout.bind(window);
+    window.setTimeout = ((f: TimerHandler, d?: number, ...a: unknown[]) => real(f, d === 200 ? ms : d, ...a)) as typeof window.setTimeout;
+  }, settle);
   await page.route('https://www.google.com/maps?**', async (route) => {
     await new Promise((r) => setTimeout(r, 250));
     await route.fulfill({ contentType: 'text/html', body: '<body style="margin:0;background:#246">' });
