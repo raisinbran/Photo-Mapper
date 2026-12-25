@@ -327,7 +327,11 @@ pub(super) fn draw(
     north: [f64; 2],
 ) {
     if let Some((r, lines)) = &at.credits {
+        // Only the box lets the map through; the words stay solid.
+        c.save();
+        c.see_through();
         white_box(c, *r);
+        c.restore();
         c.fill_rgb(BLACK);
         for (i, line) in lines.iter().enumerate() {
             let y = r.y + PAD + CREDIT_LEADING * (lines.len() - 1 - i) as f64;
