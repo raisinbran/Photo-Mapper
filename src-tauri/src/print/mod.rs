@@ -247,11 +247,11 @@ pub struct Scene {
     /// credit is one of the `attribution` lines, or `map_credit`.
     pub backdrop: Option<Jpeg>,
     /// A credit captured as a picture (Google's map, `google`), printed where the `attribution`
-    /// lines go: the bottom left of the map.
+    /// lines go: the bottom right of the map.
     pub map_credit: Option<MapCredit>,
 }
 
-/// A map credit printed over the bottom-left corner of the map, on top of everything drawn
+/// A map credit printed over the bottom-right corner of the map, on top of everything drawn
 /// there: a picture of the provider's own credit line, and a name typed beside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapCredit {
@@ -1453,7 +1453,7 @@ mod tests {
     }
 
     #[test]
-    fn a_map_credit_sits_over_the_map_s_bottom_left_on_top_of_everything() {
+    fn a_map_credit_sits_over_the_map_s_bottom_right_on_top_of_everything() {
         let mut s = scene();
         s.photos = vec![Marker {
             id: 1,
@@ -1467,8 +1467,8 @@ mod tests {
         });
         s.map_credit = Some(google_credit([67.5, 7.875]));
         let (text, summary) = pdf_text(&s);
-        let [x, y, _, _] = summary.map_box;
-        let strip_x = x + INSET + text_width("Google", MAP_CREDIT_NAME_PT) + MAP_CREDIT_GAP;
+        let [x, y, w, _] = summary.map_box;
+        let strip_x = x + w - INSET - 67.5;
         let place = format!(
             "{} 0 0 {} {} {} cm\n/Im1 Do",
             pdf::num_for_test(67.5),
@@ -1487,7 +1487,8 @@ mod tests {
         assert_eq!(name.len(), 2, "shadow and name");
         assert!(name.iter().all(|&i| at < i));
         // Typed just left of the line, inside the map.
-        assert!(text.contains(&format!("Tf {} ", pdf::num_for_test(x + INSET))));
+        let name_x = strip_x - MAP_CREDIT_GAP - text_width("Google", MAP_CREDIT_NAME_PT);
+        assert!(text.contains(&format!("Tf {} ", pdf::num_for_test(name_x))));
         assert!(s.attribution.iter().all(|a| !a.contains("Google")));
     }
 
@@ -1811,8 +1812,7 @@ mod tests {
         let [x, y, w, h] = v.map_box;
         assert!(r.x >= x + INSET - 1e-9 && r.x + r.w <= x + w - INSET + 1e-9);
         assert!(r.y >= y && r.y + r.h <= y + h);
-        // The scale bar is beside the credit or above it, never over it.
-        assert!(at.scale.x >= r.x + r.w || at.scale.y >= r.y + r.h);
+        assert!(at.scale.y >= r.y + r.h, "the scale bar is above the credit");
         let (text, _) = pdf_text(&s);
         for line in &lines {
             assert!(text.contains(&format!("({line}) Tj")), "{line}");

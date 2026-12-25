@@ -1,5 +1,5 @@
-//! What sits on top of the printed map: the map credits (bottom left), the scale bar (bottom
-//! right) and the north arrow (a corner clear of photos). Each keeps [`INSET`] from the map's
+//! What sits on top of the printed map: the map credits (bottom right corner), the scale bar above
+//! them and the north arrow (a corner clear of photos). Each keeps [`INSET`] from the map's
 //! edges and stands on white, so it reads over dark imagery. All of it is laid out before anything
 //! is drawn, so the pieces can keep out of each other's way.
 
@@ -86,9 +86,8 @@ fn wrapped(lines: &[String], width: f64) -> Option<Vec<String>> {
     (out.len() <= MAX_ATTRIBUTION_LINES).then_some(out)
 }
 
-/// Places the credits and the scale bar along the foot of the map. The scale bar shares the
-/// bottom row with the credits where both fit, and otherwise sits just above them: credits are
-/// never cut or dropped.
+/// Places the credits in the map's bottom right corner and the scale bar above them, both against
+/// the right side (owner rule, 2026-12-25). Credits are never cut or dropped.
 pub(super) fn layout(
     map: [f64; 4],
     attribution: &[String],
@@ -98,89 +97,65 @@ pub(super) fn layout(
     let [bx, by, bw, bh] = map;
     let (scale_w, scale_h) = scale_size(scale);
     let full = (bw - 2.0 * INSET).max(1.0);
-    let beside = full - scale_w - INSET;
-    let scale_x = (bx + bw - INSET - scale_w).max(bx);
-    let bottom = by + INSET.min(bh / 4.0);
-    // The top of what already stands at the bottom left, and whether it reaches under the bar.
-    let mut top = bottom;
-    let mut under_scale = false;
+    let right = bx + bw - INSET.min(bw / 4.0);
+    // Where the next thing up the right side starts.
+    let mut next = by + INSET.min(bh / 4.0);
 
     let captured = captured.map(|c| {
         let [w, h] = c.size;
         let name_w = text_width(&c.name, MAP_CREDIT_NAME_PT);
-        let row = name_w + MAP_CREDIT_GAP + w;
-        let (strip, name) = if row <= full && h <= bh {
-            let strip = Rect {
-                x: bx + INSET + name_w + MAP_CREDIT_GAP,
-                y: bottom,
-                w,
-                h,
-            };
-            let name = [bx + INSET, bottom + (h - MAP_CREDIT_NAME_PT * 0.7) / 2.0];
-            (strip, name)
+        let beside = name_w + MAP_CREDIT_GAP + w <= full && h <= bh;
+        // Made smaller only as far as the map asks, with the name above it.
+        let fit = if beside {
+            1.0
         } else {
-            // Made smaller only as far as the map's width asks, with the name above it.
-            let fit = (full / w).min(bh / h).min(1.0);
-            let strip = Rect {
-                x: bx + INSET.min((bw - w * fit).max(0.0) / 2.0),
-                y: bottom,
-                w: w * fit,
-                h: h * fit,
-            };
-            (strip, [bx + INSET, bottom + h * fit + MAP_CREDIT_GAP])
+            (full / w).min(bh / h).min(1.0)
         };
-        let right = strip.x + strip.w;
-        under_scale |= right + INSET > scale_x;
-        top = if name[1] > strip.y + strip.h {
-            name[1] + MAP_CREDIT_NAME_PT
+        let strip = Rect {
+            x: bx + bw - INSET.min((bw - w * fit).max(0.0) / 2.0) - w * fit,
+            y: next,
+            w: w * fit,
+            h: h * fit,
+        };
+        let name = if beside {
+            [
+                strip.x - MAP_CREDIT_GAP - name_w,
+                next + (h - MAP_CREDIT_NAME_PT * 0.7) / 2.0,
+            ]
         } else {
-            strip.y + strip.h
+            [right - name_w, next + strip.h + MAP_CREDIT_GAP]
         };
+        next = (strip.y + strip.h).max(name[1] + MAP_CREDIT_NAME_PT * 0.8) + MAP_CREDIT_GAP;
         Captured { strip, name }
     });
 
     let credits = if attribution.is_empty() {
         None
     } else {
-        let free = captured.is_none();
-        let beside_lines = (free && beside > 0.0)
-            .then(|| wrapped(attribution, beside - 2.0 * PAD))
-            .flatten();
-        let lines = match beside_lines {
-            Some(lines) => lines,
-            None => {
-                under_scale = true;
-                wrapped(attribution, full - 2.0 * PAD).ok_or_else(|| {
-                    invalid(format!(
-                        "the map's credit does not fit on this page in {MAX_ATTRIBUTION_LINES} lines"
-                    ))
-                })?
-            }
-        };
+        let lines = wrapped(attribution, full - 2.0 * PAD).ok_or_else(|| {
+            invalid(format!(
+                "the map's credit does not fit on this page in {MAX_ATTRIBUTION_LINES} lines"
+            ))
+        })?;
         let w = lines
             .iter()
             .map(|l| text_width(l, CREDIT_SIZE))
             .fold(0.0, f64::max)
             + 2.0 * PAD;
         let h = CREDIT_LEADING * lines.len() as f64 + PAD;
-        let y = if free { bottom } else { top + MAP_CREDIT_GAP };
         let rect = Rect {
-            x: bx + INSET.min(bw / 4.0),
-            y,
+            x: right - w,
+            y: next,
             w,
             h,
         };
-        top = y + h;
+        next += h + MAP_CREDIT_GAP;
         Some((rect, lines))
     };
 
     let scale = Rect {
-        x: scale_x,
-        y: if under_scale {
-            top + MAP_CREDIT_GAP
-        } else {
-            bottom
-        },
+        x: (right - scale_w).max(bx),
+        y: next,
         w: scale_w,
         h: scale_h,
     };
@@ -200,29 +175,28 @@ pub(super) fn north_spot(map: [f64; 4], taken: &Layout, photos: &[[f64; 2]]) -> 
     let left = bx + edge.min(bw / 2.0);
     let right = bx + bw - edge.min(bw / 2.0);
     let top = by + bh - edge.min(bh / 2.0);
-    // The bottom left corner starts above the credits.
-    let mut floor = by + edge.min(bh / 2.0);
-    if let Some((r, _)) = &taken.credits {
-        floor = floor.max(r.y + r.h + NORTH_R + PAD);
-    }
-    if let Some(c) = &taken.captured {
-        let above = (c.strip.y + c.strip.h).max(c.name[1] + MAP_CREDIT_NAME_PT);
-        floor = floor.max(above + NORTH_R + PAD);
-    }
-    let floor = floor.min(top);
+    let low = (by + edge.min(bh / 2.0)).min(top);
     let corners = [
         (right, top, -1.0, -1.0),
         (left, top, 1.0, -1.0),
-        (left, floor, 1.0, 1.0),
+        (left, low, 1.0, 1.0),
     ];
+    let furniture: Vec<Rect> = [
+        Some(taken.scale),
+        taken.credits.as_ref().map(|c| c.0),
+        taken.captured.as_ref().map(|c| c.strip),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let covered = |c: [f64; 2]| {
         let reach = NORTH_R + MARKER_CLEARANCE;
         let hidden = photos
             .iter()
             .filter(|p| (p[0] - c[0]).hypot(p[1] - c[1]) < reach)
             .count();
-        // Never over the scale bar, however clear of photos it is.
-        if taken.scale.overlaps_disc(c, NORTH_R) {
+        // Never over the scale bar or a credit, however clear of photos it is.
+        if furniture.iter().any(|r| r.overlaps_disc(c, NORTH_R)) {
             hidden + photos.len() + 1
         } else {
             hidden
@@ -237,7 +211,7 @@ pub(super) fn north_spot(map: [f64; 4], taken: &Layout, photos: &[[f64; 2]]) -> 
             for (mx, my) in [(1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
                 let c = [
                     (x + dx * mx * by_pt).clamp(left.min(right), left.max(right)),
-                    (y + dy * my * by_pt).clamp(floor.min(top), top),
+                    (y + dy * my * by_pt).clamp(low, top),
                 ];
                 let n = covered(c);
                 if n == 0 {
@@ -320,7 +294,12 @@ pub(super) fn draw(
         c.fill_rgb(BLACK);
         for (i, line) in lines.iter().enumerate() {
             let y = r.y + PAD + CREDIT_LEADING * (lines.len() - 1 - i) as f64;
-            c.text(r.x + PAD, y, CREDIT_SIZE, line);
+            c.text(
+                r.x + r.w - PAD - text_width(line, CREDIT_SIZE),
+                y,
+                CREDIT_SIZE,
+                line,
+            );
         }
     }
     if let (Some(at), Some(credit)) = (&at.captured, captured) {
@@ -349,24 +328,26 @@ mod tests {
     }
 
     #[test]
-    fn credits_take_the_bottom_left_and_the_scale_bar_the_bottom_right() {
+    fn credits_take_the_bottom_right_corner_and_the_scale_bar_sits_above_them() {
         let at = layout(MAP, &["(c) Someone".into()], None, &scale()).unwrap();
         let (r, lines) = at.credits.unwrap();
         assert_eq!(lines, ["(c) Someone"]);
-        assert_eq!((r.x, r.y), (MAP[0] + INSET, MAP[1] + INSET));
-        assert_eq!(at.scale.y, r.y);
-        assert!((at.scale.x + at.scale.w - (MAP[0] + MAP[2] - INSET)).abs() < 1e-9);
-        assert!(r.x + r.w < at.scale.x);
+        let right = MAP[0] + MAP[2] - INSET;
+        assert!((r.x + r.w - right).abs() < 1e-9);
+        assert_eq!(r.y, MAP[1] + INSET);
+        assert!((at.scale.x + at.scale.w - right).abs() < 1e-9);
+        assert!(at.scale.y >= r.y + r.h);
     }
 
     #[test]
-    fn a_credit_too_long_to_share_the_row_goes_under_the_scale_bar() {
+    fn a_long_credit_wraps_inside_the_map() {
         let long = "word ".repeat(30);
         let narrow = [36.0, 62.0, 260.0, 488.0];
         let at = layout(narrow, &[long], None, &scale()).unwrap();
-        let (r, _) = at.credits.unwrap();
+        let (r, lines) = at.credits.unwrap();
+        assert!(lines.len() > 1);
         assert!(at.scale.y >= r.y + r.h);
-        assert!(r.x + r.w <= narrow[0] + narrow[2] - INSET + 1e-9);
+        assert!(r.x >= narrow[0] + INSET - 1e-9);
     }
 
     #[test]
@@ -377,6 +358,7 @@ mod tests {
         let left = MAP[0] + INSET + NORTH_R;
         assert_eq!(north_spot(MAP, &at, &[]), [right, top]);
         assert_eq!(north_spot(MAP, &at, &[[right, top]]), [left, top]);
+        // The bottom left corner is free: the credits and scale bar are on the right.
         assert_eq!(
             north_spot(MAP, &at, &[[right, top], [left, top]]),
             [left, MAP[1] + INSET + NORTH_R]
