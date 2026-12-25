@@ -1031,6 +1031,7 @@
               onstart={(ms) => (readiness = mapStarted(ms))}
               pinScale={photoSize}
               active={screen === 'map'}
+              turnable={!printOpen}
             />
           {/key}
         {/if}
@@ -1443,7 +1444,7 @@
     line-height: 1.2;
   }
   /* The app's own map controls and credit would sit on the page; it carries its own credit. */
-  .publishing .map-holder :global(.maplibregl-ctrl-top-left),
+  .publishing .map-holder :global(.map-controls),
   .publishing .map-holder :global(.basemap),
   .publishing .map-holder :global(.credit p:not([role='status'])) {
     display: none;
