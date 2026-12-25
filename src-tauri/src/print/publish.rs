@@ -13,6 +13,7 @@
 //! with when it is saved, so the stored box is the printed box.
 
 use super::imagery::ImageryChoice;
+use super::items::Items;
 use super::job::freeze_items;
 use super::job::{
     freeze_content, suggested_name, Draft, DrawingRef, PhotoRef, Prepared, PAGE_BUDGET,
@@ -408,7 +409,10 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
                     extent: *e,
                 })
                 .collect(),
-            items: items.clone(),
+            items: Items {
+                plain_dots: true,
+                ..items.clone()
+            },
         }
     });
     let scenes = key.into_iter().chain((0..count).map(sheet)).collect();

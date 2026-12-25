@@ -161,6 +161,8 @@ pub struct Items {
     /// The photos' pictures and names, put here by the command that reads them. Without it the
     /// page has plain dots.
     pub pictures: Option<Arc<HashMap<i64, super::Picture>>>,
+    /// The page that only shows where the sheets are, so its dots stay plain.
+    pub plain_dots: bool,
     /// The day each photo was taken, for the photos that have one.
     pub days: Arc<HashMap<i64, Day>>,
 }
@@ -194,6 +196,7 @@ impl Items {
             logo: None,
             places: asked.places,
             pictures: None,
+            plain_dots: false,
             days: Arc::new(days),
         })
     }
