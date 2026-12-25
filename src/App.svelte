@@ -1427,6 +1427,8 @@
   .map-holder {
     position: absolute;
     inset: 0;
+    /* The pins carry their own stacking order; it stays within the map, under Publish's page. */
+    isolation: isolate;
   }
   .map-holder.capturing {
     position: fixed;
