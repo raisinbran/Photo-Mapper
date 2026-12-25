@@ -888,7 +888,10 @@ impl Bar {
     fn new(scene: &Scene, v: &View) -> Bar {
         let usable = scene.page.size().0 - 2.0 * scene.page.margin_pt;
         let mpp = metres_per_point(v, v.mid_lat);
-        let length = nice_length(144f64.min(usable * 0.3) * mpp);
+        // A very tall area makes a map far narrower than the page; the bar has to fit on the map.
+        let map_w = v.map_box[2];
+        let room = (map_w - 60.0).max(map_w * 0.2);
+        let length = nice_length(144f64.min(usable * 0.3).min(room) * mpp);
         Bar {
             length,
             points: metres(length) / mpp,
@@ -923,6 +926,16 @@ fn place(scene: &Scene, v: &View, bar: &Bar) -> Result<furniture::Layout, PrintE
     if let (Some(caption), Some(lines)) = (&scene.items.caption, lines) {
         layout.place_caption(v.map_box, caption.corner, lines)?;
     }
+    // Checked here too, so a page that cannot take them is refused before any download.
+    let shown: Vec<i64> = marker_points(v, &scene.photos)
+        .into_iter()
+        .map(|p| p.0)
+        .collect();
+    footer_lines(
+        &scene.items.footer_parts(&shown),
+        !scene.items.hide_count,
+        footer_room(scene).1,
+    )?;
     Ok(layout)
 }
 
@@ -952,20 +965,25 @@ fn logo_box(page: Page, side: Side, logo: &Jpeg) -> [f64; 4] {
     [x, bottom, width, height]
 }
 
-/// The line under the map: what the person asked to have about the photos and the page, on a
-/// second line where one is too narrow. `left` and `width` are the room the logo leaves it.
-fn draw_footer(c: &mut Canvas, parts: &[String], legend: bool, left: f64, m: f64, width: f64) {
-    let mut x = left;
-    if legend {
-        c.fill_rgb(MARKER_COLOUR);
-        c.stroke_rgb([255, 255, 255]);
-        c.line_width(0.75);
-        c.circle([left + 3.0, m + 17.0], 3.0);
-        c.fill_nonzero(true);
-        x += 10.0;
+/// Where the line under the map starts and how wide it may be: the page between its margins,
+/// less the logo's corner.
+fn footer_room(scene: &Scene) -> (f64, f64) {
+    let m = scene.page.margin_pt;
+    let (mut left, mut width) = (m, scene.page.size().0 - 2.0 * m);
+    if let Some((side, logo)) = &scene.items.logo {
+        let taken = logo_box(scene.page, *side, logo)[2] + 8.0;
+        width -= taken;
+        if *side == Side::Left {
+            left += taken;
+        }
     }
-    c.fill_rgb(TEXT_BLACK);
-    let room = width - (x - left);
+    (left, width)
+}
+
+/// The one or two lines under the map, `width` points across with the legend dot. The page is
+/// refused rather than leave out or cut anything the person asked for.
+fn footer_lines(parts: &[String], legend: bool, width: f64) -> Result<Vec<String>, PrintError> {
+    let room = width - if legend { 10.0 } else { 0.0 };
     let mut lines: Vec<String> = Vec::new();
     for part in parts {
         match lines.last_mut() {
@@ -976,9 +994,29 @@ fn draw_footer(c: &mut Canvas, parts: &[String], legend: bool, left: f64, m: f64
             _ => lines.push(part.clone()),
         }
     }
-    for (i, line) in lines.iter().take(2).enumerate() {
-        let y = m + 14.0 - 10.0 * i as f64;
-        c.text(x, y, LEGEND_SIZE, &fit_text(line, LEGEND_SIZE, room));
+    if lines.len() > 2 || lines.iter().any(|l| text_width(l, LEGEND_SIZE) > room) {
+        return Err(invalid(
+            "the details under the map do not fit on this page; turn some off or use a wider paper",
+        ));
+    }
+    Ok(lines)
+}
+
+/// The line under the map: what the person asked to have about the photos and the page, on a
+/// second line where one is too narrow.
+fn draw_footer(c: &mut Canvas, lines: &[String], legend: bool, left: f64, m: f64) {
+    let mut x = left;
+    if legend {
+        c.fill_rgb(MARKER_COLOUR);
+        c.stroke_rgb([255, 255, 255]);
+        c.line_width(0.75);
+        c.circle([left + 3.0, m + 17.0], 3.0);
+        c.fill_nonzero(true);
+        x += 10.0;
+    }
+    c.fill_rgb(TEXT_BLACK);
+    for (i, line) in lines.iter().enumerate() {
+        c.text(x, m + 14.0 - 10.0 * i as f64, LEGEND_SIZE, line);
     }
 }
 
@@ -1093,17 +1131,14 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
             &fit_text(&scene.subtitle, SUBTITLE_PT, title_w),
         );
     }
-    let parts = scene.items.footer_parts(&shown);
-    let (mut left, mut room) = (m, w - 2.0 * m);
     if let Some((side, logo)) = &scene.items.logo {
         let [x, y, lw, lh] = logo_box(scene.page, *side, logo);
         c.image(logo.clone(), x, y, lw, lh);
-        room -= lw + 8.0;
-        if *side == Side::Left {
-            left += lw + 8.0;
-        }
     }
-    draw_footer(&mut c, &parts, !scene.items.hide_count, left, m, room);
+    let legend = !scene.items.hide_count;
+    let (left, room) = footer_room(scene);
+    let lines = footer_lines(&scene.items.footer_parts(&shown), legend, room)?;
+    draw_footer(&mut c, &lines, legend, left, m);
 
     let summary = Summary {
         photos,
@@ -1843,9 +1878,9 @@ mod tests {
             assert!(text.contains(&format!("({line}) Tj")), "{line}");
         }
         // A credit that cannot be printed in full is refused, never cut.
-        s.attribution = vec!["word ".repeat(60)];
+        s.attribution = vec!["word ".repeat(55), "word ".repeat(55)];
         assert!(render(&s).unwrap_err().to_string().contains("credit"));
-        s.attribution = vec!["Map data: ".to_string() + &"x".repeat(100)];
+        s.attribution = vec!["Map data: ".to_string() + &"x".repeat(150)];
         assert!(render(&s).unwrap_err().to_string().contains("credit"));
     }
 
@@ -1929,6 +1964,30 @@ mod tests {
         // The photo count starts to the logo's right.
         assert!(text.contains(&format!(" {} 50 Td (0 photos) Tj", 36 + 126 + 8 + 10)));
         assert!(preview::preview(&render(&s).unwrap().0).is_ok());
+    }
+
+    #[test]
+    fn a_logo_on_the_narrowest_sheet_never_drops_details_under_the_map() {
+        let mut s = scene();
+        s.page = Page {
+            paper: Paper::parse("custom:4x8in").unwrap(),
+            landscape: false,
+            margin_pt: 18.0,
+        };
+        s.items.printed = items::Day::parse("2026-12-25");
+        s.items.revised = items::Day::parse("2026-12-24");
+        assert!(render(&s).is_ok(), "they fit without a logo");
+        s.items.logo = Some((
+            Side::Right,
+            Jpeg {
+                bytes: vec![0xff, 0xd8, 0xff, 0xd9],
+                width: 900,
+                height: 100,
+            },
+        ));
+        let err = render(&s).unwrap_err().to_string();
+        assert!(err.contains("do not fit"), "{err}");
+        assert!(check_layout(&s).is_err());
     }
 
     #[test]
@@ -2213,5 +2272,22 @@ mod tests {
             extent: s.extent,
         }];
         assert!(render(&bad).is_err());
+    }
+
+    #[test]
+    fn details_that_do_not_fit_under_the_map_are_refused_not_dropped() {
+        let parts: Vec<String> = [
+            "Photos taken Dec 25, 2025 to Dec 25, 2026",
+            "Printed Dec 25, 2026",
+            "Last revised Dec 25, 2026",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(footer_lines(&parts, true, 600.0).unwrap().len(), 1);
+        assert_eq!(footer_lines(&parts, true, 300.0).unwrap().len(), 2);
+        for width in [180.0, 100.0] {
+            let err = footer_lines(&parts, true, width).unwrap_err().to_string();
+            assert!(err.contains("do not fit"), "{err}");
+        }
     }
 }

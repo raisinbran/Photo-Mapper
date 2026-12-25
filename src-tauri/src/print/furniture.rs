@@ -13,11 +13,13 @@ const PAD: f64 = 3.0;
 
 const LEGEND_SIZE: f64 = 8.0;
 const NOTE_SIZE: f64 = 6.0;
-const CREDIT_SIZE: f64 = 6.5;
+/// Small enough to sit quietly on a Letter page, and no larger than Google's credit beside it
+/// (owner rule, 2026-12-25).
+const CREDIT_SIZE: f64 = 5.0;
 /// Distance between the baselines of the credit lines, in points.
-const CREDIT_LEADING: f64 = 7.5;
+const CREDIT_LEADING: f64 = 6.0;
 /// Size of the name typed beside a captured map credit.
-pub(super) const MAP_CREDIT_NAME_PT: f64 = 7.0;
+pub(super) const MAP_CREDIT_NAME_PT: f64 = CREDIT_SIZE;
 /// Space between that name and the credit line.
 pub(super) const MAP_CREDIT_GAP: f64 = 3.0;
 
@@ -132,10 +134,21 @@ impl Layout {
     }
 }
 
-fn scale_size(s: &Scale) -> (f64, f64) {
+/// The note under the scale bar, on more than one line where the map is narrower than it.
+fn note_lines(s: &Scale, map_w: f64) -> Vec<String> {
+    wrap(s.note, NOTE_SIZE, (map_w - 2.0 * PAD).max(0.0))
+        .unwrap_or_else(|| vec![s.note.to_string()])
+}
+
+fn scale_size(s: &Scale, map_w: f64) -> (f64, f64) {
     let bar_row = s.bar_len + 4.0 + text_width(s.label, LEGEND_SIZE);
-    let w = bar_row.max(text_width(s.note, NOTE_SIZE)) + 2.0 * PAD;
-    let h = NOTE_SIZE + 3.0 + LEGEND_SIZE + 2.0 * PAD;
+    let note = note_lines(s, map_w);
+    let w = note
+        .iter()
+        .map(|l| text_width(l, NOTE_SIZE))
+        .fold(bar_row, f64::max)
+        + 2.0 * PAD;
+    let h = NOTE_SIZE * note.len() as f64 + 3.0 + LEGEND_SIZE + 2.0 * PAD;
     (w, h)
 }
 
@@ -157,7 +170,7 @@ pub(super) fn layout(
     scale: &Scale,
 ) -> Result<Layout, PrintError> {
     let [bx, by, bw, bh] = map;
-    let (scale_w, scale_h) = scale_size(scale);
+    let (scale_w, scale_h) = scale_size(scale, bw);
     let full = (bw - 2.0 * INSET).max(1.0);
     let right = bx + bw - INSET.min(bw / 4.0);
     // Where the next thing up the right side starts.
@@ -221,6 +234,26 @@ pub(super) fn layout(
         w: scale_w,
         h: scale_h,
     };
+    // A very wide or shallow area leaves a map too small for them; nothing may spill off it.
+    let inside = |r: &Rect| {
+        r.x >= bx - 1e-6
+            && r.y >= by - 1e-6
+            && r.x + r.w <= bx + bw + 1e-6
+            && r.y + r.h <= by + bh + 1e-6
+    };
+    let fits = inside(&scale)
+        && credits.as_ref().is_none_or(|c| inside(&c.0))
+        && captured.as_ref().is_none_or(|c| {
+            inside(&c.strip)
+                && c.name[0] >= bx - 1e-6
+                && c.name[1] + MAP_CREDIT_NAME_PT * 0.8 <= by + bh + 1e-6
+        });
+    if !fits {
+        return Err(invalid(
+            "the map on this page is too small for its credit and scale bar; use a larger paper, \
+             smaller margins or a less wide area",
+        ));
+    }
     Ok(Layout {
         credits,
         captured,
@@ -291,7 +324,9 @@ fn white_box(c: &mut Canvas, r: Rect) {
 fn draw_scale(c: &mut Canvas, r: Rect, s: &Scale) {
     white_box(c, r);
     let x = r.x + PAD;
-    let y = r.y + PAD + NOTE_SIZE + 2.0;
+    // The box was sized from the map's width; its own width wraps the note the same way.
+    let note = note_lines(s, r.w);
+    let y = r.y + PAD + NOTE_SIZE * note.len() as f64 + 2.0;
     let len = s.bar_len;
     c.stroke_rgb(BLACK);
     c.line_width(1.0);
@@ -303,7 +338,9 @@ fn draw_scale(c: &mut Canvas, r: Rect, s: &Scale) {
     c.stroke();
     c.fill_rgb(BLACK);
     c.text(x + len + 4.0, y, LEGEND_SIZE, s.label);
-    c.text(x, r.y + PAD, NOTE_SIZE, s.note);
+    for (i, line) in note.iter().rev().enumerate() {
+        c.text(x, r.y + PAD + NOTE_SIZE * i as f64, NOTE_SIZE, line);
+    }
 }
 
 fn draw_captured(c: &mut Canvas, at: &Captured, credit: &MapCredit) {
@@ -463,5 +500,17 @@ mod tests {
         assert!(
             y - NORTH_R >= MAP[1] + INSET - 1e-9 && y + NORTH_R <= MAP[1] + MAP[3] - INSET + 1e-9
         );
+    }
+
+    #[test]
+    fn a_map_too_shallow_or_narrow_for_its_credit_and_scale_bar_is_refused() {
+        let credit = vec!["Credit".to_string()];
+        assert!(layout([0.0, 0.0, 300.0, 200.0], &credit, None, &scale()).is_ok());
+        for map in [[0.0, 0.0, 300.0, 30.0], [0.0, 0.0, 40.0, 200.0]] {
+            let err = layout(map, &credit, None, &scale())
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("too small"), "{err}");
+        }
     }
 }
