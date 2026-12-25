@@ -147,6 +147,15 @@ describe('captureGoogle', () => {
     expect(restore).toHaveBeenCalledOnce();
   });
 
+  it('says how many of all the pictures are taken, across pages', async () => {
+    plan.mockResolvedValue(started([town, { ...town, west: -73.89, east: -73.87 }]));
+    capture.mockResolvedValue(true);
+    const { h, shown } = host();
+    const heard: [number, number][] = [];
+    await captureGoogle(h, { print: req() }, undefined, (done, total) => heard.push([done, total]));
+    expect(heard).toEqual(Array.from({ length: shown.length + 1 }, (_, i) => [i, shown.length]));
+  });
+
   it('looks at a view again while it is still drawing, before moving on', async () => {
     plan.mockResolvedValue(started([town]));
     capture.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true);

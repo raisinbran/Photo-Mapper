@@ -147,7 +147,8 @@ export const FRAME_CHANGED =
 /**
  * Captures Google's map under every page of the print `target` names, before it is prepared, and
  * names the capture in the print's imagery choice so the print uses these pictures and no others.
- * `pageShots` is the most pictures for a page; fewer make a coarser page sooner.
+ * `pageShots` is the most pictures for a page; fewer make a coarser page sooner. `onpicture` hears
+ * how many of all the pictures are taken.
  * Stops if the window changes size or the map cannot be moved where a picture needs it. Throws a
  * message the person can act on.
  */
@@ -155,6 +156,7 @@ export async function captureGoogle(
   host: GoogleHost,
   target: { print: PrintRequest } | { publish: PublishRequest },
   pageShots = PAGE_SHOTS,
+  onpicture?: (done: number, total: number) => void,
 ): Promise<void> {
   const frame = frameOf(host);
   const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
@@ -172,6 +174,7 @@ export async function captureGoogle(
     const planned = pages.map((page) => planShots(page, usable, offset, host.dpr(), budget, maxZoom, align));
     const all = planned.flat();
     let taken = 0;
+    onpicture?.(taken, all.length);
     for (const [index, shots] of planned.entries()) {
       for (const [k, shot] of shots.entries()) {
         const which = pages.length > 1 ? ` for page ${index + 1} of ${pages.length}` : '';
@@ -202,6 +205,7 @@ export async function captureGoogle(
         while (!(await api.captureGoogleView({ session, page: index, frame: frameOf(host), bounds }))) {
           await new Promise((r) => setTimeout(r, LOOK_AGAIN_MS));
         }
+        onpicture?.(taken, all.length);
       }
     }
     const choice = 'print' in target ? target.print.imagery : target.publish.imagery;

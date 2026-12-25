@@ -1,6 +1,7 @@
 // The renderer's only route to the native side. Each name here needs a matching permission in
 // src-tauri/capabilities/default.json.
 import { Channel, invoke } from '@tauri-apps/api/core';
+import type { PagesProgress } from './jobProgress';
 
 /** A map and list item: an imported photo, or a synthetic fixture point in test profiles. */
 /** A listed photo or fixture. Coordinates are both null when the photo has no usable location. */
@@ -543,7 +544,11 @@ export const api = {
   /** `ids` must name each of the set's areas once. */
   reorderPrintAreas: (setId: number, ids: number[]) => invoke<void>('reorder_print_areas', { setId, ids }),
   /** Composes the set's file from the library; refused if the set or the content changed. */
-  preparePublish: (request: PublishRequest) => invoke<PrintPreview>('prepare_publish', { request }),
+  preparePublish: (request: PublishRequest, onProgress: (p: PagesProgress) => void) => {
+    const progress = new Channel<PagesProgress>();
+    progress.onmessage = onProgress;
+    return invoke<PrintPreview>('prepare_publish', { request, progress });
+  },
   /** Starts a print over Google's map: the area and size each page needs captured. */
   planGooglePrint: (target: ({ print: PrintRequest } | { publish: PublishRequest }) & { frame: GoogleFrame }) =>
     invoke<GooglePrintStarted>('plan_google_print', { request: target }),

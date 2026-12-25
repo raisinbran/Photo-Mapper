@@ -64,6 +64,18 @@
         suggestedName: 'map.pdf', bytes: 2048, pages: 1, checkPages: [],
       };
     },
+    // The test drives it through window.__pm.making: report() sends progress, finish() answers.
+    prepare_publish: ({ request, progress }) =>
+      new Promise((resolve) => {
+        let index = 0;
+        window.__pm.making = {
+          report: (message) => callbacks[progress.id]({ index: index++, message }),
+          finish: () => {
+            const pages = request.areas.length + (request.keyPage ? 1 : 0);
+            resolve({ ...answers.prepare_print({ request: { landscape: true, title: request.title, photos: request.photos } }), pages });
+          },
+        };
+      }),
     save_print: () => ({ fileName: 'map.pdf', bytes: 2048, replaced: false, tempLeft: null }),
     // The test sets window.__pm.googlePages to the pages a print over Google's map is captured for.
     plan_google_print: ({ request }) => ({
