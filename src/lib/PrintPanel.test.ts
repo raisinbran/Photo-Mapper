@@ -18,6 +18,7 @@ const req: PrintRequest = {
   subtitle: '',
   paper: 'letter',
   landscape: true,
+  bearing: 0,
   margin: '0.5in',
   extent: { west: 0, south: 0, east: 1, north: 1 },
   photos: [],

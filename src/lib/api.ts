@@ -295,6 +295,8 @@ export type PageItems = {
 export type PrintRequest = {
   title: string;
   subtitle: string;
+  /** The compass direction at the top of the page, in degrees; `extent` is turned to it. */
+  bearing: number;
   paper: Paper;
   landscape: boolean;
   margin: Margin;

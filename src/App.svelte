@@ -143,6 +143,7 @@
   /** The last failed action, until it is dismissed or an import or export starts. */
   let error = $state<string | null>(null);
   let mapView = $state<MapView>();
+  const turnLock = $derived(mapView?.turnWhyNot() ?? null);
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
   let bench = $state<BenchResult | null>(null);
   let benchRunning = $state(false);
@@ -552,7 +553,7 @@
     await frame();
     await frame();
     await tick();
-    if (printOpen && camera) mapView?.fitView(camera.bounds);
+    if (printOpen && camera) mapView?.fitView(camera.bounds, camera.bearing);
     fitting = false;
   }
 
@@ -566,9 +567,10 @@
     void bounds;
     const why = printBlocked(fixtures, hasContent);
     if (why) return why;
-    const area = printArea(mapView?.camera() ?? null);
+    const camera = mapView?.camera() ?? null;
+    const area = printArea(camera);
     if (typeof area === 'string') return area;
-    return buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints));
+    return buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints), camera?.bearing);
   }
 
   /** What the map draws now, for publishing a sheet set; each sheet keeps what is inside its area. */
@@ -948,6 +950,11 @@
   <button type="button" aria-label="Zoom out" onclick={() => mapView?.zoomBy(-1)}>−</button>
   <button type="button" aria-label="Zoom in" onclick={() => mapView?.zoomBy(1)}>+</button>
   <button type="button" onclick={() => mapView?.fitPoints()} disabled={plottable.length === 0}>Fit all photos</button>
+  {#if printMode === 'view'}
+    <button type="button" aria-label="Turn the page left" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(-15)}>⟲</button>
+    <button type="button" aria-label="Turn the page right" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(15)}>⟳</button>
+    <button type="button" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(null)}>North up</button>
+  {/if}
 {/snippet}
 {#snippet sideButton()}
   <button type="button" class="side-button" aria-expanded={sideOpen} aria-controls="list-card" onclick={() => (sideOpen = !sideOpen)}>
@@ -1031,7 +1038,7 @@
               onstart={(ms) => (readiness = mapStarted(ms))}
               pinScale={photoSize}
               active={screen === 'map'}
-              turnable={!printOpen}
+              turnable={!printOpen || printMode === 'view'}
             />
           {/key}
         {/if}
@@ -1089,7 +1096,11 @@
               bind:planPrints={maptilerPrints}
               request={printRequest}
               before={(r, draft) => beforePrint({ print: r }, draft)}
-              onareas={() => (printMode = 'areas')}
+              onareas={() => {
+                // Sheet areas are drawn north up.
+                mapView?.areaHost()?.makeLevel();
+                printMode = 'areas';
+              }}
               ondismiss={closePrint}
               layout={printLayout}
               moving={mapMoving}
