@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { CAPTION_MAX, CORNERS, type ItemSettings } from './pageItems';
-  import { api, type CaptionCorner } from './api';
+  import { CAPTION_MAX, CORNERS, SLOTS, type ItemSettings } from './pageItems';
+  import { api, type CaptionCorner, type PageItems, type Slot } from './api';
 
   let { items = $bindable(), disabled = false }: { items: ItemSettings; disabled?: boolean } = $props();
 
@@ -45,17 +45,42 @@
   }
 </script>
 
+{#snippet place(key: keyof PageItems['places'], name: string)}
+  <select
+    class="place"
+    aria-label={`Place of the ${name}`}
+    value={items.places[key]}
+    onchange={(e) => (items.places[key] = e.currentTarget.value as Slot)}
+  >
+    {#each SLOTS as s (s.value)}
+      <option value={s.value}>{s.label}</option>
+    {/each}
+  </select>
+{/snippet}
+
 <!-- Shut until asked for, so the panel's settings fit a small window. -->
 <details>
 <summary>On the page</summary>
 <fieldset {disabled} aria-label="On the page">
-  <label class="opt"><input type="checkbox" bind:checked={items.count} /> Photo count</label>
-  <label class="opt"><input type="checkbox" bind:checked={items.dateRange} /> Dates the photos were taken</label>
-  <label class="opt"><input type="checkbox" bind:checked={items.printDate} /> Print date</label>
+  <div class="row">
+    <label class="opt"><input type="checkbox" bind:checked={items.count} /> Photo count</label>
+    {#if items.count}{@render place('count', 'photo count')}{/if}
+  </div>
+  <div class="row">
+    <label class="opt"><input type="checkbox" bind:checked={items.dateRange} /> Dates the photos were taken</label>
+    {#if items.dateRange}{@render place('dateRange', 'photo dates')}{/if}
+  </div>
+  <div class="row">
+    <label class="opt"><input type="checkbox" bind:checked={items.printDate} /> Print date</label>
+    {#if items.printDate}{@render place('printed', 'print date')}{/if}
+  </div>
   <label class="field">
     <span>Last revised</span>
     <input type="date" bind:value={items.revised} />
   </label>
+  {#if items.revised}
+    <div class="row"><span>Its place</span>{@render place('revised', 'last revised date')}</div>
+  {/if}
   <div class="field">
     <span>Logo</span>
     {#if logo}
@@ -122,6 +147,17 @@
     display: flex;
     gap: var(--space-1);
     align-items: center;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-height: var(--control-height);
+  }
+  select.place {
+    flex: none;
+    width: auto;
   }
   .field {
     display: flex;
