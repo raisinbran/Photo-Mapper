@@ -1,0 +1,54 @@
+name: DWG converter
+
+# Builds the bundled DWG converter on the two systems the app ships to and reads a public sample
+# drawing with it. Runs only when the converter's build changes. Nothing is uploaded or published.
+on:
+  pull_request:
+    paths:
+      - tools/build_dwg_converter.py
+      - .github/workflows/dwg-converter.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # AutoCAD 2018 format sample from ACadSharp (MIT), at a fixed commit.
+  SAMPLE: https://raw.githubusercontent.com/DomCR/ACadSharp/7a10fa3516e88af79794a40c11a3e02b3eb7f549/samples/sample_AC1032.dwg
+  SAMPLE_SHA256: 0e8faaca949c9429c92240082d9ea4d3524aca5baf7c7815ec439245c321b528
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/build_dwg_converter.py
+      - name: Convert the sample
+        run: |
+          curl -fsSL -o sample.dwg "$SAMPLE"
+          echo "$SAMPLE_SHA256  sample.dwg" | shasum -a 256 -c -
+          otool -L src-tauri/converter/dwg2dxf
+          src-tauri/converter/dwg2dxf -y -o sample.dxf sample.dwg >/dev/null 2>&1
+          tail -n 1 sample.dxf | grep -q EOF
+          grep -c '^LINE' sample.dxf
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: cmd
+        run: |
+          set MSYSTEM=MINGW64
+          set CHERE_INVOKING=1
+          C:\msys64\usr\bin\bash -lc "pacman -S --needed --noconfirm make mingw-w64-x86_64-gcc mingw-w64-x86_64-python && python tools/build_dwg_converter.py"
+      - name: Convert the sample outside the MSYS2 shell
+        run: |
+          Invoke-WebRequest $env:SAMPLE -OutFile sample.dwg
+          if ((Get-FileHash sample.dwg -Algorithm SHA256).Hash -ne $env:SAMPLE_SHA256) { exit 1 }
+          .\src-tauri\converter\dwg2dxf.exe -y -o sample.dxf sample.dwg *> $null
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ((Get-Content sample.dxf -Tail 1).Trim() -ne 'EOF') { exit 1 }
+          (Select-String -Path sample.dxf -Pattern '^LINE').Count
