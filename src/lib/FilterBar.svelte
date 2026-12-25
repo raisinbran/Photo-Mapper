@@ -252,6 +252,9 @@
     /* Open filters scroll rather than push the list off the column. */
     max-height: 30vh;
     overflow-y: auto;
+    /* Room for a focus ring, which a scrolling box cuts off; the margin takes the room back. */
+    padding: var(--space-1);
+    margin: calc(-1 * var(--space-1));
   }
   /* From and To share one row, so the open filters stay short, and each take a row of their own
      where the panel is too narrow to show a whole date in both (seen cut to "mm/dd/y" at 1000 px). */

@@ -1646,6 +1646,9 @@
     flex: 0 1 auto;
     min-height: 0;
     overflow-y: auto;
+    /* Room for a focus ring, which a scrolling box cuts off; the margin takes the room back. */
+    padding: var(--space-1);
+    margin: calc(-1 * var(--space-1));
   }
   h1 {
     font-size: var(--text-lg);
