@@ -364,6 +364,8 @@ struct MapPoint {
     camera: Option<String>,
     /// Camera calendar date, `YYYY-MM-DD`, with no time zone applied.
     taken: Option<String>,
+    /// The camera's date and time text, so photos from one day still sort in the order taken.
+    taken_at: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -395,6 +397,7 @@ fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
                 rev: None,
                 camera: None,
                 taken: None,
+                taken_at: None,
             })
             .collect();
         return Ok(MapPoints {
@@ -416,6 +419,7 @@ fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
             rev: Some(p.content_hash),
             camera: p.camera,
             taken: p.taken,
+            taken_at: p.taken_at,
         })
         .collect();
     Ok(MapPoints {
@@ -678,6 +682,19 @@ async fn thumbnail(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Resp
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         thumbs::get(&state.store, &state.thumbs_dir, id)
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A larger picture of one photo for the viewer, read from the original and not kept.
+#[tauri::command]
+async fn photo_view(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Response> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        thumbs::view(&state.store, id)
             .map(tauri::ipc::Response::new)
             .map_err(|e| e.to_string())
     })
@@ -2137,6 +2154,7 @@ pub fn run() {
             cancel_export,
             check_files,
             thumbnail,
+            photo_view,
             online_maps,
             set_online_maps,
             online_tile,
