@@ -7,6 +7,7 @@ mod drawing_import;
 mod drawing_store;
 mod dwg;
 mod export;
+mod google_view;
 /// The build script's icon drawing, compiled here only so that `cargo test` covers it.
 #[cfg(test)]
 #[path = "../icon.rs"]
@@ -455,7 +456,7 @@ fn set_flag(
 #[tauri::command]
 async fn import_photos(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     progress: Channel<import::Progress>,
 ) -> CmdResult<Option<import::Report>> {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -536,7 +537,7 @@ struct ExportPending {
 #[tauri::command]
 async fn export_preview(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     ids: Vec<i64>,
 ) -> CmdResult<Option<export::Preview>> {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -717,7 +718,11 @@ fn online_maps(state: tauri::State<'_, AppState>) -> CmdResult<&'static str> {
 /// is taken inside it, never the other way round). The window can only turn maps off or agree to
 /// every listed service; "street" exists only as earlier consent carried forward.
 #[tauri::command]
-fn set_online_maps(state: tauri::State<'_, AppState>, scope: String) -> CmdResult<()> {
+fn set_online_maps(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    scope: String,
+) -> CmdResult<()> {
     let scope = match scope.as_str() {
         "off" => tiles::Scope::Off,
         "all" => tiles::Scope::All,
@@ -729,6 +734,8 @@ fn set_online_maps(state: tauri::State<'_, AppState>, scope: String) -> CmdResul
             .map_err(|e| e.to_string())
     })?;
     if scope == tiles::Scope::Off {
+        // Google's pages for a print stop loading with everything else.
+        google_view::close(&app);
         // Requests that began before this are refused from here on; waiting ones give up now.
         state.tiles.wake_all();
     }
@@ -905,7 +912,7 @@ async fn maptiler_logo(app: tauri::AppHandle) -> CmdResult<tauri::ipc::Response>
 #[tauri::command]
 async fn backup_library(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
 ) -> CmdResult<Option<backup::BackupInfo>> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
@@ -946,7 +953,7 @@ fn restore_state(state: tauri::State<'_, AppState>) -> restore::RestoreState {
 #[tauri::command]
 async fn stage_restore(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
 ) -> CmdResult<Option<restore::Staged>> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(picked) = app
@@ -1253,6 +1260,11 @@ async fn plan_google_print(
             .google_sessions
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
+        google_view::open(
+            &app,
+            request.frame.viewport,
+            state.isolated_profile.then_some(state.dir.as_path()),
+        )?;
         let [ux, uy, uw, uh] = request.frame.usable();
         let [mx, my, _, _] = request.frame.map;
         *state
@@ -1319,16 +1331,74 @@ fn google_session_current(
     Ok(())
 }
 
-/// Takes a picture of the window and keeps the map's part of it, and Google's credit line, for one
+/// One place for the view to show: the centre and whole zoom step of the app's map.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GoogleShot {
+    lng: f64,
+    lat: f64,
+    zoom: f64,
+}
+
+/// What the view for Google's map is to show: the picture to take next, then the ones after it,
+/// which load meanwhile. Addresses are made by the view's own page.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GoogleShow {
+    session: u64,
+    shots: Vec<GoogleShot>,
+}
+
+/// Longest wait for Google's page for one view to load and draw.
+const GOOGLE_PAGE_WAIT: Duration = Duration::from_secs(22);
+
+/// Has the view show the next picture of a print over Google's map; false when Google's page did
+/// not load in time. Checked while waiting, so a print ended or turned off meanwhile stops.
+#[tauri::command]
+async fn show_google_view(app: tauri::AppHandle, request: GoogleShow) -> CmdResult<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let shots = serde_json::to_string(&request.shots).map_err(|e| e.to_string())?;
+        let end = Instant::now() + GOOGLE_PAGE_WAIT;
+        while Instant::now() < end {
+            let source = {
+                let slot = state
+                    .google_print
+                    .lock()
+                    .map_err(|_| "Google's map could not be used.".to_string())?;
+                let session = slot
+                    .as_ref()
+                    .filter(|s| s.id() == request.session)
+                    .ok_or("This picture is not for the PDF being made. Make the pages again.")?;
+                if !state.consent.allows_all(session.epoch()) {
+                    return Err(tiles::TileError::NotPermitted.to_string());
+                }
+                session.source().to_string()
+            };
+            if google_view::show(&google_view::get(&app)?, &source, &shots)? {
+                return Ok(true);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(false)
+    })
+    .await
+    .map_err(|e| format!("Showing Google's map stopped unexpectedly: {e}"))?
+}
+
+/// Closes the view for Google's map once its pictures are taken, or the capture has failed. The
+/// pictures stay for the print that asks for them.
+#[tauri::command]
+async fn end_google_print(app: tauri::AppHandle) {
+    google_view::close(&app);
+}
+
+/// Takes a picture of the view and keeps the map's part of it, and Google's credit line, for one
 /// page of the print that `plan_google_print` started. Says false, keeping nothing, while Google's
 /// map is still drawing: the window then asks again. The picture itself never leaves native code. Checked again once the picture is taken, so a print started, ended or turned off
 /// meanwhile never gets it.
 #[tauri::command]
-async fn capture_google_view(
-    app: tauri::AppHandle,
-    webview: tauri::Webview,
-    capture: GoogleCapture,
-) -> CmdResult<bool> {
+async fn capture_google_view(app: tauri::AppHandle, capture: GoogleCapture) -> CmdResult<bool> {
     {
         let state = app.state::<AppState>();
         let slot = state
@@ -1337,7 +1407,7 @@ async fn capture_google_view(
             .map_err(|_| "Google's map could not be used.".to_string())?;
         google_session_current(&state.consent, slot.as_ref(), &capture)?;
     }
-    let shot = snapshot::take(&webview).await?;
+    let shot = snapshot::take(&google_view::get(&app)?).await?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let mut slot = state
@@ -1380,7 +1450,7 @@ fn set_logo(
 #[tauri::command]
 async fn choose_print_logo(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
 ) -> CmdResult<Option<String>> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(picked) = app
@@ -1557,7 +1627,7 @@ fn check_question(pages: &[usize]) -> Option<String> {
 #[tauri::command]
 async fn save_print(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     token: u64,
 ) -> CmdResult<Option<print::job::Saved>> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1646,7 +1716,7 @@ fn list_roots(state: tauri::State<'_, AppState>) -> CmdResult<Vec<catalog::RootI
 #[tauri::command]
 async fn relink_root(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     root_id: i64,
 ) -> CmdResult<Option<relink::Relinked>> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1673,7 +1743,7 @@ async fn relink_root(
 #[tauri::command]
 async fn import_drawing(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
 ) -> CmdResult<Option<drawing_import::Imported>> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(picked) = app
@@ -2307,6 +2377,8 @@ pub fn run() {
             prepare_publish,
             print_page_preview,
             plan_google_print,
+            show_google_view,
+            end_google_print,
             capture_google_view,
         ])
         .run(tauri::generate_context!())

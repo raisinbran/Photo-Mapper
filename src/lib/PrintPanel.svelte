@@ -98,8 +98,8 @@
   /** The request the preview was made from. */
   let made: PrintRequest | null = null;
   /**
-   * The request that failed last. It is made again only when the person asks: a capture moves the
-   * map and puts it back, which would otherwise start the same failing capture over and over.
+   * The request that failed last. It is made again only when the person asks, so the same failing
+   * capture does not start over and over.
    */
   let failed: PrintRequest | null = null;
   let failedWhy = '';
@@ -143,14 +143,8 @@
       r.imagery.capture = captured.id;
     } else if (before) {
       captured = null;
-      const focused = document.activeElement;
       await before(r, draft);
-      if (r.imagery?.capture != null) {
-        captured = { key, id: r.imagery.capture, draft };
-        // The capture hid this panel, which took the focus from the control in use.
-        await tick();
-        if (focused instanceof HTMLElement && panel?.contains(focused)) focused.focus();
-      }
+      if (r.imagery?.capture != null) captured = { key, id: r.imagery.capture, draft };
     }
     return api.preparePrint(r);
   }
@@ -176,6 +170,8 @@
         const r = steady(now, made);
         const key = pageKey(r);
         if (!preview || !made || pageKey(made) !== key) {
+          // The panel stays in view during a capture, so an earlier complaint must not.
+          error = null;
           try {
             const p = await compose(r, true);
             if (closed) return;

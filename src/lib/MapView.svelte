@@ -36,7 +36,6 @@
     tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type GoogleMap, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
   import type { AreaHost } from './printAreas';
-  import type { GoogleHost, Shot } from './googleCapture';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
   setWorkerUrl(workerUrl);
@@ -123,10 +122,10 @@
    * map panel itself keeps its size. Each page keeps the left cut it was made for. The page's centre
    * is a grid corner (`snapEmbedCentre`): after a move the map is nudged onto one, so Google is never
    * sent the exact place and the page's size never depends on where in the cell the view was.
-   * `live` is false for a page loaded for a print, which keeps Google's whole links row; a live page
-   * hides the row's dead controls (`src-tauri/google-frame.js`).
+   * Every page here is named "pm-live", which hides the dead controls in Google's links row
+   * (`src-tauri/google-frame.js`); a print pictures pages of its own (`src/googleView.ts`).
    */
-  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; size: string; live: boolean; ready: boolean; loadedAt?: number; terms?: TermsPlace | null };
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; size: string; ready: boolean; terms?: TermsPlace | null };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
   /** Bumped on every camera change, so each page's position is worked out again. */
@@ -276,7 +275,7 @@
     // page stays aligned (the Terms hint is off while it is shifted).
     const cut = leftCut(container.clientWidth);
     const c = m.unproject(embedCentrePx(cut)).wrap();
-    return { ...embedView(which, c.lat, c.lng, Math.round(m.getZoom())), cut, size: mapSize(), live: captureNote === null };
+    return { ...embedView(which, c.lat, c.lng, Math.round(m.getZoom())), cut, size: mapSize() };
   }
 
   function mapSize(): string {
@@ -285,15 +284,14 @@
 
   /**
    * Whether a page was made for this view. A resize can leave the address unchanged, so the page
-   * also has to match the strip cut off it and the map it is drawn for, and whether it is for a print.
+   * also has to match the strip cut off it and the map it is drawn for.
    */
-  function samePage(p: EmbedPage, want: Pick<EmbedPage, 'src' | 'cut' | 'size' | 'live'>): boolean {
-    return p.src === want.src && p.cut === want.cut && p.size === want.size && p.live === want.live;
+  function samePage(p: EmbedPage, want: Pick<EmbedPage, 'src' | 'cut' | 'size'>): boolean {
+    return p.src === want.src && p.cut === want.cut && p.size === want.size;
   }
 
   function loadEmbedPage() {
-    // While pages are captured for a print, `showGoogle` alone decides which pages are loaded.
-    if (!map || !embedShown || captureNote !== null) return;
+    if (!map || !embedShown) return;
     const want = embedFor(embedShown, map);
     const same = (p: EmbedPage) => samePage(p, want);
     const current = embedPages.find((p) => p.ready);
@@ -308,90 +306,10 @@
 
   /** A loaded page waits a moment for its imagery to draw, then replaces the one on screen. */
   function embedLoaded(key: number) {
-    embedPages = embedPages.map((p) => (p.key === key ? { ...p, loadedAt: performance.now() } : p));
     setTimeout(() => {
-      if (captureNote !== null) return;
       const page = embedPages.find((p) => p.key === key);
       if (page) embedPages = [{ ...page, ready: true }];
     }, 400);
-  }
-
-  /** Longest wait for Google's page for one view to load. */
-  const EMBED_WAIT_MS = 20000;
-  /** Least time from a page's load to its picture, for its imagery to draw. */
-  const EMBED_DRAW_MS = 1900;
-  /** Least time a page is on screen before its picture, so the window has drawn it. */
-  const EMBED_SHOWN_MS = 300;
-  /** What the window says while Google's map is captured for a print; null when not capturing. */
-  let captureNote = $state<string | null>(null);
-
-  /**
-   * Moves the map for one picture and waits for Google's page for that view; false on timeout. The
-   * pages for the pictures after it load meanwhile, unseen, where they will be shown, so each has
-   * its whole time to draw without holding up the others. Only the page for this picture is shown.
-   */
-  async function showGoogle(shot: Shot, next: Shot[]): Promise<boolean> {
-    if (!map || !embedShown) return false;
-    map.jumpTo({ center: [shot.lng, shot.lat], zoom: shot.zoom, bearing: 0, pitch: 0 });
-    const want = embedFor(embedShown, map);
-    const { cut, size, live } = want;
-    const ahead = next.map((s) => ({ ...embedViewAt(embedShown!, s.lat, s.lng, s.zoom, cut, EMBED_TOP_CUT), cut, size, live }));
-    // Pages keep their order: moving one in the document would load it again.
-    const kept = embedPages.filter((p) => p.ready || [want, ...ahead].some((w) => samePage(p, w)));
-    for (const w of [want, ...ahead]) {
-      if (!kept.some((p) => samePage(p, w))) kept.push({ key: ++embedKey, ...w, ready: false });
-    }
-    embedPages = kept;
-    const page = () => embedPages.find((p) => samePage(p, want));
-    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const end = performance.now() + EMBED_WAIT_MS;
-    // A map resized meanwhile will never show this page; give up at once (the caller says why).
-    while (mapSize() === want.size) {
-      const now = performance.now();
-      const loadedAt = page()?.loadedAt;
-      if (loadedAt === undefined && now >= end) return false;
-      const wait = loadedAt === undefined ? 50 : loadedAt + EMBED_DRAW_MS - EMBED_SHOWN_MS - now;
-      if (wait > 0) {
-        await pause(Math.min(wait, 50));
-        continue;
-      }
-      // This page takes the place of the one on screen; the pages after it stay unseen.
-      embedPages = embedPages
-        .filter((p) => samePage(p, want) || !p.ready)
-        .map((p) => (samePage(p, want) ? { ...p, ready: true } : p));
-      await pause(EMBED_SHOWN_MS);
-      return mapSize() === want.size && page()?.ready === true;
-    }
-    return false;
-  }
-
-  /** What printing over Google's map needs from this map; null unless Google's map is shown. */
-  export function googleHost(): GoogleHost | null {
-    if (!map || !embedShown) return null;
-    const m = map;
-    return {
-      box: () => {
-        const r = container.getBoundingClientRect();
-        return { x: r.left, y: r.top, width: r.width, height: r.height };
-      },
-      viewport: () => [window.innerWidth, window.innerHeight],
-      dpr: () => window.devicePixelRatio || 1,
-      show: showGoogle,
-      unproject: (x, y) => {
-        const l = m.unproject([x, y]);
-        return { lng: l.lng, lat: l.lat };
-      },
-      capturing: (note) => {
-        captureNote = note;
-        // Pages loaded ahead and never shown go; the map loads its own page after its next move.
-        if (note === null) embedPages = embedPages.filter((p) => p.ready);
-        document.documentElement.classList.toggle('pm-capturing', note !== null);
-      },
-      keep: () => {
-        const camera = { center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch() };
-        return () => m.jumpTo(camera);
-      },
-    };
   }
 
   /** Which Google map is shown under the app's map, or null. */
@@ -1198,11 +1116,6 @@
     };
   }
 
-  /** Takes the map's new size now, rather than at the next look at its box. */
-  export function resize() {
-    map?.resize();
-  }
-
   /** What the print areas overlay needs from this map; null until the map exists. */
   export function areaHost(): AreaHost | null {
     if (!map) return null;
@@ -1388,11 +1301,10 @@
     {#each embedPages as page (page.key)}
       <iframe
         title="Google map under the photos"
-        name={page.live ? 'pm-live' : undefined}
+        name="pm-live"
         src={page.src}
         class:loading={!page.ready}
-        class:ahead={!page.ready && captureNote !== null}
-        style="left: -{page.cut}px; top: -{EMBED_TOP_CUT}px; width: calc(100% + {page.cut}px); height: calc(100% + {EMBED_TOP_CUT}px); {!page.ready && captureNote !== null ? '' : pageStyle(page, cameraTick)}"
+        style="left: -{page.cut}px; top: -{EMBED_TOP_CUT}px; width: calc(100% + {page.cut}px); height: calc(100% + {EMBED_TOP_CUT}px); {pageStyle(page, cameraTick)}"
         sandbox="allow-scripts allow-same-origin"
         referrerpolicy="no-referrer"
         tabindex="-1"
@@ -1424,9 +1336,6 @@
       style="left: {terms.left}px; bottom: {terms.bottom}px; width: {terms.width}px; height: {terms.height}px;"
     ></div>
   </div>
-{/if}
-{#if captureNote}
-  <p class="capture-note" role="status">{captureNote}</p>
 {/if}
 {#if online}
   <select
@@ -1591,36 +1500,6 @@
   }
   .embed iframe.loading {
     visibility: hidden;
-  }
-  /*
-   * While Google's map is captured for a print, the window shows nothing but Google's map and the
-   * note above it, so the pictures hold no buttons, panels, photos or drawings.
-   */
-  :global(html.pm-capturing body *) {
-    visibility: hidden !important;
-  }
-  :global(html.pm-capturing) .embed,
-  :global(html.pm-capturing) .embed iframe:not(.loading),
-  :global(html.pm-capturing) .capture-note {
-    visibility: visible !important;
-  }
-  /* A page for a later picture: see-through rather than hidden, so the web view keeps drawing it. */
-  :global(html.pm-capturing) .embed iframe.ahead {
-    visibility: visible !important;
-    opacity: 0;
-  }
-  .capture-note {
-    position: absolute;
-    top: var(--space-2);
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 2;
-    margin: 0;
-    max-width: 80%;
-    padding: var(--space-1) var(--space-2);
-    background: var(--color-surface);
-    border-radius: var(--radius-control);
-    font-size: var(--text-xs);
   }
   .basemap {
     position: absolute;

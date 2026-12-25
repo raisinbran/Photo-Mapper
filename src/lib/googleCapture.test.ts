@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, type GooglePagePlan, type PrintRequest } from './api';
-import { captureGoogle, FRAME_CHANGED, needsCapture, OVERLAP, PAGES_AHEAD, planShots, type GoogleHost, type Shot } from './googleCapture';
+import { captureGoogle, needsCapture, OVERLAP, PAGES_AHEAD, planShots, STOPPED, viewBounds, type GoogleHost, type Shot } from './googleCapture';
 
-vi.mock('./api', () => ({ api: { planGooglePrint: vi.fn(), captureGoogleView: vi.fn() } }));
+vi.mock('./api', () => ({ api: { planGooglePrint: vi.fn(), showGoogleView: vi.fn(), captureGoogleView: vi.fn(), endGooglePrint: vi.fn() } }));
 
 const plan = vi.mocked(api.planGooglePrint);
 const capture = vi.mocked(api.captureGoogleView);
-afterEach(() => vi.clearAllMocks());
+const show = vi.mocked(api.showGoogleView);
+const end = vi.mocked(api.endGooglePrint);
+afterEach(() => vi.resetAllMocks());
 
 const mercX = (lng: number) => (lng + 180) / 360;
 const mercY = (lat: number) => {
@@ -92,67 +94,76 @@ describe('planShots', () => {
   });
 });
 
+describe('viewBounds', () => {
+  const usable: [number, number, number, number] = [12, 100, 924, 552];
+  const shot = planShots(town, { width: 924, height: 552 }, { x: -26, y: 26 }, 2, 36, 19, { x: 28, y: 28 })[0];
+  it('gives the area under the usable part of a view centred where the shot asks', () => {
+    const { bounds, off } = viewBounds('google', shot, [1000, 700], usable);
+    expect(off).toBe(false);
+    const world = 512 * 2 ** shot.zoom;
+    expect((mercX(bounds.west) - mercX(shot.lng)) * world).toBeCloseTo(12 - 500, 0);
+    expect((mercX(bounds.east) - mercX(bounds.west)) * world).toBeCloseTo(924, 6);
+    expect((mercY(bounds.south) - mercY(shot.lat)) * world).toBeCloseTo(652 - 350, 0);
+  });
+  it('keeps west in range and lets east pass the 180° meridian, for every planned shot', () => {
+    const area = { ...town, west: 179.99, east: 180.01 };
+    const shots = planShots(area, { width: 924, height: 552 }, { x: -26, y: 26 }, 1, 36, 19, { x: 28, y: 28 });
+    const all = shots.map((s) => viewBounds('google', s, [1000, 700], usable));
+    expect(all.some((v) => v.off)).toBe(false);
+    expect(all.every((v) => v.bounds.west >= -180 && v.bounds.west < 180 && v.bounds.east > v.bounds.west)).toBe(true);
+    expect(all.some((v) => v.bounds.east > 180)).toBe(true);
+  });
+  it("says when Google's page cannot be put where the shot asks (review G2)", () => {
+    expect(viewBounds('google', { lng: 0, lat: 85.04, zoom: 12 }, [1000, 700], usable).off).toBe(true);
+  });
+});
+
 describe('captureGoogle', () => {
   const req = () => ({ title: 'T', imagery: { source: 'google', planPrints: false } }) as unknown as PrintRequest;
   const started = (pages: GooglePagePlan[]) => ({ session: 9, pages, usable: [12, 100, 924, 552] as [number, number, number, number] });
-  /** A map 1000 by 700 CSS pixels at (10, 20) whose centre goes where each picture asks. */
-  function host(loads = true) {
-    const shown: Shot[] = [];
-    const ahead: Shot[][] = [];
+  /** An app window 1000 by 700 CSS pixels whose view loads every page, unless told otherwise. */
+  function host() {
     const notes: (string | null)[] = [];
-    const restore = vi.fn();
-    let at: Shot = { lng: 0, lat: 0, zoom: 0 };
-    let box = { x: 10, y: 20, width: 1000, height: 700 };
+    let stopped = false;
     const h: GoogleHost = {
-      box: () => box,
-      viewport: () => [1200, 800],
+      viewport: () => [1000, 700],
       dpr: () => 2,
-      show: async (s, next) => {
-        shown.push(s);
-        ahead.push(next);
-        at = s;
-        return loads;
-      },
-      unproject: (x, y) => {
-        const world = 512 * 2 ** at.zoom;
-        return { lng: lngOf(mercX(at.lng) + (x - 500) / world), lat: latOf(mercY(at.lat) + (y - 350) / world) };
-      },
       capturing: (n) => notes.push(n),
-      keep: () => restore,
+      stopped: () => stopped,
     };
-    return { h, shown, ahead, notes, restore, resize: (w: number) => (box = { ...box, width: w }), pin: (lat: number) => (at = { ...at, lat }) };
+    return { h, notes, stop: () => (stopped = true) };
   }
+  const shown = () => show.mock.calls.map((c) => c[0].shots[0] as Shot);
 
-  it("takes each page's pictures in order for its capture, names that capture in the print, then puts everything back", async () => {
+  it("takes each page's pictures in order for its capture, names that capture in the print, then closes the view", async () => {
     plan.mockResolvedValue(started([town, { ...town, west: -73.89, east: -73.87 }]));
+    show.mockResolvedValue(true);
     capture.mockResolvedValue(true);
-    const { h, shown, notes, restore } = host();
+    const { h, notes } = host();
     const r = req();
     await captureGoogle(h, { print: r });
-    const frame = { map: [10, 20, 1000, 700], viewport: [1200, 800] };
+    const frame = { map: [0, 0, 1000, 700], viewport: [1000, 700] };
     expect(plan).toHaveBeenCalledWith({ print: r, frame });
-    expect(capture).toHaveBeenCalledTimes(shown.length);
+    expect(capture).toHaveBeenCalledTimes(shown().length);
     const calls = capture.mock.calls.map((c) => c[0]);
     expect(calls.every((c) => c.session === 9)).toBe(true);
     expect(calls[0].page).toBe(0);
     expect(calls.at(-1)!.page).toBe(1);
     expect(calls[0].frame).toEqual(frame);
     // The place sent is that of the usable part native code keeps.
-    const world = 512 * 2 ** shown[0].zoom;
-    expect(mercX(calls[0].bounds.west)).toBeCloseTo(mercX(shown[0].lng) + (12 - 500) / world, 12);
-    expect(mercY(calls[0].bounds.south)).toBeCloseTo(mercY(shown[0].lat) + (652 - 350) / world, 12);
+    expect(calls[0].bounds).toEqual(viewBounds('google', shown()[0], [1000, 700], [12, 100, 924, 552]).bounds);
     expect(r.imagery!.capture).toBe(9);
     expect(notes.at(-1)).toBeNull();
     expect(notes[0]).toMatch(/page 1 of 2/);
-    expect(restore).toHaveBeenCalledOnce();
+    expect(end).toHaveBeenCalledOnce();
   });
 
   it('looks at a view again while it is still drawing, before moving on', async () => {
     plan.mockResolvedValue(started([town]));
+    show.mockResolvedValue(true);
     capture.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true);
-    const { h, shown } = host();
-    await captureGoogle(h, { print: req() });
-    expect(capture).toHaveBeenCalledTimes(shown.length + 2);
+    await captureGoogle(host().h, { print: req() });
+    expect(capture).toHaveBeenCalledTimes(shown().length + 2);
     const bounds = capture.mock.calls.map((c) => c[0].bounds);
     expect(bounds[1]).toEqual(bounds[0]);
     expect(bounds[2]).toEqual(bounds[0]);
@@ -161,73 +172,62 @@ describe('captureGoogle', () => {
 
   it('names the next pictures to load ahead, across pages, up to the limit', async () => {
     plan.mockResolvedValue(started([town, { ...town, west: -73.89, east: -73.87 }]));
+    show.mockResolvedValue(true);
     capture.mockResolvedValue(true);
-    const { h, shown, ahead } = host();
-    await captureGoogle(h, { print: req() });
-    expect(shown.length).toBeGreaterThan(PAGES_AHEAD);
-    ahead.forEach((next, i) => expect(next).toEqual(shown.slice(i + 1, i + 1 + PAGES_AHEAD)));
+    await captureGoogle(host().h, { print: req() });
+    const all = shown();
+    expect(all.length).toBeGreaterThan(PAGES_AHEAD);
+    show.mock.calls.forEach((c, i) => expect(c[0].shots).toEqual(all.slice(i, i + 1 + PAGES_AHEAD)));
   });
 
   it("captures Google's terrain map no deeper than its own last step", async () => {
     plan.mockResolvedValue(started([town]));
+    show.mockResolvedValue(true);
     capture.mockResolvedValue(true);
-    const { h, shown } = host();
     const r = { title: 'T', imagery: { source: 'google-terrain', planPrints: false } } as unknown as PrintRequest;
-    await captureGoogle(h, { print: r });
-    expect(shown.length).toBeGreaterThan(0);
-    expect(shown.every((s) => s.zoom <= 12)).toBe(true);
+    await captureGoogle(host().h, { print: r });
+    expect(shown().length).toBeGreaterThan(0);
+    expect(shown().every((s) => s.zoom <= 12)).toBe(true);
     // The same page over Google's satellite map goes deeper.
-    const sat = host();
-    await captureGoogle(sat.h, { print: req() });
-    expect(Math.max(...sat.shown.map((s) => s.zoom))).toBeGreaterThan(12);
+    show.mockClear();
+    await captureGoogle(host().h, { print: req() });
+    expect(Math.max(...shown().map((s) => s.zoom))).toBeGreaterThan(12);
   });
 
-  it("stops with a message when Google's map does not load, and still puts the window back", async () => {
+  it("stops with a message when Google's map does not load, and still closes the view", async () => {
     plan.mockResolvedValue(started([town]));
-    const { h, notes, restore } = host(false);
+    show.mockResolvedValue(false);
+    const { h, notes } = host();
     const r = req();
     await expect(captureGoogle(h, { print: r })).rejects.toMatch(/did not finish loading/);
     expect(capture).not.toHaveBeenCalled();
     expect(r.imagery!.capture).toBeUndefined();
     expect(notes.at(-1)).toBeNull();
-    expect(restore).toHaveBeenCalledOnce();
+    expect(end).toHaveBeenCalledOnce();
   });
 
-  it('stops when the window changes size during the capture (review G2)', async () => {
+  it('stops at the next picture once nobody wants them', async () => {
     plan.mockResolvedValue(started([town]));
+    show.mockResolvedValue(true);
+    const { h, stop } = host();
+    capture.mockImplementation(async () => {
+      stop();
+      return true;
+    });
+    await expect(captureGoogle(h, { print: req() })).rejects.toBe(STOPPED);
+    expect(capture).toHaveBeenCalledOnce();
+    expect(end).toHaveBeenCalledOnce();
+  });
+
+  it('runs one capture at a time, and a failed one does not block the next', async () => {
+    plan.mockResolvedValue(started([town]));
+    show.mockResolvedValueOnce(false).mockResolvedValue(true);
     capture.mockResolvedValue(true);
-    const { h, resize } = host();
-    const show = h.show;
-    let n = 0;
-    h.show = async (s, next) => {
-      if (++n === 2) resize(1200);
-      return show(s, next);
-    };
-    await expect(captureGoogle(h, { print: req() })).rejects.toBe(FRAME_CHANGED);
-    expect(capture).toHaveBeenCalledTimes(1);
-  });
-
-  it('gives the resize, not the connection, when a resize keeps the page from loading', async () => {
-    plan.mockResolvedValue(started([town]));
-    const { h, resize } = host();
-    h.show = async () => {
-      resize(1200);
-      return false;
-    };
-    await expect(captureGoogle(h, { print: req() })).rejects.toBe(FRAME_CHANGED);
-  });
-
-  it("stops when the map cannot be moved where a picture needs it (review G2)", async () => {
-    plan.mockResolvedValue(started([town]));
-    const { h, pin } = host();
-    const show = h.show;
-    // Like MapLibre near its latitude limit: the map stays short of the asked centre.
-    h.show = async (s, next) => {
-      const ok = await show(s, next);
-      pin(s.lat - 0.01);
-      return ok;
-    };
-    await expect(captureGoogle(h, { print: req() })).rejects.toMatch(/could not be moved over all of page 1/);
-    expect(capture).not.toHaveBeenCalled();
+    const first = captureGoogle(host().h, { print: req() });
+    const second = captureGoogle(host().h, { print: req() });
+    await expect(first).rejects.toMatch(/did not finish loading/);
+    await second;
+    expect(plan).toHaveBeenCalledTimes(2);
+    expect(plan.mock.invocationCallOrder[1]).toBeGreaterThan(end.mock.invocationCallOrder[0]);
   });
 });

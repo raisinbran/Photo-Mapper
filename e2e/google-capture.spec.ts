@@ -1,86 +1,57 @@
 import { test, expect, openApp, calls } from './app';
 
-// Google's page is stood in for by one that paints its own address as a colour, so a picture shows
-// which page was on screen. These check the order and timing of a capture, not Google's drawing.
-const PICTURES = 8;
+// Google's page is stood in for by one that paints nothing but a colour. These check the order and
+// timing of the page a print's pictures are taken of, and that the app stays in use meanwhile.
 
-// The second case holds back the map's look at its new size, as a slow machine does: Publish then
-// meets a view still settling on Google's grid, which it must neither print nor leave off the grid.
-for (const settle of [200, 700]) test(`a capture loads pages ahead, unseen, and shows each one alone for its own picture (resize settles in ${settle} ms)`, async ({ page }) => {
-  await page.addInitScript((ms) => {
-    const real = window.setTimeout.bind(window);
-    window.setTimeout = ((f: TimerHandler, d?: number, ...a: unknown[]) => real(f, d === 200 ? ms : d, ...a)) as typeof window.setTimeout;
-  }, settle);
-  await page.route('https://www.google.com/maps?**', async (route) => {
-    await new Promise((r) => setTimeout(r, 250));
-    await route.fulfill({ contentType: 'text/html', body: '<body style="margin:0;background:#246">' });
-  });
-  await page.addInitScript(() => {
-    localStorage.setItem('pm.basemap', 'google');
-    if (window !== window.top) return;
-    const w = window as unknown as { __loaded: Record<string, number>; __shots: unknown[]; __most: number };
-    w.__loaded = {};
-    w.__shots = [];
-    w.__most = 0;
-    document.addEventListener(
-      'load',
-      (e) => {
-        if (e.target instanceof HTMLIFrameElement) w.__loaded[e.target.src] = performance.now();
-      },
-      true,
+test('the view for a print loads pages ahead, unseen, and shows each one alone once it has had time to draw', async ({ page }) => {
+  await page.route('https://www.google.com/maps?**', (route) => route.fulfill({ contentType: 'text/html', body: '<body style="margin:0;background:#246">' }));
+  await page.goto('/google-view.html');
+  type View = { pmShow: (map: string, shots: { lng: number; lat: number; zoom: number }[]) => boolean };
+  const shot = (i: number) => ({ lng: -82 + i * 0.1, lat: 29.65, zoom: 16 });
+  const show = (ids: number[]) => page.evaluate((s) => (window as unknown as View).pmShow('google', s), ids.map(shot));
+  const state = () =>
+    page.locator('iframe').evaluateAll((els) =>
+      (els as HTMLIFrameElement[]).map((f) => ({ lng: Number(new URL(f.src).searchParams.get('ll')!.split(',')[1]), seen: f.style.opacity === '1', name: f.name })),
     );
-  });
+
+  const start = Date.now();
+  expect(await show([0, 1, 2])).toBe(false);
+  expect(await state()).toHaveLength(3);
+  expect((await state()).filter((f) => f.seen)).toHaveLength(0);
+  await expect.poll(() => show([0, 1, 2]), { intervals: [50] }).toBe(true);
+  expect(Date.now() - start).toBeGreaterThanOrEqual(1890);
+  let seen = (await state()).filter((f) => f.seen);
+  expect(seen).toHaveLength(1);
+  expect(seen[0].lng).toBeCloseTo(shot(0).lng, 2);
+  // A print's pages keep Google's controls: only a page named "pm-live" has them hidden.
+  expect(seen[0].name).toBe('');
+
+  // The next one has had its time to draw already, so only needs to be on screen a moment.
+  const next = Date.now();
+  await expect.poll(() => show([1, 2, 3]), { intervals: [50] }).toBe(true);
+  expect(Date.now() - next).toBeLessThan(1500);
+  const after = await state();
+  expect(after).toHaveLength(3);
+  seen = after.filter((f) => f.seen);
+  expect(seen).toHaveLength(1);
+  expect(seen[0].lng).toBeCloseTo(shot(1).lng, 2);
+});
+
+test('the app stays in use while pictures of Google’s map are taken', async ({ page }) => {
+  await page.route('https://www.google.com/maps?**', (route) => route.fulfill({ contentType: 'text/html', body: '' }));
+  await page.addInitScript(() => localStorage.setItem('pm.basemap', 'google'));
   await openApp(page, { onlineMaps: 'all', failures: { prepare_print: 'captured' } });
-  await expect(page.locator('.embed iframe:not(.loading)')).toHaveCount(1);
-
-  await page.evaluate((n) => {
-    type Pm = { googlePages: unknown[]; calls: { push: (c: { cmd: string }) => number } };
-    const w = window as unknown as { __pm: Pm; __loaded: Record<string, number>; __shots: unknown[]; __most: number };
-    // One small page, one picture, each a little further east.
-    w.__pm.googlePages = Array.from({ length: n }, (_, i) => ({
-      west: -82 + i * 0.1, east: -81.999 + i * 0.1, north: 29.651, south: 29.65, width: 100, height: 100,
-    }));
-    const push = w.__pm.calls.push.bind(w.__pm.calls);
-    w.__pm.calls.push = (c) => {
-      if (c.cmd === 'capture_google_view') {
-        const frames = [...document.querySelectorAll<HTMLIFrameElement>('.embed iframe')];
-        const seen = frames.filter((f) => {
-          const s = getComputedStyle(f);
-          return s.visibility === 'visible' && s.opacity !== '0';
-        });
-        w.__most = Math.max(w.__most, frames.length);
-        w.__shots.push({ seen: seen.map((f) => f.src), age: performance.now() - w.__loaded[seen[0]?.src], at: performance.now() });
-      }
-      return push(c);
-    };
-  }, PICTURES);
+  await page.evaluate(() => {
+    const pm = (window as unknown as { __pm: { googlePages: unknown[]; googleShowMs: number } }).__pm;
+    pm.googlePages = Array.from({ length: 40 }, () => ({ west: -82, east: -81.999, north: 29.651, south: 29.65, width: 100, height: 100 }));
+    pm.googleShowMs = 200;
+  });
   await page.getByRole('button', { name: 'Publish' }).click();
-  await expect(page.getByRole('alert').filter({ hasText: 'captured' })).toBeVisible({ timeout: 40_000 });
-
-  const { shots, most } = await page.evaluate(() => {
-    const w = window as unknown as { __shots: { seen: string[]; age: number; at: number }[]; __most: number };
-    return { shots: w.__shots, most: w.__most };
-  });
-  const places = (await calls(page, 'capture_google_view')) as { capture: { bounds: { west: number; east: number } } }[];
-  // A second capture means the page's request changed: the requests say how.
-  const plans = JSON.stringify(await calls(page, 'plan_google_print'));
-  expect(shots, plans).toHaveLength(PICTURES);
-  expect(most).toBe(4);
-  shots.forEach((s, i) => {
-    expect(s.seen, `pages on screen in picture ${i + 1}`).toHaveLength(1);
-    expect(s.age, `time to draw before picture ${i + 1}`).toBeGreaterThanOrEqual(1890);
-    const lng = Number(new URL(s.seen[0]).searchParams.get('ll')!.split(',')[1]);
-    const { west, east } = places[i].capture.bounds;
-    expect(lng, `page on screen in picture ${i + 1}`).toBeGreaterThan(west);
-    expect(lng, `page on screen in picture ${i + 1}`).toBeLessThan(east);
-  });
-  expect(new Set(shots.map((s) => s.seen[0])).size).toBe(PICTURES);
-  // The waits overlap: one after another they take over 2 s a picture.
-  const each = (shots[PICTURES - 1].at - shots[0].at) / (PICTURES - 1);
-  expect(each).toBeLessThan(1500);
-  // The map going back where it was does not start the failed capture again.
-  await page.waitForTimeout(1500);
-  expect(await calls(page, 'plan_google_print')).toHaveLength(1);
-  // Nothing loaded ahead stays behind.
-  await expect(page.locator('.embed iframe')).toHaveCount(1);
+  const note = page.getByRole('status').filter({ hasText: 'Capturing Google' });
+  await expect(note).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Publish map to PDF' })).toBeVisible();
+  // Leaving Publish ends the capture and closes the view.
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  await expect(note).toBeHidden();
+  await expect.poll(async () => (await calls(page, 'end_google_print')).length).toBeGreaterThan(0);
 });
