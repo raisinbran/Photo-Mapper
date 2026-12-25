@@ -61,6 +61,17 @@ Owner decision (2026-12-20): add terrain and hybrid maps for V1 with the keys al
 - **Esri Outdoor and imagery labels (Esri key).** Esri's Static Basemap Tiles service (`https://static-map-tiles-api.arcgis.com/arcgis/rest/services/static-basemap-tiles-service/v1`) lists `/arcgis/outdoor/static/tile/{level}/{row}/{column}` and `/arcgis/imagery/labels/static/tile/{level}/{row}/{column}` in its OpenAPI description: 512 by 512 pixel PNG tiles, levels 0 to 22, needing the key privilege `premium:user:staticbasemaptiles`; 2 million free basemap tiles a month on ArcGIS Location Platform. There is no imagery style in this service, and Esri's own sample draws `arcgis/imagery/labels` over World Imagery, so the labels are a layer over imagery, not a map of their own. The Location Platform agreement's static-output allowance covers these as it does World Imagery, so both print, with "Powered by Esri" and the sources the service's metadata names (its example: "Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community").
 - **Google terrain (embedded).** Google documents only the street and satellite embeds; the plain embed page's `t=p` (terrain) is the older Google Maps address code, undocumented like the rest of that page. Offered to be checked on the desktop and removed before release if it does not draw terrain. The Windows V1 run (2026-12-21) saw relief at app zoom 8 and 10, faintly at 12, and none from 13 on, so it is kept to app zoom 12 (Google's step 13).
 
+## Credit on the screen map (2026-12-24)
+
+Owner request: the credit must not take up the foot of the map. It is a see-through, one-line label in the bottom-right corner that keeps the same gap from the sides as from the bottom (owner requirement). The ⓘ button shows the whole credit, still on one line, scrolling sideways if the map is narrower than the text. Printed pages and Settings are unchanged and carry the full credits.
+
+- **USGS:** the service is public domain with no restrictions, and the acknowledgement is asked of products derived from the data. The map shows "USDA, USGS The National Map"; the full credit is a click away.
+- **EOX 2016:** CC BY 4.0 allows attribution "in any reasonable manner", including by linking to the rest; EOX asks that it be clearly visible on the map. The line keeps EOX, the Sentinel data years and the licence; the address is in the full credit. That this satisfies EOX is this project's judgement.
+- **Esri:** its [attribution rules](https://developers.arcgis.com/documentation/esri-and-data-attribution/interactive-maps/) require text of 12px or more, always visible on the map, and an expandable view where the source names cannot all be shown. "Powered by Esri" leads the line, which is cut with an ellipsis, and ⓘ shows every source.
+- **OpenStreetMap and MapTiler:** already short; unchanged.
+- **Own source:** the entered credit, cut with an ellipsis only if it does not fit, with ⓘ.
+- **Google:** its own credit, on its own page; unchanged.
+
 ## Printing map imagery (2026-12-16)
 
 Project goal (2026-12-15): every map goes into the app's PDFs where the terms allow. Terms read on 2026-12-15 and 2026-12-16:

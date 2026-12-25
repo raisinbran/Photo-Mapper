@@ -110,6 +110,8 @@ body,
 
 :root {
   accent-color: var(--color-accent);
+  /* Behind the map credit: see-through, so the map shows, and dense enough to read its text. */
+  --color-credit-bg: color-mix(in srgb, var(--color-card) 75%, transparent);
 }
 
 body {
