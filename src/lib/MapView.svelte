@@ -400,7 +400,7 @@
   /** Degrees the map is turned, for the compass. */
   let bearing = $state(0);
   const GOOGLE_NO_TURN = "Nonfunctional: Google's map can't be turned.";
-  const PUBLISH_NO_TURN = 'Nonfunctional: sheet sets are published north up.';
+  const PUBLISH_NO_TURN = 'Nonfunctional: sheet areas are placed north up; turn each area instead.';
   /** Why the map can't be turned now, or null. Google's page under the map only moves and scales. */
   const turnLocked = $derived(online && credit.embed ? GOOGLE_NO_TURN : turnable ? null : PUBLISH_NO_TURN);
 

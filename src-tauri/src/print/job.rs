@@ -95,7 +95,7 @@ impl Draft {
             .map(|scene| {
                 let mut ids = match &self.content {
                     _ if scene.items.plain_dots => Vec::new(),
-                    Some(c) => c.ids_in(&scene.extent),
+                    Some(c) => c.ids_in(&scene.extent, scene.bearing),
                     None => scene.photos.iter().map(|p| p.id).collect(),
                 };
                 let mut seen = HashSet::new();

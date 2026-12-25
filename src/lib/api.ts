@@ -348,6 +348,8 @@ export type PrintArea = {
   landscape: boolean;
   margin: Margin;
   scale: number | null;
+  /** The compass direction at the top of the area's sheet, in degrees; `extent` is turned to it. */
+  bearing: number;
   /** Whether the area is printed when the set is. */
   included: boolean;
   /** Goes up by one on every change. */

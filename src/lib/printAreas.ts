@@ -71,6 +71,7 @@ export function withChanges(a: PrintArea, changes: Partial<AreaInput>): AreaInpu
     landscape: a.landscape,
     margin: a.margin,
     scale: a.scale,
+    bearing: a.bearing,
     included: a.included,
     ...changes,
   };
@@ -107,6 +108,27 @@ export function resized(r: Rect, handle: Handle, dx: number, dy: number, min = M
   if (handle === 'nw' || handle === 'ne') top = Math.min(top + dy, bottom - min);
   else bottom = Math.max(bottom + dy, top + min);
   return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+/** Degrees brought within (-180, 180]. */
+export function halfTurn(deg: number): number {
+  return deg - 360 * Math.ceil((deg - 180) / 360);
+}
+
+/**
+ * `resized` for a box turned clockwise by `bearing` about its middle: the drag is read along the
+ * box's own sides, and the opposite corner stays where it is on screen.
+ */
+export function resizedTurned(r: Rect, handle: Handle, dx: number, dy: number, bearing: number, min = MIN_DRAW_PX): Rect {
+  const a = (bearing * Math.PI) / 180;
+  const [sin, cos] = [Math.sin(a), Math.cos(a)];
+  const own = resized(r, handle, dx * cos + dy * sin, dy * cos - dx * sin, min);
+  // How far the middle moved along the box's sides, turned back onto the screen.
+  const mx = own.x + own.w / 2 - (r.x + r.w / 2);
+  const my = own.y + own.h / 2 - (r.y + r.h / 2);
+  const x = r.x + r.w / 2 + mx * cos - my * sin;
+  const y = r.y + r.h / 2 + mx * sin + my * cos;
+  return { x: x - own.w / 2, y: y - own.h / 2, w: own.w, h: own.h };
 }
 
 export function shifted(r: Rect, dx: number, dy: number): Rect {

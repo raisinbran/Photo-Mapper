@@ -62,7 +62,7 @@ The owner reviewed the macOS V1 build and rejected it with these points. Each is
 | 21 | DWG drawings can be added | built | Merged in [#285][p285]; not seen in the real app |
 | 22 | Google capture does not take over the window | V1 | Not tested. The owner "understand[s] if there is no better solution" |
 | 23 | "Updating" as a loading bar in the middle of the preview | V1 | Open [#286][p286], not merged |
-| 24 | Rotate the PDF map and print areas (required); compass and on-screen rotation (may be left out if impractical) | V1 | Compass and map turning merged ([#278][p278]); single-page PDF rotation built, under review; print-area rotation not built |
+| 24 | Rotate the PDF map and print areas (required); compass and on-screen rotation (may be left out if impractical) | V1 | Compass and map turning merged ([#278][p278]); single-page PDF and print-area rotation built, under review |
 | 25 | Many more paper sizes, and custom | V1 | Open [#279][p279], not merged |
 | 26 | Thumbnail size slider and select all / deselect all in Publish | built | Merged in [#280][p280]; not seen in the real app |
 | 27 | Dropdown lists line up with their buttons (macOS) | V1 | Open [#284][p284], not merged |
