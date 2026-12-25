@@ -1087,6 +1087,13 @@
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
               bind:items={printSettings.items}
+              projects={groups.filter((g) => g.kind === 'project')}
+              {filters}
+              {basemap}
+              onrestore={(f, b) => {
+                filters = pruneGroups(f, groups).filters;
+                if (b && permits(mapScope, b as Basemap)) basemap = b as Basemap;
+              }}
               before={(r) => beforePrint({ publish: r })}
               onsingle={() => (printMode = 'view')}
               picker={mapPicker}
