@@ -6,6 +6,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import type { GroupKind, PhotoGroup } from './api';
+  import { tooltip } from './tooltip';
 
   type Props = {
     groups: PhotoGroup[];
@@ -69,7 +70,12 @@
     void run(() => (o.id === null ? oncreate(o.kind, draft) : onrename(o.kind, o.id, draft)));
   }
 
-  const escape = (e: KeyboardEvent) => e.key === 'Escape' && (open = null);
+  /** Escape closes only this form or question; the photos stay selected. */
+  function escape(e: KeyboardEvent) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    open = null;
+  }
 </script>
 
 {#snippet nameForm()}
@@ -88,7 +94,7 @@
   {#each KINDS as k (k.kind)}
     <div class="head">
       <h2>{k.title}</h2>
-      <button class="plus" aria-label={`New ${k.one}`} onclick={() => start(k.kind, null, 'name')}>+</button>
+      <button class="plus" aria-label={`New ${k.one}`} use:tooltip={`New ${k.one}`} onclick={() => start(k.kind, null, 'name')}>+</button>
     </div>
     {#each groups.filter((g) => g.kind === k.kind) as g (g.id)}
       {#if open?.id === g.id && open.action === 'name'}
