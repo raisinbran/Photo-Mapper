@@ -37,10 +37,11 @@ unicode-normalization = { version = "=0.1.25", default-features = false, feature
 caseless = "=0.2.2"
 
 
-# Windows only: reads a file's change time (not exposed by stable std) for the startup file check.
+# Windows only: reads a file's change time (not exposed by stable std) for the startup file check,
+# and sets the window's icons (`window_icon.rs`).
 # Already in the dependency tree through Tauri; no new package.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
 # Takes the picture of the window that prints Google's map (`snapshot.rs`). Both are already in
 # the dependency tree through Tauri, at these versions.
 webview2-com = "=0.39.1"

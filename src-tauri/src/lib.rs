@@ -25,6 +25,8 @@ mod snapshot;
 mod test_support;
 mod thumbs;
 mod tiles;
+#[cfg(windows)]
+mod window_icon;
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -2118,7 +2120,9 @@ pub fn run() {
                     window = window.profile_identifier(profile::webview_store_id(&dir));
                 }
             }
-            window.build()?;
+            let _window = window.build()?;
+            #[cfg(windows)]
+            window_icon::set(&_window)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
