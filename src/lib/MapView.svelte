@@ -6,8 +6,6 @@
     addProtocol,
     setWorkerUrl,
     type GeoJSONSource,
-    type MapLayerMouseEvent,
-    type MapMouseEvent,
   } from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
@@ -15,20 +13,21 @@
   import { EMBED_TOP_CUT, TERMS_HINT, leftCut, pageAtRest, termsLink, termsPlace, type TermsPlace } from './embedCover';
   import { tooltip } from './tooltip';
   import type { Located } from './geo';
-  import { stackedIds, coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
+  import { coLocated, percentile, type Bounds } from './geo';
   import StackPopover from './StackPopover.svelte';
   import MapCredit from './MapCredit.svelte';
   import { api } from './api';
   import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
-  import { HoverTracker, hoverCardAnchor, worldShift } from './hover';
+  import { HoverTracker, hoverCardAnchor } from './hover';
   import { hoverTiming } from './hoverTiming.svelte';
   import ClusterPreview from './ClusterPreview.svelte';
-  import { buildThumbElement, overThumbnail, routeMove, ThumbHoverOwner, thumbShift } from './thumbElement';
   import type { PictureRun, PictureTimingOutcome } from './pictureBench';
   import { startPictureTiming } from './pictureTiming';
-  import { chooseMarkers, loadForMarker, MarkerLoader, nearestCopy, THUMB_SPACING_PX, ThumbLayer } from './thumbMarkers';
-  import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, pickHover, type ClusterTarget } from './clusterHover';
+  import { loadForMarker, MarkerLoader, nearestCopy } from './thumbMarkers';
+  import { layoutPins, pinOrder, pinStep, splitZoom, type Pin } from './pins';
+  import { buildPinElement, fillPinElement, PinLayer, type PinEntry } from './pinLayer';
+  import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, type ClusterTarget } from './clusterHover';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
@@ -73,8 +72,10 @@
     basemap: Basemap;
     /** The person picked another online map. */
     onbasemap: (b: Basemap) => void;
-    /** How large the pictures and photo cards are; CSS takes it from `--photo-scale`. */
-    photoScale?: number;
+    /** How large the photo pins are; CSS takes it from `--pin-scale`. */
+    pinScale?: number;
+    /** False while another screen covers the map; pin pictures wait. */
+    active?: boolean;
     /** The person's own imagery source, if they added one. */
     custom: CustomImagery | null;
     /** Which map services with the person's own key have one saved; the others are not offered. */
@@ -86,7 +87,7 @@
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, frame, selectedId, onselect, onbounds, onmoving, onready, onstart, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label, photoScale = 1 }: Props =
+  let { points, frame, selectedId, onselect, onbounds, onmoving, onready, onstart, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label, pinScale = 1, active = true }: Props =
     $props();
   const online = $derived(scope !== 'off');
   /** The map on screen: the pick, or the street map while only that is agreed to. */
@@ -129,6 +130,8 @@
   let cameraTick = $state(0);
   /** Waits for a window resize to settle before Google's page is reloaded for the new size. */
   let embedResizeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Google's view has a new size and has not settled on its grid yet, though the camera is still. */
+  let embedSettling = false;
   /** The map's width, for the hint over Google's Terms link. */
   let mapWidth = $state(0);
   let embedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -249,6 +252,11 @@
       return;
     }
     embedNudged = false;
+    if (embedSettling) {
+      embedSettling = false;
+      // A page asked for while the view settled was refused as moving; let it ask again.
+      emitBounds();
+    }
     clearTimeout(embedTimer);
     embedTimer = setTimeout(loadEmbedPage, 250);
   }
@@ -438,8 +446,10 @@
   }
   /** Photos drawn on top of each other, listed so each stays reachable. */
   let stack = $state<{ items: Located[]; x: number; y: number; below: boolean; aim: number } | null>(null);
-  const CLUSTER_MAX_ZOOM = 14;
-  const thumbs = new ThumbCache((id) => api.thumbnail(id));
+  /** How long a move to a photo or a group takes. */
+  const MOVE_MS = 500;
+  // Room for a picture on every pin in sight.
+  const thumbs = new ThumbCache((id) => api.thumbnail(id), 600);
   let hover = $state<{ p: Located; shared: number; x: number; y: number; below: boolean; aim: number } | null>(null);
 
   function hideHover() {
@@ -458,9 +468,9 @@
     const p = points.find((x) => x.id === id);
     if (!map || !p || stack) return;
     const { x, y: dotY } = map.project([p.lon + shift, p.lat]);
-    // A 13rem card with a 9rem picture and the name under it, at the chosen size.
-    const half = 104 * photoScale + 6;
-    const { y, below } = hoverCardAnchor(dotY, lift, 144 * photoScale + 50);
+    // A 13rem card with a 9rem picture and the name under it.
+    const half = 110;
+    const { y, below } = hoverCardAnchor(dotY, lift, 194);
     const w = container.clientWidth;
     const cardX = Math.min(Math.max(x, half), w - half);
     hover = {
@@ -486,9 +496,7 @@
   } | null>(null);
 
   async function loadClusterIds(t: ClusterTarget): Promise<number[]> {
-    const source = map?.getSource('items') as GeoJSONSource | undefined;
-    if (!source) return [];
-    return leafIds(await source.getClusterLeaves(t.clusterId, CLUSTER_PREVIEW_MAX, 0));
+    return (pinLayer.pin(t.clusterId)?.members ?? []).slice(0, CLUSTER_PREVIEW_MAX).map((p) => p.id);
   }
 
   function showCluster(t: ClusterTarget, ids: number[]) {
@@ -498,14 +506,15 @@
       return p ? [{ id: p.id, rev: p.rev, label: p.label }] : [];
     });
     if (items.length === 0) return;
-    const { x, y } = map.project([t.lon + t.shift, t.lat]);
-    const cardX = clampCardX(x, 132 * photoScale + 10, container.clientWidth);
+    const { x, y: tipY } = map.project([t.lon + t.shift, t.lat]);
+    const cardX = clampCardX(x, 142, container.clientWidth);
+    const below = tipY - pinHeight() < 154;
     clusterCard = {
       items,
       count: t.count,
       x: cardX,
-      y,
-      below: y < 88 * photoScale + 66,
+      y: below ? tipY : tipY - pinHeight(),
+      below,
       aim: x - cardX,
     };
   }
@@ -517,63 +526,161 @@
   };
 
   const POPOVER_HALF = 150;
-  const countMarkers = new Map<number, Marker>();
-  const thumbOwner = new ThumbHoverOwner();
-  type ThumbEntry = { id: number; marker: Marker; el: HTMLDivElement; img: HTMLImageElement; drawnLon: number };
-  const thumbLayer = new ThumbLayer<ThumbEntry>({
-    create(p) {
-      const entry = { id: p.id, drawnLon: p.lon } as ThumbEntry;
-      const { el, img } = buildThumbElement(p.url, {
-        // The card opens above the picture, on the world copy the picture is drawn on.
-        enter: () => {
-          const stored = points.find((x) => x.id === entry.id);
-          if (!stored) return;
-          clusterTracker.leave();
-          thumbOwner.enter(entry.id);
-          tracker.move(entry.id, thumbShift(stored.lon, entry.drawnLon), (el.offsetHeight || 64 * photoScale) + 8);
-        },
-        leave: () => {
-          thumbOwner.release();
-          tracker.leave();
-        },
-        select: () => onselect(entry.id),
+  /** A pin's picture with its frame, in rem at size 1, and the pointer under it in px. */
+  const PIN_REM = 3.5;
+  const PIN_TAIL_PX = 7;
+  const pinSize = () => {
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return (Number.isFinite(root) && root > 0 ? root : 16) * PIN_REM * pinScale;
+  };
+  const pinHeight = () => pinSize() + PIN_TAIL_PX;
+
+  /** The pin the pointer is over; its card goes if the pin does. */
+  let pinUnderPointer: number | null = null;
+  /** Where the pointer went down, to tell a click on a pin from a drag that starts on one. */
+  let pressedAt: { x: number; y: number } | null = null;
+
+  function enterPin(id: number) {
+    const pin = pinLayer.pin(id);
+    if (!map || !pin || map.isMoving()) return;
+    pinUnderPointer = id;
+    const drawn = nearestCopy(pin.lon, map.getCenter().lng);
+    if (pin.members.length === 1) {
+      clusterTracker.leave();
+      tracker.move(id, drawn - pin.lon, pinHeight());
+    } else {
+      tracker.leave();
+      clusterTracker.move({ clusterId: id, count: pin.members.length, lon: pin.lon, lat: pin.lat, shift: drawn - pin.lon });
+    }
+  }
+
+  function leavePin() {
+    pinUnderPointer = null;
+    leaveHover();
+  }
+
+  /** A single photo is selected; several are zoomed apart, or listed when no zoom would part them. */
+  function openPin(id: number) {
+    const pin = pinLayer.pin(id);
+    if (!map || !pin) return;
+    leavePin();
+    if (pin.members.length === 1) {
+      onselect(id);
+      return;
+    }
+    const zoom = splitZoom(pin.members, { zoom: map.getZoom(), bearing: map.getBearing(), size: pinSize() }, map.getMaxZoom());
+    if (zoom === null) {
+      openStack(pin);
+      return;
+    }
+    const lons = pin.members.map((p) => nearestCopy(p.lon, pin.lon));
+    const lats = pin.members.map((p) => p.lat);
+    personMoves();
+    map.easeTo({
+      center: [(Math.min(...lons) + Math.max(...lons)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2],
+      zoom,
+      duration: MOVE_MS,
+    });
+  }
+
+  type MapPin = PinEntry & { marker: Marker };
+  const pinLayer = new PinLayer<MapPin>({
+    create(pin) {
+      const entry = buildPinElement() as MapPin;
+      const id = pin.id;
+      entry.el.addEventListener('pointerenter', () => enterPin(id));
+      entry.el.addEventListener('pointerleave', leavePin);
+      entry.el.addEventListener('pointerdown', (e) => (pressedAt = { x: e.clientX, y: e.clientY }));
+      entry.el.addEventListener('click', (e) => {
+        // The map's own click handling must not also run for this click.
+        e.stopPropagation();
+        if (pressedAt && Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) > 4) return;
+        openPin(id);
       });
-      entry.el = el;
-      entry.img = img;
-      entry.marker = new Marker({ element: el, anchor: 'bottom', offset: [0, -8] })
-        .setLngLat([p.lon, p.lat])
-        .addTo(map!);
+      entry.marker = new Marker({ element: entry.el, anchor: 'bottom' }).setLngLat([pin.lon, pin.lat]).addTo(map!);
+      fill(entry, pin);
       return entry;
     },
-    update(e, p) {
-      e.img.src = p.url;
-      e.drawnLon = p.lon;
-      e.marker.setLngLat([p.lon, p.lat]);
+    update(e, pin) {
+      e.marker.setLngLat([pin.lon, pin.lat]);
+      fill(e, pin);
     },
-    setSelected: (e, selected) => e.el.classList.toggle('selected', selected),
-    remove: (e) => {
-      // A picture that goes away under the pointer never sends a leave.
-      if (thumbOwner.dropped(e.id)) tracker.leave();
-      e.marker.remove();
+    remove(e) {
+      // Fades where it stands rather than blinking out; it takes no pointer meanwhile.
+      e.el.classList.add('leaving');
+      const marker = e.marker;
+      setTimeout(() => marker.remove(), 150);
     },
   });
-  /** Photos sharing an exact spot with another one: they get no picture, only their cluster or stack. */
-  const stacked = $derived(stackedIds(points));
-  /** A picture's width in pixels, from the page's real root size, plus a gap for its border. */
-  const thumbSpacing = () => {
-    const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    return Number.isFinite(root) && root > 0 ? root * 4 * photoScale + 12 : THUMB_SPACING_PX;
-  };
+
+  function fill(e: MapPin, pin: Pin) {
+    const p = pin.members[0];
+    fillPinElement(e, pin, thumbs.peek(p.id, p.rev), selectedId);
+    e.el.style.zIndex = String(100000 - pin.rank);
+  }
+
+  /** Every pin for the view's zoom and turn; only those in sight get an element. */
+  let laid: { key: string; pins: Pin[] } = { key: '', pins: [] };
+  let ordered: Located[] = [];
+  let orderedFor: { points: Located[]; selectedId: number | null } | null = null;
+
+  /** Lays the pins out again if the data or the view's step changed, and shows those in sight. */
+  function updatePins() {
+    if (!map) return;
+    // Hidden behind another screen: its picture reads would only hold up that screen's.
+    if (container.clientWidth === 0 || container.clientHeight === 0) return markerLoader.stop();
+    if (orderedFor?.points !== points || orderedFor.selectedId !== selectedId) {
+      orderedFor = { points, selectedId };
+      ordered = pinOrder(points, selectedId);
+      laid = { key: '', pins: [] };
+    }
+    const step = pinStep(map.getZoom(), map.getBearing());
+    const size = pinSize();
+    const key = `${step.zoom} ${step.bearing} ${size}`;
+    const relaid = laid.key !== key;
+    if (relaid) {
+      laid = { key, pins: layoutPins(ordered, { ...step, size }) };
+      // The card was about a pin that may no longer exist.
+      if (pinUnderPointer !== null) leavePin();
+    }
+    const margin = size * 2;
+    const centreLon = map.getCenter().lng;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    const inSight = laid.pins.filter((pin) => {
+      const at = map!.project([nearestCopy(pin.lon, centreLon), pin.lat]);
+      return at.x > -margin && at.x < w + margin && at.y > -margin && at.y < h + margin;
+    });
+    // Panning within the same pins changes nothing: MapLibre moves the markers itself.
+    const before = pinLayer.shown;
+    const same = !relaid && before.length === inSight.length && inSight.every((p) => pinLayer.pin(p.id) === p);
+    if (same) return;
+    pinLayer.show(inSight);
+    loadPinPictures();
+  }
+
+  /** Asks for the pictures of the pins in sight, nearest the middle first. */
+  function loadPinPictures() {
+    if (!map || !active || container.clientWidth === 0) return;
+    const centre = map.getCenter();
+    const far = (p: Pin) => Math.hypot(nearestCopy(p.lon, centre.lng) - centre.lng, p.lat - centre.lat);
+    markerLoader.want(
+      pinLayer.shown
+        .sort((a, b) => far(a) - far(b))
+        .map((p) => ({ id: p.id, rev: p.members[0].rev })),
+    );
+  }
+
+  /** Shows the pictures that have arrived. */
+  function renderPins() {
+    for (const pin of pinLayer.shown) fill(pinLayer.entry(pin.id)!, pin);
+  }
+
   /** When the map last reported that the camera stopped, before it put any picture back. */
   let lastStopAt = 0;
   /** The picture timing run in progress, if any; it is stopped by data changes and unmounting. */
   let pictureRun: PictureRun | null = null;
-  const markerLoader = new MarkerLoader(thumbs, loadForMarker(thumbs), () => renderThumbs());
-  /** Stops picture loading and drops every picture and wish; the next update starts again. */
-  function retireThumbs() {
-    markerLoader.stop();
-    thumbLayer.retire();
-  }
+  const markerLoader = new MarkerLoader(thumbs, loadForMarker(thumbs), () => renderPins());
 
   const cssVar = (name: string) =>
     getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -603,15 +710,8 @@
 
   function applyPalette() {
     if (!map) return;
-    const accent = cssVar('--color-accent');
-    const ring = cssVar('--color-card');
     map.setPaintProperty('background', 'background-color', cssVar('--color-card-inset'));
     map.setPaintProperty('graticule', 'line-color', cssVar('--color-border'));
-    for (const id of ['clusters', 'points']) {
-      map.setPaintProperty(id, 'circle-color', accent);
-      map.setPaintProperty(id, 'circle-stroke-color', ring);
-    }
-    map.setPaintProperty('selected', 'circle-stroke-color', cssVar('--color-text'));
     for (const l of map.getStyle().layers) {
       if (l.id.startsWith('drawing-')) map.setPaintProperty(l.id, 'line-color', cssVar('--color-drawing'));
       if (l.id.startsWith('drawingfill-')) map.setPaintProperty(l.id, 'fill-color', cssVar('--color-drawing'));
@@ -619,8 +719,8 @@
   }
 
   /**
-   * Adds, updates and removes one line layer and one fill layer per drawing, below the photo
-   * clusters and points. Each layer has its own source of the same id.
+   * Adds, updates and removes one line layer and one fill layer per drawing; the photo pins are
+   * elements above the map. Each layer has its own source of the same id.
    */
   function syncDrawings(list: MapDrawing[]) {
     if (!map) return;
@@ -641,15 +741,12 @@
         map.setPaintProperty(fillId, 'fill-opacity', fillOpacity);
       } else {
         map.addSource(fillId, { type: 'geojson', data: d.lines.areas as GeoJSON.FeatureCollection });
-        map.addLayer(
-          {
-            id: fillId,
-            type: 'fill',
-            source: fillId,
-            paint: { 'fill-color': cssVar('--color-drawing'), 'fill-opacity': fillOpacity },
-          },
-          'clusters',
-        );
+        map.addLayer({
+          id: fillId,
+          type: 'fill',
+          source: fillId,
+          paint: { 'fill-color': cssVar('--color-drawing'), 'fill-opacity': fillOpacity },
+        });
       }
     }
     for (const d of list) {
@@ -660,16 +757,13 @@
         map.setPaintProperty(id, 'line-opacity', d.opacity);
       } else {
         map.addSource(id, { type: 'geojson', data: d.lines as GeoJSON.FeatureCollection });
-        map.addLayer(
-          {
-            id,
-            type: 'line',
-            source: id,
-            layout: { 'line-join': 'round', 'line-cap': 'round' },
-            paint: { 'line-width': 1.5, 'line-color': cssVar('--color-drawing'), 'line-opacity': d.opacity },
-          },
-          'clusters',
-        );
+        map.addLayer({
+          id,
+          type: 'line',
+          source: id,
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: { 'line-width': 1.5, 'line-color': cssVar('--color-drawing'), 'line-opacity': d.opacity },
+        });
       }
     }
   }
@@ -740,84 +834,15 @@
     onbounds({ west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
   }
 
-  // Cluster counts as DOM labels, because the blank basemap ships no glyph server.
-  function updateCounts() {
-    // Before the style loads there is no 'items' source, and asking MapLibre about it reports an
-    // error that would surface as a failed start.
-    if (!map || !loaded || !map.getSource('items') || !map.isSourceLoaded('items')) return;
-    const seen = new Set<number>();
-    // Rendered features only: source queries also return clusters from tiles kept for fading.
-    for (const f of map.queryRenderedFeatures({ layers: ['clusters'] })) {
-      const id = f.properties.cluster_id as number;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      if (!countMarkers.has(id)) {
-        const el = document.createElement('div');
-        el.className = 'pm-cluster-count';
-        el.textContent = String(f.properties.point_count_abbreviated);
-        const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
-        countMarkers.set(id, new Marker({ element: el }).setLngLat([lon, lat]).addTo(map));
-      }
-    }
-    for (const [id, marker] of countMarkers) {
-      if (!seen.has(id)) {
-        marker.remove();
-        countMarkers.delete(id);
-      }
-    }
-  }
-
-  /** Pictures above the single photo dots in view; clusters and crowded dots keep just their dots. */
-  function updateThumbs() {
-    if (!map || !loaded || map.isMoving() || !map.getSource('items') || !map.isSourceLoaded('items')) return;
-    const byId = new Map(points.map((p) => [p.id, p]));
-    const centreLon = map.getCenter().lng;
-    const candidates = [];
-    for (const f of map.queryRenderedFeatures({ layers: ['points'] })) {
-      const p = byId.get(f.properties.id as number);
-      if (!p || stacked.has(p.id)) continue;
-      // The picture is drawn on the world copy nearest the view's centre, so spacing uses that copy.
-      const { x, y } = map.project([nearestCopy(p.lon, centreLon), p.lat]);
-      candidates.push({ id: p.id, x, y });
-    }
-    const ids = chooseMarkers(
-      candidates,
-      { x: container.clientWidth / 2, y: container.clientHeight / 2 },
-      selectedId,
-      undefined,
-      thumbSpacing(),
-    );
-    const list = ids.map((id) => ({ id, rev: byId.get(id)?.rev ?? null }));
-    if (!thumbLayer.choose(list)) return;
-    markerLoader.want(list);
-    renderThumbs();
-  }
-
-  /** Shows a picture for each chosen photo whose preview is already loaded, and removes the rest. */
-  function renderThumbs() {
+  /** Lists a pin's photos, when zooming cannot part them. */
+  function openStack(pin: Pin) {
     if (!map) return;
-    const byId = new Map(points.map((p) => [p.id, p]));
-    const centreLon = map.getCenter().lng;
-    thumbLayer.render(
-      (w) => thumbs.peek(w.id, w.rev),
-      (id) => {
-        const p = byId.get(id);
-        return p && { lon: nearestCopy(p.lon, centreLon), lat: p.lat };
-      },
-      selectedId,
-    );
-  }
-
-  /** Opens the stack for a spot holding several photos; false when it holds only one. */
-  function openStack(lon: number, lat: number): boolean {
-    const items = coLocated(points, lon, lat);
-    if (!map || items.length < 2) return false;
-    const { x, y } = map.project([lon, lat]);
+    const { x, y: tipY } = map.project([nearestCopy(pin.lon, map.getCenter().lng), pin.lat]);
     const w = container.clientWidth;
-    // Keep the popover inside the map: nudge it sideways, and open below a marker near the top.
+    // Keep the popover inside the map: nudge it sideways, and open below a pin near the top.
     const cardX = Math.min(Math.max(x, POPOVER_HALF), w - POPOVER_HALF);
-    stack = { items, x: cardX, y, below: y < Math.min(items.length * (56 * photoScale + 8) + 40, 320) + 20, aim: x - cardX };
-    return true;
+    const below = tipY - pinHeight() < Math.min(pin.members.length * 64 + 40, 320) + 20;
+    stack = { items: pin.members, x: cardX, y: below ? tipY : tipY - pinHeight(), below, aim: x - cardX };
   }
 
   /** Closes the stack and returns focus to the map, so keyboard users are not left behind. */
@@ -850,41 +875,10 @@
           version: 8,
           sources: {
             graticule: { type: 'geojson', data: graticule() },
-            items: {
-              type: 'geojson',
-              data: toFeatureCollection(points),
-              cluster: true,
-              clusterRadius: 48,
-              clusterMaxZoom: CLUSTER_MAX_ZOOM,
-            },
           },
           layers: [
             { id: 'background', type: 'background' },
             { id: 'graticule', type: 'line', source: 'graticule', paint: { 'line-width': 1 } },
-            {
-              id: 'clusters',
-              type: 'circle',
-              source: 'items',
-              filter: ['has', 'point_count'],
-              paint: {
-                'circle-radius': ['step', ['get', 'point_count'], 14, 25, 18, 100, 24],
-                'circle-stroke-width': 2,
-              },
-            },
-            {
-              id: 'points',
-              type: 'circle',
-              source: 'items',
-              filter: ['!', ['has', 'point_count']],
-              paint: { 'circle-radius': 6, 'circle-stroke-width': 2 },
-            },
-            {
-              id: 'selected',
-              type: 'circle',
-              source: 'items',
-              filter: ['==', ['get', 'id'], -1],
-              paint: { 'circle-radius': 10, 'circle-opacity': 0, 'circle-stroke-width': 3 },
-            },
           ],
         },
       });
@@ -918,6 +912,7 @@
     });
     m.on('move', () => {
       if (embedShown) cameraTick++;
+      if (loaded) updatePins();
     });
     // A note about missing tiles describes the view it came from; a new view starts without one.
     m.on('movestart', () => (noImagery = null));
@@ -927,115 +922,45 @@
       syncDrawings(drawings);
       loaded = true;
       startGuard.loaded();
+      updatePins();
       emitBounds();
-      m.once('idle', () =>
-        onready(performance.now(), m.queryRenderedFeatures({ layers: ['clusters', 'points'] }).length, startedMs),
-      );
+      m.once('idle', () => onready(performance.now(), pinLayer.shown.length, startedMs));
     });
     m.on('movestart', () => {
       onmoving?.();
-      thumbLayer.begin();
-      markerLoader.stop();
       stack = null;
-      tracker.leave();
-      clusterTracker.leave();
+      leavePin();
     });
     m.on('moveend', () => {
       // First, before any picture is put back: the picture timing test measures from here.
       lastStopAt = performance.now();
       embedAfterMove();
-      thumbLayer.end();
       emitBounds();
-      updateCounts();
-      updateThumbs();
+      updatePins();
+      loadPinPictures();
     });
-    m.on('idle', () => {
-      updateCounts();
-      updateThumbs();
-    });
-    m.on('click', 'clusters', async (e: MapLayerMouseEvent) => {
-      const f = e.features?.[0];
-      if (!f) return;
-      const source = m.getSource('items') as GeoJSONSource;
-      const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
-      const zoom = await source.getClusterExpansionZoom(f.properties.cluster_id);
-      // Only a cluster that outlives clustering can hold photos at one spot; reading its
-      // members costs time in proportion to its size, so ordinary clusters just zoom.
-      if (zoom > CLUSTER_MAX_ZOOM) {
-        const leaves = await source.getClusterLeaves(f.properties.cluster_id, f.properties.point_count, 0);
-        const coords = leaves.map((l) => (l.geometry as GeoJSON.Point).coordinates);
-        if (shareOneSpot(coords)) {
-          openStack(coords[0][0], coords[0][1]);
-          return;
-        }
-      }
-      m.easeTo({ center: [lon, lat], zoom });
-    });
-    m.on('click', 'points', (e: MapLayerMouseEvent) => {
-      const id = e.features?.[0]?.properties.id;
-      if (typeof id !== 'number') return;
-      // Rendered features are rebuilt from tiles and their coordinates are rounded, so find the
-      // photo's stored position by id before looking for others at the same spot.
-      const p = points.find((x) => x.id === id);
-      if (!p || !openStack(p.lon, p.lat)) onselect(id);
-    });
-    m.on('click', (e: MapMouseEvent) => {
-      if (!loaded) return;
-      if (m.queryRenderedFeatures(e.point, { layers: ['clusters', 'points'] }).length === 0) {
-        closeStack();
-      }
-    });
+    // A pin's own click stops before it gets here.
+    m.on('click', () => closeStack());
     m.on('resize', () => {
       closeStack();
-      tracker.leave();
-      clusterTracker.leave();
+      leavePin();
+      if (loaded) {
+        updatePins();
+        loadPinPictures();
+      }
       // Google's page was made for the old size: it no longer sits at rest, so its hint
       // hides, and a wider map can show a strip it never drew. Once the size settles, load the page
       // for the new size (Mac V1 run, PR 245), as after a move.
       if (embedShown) {
         cameraTick++;
         clearTimeout(embedResizeTimer);
+        embedSettling = true;
+        // A nudge cut short by the new size says nothing about the new size's grid.
+        embedNudged = false;
         embedResizeTimer = setTimeout(embedAfterMove, 200);
       }
     });
-    for (const layer of ['clusters', 'points']) {
-      m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
-      m.on('mouseleave', layer, () => (m.getCanvas().style.cursor = ''));
-    }
-    // Transitions between markers belong to the combined hit test above; only leaving the map
-    // clears both cards.
-    m.getCanvas().addEventListener('mouseleave', leaveHover);
-    // One owner for the hover card: the topmost marker under the pointer, whichever layer it is on.
-    m.on('mousemove', (e: MapMouseEvent) => {
-      if (!loaded) return;
-      const over = overThumbnail(e.originalEvent.target);
-      // A picture sits above the map's canvas, but its moves bubble here: the picture's own enter and
-      // leave own the card then, so the dot and cluster tests below are skipped.
-      const hit = over ? null : pickHover(m.queryRenderedFeatures(e.point, { layers: ['clusters', 'points'] }));
-      routeMove(over, hit, {
-        overPicture: () => {},
-        cluster: ({ clusterId, count, lon, lat }) => {
-          thumbOwner.release();
-          tracker.leave();
-          clusterTracker.move({ clusterId, count, lon, lat, shift: worldShift(e.lngLat.lng, lon) });
-        },
-        point: (id) => {
-          thumbOwner.release();
-          clusterTracker.leave();
-          const p = points.find((x) => x.id === id);
-          if (p) tracker.move(id, worldShift(e.lngLat.lng, p.lon));
-        },
-        nothing: () => {
-          thumbOwner.release();
-          tracker.leave();
-          clusterTracker.leave();
-        },
-      });
-    });
-    m.on('mousedown', () => {
-      tracker.leave();
-      clusterTracker.leave();
-    });
+    m.on('mousedown', leavePin);
     const themeWatch = new MutationObserver(applyPalette);
     themeWatch.observe(document.documentElement, { attributeFilter: ['data-theme'] });
     // Picture loading that gave way to a hover card starts again shortly after the last card goes,
@@ -1044,7 +969,7 @@
     const stopWatchingCards = thumbs.onForegroundIdle(() => {
       clearTimeout(resume);
       resume = setTimeout(() => {
-        if (!thumbs.foregroundActive) updateThumbs();
+        if (!thumbs.foregroundActive) loadPinPictures();
       }, 250);
     });
     return () => {
@@ -1055,7 +980,8 @@
       tracker.leave();
       clusterTracker.leave();
       pictureRun?.stop('The map was closed while the test was running.');
-      retireThumbs();
+      markerLoader.stop();
+      pinLayer.clear();
       thumbs.clear();
       clearTimeout(embedTimer);
       clearTimeout(embedResizeTimer);
@@ -1073,9 +999,9 @@
     tracker.leave();
     clusterTracker.leave();
     pictureRun?.stop('The photos changed while the test was running.');
-    retireThumbs();
     markerLoader.forgetMissing();
-    (map?.getSource('items') as GeoJSONSource | undefined)?.setData(toFeatureCollection(points));
+    void points;
+    untrack(updatePins);
   });
   $effect(() => {
     const list = frame;
@@ -1106,16 +1032,21 @@
     if (box && map) map.fitBounds(box, { padding: 48, maxZoom: 15 });
   });
 
-  // A new size closes the open cards, which were placed for the old one, and chooses the pictures
-  // again so that they still do not overlap.
+  // A new size closes the open cards, which were placed for the old one, and lays the pins out again.
   $effect(() => {
-    void photoScale;
+    void pinScale;
     untrack(() => {
       stack = null;
-      tracker.leave();
-      clusterTracker.leave();
-      if (loaded) updateThumbs();
+      leavePin();
+      // The page's own size for a pin is set before the layout reads it.
+      container?.style.setProperty('--pin-scale', String(pinScale));
+      if (loaded) updatePins();
     });
+  });
+
+  $effect(() => {
+    if (!active) markerLoader.stop();
+    else if (loaded) untrack(loadPinPictures);
   });
 
   // A selection made elsewhere (the list) leaves the popover describing stale content.
@@ -1124,10 +1055,14 @@
     untrack(() => (stack = null));
   });
 
+  // The selected photo leads the layout, so it has a pin of its own at its own place.
   $effect(() => {
-    const id = selectedId ?? -1;
-    if (loaded) map?.setFilter('selected', ['==', ['get', 'id'], id]);
-    if (loaded) untrack(updateThumbs);
+    void selectedId;
+    if (loaded) untrack(() => {
+      laid = { key: '', pins: [] };
+      updatePins();
+      renderPins();
+    });
   });
 
   /** Only located points are here, so an unlocated photo's id leaves the camera where it is. */
@@ -1139,7 +1074,8 @@
     if (!map || !loaded) return null;
     const b = map.getBounds();
     return {
-      moving: map.isMoving(),
+      // A still map that has yet to settle would be published, then moved, then published again.
+      moving: map.isMoving() || (embedShown !== null && embedSettling),
       bearing: map.getBearing(),
       pitch: map.getPitch(),
       bounds: { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() },
@@ -1152,7 +1088,8 @@
   export function flyTo(id: number) {
     personMoves();
     const a = points.find((x) => x.id === id);
-    if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15) });
+    // A set time, however far: MapLibre's own pace takes seconds across a state.
+    if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15), duration: MOVE_MS });
   }
 
   /** Frames the camera on a box; resizes first because the map may have been hidden behind another screen. */
@@ -1180,6 +1117,7 @@
   export function fitView(b: Bounds) {
     if (!map) return;
     map.resize();
+    embedNudged = false;
     map.fitBounds([[b.west, b.south], [b.east, b.north]], { padding: 0, duration: 0 });
   }
 
@@ -1300,13 +1238,14 @@
       pictures: () => {
         let ready = 0;
         let missing = 0;
-        for (const wanted of thumbLayer.wanted) {
-          const e = thumbLayer.entry(wanted.id);
-          const state = e ? imageState(e.img) : null;
+        const shownPins = pinLayer.shown;
+        for (const pin of shownPins) {
+          const img = pinLayer.entry(pin.id)!.img;
+          const state = img.hidden ? null : imageState(img);
           if (state === 'done') ready++;
-          else if (state === 'failed' || markerLoader.isMissing(wanted)) missing++;
+          else if (state === 'failed' || markerLoader.isMissing({ id: pin.id, rev: pin.members[0].rev })) missing++;
         }
-        return { chosen: thumbLayer.wanted.length, ready, missing };
+        return { chosen: shownPins.length, ready, missing };
       },
       reads: () => markerLoader.reads,
       hidden: () => document.hidden || container.clientWidth === 0 || container.clientHeight === 0,
@@ -1542,6 +1481,8 @@
   }
   /* The link credits. MapCredit's line scrolls inside itself, so its button's target is not clipped. */
   .credit p.links {
+    font-size: var(--text-credit);
+    line-height: 1.3;
     white-space: nowrap;
     overflow-x: auto;
   }
@@ -1643,30 +1584,75 @@
     text-align: center;
     color: var(--color-danger);
   }
-  :global(.pm-thumb) {
+  /* A photo pin: the picture in a frame, with a pointer down to the place. MapLibre owns the
+     element's transform and position, so the look is all on its children. */
+  :global(.pm-pin) {
+    --pin: calc(3.5rem * var(--pin-scale, 1));
     cursor: pointer;
-    width: calc(4rem * var(--photo-scale, 1));
-    height: calc(4rem * var(--photo-scale, 1));
-    padding: 2px;
-    border: 1px solid var(--color-border);
+    width: var(--pin);
+    height: calc(var(--pin) + 7px);
+    filter: var(--shadow-bubble);
+  }
+  :global(.pm-pin-frame) {
+    position: relative;
+    width: var(--pin);
+    height: var(--pin);
+    padding: 3px;
     border-radius: var(--radius-control);
-    background: var(--color-card);
+    background: var(--color-pin-frame);
+    animation: pm-pin-in 150ms ease-out;
   }
-  :global(.pm-thumb.selected) {
-    border-color: var(--color-accent);
-    border-width: 2px;
+  :global(.pm-pin-frame::after) {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 100%;
+    transform: translateX(-50%);
+    border: 7px solid transparent;
+    border-bottom: 0;
+    border-top-color: var(--color-pin-frame);
   }
-  :global(.pm-thumb img) {
+  :global(.pm-pin img) {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
-    border-radius: var(--radius-control);
+    border-radius: 3px;
   }
-  :global(.pm-cluster-count) {
-    pointer-events: none;
+  :global(.pm-pin.selected .pm-pin-frame) {
+    background: var(--color-accent);
+  }
+  :global(.pm-pin.selected .pm-pin-frame::after) {
+    border-top-color: var(--color-accent);
+  }
+  /* The number of photos, in the picture's lower left corner, as in Photos on a Mac. */
+  :global(.pm-pin-count) {
+    position: absolute;
+    left: 5px;
+    bottom: 5px;
+    min-width: 1.25rem;
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-control);
+    background: var(--color-accent);
+    color: var(--color-on-accent);
     font-size: var(--text-xs);
     font-weight: 600;
-    color: var(--color-on-accent);
+    line-height: 1.25rem;
+    text-align: center;
+  }
+  :global(.pm-pin.leaving) {
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 150ms ease-in;
+  }
+  @keyframes -global-pm-pin-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(.pm-pin-frame) {
+      animation: none;
+    }
   }
 </style>
