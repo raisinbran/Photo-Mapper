@@ -17,6 +17,8 @@ These override the proposed behavior below where they differ. This section holds
 - Point 24: "there MUST be a way for the map view to be rotated and for the map in the PDF to be rotated too". Print bounds "should be freely rotatable and somewhat freely sizable".
 - Later, on rotation: "If you think this is not practical to implement, that is fine; but it MUST be possible to rotate the map in the publisher/output PDF."
 
+- 2026-12-25, asked "Are these on the PDF? They're only known through Duet: a last revised date, a caption box, turning each layout item on or off and placing it, and custom paper size." The owner answered: "All of them--yes."
+
 ### Reported, not confirmed
 
 Another planning agent (Claude Duet) summarised these from the project chat, and the owner passed that summary on. The wording and dates have not been re-read at source, so none is quoted here as the owner's. Confirm each before relying on it.
