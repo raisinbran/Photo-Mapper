@@ -203,7 +203,7 @@
     run(async () => {
       if (!set) return;
       await api.setPrintSetProject(set.id, project);
-      if (project !== null) onrestore?.({ ...filters, project }, null);
+      onrestore?.({ ...filters, project }, null);
     });
 
   $effect(() => {

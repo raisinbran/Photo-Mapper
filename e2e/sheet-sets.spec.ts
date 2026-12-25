@@ -32,3 +32,17 @@ test('a sheet set brings back its title and filters, and keeps a change', async 
   expect(sent.id).toBe(1);
   expect(sent.view).toEqual({ ...view, filters: { ...view.filters, search: 'SYN_0001' } });
 });
+
+test('taking a sheet set out of its project also lifts the project filter', async ({ page }) => {
+  await openApp(page, {
+    groups: [{ id: 7, kind: 'project', name: 'North', photoIds: [1] }],
+    printSets: [{ id: 1, name: 'Site sheets', project: null, view: null, areas: [] }],
+  });
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.getByRole('button', { name: 'Several areas' }).click();
+  const ofSet = page.getByRole('combobox', { name: 'Project' }).filter({ hasText: 'No project' });
+  await ofSet.selectOption('7');
+  await expect(page.getByRole('button', { name: 'More filters (1 on)' })).toBeVisible();
+  await ofSet.selectOption('');
+  await expect(page.getByRole('button', { name: 'More filters', exact: true })).toBeVisible();
+});
