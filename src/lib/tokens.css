@@ -24,6 +24,8 @@
   /* Room for the zoom buttons and compass at the map's top left: a 10 px margin and 30 px of buttons. Panels over the top of the map keep this far in from each side, so they never cover the buttons and stay centred. */
   --map-controls-inset: 40px;
   --control-height: 30px;
+  /* The focus ring's width and offset: scrolling boxes keep this much room around their controls. */
+  --focus-room: 4px;
   --caret-size: 6px;
   --caret-image:
     linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%),
