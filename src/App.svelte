@@ -1011,14 +1011,15 @@
               onmoving={() => (mapMoving = true)}
               {onready}
               onstart={(ms) => (readiness = mapStarted(ms))}
-              photoScale={photoSize}
+              pinScale={photoSize}
+              active={screen === 'map'}
             />
           {/key}
         {/if}
         </div>
         {#if framed.length > 0 && !printOpen}
           <label class="photo-size">
-            Photo size
+            Pin size
             <input
               type="range"
               min={PHOTO_SIZE_MIN}

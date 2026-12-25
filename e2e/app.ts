@@ -58,6 +58,9 @@ export async function mapSettled(page: Page) {
   }).toPass({ timeout: 30_000 });
 }
 
+/** How far above its spot the middle of a pin's picture is, at size 1. */
+export const PIN_MIDDLE = 35;
+
 /** Flies the map to a listed photo (Enter on its row) and clicks the map centre, where it lands. */
 export async function clickPhotoOnMap(page: Page, label: RegExp) {
   const row = page.getByRole('listbox', { name: 'Photos' }).getByRole('option', { name: label });
@@ -70,5 +73,6 @@ export async function clickPhotoOnMap(page: Page, label: RegExp) {
   await expect.poll(async () => (await map.screenshot()).equals(before), { timeout: 15_000 }).toBe(false);
   await mapSettled(page);
   const box = (await page.locator('.maplibregl-canvas').boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  // The pin stands on the spot, so its picture is just above the centre.
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2 - PIN_MIDDLE);
 }
