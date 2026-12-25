@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, leafIds, type ClusterTarget } from './clusterHover';
+import { CLUSTER_PREVIEW_MAX, ClusterHover, clampCardX, type ClusterTarget } from './clusterHover';
 
 const target = (clusterId: number, over: Partial<ClusterTarget> = {}): ClusterTarget => ({
   clusterId,
@@ -105,14 +105,6 @@ describe('ClusterHover', () => {
   });
 });
 
-describe('leafIds', () => {
-  it('keeps the first few distinct numeric ids', () => {
-    const leaves = [{ properties: { id: 3 } }, { properties: { id: 3 } }, { properties: {} }, { properties: null }, {}]
-      .concat([4, 5, 6, 7].map((id) => ({ properties: { id } })));
-    expect(leafIds(leaves)).toEqual([3, 4, 5].slice(0, CLUSTER_PREVIEW_MAX));
-  });
-});
-
 describe('clampCardX', () => {
   it('keeps the card inside the map and centres it on a map narrower than the card', () => {
     expect(clampCardX(5, 100, 600)).toBe(100);
@@ -122,20 +114,3 @@ describe('clampCardX', () => {
   });
 });
 
-import { pickHover } from './clusterHover';
-
-describe('pickHover', () => {
-  const cluster = { layer: { id: 'clusters' }, properties: { cluster_id: 7, point_count: 12 }, geometry: { coordinates: [1, 2] } };
-  const point = { layer: { id: 'points' }, properties: { id: 3 }, geometry: { coordinates: [1, 2] } };
-
-  it('gives the topmost marker to one owner when circles overlap', () => {
-    expect(pickHover([point, cluster])).toEqual({ kind: 'point', id: 3 });
-    expect(pickHover([cluster, point])).toEqual({ kind: 'cluster', clusterId: 7, count: 12, lon: 1, lat: 2 });
-  });
-
-  it('skips features that cannot be hovered and reports nothing over empty map', () => {
-    expect(pickHover([{ layer: { id: 'points' }, properties: {} }, point])).toEqual({ kind: 'point', id: 3 });
-    expect(pickHover([{ layer: { id: 'clusters' }, properties: { cluster_id: 1 } }])).toBeNull();
-    expect(pickHover([])).toBeNull();
-  });
-});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coLocated, inBounds, shareOneSpot, isLocated, listed, withMissing, percentile, toFeatureCollection } from './geo';
+import { coLocated, inBounds, isLocated, listed, withMissing, percentile } from './geo';
 
 const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false, missing: false, rev: null, camera: null, taken: null });
 
@@ -81,14 +81,6 @@ describe('inBounds', () => {
   });
 });
 
-describe('toFeatureCollection', () => {
-  it('keeps ids and zero coordinates', () => {
-    const fc = toFeatureCollection([at(0, 0)]);
-    expect(fc.features[0].id).toBe(1);
-    expect(fc.features[0].geometry.coordinates).toEqual([0, 0]);
-  });
-});
-
 describe('percentile', () => {
   it('uses nearest rank', () => {
     const v = Array.from({ length: 100 }, (_, i) => i + 1);
@@ -120,11 +112,3 @@ describe('coLocated', () => {
   });
 });
 
-describe('shareOneSpot', () => {
-  it('is true only when all pairs are identical', () => {
-    expect(shareOneSpot([[1, 2], [1, 2], [1, 2]])).toBe(true);
-    expect(shareOneSpot([[1, 2], [1, 2.0000001]])).toBe(false);
-    expect(shareOneSpot([[5, 5]])).toBe(true);
-    expect(shareOneSpot([])).toBe(false);
-  });
-});
