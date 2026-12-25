@@ -22,7 +22,7 @@
   import type { PictureRun, PictureTimingOutcome } from './pictureBench';
   import { startPictureTiming } from './pictureTiming';
   import { loadForMarker, MarkerLoader, nearestCopy } from './thumbMarkers';
-  import { layoutPins, pinOrder, pinStep, splitZoom, type Pin } from './pins';
+  import { layoutPins, pinOrder, pinStep, splitZoom, stackPins, type Pin } from './pins';
   import { buildPinElement, fillPinElement, PinLayer, type PinEntry } from './pinLayer';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
@@ -599,6 +599,8 @@
     }
     const margin = size * 2;
     const centreLon = map.getCenter().lng;
+    // On a turned map, which pin is lower depends on which copy of the world each is drawn on.
+    const restacked = (relaid || step.bearing !== 0) && stackPins(laid.pins, { ...step, size }, centreLon);
     const w = container.clientWidth;
     const h = container.clientHeight;
     const inSight = laid.pins.filter((pin) => {
@@ -608,7 +610,10 @@
     // Panning within the same pins changes nothing: MapLibre moves the markers itself.
     const before = pinLayer.shown;
     const same = !relaid && before.length === inSight.length && inSight.every((p) => pinLayer.pin(p.id) === p);
-    if (same) return;
+    if (same) {
+      if (restacked) renderPins();
+      return;
+    }
     pinLayer.show(inSight);
     loadPinPictures();
   }

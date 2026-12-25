@@ -106,13 +106,34 @@ export function layoutPins(ordered: Located[], view: PinView): Pin[] {
     if (bucket) bucket.push(entry);
     else grid.set(key, [entry]);
   }
-  // Back to front by height on screen; level pins, the earlier one last.
-  const height = (e: Placed) => e.y * cos - e.x * sin;
-  placed
-    .map((e, i) => ({ e, i }))
-    .sort((a, b) => height(a.e) - height(b.e) || b.i - a.i)
-    .forEach(({ e }, z) => (e.pin.front = z + 1));
-  return placed.map((e) => e.pin);
+  const pins = placed.map((e) => e.pin);
+  stackPins(pins, view, 0);
+  return pins;
+}
+
+/**
+ * Numbers the pins back to front by height on screen; level pins, the earlier one last. The map
+ * draws each pin on the copy of the world nearest `centreLon`, so the height is that copy's: on a
+ * turned map another copy of a pin across the 180° meridian is higher or lower.
+ */
+export function stackPins(pins: Pin[], view: PinView, centreLon: number): boolean {
+  let changed = false;
+  const world = 512 * 2 ** view.zoom;
+  const rad = (view.bearing * Math.PI) / 180;
+  const centre = worldPx(centreLon, 0, world)[0];
+  pins
+    .map((pin, i) => {
+      let [x, y] = worldPx(pin.lon, pin.lat, world);
+      x -= world * Math.round((x - centre) / world);
+      return { pin, i, height: y * Math.cos(rad) - x * Math.sin(rad) };
+    })
+    .sort((a, b) => a.height - b.height || b.i - a.i)
+    .forEach(({ pin }, z) => {
+      if (pin.front === z + 1) return;
+      pin.front = z + 1;
+      changed = true;
+    });
+  return changed;
 }
 
 /** The zoom at which a pin's photos first need more than one pin, or null if they never do. */

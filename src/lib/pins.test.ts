@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Located } from './geo';
-import { layoutPins, pinOrder, pinStep, splitZoom, worldPx, type PinView } from './pins';
+import { layoutPins, pinOrder, pinStep, splitZoom, stackPins, worldPx, type PinView } from './pins';
 
 const at = (id: number, lon: number, lat: number, taken: string | null = null): Located => ({
   id, lon, lat, taken, label: `SYN_${id}`, flagged: false, missing: false, rev: null, camera: null,
@@ -48,6 +48,18 @@ describe('layoutPins', () => {
     // Turned half round, the northern one is the lower on screen.
     const turned = new Map(layoutPins([north, south], { ...view, bearing: 180 }).map((p) => [p.id, p.front]));
     expect(turned.get(1)!).toBeGreaterThan(turned.get(2)!);
+  });
+
+  it('orders pins across the 180° meridian as they are drawn on a turned map', () => {
+    const turned = { ...view, bearing: 45 };
+    const pts = [at(1, deg(-20) + 180, 0), at(2, deg(20) - 180, 0)];
+    const pins = layoutPins(pts, turned);
+    expect(pins).toHaveLength(2);
+    // Around the meridian, pin 2 is drawn just east of pin 1, so higher on screen and behind.
+    for (const centre of [180, -180, 179, 540]) {
+      stackPins(pins, turned, centre);
+      expect(pins[0].front).toBeGreaterThan(pins[1].front);
+    }
   });
 
   it('never leaves a pin more than half hidden by the pins in front', () => {
