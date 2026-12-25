@@ -50,6 +50,6 @@ test('one photo can be switched off the page and back on', async ({ page }) => {
   await expect.poll(printed).toBe(998);
   await expect(page.getByRole('option', { name: /SYN_0002/ })).toHaveAttribute('aria-checked', 'false');
   await page.screenshot({ path: 'test-results/list-publish.png' });
-  await page.getByRole('button', { name: 'Turn all on' }).click();
+  await page.getByRole('button', { name: 'Select all', exact: true }).click();
   await expect.poll(printed).toBe(1000);
 });

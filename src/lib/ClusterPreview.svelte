@@ -63,18 +63,23 @@
 >
   <div class="row">
     {#each items as it, i (it.id)}
-      {#if urls[i]}
-        <img src={urls[i] as string} alt="" />
-      {:else if urls[i] === false}
-        <div class="tile">No preview</div>
-      {:else if late[i]}
-        <div class="tile">Not loaded</div>
-      {:else}
-        <div class="tile wait"></div>
-      {/if}
+      <div class="slot">
+        {#if urls[i]}
+          <img src={urls[i] as string} alt="" />
+        {:else if urls[i] === false}
+          <div class="tile">No preview</div>
+        {:else if late[i]}
+          <div class="tile">Not loaded</div>
+        {:else}
+          <div class="tile wait"></div>
+        {/if}
+        {#if more > 0 && i === items.length - 1}
+          <span class="more">+{more.toLocaleString('en-US')}</span>
+        {/if}
+      </div>
     {/each}
   </div>
-  <p>{count} photos{more > 0 ? `, ${more} more not shown` : ''}</p>
+  <p>{count.toLocaleString('en-US')} photos</p>
   <span class="pm-arrow"></span>
 </div>
 
@@ -105,7 +110,21 @@
     height: calc(5.5rem * var(--photo-scale, 1));
     border-radius: var(--radius-control);
     background: var(--color-card-inset);
-    object-fit: contain;
+    object-fit: cover;
+  }
+  .slot {
+    position: relative;
+  }
+  .more {
+    position: absolute;
+    right: var(--space-1);
+    bottom: var(--space-1);
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-control);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-overlay);
+    font-size: var(--text-sm);
+    font-weight: 600;
   }
   .tile {
     display: grid;
