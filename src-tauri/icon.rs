@@ -1,5 +1,6 @@
 //! Draws the app icon from the SVG files in `icon-src/` and packs the Windows and Mac containers.
-//! Only the SVG features those files use are read; anything else stops the build.
+//! Only the SVG features those files use are read; any other element, attribute or `viewBox` stops
+//! the build.
 
 const MASTER: &str = include_str!("icon-src/icon.svg");
 const SMALL: &str = include_str!("icon-src/icon-small.svg");
@@ -75,10 +76,36 @@ struct Shape {
     clips: Vec<Rect>,
 }
 
+/// The `name="value"` pairs of a tag. Anything else after the tag's name stops the build.
+fn attributes(tag: &str) -> Vec<(&str, &str)> {
+    let mut rest = tag.trim_end().trim_end_matches('/').trim_end();
+    rest = rest.find(char::is_whitespace).map_or("", |at| &rest[at..]);
+    let mut pairs = Vec::new();
+    while !rest.trim_start().is_empty() {
+        let (name, after) = rest.split_once("=\"").expect("icon attribute");
+        let (value, after) = after.split_once('"').expect("icon attribute");
+        pairs.push((name.trim(), value));
+        rest = after;
+    }
+    pairs
+}
+
 fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
-    let len = tag[start..].find('"')?;
-    Some(&tag[start..start + len])
+    attributes(tag).iter().find(|a| a.0 == name).map(|a| a.1)
+}
+
+/// Stops the build unless `tag` has every `required` attribute and no others but `optional`.
+fn check(tag: &str, required: &[&str], optional: &[&str]) {
+    let names: Vec<&str> = attributes(tag).iter().map(|a| a.0).collect();
+    for name in &names {
+        assert!(
+            required.contains(name) || optional.contains(name),
+            "icon.rs does not read the attribute {name} in <{tag}>"
+        );
+    }
+    for name in required {
+        assert!(names.contains(name), "missing {name} in <{tag}>");
+    }
 }
 
 fn parse(text: &str) -> f64 {
@@ -101,21 +128,39 @@ fn shapes(svg: &str) -> Vec<Shape> {
         let name = if name.is_empty() { tag } else { name };
         let clip =
             |groups: &[Option<Rect>]| -> Vec<Rect> { groups.iter().flatten().copied().collect() };
+        let paint: &[&str] = &["stroke", "stroke-width", "id"];
         match name {
-            "" | "svg" | "/svg" | "defs" | "/defs" => {}
-            "clipPath" => defining = attr(tag, "id"),
+            "" => {}
+            "/svg" | "defs" | "/defs" => check(tag, &[], &[]),
+            "svg" => {
+                check(tag, &["viewBox"], &["xmlns"]);
+                assert_eq!(attr(tag, "viewBox"), Some("0 0 512 512"), "icon viewBox");
+            }
+            "clipPath" => {
+                check(tag, &["id"], &[]);
+                defining = attr(tag, "id");
+            }
             "/clipPath" => defining = None,
-            "g" => groups.push(attr(tag, "clip-path").map(|url| {
-                let id = url.trim_start_matches("url(#").trim_end_matches(')');
-                clip_paths.iter().find(|c| c.0 == id).expect("clip path").1
-            })),
+            "g" => {
+                check(tag, &[], &["clip-path"]);
+                groups.push(attr(tag, "clip-path").map(|url| {
+                    let id = url.trim_start_matches("url(#").trim_end_matches(')');
+                    clip_paths.iter().find(|c| c.0 == id).expect("clip path").1
+                }));
+            }
             "/g" => {
                 groups.pop();
             }
             "rect" if defining.is_some() => {
+                check(tag, &["x", "y", "width", "height"], &["rx"]);
                 clip_paths.push((defining.unwrap_or_default(), Rect::read(tag)));
             }
-            "rect" | "path" => {
+            "rect" | "path" if defining.is_none() => {
+                if name == "rect" {
+                    check(tag, &["x", "y", "width", "height", "fill"], &["rx"]);
+                } else {
+                    check(tag, &["d", "fill"], paint);
+                }
                 let (points, closed) = if name == "rect" {
                     (Rect::read(tag).outline(), true)
                 } else {
@@ -350,7 +395,7 @@ fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-/// Windows icon holding PNG images. Tauri takes the first one as the window icon, so 32 leads.
+/// Windows icon holding PNG images; 32 leads, as Tauri's icon guide asks.
 pub fn ico() -> Vec<u8> {
     let images = [32, 16, 24, 48, 64, 256].map(|size| (size, png(size)));
     let mut out = vec![0, 0, 1, 0];
@@ -430,6 +475,42 @@ mod tests {
             let tip = pixel(&rgba, size, size / 2, size * 4 / 5);
             assert_eq!(tip, [255, 255, 255, 255], "{size}");
         }
+    }
+
+    fn read(body: &str) -> usize {
+        shapes(&format!(r##"<svg viewBox="0 0 512 512">{body}</svg>"##)).len()
+    }
+
+    #[test]
+    fn a_plain_shape_is_read() {
+        assert_eq!(
+            read(r##"<path d="M 0 0 L 1 0 L 1 1 Z" fill="#000000" />"##),
+            1
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "attribute transform")]
+    fn a_transform_stops_the_build() {
+        read(r##"<path d="M 0 0 L 1 1 Z" fill="#000000" transform="scale(2)" />"##);
+    }
+
+    #[test]
+    #[should_panic(expected = "attribute opacity")]
+    fn an_opacity_stops_the_build() {
+        read(r##"<g opacity="0.5"></g>"##);
+    }
+
+    #[test]
+    #[should_panic(expected = "missing fill")]
+    fn a_shape_without_a_fill_stops_the_build() {
+        read(r##"<path d="M 0 0 L 1 1 Z" />"##);
+    }
+
+    #[test]
+    #[should_panic(expected = "icon viewBox")]
+    fn another_view_box_stops_the_build() {
+        shapes(r##"<svg viewBox="0 0 256 256"></svg>"##);
     }
 
     #[test]
