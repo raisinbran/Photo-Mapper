@@ -24,6 +24,7 @@
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
   import PageItemsFields from './PageItemsFields.svelte';
+  import ProgressBar from './ProgressBar.svelte';
   import { defaultItems, pageItems, type ItemSettings } from './pageItems';
   import PaperPicker from './PaperPicker.svelte';
   import type { PrintableMap } from './online';
@@ -605,7 +606,7 @@
       </button>
     </div>
     {#if stage === 'preparing'}
-      <div class="sheets"><p>Making the pages…</p></div>
+      <div class="sheets"><div class="pub-updating"><ProgressBar label="Making the pages" /></div></div>
     {:else if (stage === 'preview' || stage === 'saving') && preview && pageSvg}
       <div class="sheets">
         {#key imageUrl}
