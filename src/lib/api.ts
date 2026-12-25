@@ -429,7 +429,7 @@ export const api = {
   stageRestore: () => invoke<{ photos: number; tempLeft: string | null } | null>('stage_restore'),
   discardRestore: () => invoke<void>('discard_restore'),
   listRoots: () => invoke<RootInfo[]>('list_roots'),
-  /** Opens the native picker for an ASCII DXF; resolves to null when closed without choosing. */
+  /** Opens the native picker for a drawing; resolves to null when closed without choosing. */
   importDrawing: () => invoke<{ id: number; created: boolean } | null>('import_drawing'),
   listDrawings: () => invoke<DrawingInfo[]>('list_drawings'),
   drawingGeometry: (id: number) => invoke<DrawingFeature[]>('drawing_geometry', { id }),

@@ -5,6 +5,7 @@ mod db;
 mod decode;
 mod drawing_import;
 mod drawing_store;
+mod dwg;
 mod export;
 /// The build script's icon drawing, compiled here only so that `cargo test` covers it.
 #[cfg(test)]
@@ -1600,7 +1601,7 @@ async fn relink_root(
     .map_err(|e| format!("The relink stopped unexpectedly: {e}"))?
 }
 
-/// Opens the native file picker for an ASCII DXF or LandXML drawing and adds it to the library, or refreshes
+/// Opens the native file picker for a DWG, ASCII DXF or LandXML drawing and adds it to the library, or refreshes
 /// it if it is already there. The file is only read. Returns `None` when the picker is closed.
 #[tauri::command]
 async fn import_drawing(
@@ -1613,7 +1614,7 @@ async fn import_drawing(
             .file()
             .set_parent(&window)
             .set_title("Choose a drawing")
-            .add_filter("Drawing (ASCII DXF or LandXML)", drawing_import::EXTENSIONS)
+            .add_filter("Drawing (DWG, DXF or LandXML)", drawing_import::EXTENSIONS)
             .blocking_pick_file()
         else {
             return Ok(None);
@@ -1621,7 +1622,8 @@ async fn import_drawing(
         let file = picked.into_path().map_err(|e| e.to_string())?;
         let state = app.state::<AppState>();
         let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
-        drawing_import::import(&state.store, &file).map(Some)
+        let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+        drawing_import::import(&state.store, &file, &dwg::converter_in(&resources)).map(Some)
     })
     .await
     .map_err(|e| format!("The drawing import stopped unexpectedly: {e}"))?
