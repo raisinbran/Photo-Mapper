@@ -528,6 +528,8 @@
   const POPOVER_HALF = 150;
   /** A pin's picture with its frame, in rem at size 1, and the pointer under it in px. */
   const PIN_REM = 3.5;
+  /** How long a pin takes to fade away, as its CSS transition does; timed from Photos on a Mac. */
+  const PIN_FADE_OUT_MS = 250;
   /** The pointer under a pin, as `--pin-tail` sizes it. */
   const pinTail = (size: number) => Math.max(9, size * 0.18);
   const pinSize = () => {
@@ -607,10 +609,11 @@
       fill(e, pin);
     },
     remove(e) {
-      // Fades where it stands rather than blinking out; it takes no pointer meanwhile.
+      // Fades where it stands, under the pins that stay; it takes no pointer meanwhile.
       e.el.classList.add('leaving');
+      e.el.style.zIndex = '0';
       const marker = e.marker;
-      setTimeout(() => marker.remove(), 150);
+      setTimeout(() => marker.remove(), PIN_FADE_OUT_MS);
     },
   });
 
@@ -1591,7 +1594,7 @@
     padding: 3px;
     border-radius: calc(var(--pin) * 0.13);
     background: var(--color-pin-frame);
-    animation: pm-pin-in 150ms ease-out;
+    animation: pm-pin-in 200ms ease-out;
   }
   :global(.pm-pin-frame::after) {
     content: '';
@@ -1610,6 +1613,7 @@
     height: 100%;
     object-fit: cover;
     border-radius: calc(var(--pin) * 0.13 - 3px);
+    animation: pm-pin-in 200ms ease-out;
   }
   :global(.pm-pin.selected .pm-pin-frame) {
     background: var(--color-accent);
@@ -1618,7 +1622,8 @@
     border-top-color: var(--color-accent);
   }
   /* The number of photos, in the picture's lower left corner, as in Photos on a Mac. */
-  :global(.pm-pin-count) {
+  :global(.pm-pin-count),
+  :global(.pm-pin-count-going) {
     position: absolute;
     left: 7px;
     bottom: 5px;
@@ -1627,20 +1632,38 @@
     font-weight: 700;
     line-height: 1;
     text-shadow: var(--shadow-pin-count);
+    animation: pm-pin-in 250ms ease-in-out;
   }
+  :global(.pm-pin-count-going) {
+    opacity: 0;
+    animation: pm-pin-out 250ms ease-in-out;
+  }
+  /* The fade is on the child: MapLibre sets the marker element's own opacity inline. */
   :global(.pm-pin.leaving) {
     pointer-events: none;
+  }
+  :global(.pm-pin.leaving .pm-pin-frame) {
     opacity: 0;
-    transition: opacity 150ms ease-in;
+    transition: opacity 250ms ease-in-out;
   }
   @keyframes -global-pm-pin-in {
     from {
       opacity: 0;
     }
   }
+  @keyframes -global-pm-pin-out {
+    from {
+      opacity: 1;
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
-    :global(.pm-pin-frame) {
+    :global(.pm-pin-frame),
+    :global(.pm-pin.leaving .pm-pin-frame),
+    :global(.pm-pin img),
+    :global(.pm-pin-count),
+    :global(.pm-pin-count-going) {
       animation: none;
+      transition: none;
     }
   }
 </style>
