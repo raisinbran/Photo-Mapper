@@ -1,3 +1,10 @@
+<script module lang="ts">
+  /** Holding an arrow key passes photos by; only one stayed on this long is read in full. */
+  export const SETTLE_MS = 200;
+  /** Large reads run one at a time, so they never take both of the places thumbnails use. */
+  let reading: Promise<unknown> = Promise.resolve();
+</script>
+
 <script lang="ts">
   import { api, type Point } from './api';
   import { tooltip } from './tooltip';
@@ -35,18 +42,24 @@
       (b) => !stale && !sharp && put(b),
       () => {},
     );
-    api.photoView(id).then(
-      (b) => {
+    const timer = setTimeout(() => {
+      reading = reading.then(() => {
         if (stale) return;
-        sharp = true;
-        put(b);
-      },
-      (e) => {
-        if (!stale) problem = `Only the small preview is available: ${e}`;
-      },
-    );
+        return api.photoView(id).then(
+          (b) => {
+            if (stale) return;
+            sharp = true;
+            put(b);
+          },
+          (e) => {
+            if (!stale) problem = `Only the small preview is available: ${e}`;
+          },
+        );
+      });
+    }, SETTLE_MS);
     return () => {
       stale = true;
+      clearTimeout(timer);
       for (const u of made) URL.revokeObjectURL(u);
     };
   });

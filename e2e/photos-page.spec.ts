@@ -176,7 +176,7 @@ test('a click selects and deselects, Escape puts everything down, and a double c
   await tiles.nth(1).dblclick();
   const viewer = page.getByRole('dialog', { name: 'SYN_0002.jpg' });
   await expect(viewer).toBeVisible();
-  expect(await calls(page, 'photo_view')).toEqual([{ id: 2 }]);
+  await expect.poll(() => calls(page, 'photo_view')).toEqual([{ id: 2 }]);
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('dialog', { name: 'SYN_0003.jpg' })).toBeVisible();
   await page.keyboard.press('Escape');
