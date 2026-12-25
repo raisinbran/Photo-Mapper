@@ -6,6 +6,7 @@
   import Icon from './Icon.svelte';
   import { gridIndex, pick, selectAll, noSelection, type Selection } from './photoSelect';
   import RowThumb from './RowThumb.svelte';
+  import { tooltip } from './tooltip';
   import { ThumbCache } from './thumbCache';
 
   type Props = {
@@ -13,7 +14,7 @@
     flagged: SvelteSet<number>;
     selection: Selection;
     onchange: (s: Selection) => void;
-    /** Enter or a double click on a photo. */
+    /** Enter or a double click on a photo: look at it large. */
     onactivate: (id: number) => void;
   };
   let { items, flagged, selection, onchange, onactivate }: Props = $props();
@@ -80,10 +81,31 @@
   }
 
   function click(e: MouseEvent, id: number, toggle = false) {
-    onchange(pick(selection, order, id, { toggle: toggle || e.ctrlKey || e.metaKey, range: e.shiftKey }));
+    // The second click of a double click is not a second choice.
+    if (e.detail > 1) return;
+    const mod = toggle || e.ctrlKey || e.metaKey;
+    // A plain click on the only selected photo puts it down again.
+    if (!mod && !e.shiftKey && selection.ids.size === 1 && selection.ids.has(id)) {
+      onchange({ ids: new Set(), anchor: id, focus: id });
+      return;
+    }
+    onchange(pick(selection, order, id, { toggle: mod, range: e.shiftKey }));
+  }
+
+  function open(id: number) {
+    onchange(pick(selection, order, id, { toggle: false, range: false }));
+    onactivate(id);
+  }
+
+  /** A click between the pictures deselects, as in other photo apps. */
+  function background(e: MouseEvent) {
+    const t = e.target as Element;
+    if (selection.ids.size > 0 && !t.closest('[role="option"]')) onchange(noSelection);
   }
 </script>
 
+<!-- The listbox keys cover what a click on the background does (Escape). -->
+<!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
   class="viewport"
   bind:this={viewport}
@@ -96,6 +118,7 @@
   aria-multiselectable="true"
   aria-activedescendant={active}
   {onkeydown}
+  onclick={background}
 >
   <div class="spacer" style:height="{rows * rowH}px">
     {#each items.slice(first, last) as a, k (a.id)}
@@ -116,7 +139,7 @@
         aria-posinset={i + 1}
         aria-setsize={items.length}
         onclick={(e) => click(e, a.id)}
-        ondblclick={() => onactivate(a.id)}
+        ondblclick={() => open(a.id)}
       >
         <div class="picture" style:height="{imageH}px">
           <RowThumb cache={thumbs} id={a.id} rev={a.rev} fill />
@@ -124,6 +147,8 @@
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <span
             class="check"
+            use:tooltip={on ? 'Deselect' : 'Select'}
+            ondblclick={(e) => e.stopPropagation()}
             onclick={(e) => {
               e.stopPropagation();
               click(e, a.id, true);

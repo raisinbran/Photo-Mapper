@@ -27,15 +27,16 @@ describe('ClusterPreview', () => {
     await mounted.settle();
     expect(mounted.target.querySelectorAll('img')).toHaveLength(3);
     expect(mounted.target.textContent).toContain('3 photos');
-    expect(mounted.target.textContent).not.toContain('more not shown');
+    expect(mounted.target.textContent).not.toContain('+');
     expect(mounted.target.querySelector('.card')?.getAttribute('aria-hidden')).toBe('true');
   });
 
-  it('says how many photos are not pictured', async () => {
+  it('badges the last picture with the number of photos not pictured', async () => {
     const cache = new ThumbCache(async () => new ArrayBuffer(2));
     mounted = render(ClusterPreview, props(cache, 40));
     await mounted.settle();
-    expect(mounted.target.textContent).toContain('40 photos, 37 more not shown');
+    expect(mounted.target.textContent).toContain('40 photos');
+    expect(mounted.target.querySelector('.slot:last-child .more')?.textContent).toBe('+37');
   });
 
   it('marks a photo whose preview cannot be read without hiding the others', async () => {
