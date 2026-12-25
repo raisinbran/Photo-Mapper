@@ -27,9 +27,9 @@ Photos can stay in a cloud folder such as OneDrive or iCloud Drive. Import reads
 
 **Photos** shows every photo as a grid of pictures.
 
-- Click a photo to select it. Ctrl-click (Command-click on a Mac) or the circle on a picture adds or takes away one; Shift-click selects a run; **Select all** or Ctrl+A selects everything shown. The arrow keys move, Space adds or takes away, Enter shows the photo on the map and Escape clears the selection.
+- Click a photo to select it, and click it again to deselect it. Double-click it, or press Enter, to see it large. Ctrl-click (Command-click on a Mac) or the circle on a picture adds or takes away one; Shift-click selects a run; **Select all** or Ctrl+A selects everything shown. The arrow keys move, Space adds or takes away, and Escape clears the selection.
 - With photos selected, **Add to** puts them in a project or tag, and **Flag**, **Export…** and **Remove…** act on the selection. In a narrow window those three are under **More**.
-- The right-hand panel shows the selected photo's picture, date, camera and location, with **Show on map**, and its projects and tags. Click **×** to take the selection out of one.
+- The right-hand panel shows the selected photo's picture (click it to see it large), date, camera and location, with **Show on map**, and its projects and tags. Click **×** to take the selection out of one.
 - The left column lists **All photos**, **Flagged**, **No location**, **Original missing**, your projects and your tags. Choosing a project or tag sets the same filter the map uses. Filtering a selected photo out of sight unselects it.
 
 ## Explore the map and photo list
