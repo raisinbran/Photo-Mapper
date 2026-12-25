@@ -10,6 +10,8 @@
   --space-6: 32px;
 
   --text-xs: 12px;
+  /* The map credit only: under the 10px of Google's own. */
+  --text-credit: 9px;
   --text-sm: 13px;
   --text-md: 14px;
   --text-lg: 18px;

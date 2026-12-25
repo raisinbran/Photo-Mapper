@@ -1531,6 +1531,8 @@
   }
   /* The link credits. MapCredit's line scrolls inside itself, so its button's target is not clipped. */
   .credit p.links {
+    font-size: var(--text-credit);
+    line-height: 1.3;
     white-space: nowrap;
     overflow-x: auto;
   }
