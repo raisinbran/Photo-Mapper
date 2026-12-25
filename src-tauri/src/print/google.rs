@@ -16,8 +16,8 @@ pub const MAX_CAPTURES: usize = 600;
 pub const NAME: &str = "Google";
 /// Points per CSS pixel, which gives the captured credit line's size on screen.
 const PT_PER_CSS: f64 = 72.0 / 96.0;
-/// The credit line's printed size against its size on screen.
-const CREDIT_SCALE: f64 = 0.75;
+/// The credit line's printed size against its size on screen: Google's 10 px text prints at 5 pt.
+const CREDIT_SCALE: f64 = 2.0 / 3.0;
 const WHITE: [u8; 3] = [255, 255, 255];
 /// Edges of Google's map, in CSS pixels (top, right, bottom, left), that Google's own buttons,
 /// boxes and credit may cover; they are never printed as imagery. Google's "View larger map" box
@@ -1166,9 +1166,9 @@ mod tests {
         assert!(corner[2] > 150 && corner[0] < 60, "{corner:?}");
         let credit = scenes[0].map_credit.as_ref().unwrap();
         assert_eq!(credit.name, "Google");
-        // The data credit cut out of the 14 pixel bar, at three quarters of its screen size.
+        // The data credit cut out of the 14 pixel bar, at two thirds of its screen size.
         let wide = f64::from(data_credit(&plain().0).0.width());
-        assert_eq!(credit.size, [wide * 0.5625, 7.875]);
+        assert_eq!(credit.size, [wide * 0.5, 7.0]);
     }
 
     #[test]

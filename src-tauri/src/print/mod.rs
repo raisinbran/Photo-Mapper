@@ -887,7 +887,10 @@ impl Bar {
     fn new(scene: &Scene, v: &View) -> Bar {
         let usable = scene.page.size().0 - 2.0 * scene.page.margin_pt;
         let mpp = metres_per_point(v, v.mid_lat);
-        let length = nice_length(144f64.min(usable * 0.3) * mpp);
+        // A very tall area makes a map far narrower than the page; the bar has to fit on the map.
+        let map_w = v.map_box[2];
+        let room = (map_w - 60.0).max(map_w * 0.2);
+        let length = nice_length(144f64.min(usable * 0.3).min(room) * mpp);
         Bar {
             length,
             points: metres(length) / mpp,
@@ -1807,9 +1810,9 @@ mod tests {
             assert!(text.contains(&format!("({line}) Tj")), "{line}");
         }
         // A credit that cannot be printed in full is refused, never cut.
-        s.attribution = vec!["word ".repeat(60)];
+        s.attribution = vec!["word ".repeat(55), "word ".repeat(55)];
         assert!(render(&s).unwrap_err().to_string().contains("credit"));
-        s.attribution = vec!["Map data: ".to_string() + &"x".repeat(100)];
+        s.attribution = vec!["Map data: ".to_string() + &"x".repeat(150)];
         assert!(render(&s).unwrap_err().to_string().contains("credit"));
     }
 
