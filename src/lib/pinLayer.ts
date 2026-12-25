@@ -30,11 +30,35 @@ export function buildPinElement(): PinEntry {
 /** Puts the pin's count, picture and selection on its element. */
 export function fillPinElement(e: PinEntry, pin: Pin, url: string | undefined, selectedId: number | null): void {
   const count = pin.members.length;
-  e.badge.textContent = count > 1 ? String(count) : '';
-  e.badge.hidden = count === 1;
+  setCount(e, count > 1 ? String(count) : '');
   if (url && e.img.getAttribute('src') !== url) e.img.src = url;
   e.img.hidden = !e.img.getAttribute('src');
   e.el.classList.toggle('selected', pin.members.some((m) => m.id === selectedId));
+}
+
+/** How long an old count takes to fade away, as its CSS animation does. */
+export const COUNT_FADE_MS = 250;
+
+/**
+ * Shows the count, fading from the old number to the new one: the old one stays for the length of
+ * its fade, and the new one is a new element, so its own fade starts with it.
+ */
+function setCount(e: PinEntry, text: string): void {
+  const old = e.badge;
+  if (old.textContent === text) {
+    old.hidden = text === '';
+    return;
+  }
+  const next = document.createElement('span');
+  next.className = 'pm-pin-count';
+  next.textContent = text;
+  next.hidden = text === '';
+  old.after(next);
+  e.badge = next;
+  if (old.textContent) {
+    old.className = 'pm-pin-count-going';
+    setTimeout(() => old.remove(), COUNT_FADE_MS);
+  } else old.remove();
 }
 
 export type PinLayerOps<E> = {

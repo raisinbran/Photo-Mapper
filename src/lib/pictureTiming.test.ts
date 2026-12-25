@@ -107,7 +107,6 @@ function rig(overrides: Partial<TimingEnv<Cam>> = {}) {
     },
     reads: () => 0,
     hidden: () => hidden,
-    hoverOpen: () => false,
     onInput: (fn) => {
       input.add(fn);
       return () => input.delete(fn);

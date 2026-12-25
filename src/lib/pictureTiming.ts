@@ -40,7 +40,6 @@ export type TimingEnv<C> = {
   /** Preview requests the map pictures have made so far. */
   reads: () => number;
   hidden: () => boolean;
-  hoverOpen: () => boolean;
   /** Adds a listener for the person's own input on the map; returns its removal. */
   onInput: (fn: () => void) => () => void;
   /** True while this is still the live map the test started on. */
@@ -145,7 +144,6 @@ async function timing<C>(env: TimingEnv<C>, run: PictureRun, id: number): Promis
       stopped: () => {
         if (!run.stopped && !env.live()) run.stop('The map was closed while the test was running.');
         if (!run.stopped && env.hidden()) run.stop('The map was hidden while the test was running.');
-        if (!run.stopped && env.hoverOpen()) run.stop('A preview card opened while the test was running.');
         // Between its own moves the test never moves the camera, so any movement is someone else's.
         if (!run.stopped && m.isMoving()) run.stop('The map was moved while the test was running.', true);
         return run.stopped;

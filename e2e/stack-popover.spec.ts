@@ -7,7 +7,7 @@ test('clicking a spot that holds two photos opens the stack, and a pick selects 
   await expect(popover).toBeVisible();
   await expect(popover.getByRole('button')).toHaveCount(2);
   await expect(popover.locator('button img')).toHaveCount(2);
-  // It stays while the pointer is elsewhere, unlike a hover card, and points at the marker.
+  // It stays while the pointer is elsewhere, and points at the marker.
   const map = (await page.locator('.maplibregl-canvas').boundingBox())!;
   await page.mouse.move(map.x + 5, map.y + map.height - 5);
   await page.waitForTimeout(3000);
