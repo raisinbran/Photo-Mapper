@@ -528,12 +528,13 @@
   const POPOVER_HALF = 150;
   /** A pin's picture with its frame, in rem at size 1, and the pointer under it in px. */
   const PIN_REM = 3.5;
-  const PIN_TAIL_PX = 7;
+  /** The pointer under a pin, as `--pin-tail` sizes it. */
+  const pinTail = (size: number) => Math.max(9, size * 0.18);
   const pinSize = () => {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
     return (Number.isFinite(root) && root > 0 ? root : 16) * PIN_REM * pinScale;
   };
-  const pinHeight = () => pinSize() + PIN_TAIL_PX;
+  const pinHeight = () => pinSize() + pinTail(pinSize());
 
   /** The pin the pointer is over; its card goes if the pin does. */
   let pinUnderPointer: number | null = null;
@@ -1577,17 +1578,18 @@
      element's transform and position, so the look is all on its children. */
   :global(.pm-pin) {
     --pin: calc(3.5rem * var(--pin-scale, 1));
+    --pin-tail: max(9px, calc(var(--pin) * 0.18));
     cursor: pointer;
     width: var(--pin);
-    height: calc(var(--pin) + 7px);
-    filter: var(--shadow-bubble);
+    height: calc(var(--pin) + var(--pin-tail));
+    filter: var(--shadow-pin);
   }
   :global(.pm-pin-frame) {
     position: relative;
     width: var(--pin);
     height: var(--pin);
     padding: 3px;
-    border-radius: var(--radius-control);
+    border-radius: calc(var(--pin) * 0.13);
     background: var(--color-pin-frame);
     animation: pm-pin-in 150ms ease-out;
   }
@@ -1595,9 +1597,10 @@
     content: '';
     position: absolute;
     left: 50%;
-    top: 100%;
+    /* A pixel under the frame, so no seam shows between the two. */
+    top: calc(100% - 1px);
     transform: translateX(-50%);
-    border: 7px solid transparent;
+    border: calc(var(--pin-tail) + 1px) solid transparent;
     border-bottom: 0;
     border-top-color: var(--color-pin-frame);
   }
@@ -1606,7 +1609,7 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    border-radius: 3px;
+    border-radius: calc(var(--pin) * 0.13 - 3px);
   }
   :global(.pm-pin.selected .pm-pin-frame) {
     background: var(--color-accent);
@@ -1617,17 +1620,13 @@
   /* The number of photos, in the picture's lower left corner, as in Photos on a Mac. */
   :global(.pm-pin-count) {
     position: absolute;
-    left: 5px;
+    left: 7px;
     bottom: 5px;
-    min-width: 1.25rem;
-    padding: 0 var(--space-1);
-    border-radius: var(--radius-control);
-    background: var(--color-accent);
-    color: var(--color-on-accent);
-    font-size: var(--text-xs);
-    font-weight: 600;
-    line-height: 1.25rem;
-    text-align: center;
+    color: var(--color-pin-count);
+    font-size: var(--text-sm);
+    font-weight: 700;
+    line-height: 1;
+    text-shadow: var(--shadow-pin-count);
   }
   :global(.pm-pin.leaving) {
     pointer-events: none;
