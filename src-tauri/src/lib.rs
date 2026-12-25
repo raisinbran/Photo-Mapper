@@ -21,6 +21,7 @@ mod relink;
 mod remove;
 mod restore;
 mod snapshot;
+mod spike;
 #[cfg(test)]
 mod test_support;
 mod thumbs;
@@ -2123,6 +2124,9 @@ pub fn run() {
             let _window = window.build()?;
             #[cfg(windows)]
             window_icon::keep_sized(&_window)?;
+            if let Some(out) = std::env::var_os("PM_CAPTURE_SPIKE") {
+                spike::run(app.handle().clone(), out.into());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
