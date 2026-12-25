@@ -10,6 +10,8 @@
   --space-6: 32px;
 
   --text-xs: 12px;
+  /* The map credit only: under the 10px of Google's own. */
+  --text-credit: 9px;
   --text-sm: 13px;
   --text-md: 14px;
   --text-lg: 18px;
@@ -24,6 +26,8 @@
   /* Room for MapLibre's zoom buttons at the map's top left: a 10 px margin and 29 px of buttons. Panels over the top of the map keep this far in from each side, so they never cover the buttons and stay centred. */
   --map-controls-inset: 40px;
   --control-height: 30px;
+  /* The focus ring's width and offset: scrolling boxes keep this much room around their controls. */
+  --focus-room: 4px;
   --caret-size: 6px;
   --caret-image:
     linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%),
@@ -59,6 +63,8 @@
   --color-paper: #ffffff;
   --color-paper-text: #16181d;
   --color-drawing: #d9480f;
+  /* A photo pin's frame: white on any map, in either theme. */
+  --color-pin-frame: #ffffff;
   --color-focus: #0077b6;
   --color-ok: #16703b;
   --color-warning: #8a5a00;
@@ -89,6 +95,8 @@
   --color-paper: #ffffff;
   --color-paper-text: #16181d;
   --color-drawing: #d9480f;
+  /* A photo pin's frame: white on any map, in either theme. */
+  --color-pin-frame: #ffffff;
   --color-focus: #20b8f0;
   --color-ok: #57c98a;
   --color-warning: #f0b232;

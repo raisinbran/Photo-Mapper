@@ -1,4 +1,4 @@
-import { test, expect, openApp, clickPhotoOnMap } from './app';
+import { test, expect, openApp, clickPhotoOnMap, PIN_MIDDLE } from './app';
 import type { Locator } from '@playwright/test';
 
 /** Middle of the pointer minus middle of the target, in px. */
@@ -42,7 +42,7 @@ test("a photo card's pointer aims at its marker", async ({ page }) => {
   const map = (await page.locator('.maplibregl-canvas').boundingBox())!;
   const x = map.x + map.width / 2;
   await page.mouse.move(x + 60, map.y + map.height / 2 + 60);
-  await page.mouse.move(x, map.y + map.height / 2);
+  await page.mouse.move(x, map.y + map.height / 2 - PIN_MIDDLE);
   const card = page.locator('.hover');
   await expect(card).toBeVisible();
   expect(Math.abs(await offCentre(card, x))).toBeLessThan(2);
@@ -67,15 +67,15 @@ test('a switched-off Zoom to drawing still says why', async ({ page }) => {
   await expect(tip).toBeHidden();
 });
 
-test('Photo size changes the pictures on the map and is kept', async ({ page }) => {
+test('Pin size changes the pins on the map and is kept', async ({ page }) => {
   await openApp(page);
-  const picture = page.locator('.pm-thumb').first();
+  const picture = page.locator('.pm-pin').first();
   await expect(picture).toBeVisible();
   const width = async () => (await picture.boundingBox())!.width;
-  expect(await width()).toBeCloseTo(64, 0);
-  const slider = page.getByRole('slider', { name: 'Photo size' });
+  expect(await width()).toBeCloseTo(56, 0);
+  const slider = page.getByRole('slider', { name: 'Pin size' });
   await slider.fill('1.4');
-  await expect.poll(width).toBeCloseTo(89.6, 0);
+  await expect.poll(width).toBeCloseTo(78.4, 0);
   await page.reload();
   await expect(slider).toHaveValue('1.4');
 });

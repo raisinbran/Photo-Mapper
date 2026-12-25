@@ -18,6 +18,8 @@ export type Point = {
   camera: string | null;
   /** Calendar date the camera printed (YYYY-MM-DD). No time zone is applied or assumed. */
   taken: string | null;
+  /** The camera's date and time text, to order photos taken on one day. */
+  takenAt?: string | null;
 };
 
 export type PointSource = 'photos' | 'fixtures';
@@ -477,7 +479,7 @@ export const api = {
   stageRestore: () => invoke<{ photos: number; tempLeft: string | null } | null>('stage_restore'),
   discardRestore: () => invoke<void>('discard_restore'),
   listRoots: () => invoke<RootInfo[]>('list_roots'),
-  /** Opens the native picker for an ASCII DXF; resolves to null when closed without choosing. */
+  /** Opens the native picker for a drawing; resolves to null when closed without choosing. */
   importDrawing: () => invoke<{ id: number; created: boolean } | null>('import_drawing'),
   listDrawings: () => invoke<DrawingInfo[]>('list_drawings'),
   drawingGeometry: (id: number) => invoke<DrawingFeature[]>('drawing_geometry', { id }),
@@ -513,6 +515,8 @@ export const api = {
   openOsmCopyright: () => invoke<void>('open_osm_copyright'),
   /** JPEG bytes of a small preview, made from the original on first use and then cached. */
   thumbnail: (id: number) => invoke<ArrayBuffer>('thumbnail', { id }),
+  /** A larger JPEG for the photo viewer, read from the original each time. */
+  photoView: (id: number) => invoke<ArrayBuffer>('photo_view', { id }),
   /** Composes the page from the library; refused if anything differs from what was shown. */
   preparePrint: (request: PrintRequest) => invoke<PrintPreview>('prepare_print', { request }),
   /** Saves the previewed page through the native dialog; null when the person cancels. */

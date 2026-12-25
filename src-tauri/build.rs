@@ -17,6 +17,7 @@ const COMMANDS: &[&str] = &[
     "cancel_export",
     "check_files",
     "thumbnail",
+    "photo_view",
     "online_maps",
     "set_online_maps",
     "online_tile",
