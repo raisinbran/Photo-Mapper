@@ -4,34 +4,27 @@ Status: required map print/PDF feature. Owner identifies printable satellite/aer
 
 ## Owner requirements (recorded 2026-12-25)
 
-These override the proposed behavior below where they differ. Quotes dated 2026-12-25 are the owner's words as received. Quotes dated 2026-12-17, 18 and 21 reached the repository through another planning agent's (Claude Duet's) summary of the project chat and have not been re-read at source.
+These override the proposed behavior below where they differ. This section holds only the owner's own words or choices as received on 2026-12-25. Earlier wording that could not be checked at source is kept apart, under "Reported, not confirmed".
 
-### Layout items
+### Confirmed
 
-- 2026-12-17: "I hope the PDF has more customization options such as title, print date and/or last revised date, user logo on bottom left or bottom right, and caption box (and all of these are optional for the user; and possible these elements having a customizable position in the PDF), and the size of the PDF paper/page e.g. ANSI A, B, C, D, 8.5x11, 11x17, A4, B3, etc (with the map scaling correspondingly to the paper size). These should all be available in the dedicated PDF export menu."
-- 2026-12-25 (point 14): "this includes at least 1 custom logo (typ placed on bottom left corner or bottom right corner of sheet), photo timespan range, print date, etc."
+- Point 14: "It appears several requested features of the PDF publisher are entirely missing now....... uh ok? pretty sure this was explicitly documented and affirmed by you earlier too. this includes at least 1 custom logo (typ placed on bottom left corner or bottom right corner of sheet), photo timespan range, print date, etc."
+- Point 25: "why are there only 5 available paper sizes in Publish? There were way, way more that we agreed to..."
+- Point 11: "The North arrow should be in the map window of the pdf, typically in the top right corner and ideally smart enough to not overlap photo pins in which case it can choose the top left corner or bottom left corner, with some leeway for some minor offset if none of those corner positions are perfectly clear. Obviously, this should not actually touch the borders/edges of the map, but have a bit of spacing in between."
+- Point 13: "map credits in the PDF are unacceptably long. Also, they should be in the bottom left or bottom right corners of the map, not outside the map."
+- Later, on credits and the scale bar: "Credits can occupy the very bottom right corner, with the scale bar somewhat above it (justified to the right side of the map window, of course)"
+- Point 24: "there MUST be a way for the map view to be rotated and for the map in the PDF to be rotated too". Print bounds "should be freely rotatable and somewhat freely sizable".
+- Later, on rotation: "If you think this is not practical to implement, that is fine; but it MUST be possible to rotate the map in the publisher/output PDF."
 
-So: title, print date, last revised date (separate from print date), logo, caption box and photo date range. Each can be switched off, and the user can choose positions.
+### Reported, not confirmed
 
-### Paper
+Another planning agent (Claude Duet) summarised these from the project chat, and the owner passed that summary on. The wording and dates have not been re-read at source, so none is quoted here as the owner's. Confirm each before relying on it.
 
-- 2026-12-18: "the sizes I named were only examples and not an exhaustive list. You should include all standard sizes used for construction and engineering in north america and globally. There should also be a custom size option for the user to manually input."
-- The user controls portrait or landscape and margins (0.25 to 1.25 in, and metric equivalents).
-
-### The map on the page
-
-- 2026-12-21: "The map is the centerpiece of this app and any PDF/print".
-- 2026-12-17: "Stop taking valuable real estate from the actual map, the whole point of this app"
-- 2026-12-18: "You can only either show credits in the bottom right of the map or in the bottom right of the PDF. You are forbidden from showing similar credits twice in both locations." and "Credits would be better on the bottom right of the map."
-- 2026-12-25 (later, controls): credits in the very bottom right corner of the map, with the scale bar somewhat above them, right-justified. Paraphrase of the owner's answer.
-- 2026-12-25 (points 11 to 13): the north arrow, scale bar and credits are inside the map, spaced from its edges; the arrow is typically top right and moves to another corner, or slightly off it, to avoid photo pins; the credits are much shorter.
-- 2026-12-25 (point 24): "there MUST be a way for the map view to be rotated and for the map in the PDF to be rotated too". Print areas are freely rotatable and "somewhat freely sizable".
-- 2026-12-25 (later, comment on the scope document): "If you think this is not practical to implement, that is fine; but it MUST be possible to rotate the map in the publisher/output PDF." Rotation in Publish and the PDF is required; turning the on-screen map is wanted but may be left out if impractical.
-
-### Preview and other rules
-
-- 2026-12-18: "User should always have a visual reference, even if blurry and rough, rather than relying on trial-and-error / guessing."
-- Menus show labels and controls only; explanations go in Help. A print is not refused because there are several credit lines.
+- 2026-12-17: title, print date and last revised date, logo, caption box, each optional and possibly positionable; paper sizes such as ANSI A to D, 8.5x11, 11x17, A4 and B3, with the map scaling to the paper; all in the PDF export menu.
+- 2026-12-18: all standard construction and engineering sizes, North American and global, plus a custom size.
+- 2026-12-17 and 21: the map is the centre of the app and of any print, and page items should not take space from it.
+- 2026-12-18: credits appear once, bottom right of the map; a preview is always visible.
+- Undated: the user controls orientation and margins (0.25 to 1.25 in, and metric); menus show labels and controls only; a print is not refused for having several credit lines.
 
 ### Agent proposals, not confirmed by the owner
 
