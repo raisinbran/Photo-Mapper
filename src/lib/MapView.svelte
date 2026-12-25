@@ -620,7 +620,7 @@
   function fill(e: MapPin, pin: Pin) {
     const p = pin.members[0];
     fillPinElement(e, pin, thumbs.peek(p.id, p.rev), selectedId);
-    e.el.style.zIndex = String(100000 - pin.rank);
+    e.el.style.zIndex = String(pin.front);
   }
 
   /** Every pin for the view's zoom and turn; only those in sight get an element. */
@@ -1576,6 +1576,10 @@
     place-content: center;
     text-align: center;
     color: var(--color-danger);
+  }
+  /* The pins stack among themselves here, under the map's cards and controls. */
+  :global(.maplibregl-canvas-container) {
+    isolation: isolate;
   }
   /* A photo pin: the picture in a frame, with a pointer down to the place. MapLibre owns the
      element's transform and position, so the look is all on its children. */

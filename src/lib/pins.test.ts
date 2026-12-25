@@ -38,6 +38,36 @@ describe('layoutPins', () => {
     expect(layoutPins(pts, { ...view, bearing: 45 })).toHaveLength(1);
   });
 
+  it('puts the pin lower on screen in front, whichever came first', () => {
+    const north = at(1, 0, deg(40));
+    const south = at(2, 0, 0);
+    for (const order of [[north, south], [south, north]]) {
+      const front = new Map(layoutPins(order, view).map((p) => [p.id, p.front]));
+      expect(front.get(2)!).toBeGreaterThan(front.get(1)!);
+    }
+    // Turned half round, the northern one is the lower on screen.
+    const turned = new Map(layoutPins([north, south], { ...view, bearing: 180 }).map((p) => [p.id, p.front]));
+    expect(turned.get(1)!).toBeGreaterThan(turned.get(2)!);
+  });
+
+  it('never leaves a pin more than half hidden by the pins in front', () => {
+    const pts = Array.from({ length: 300 }, (_, i) => at(i, ((i * 37) % 101) * deg(4), ((i * 53) % 89) * deg(4)));
+    const pins = layoutPins(pts, view);
+    const world = 512 * 2 ** view.zoom;
+    const xy = (p: { lon: number; lat: number }) => worldPx(p.lon, p.lat, world);
+    for (const back of pins) {
+      let hidden = 0;
+      for (const over of pins) {
+        if (over.front <= back.front) continue;
+        const [ax, ay] = xy(back);
+        const [bx, by] = xy(over);
+        hidden += (Math.max(0, view.size - Math.abs(ax - bx)) * Math.max(0, view.size - Math.abs(ay - by))) / view.size ** 2;
+      }
+      expect(hidden).toBeLessThanOrEqual(0.5 + 1e-9);
+    }
+    expect(pins.length).toBeGreaterThan(5);
+  });
+
   it('gives every photo to exactly one pin', () => {
     const pts = Array.from({ length: 500 }, (_, i) => at(i, ((i * 37) % 101) * deg(5), ((i * 53) % 89) * deg(5)));
     const ids = layoutPins(pts, view).flatMap((p) => p.members.map((m) => m.id));

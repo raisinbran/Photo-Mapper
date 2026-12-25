@@ -5,7 +5,7 @@ import type { Pin } from './pins';
 
 describe('a pin count that changes', () => {
   const photo = (id: number) => ({ id, lon: 0, lat: 0, rev: null, label: `p${id}` }) as Pin['members'][number];
-  const pin = (n: number): Pin => ({ id: 1, lon: 0, lat: 0, rank: 0, members: Array.from({ length: n }, (_, i) => photo(i + 1)) });
+  const pin = (n: number): Pin => ({ id: 1, lon: 0, lat: 0, front: 1, members: Array.from({ length: n }, (_, i) => photo(i + 1)) });
 
   it('keeps the old number for its fade beside the new one', () => {
     vi.useFakeTimers();
