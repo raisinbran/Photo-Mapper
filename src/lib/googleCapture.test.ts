@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, type GooglePagePlan, type PrintRequest } from './api';
-import { captureGoogle, needsCapture, OVERLAP, PAGES_AHEAD, planShots, STOPPED, viewBounds, type GoogleHost, type Shot } from './googleCapture';
+import { captureGoogle, needsCapture, OVERLAP, PAGES_AHEAD, PAUSED, planShots, STOPPED, viewBounds, type GoogleHost, type Shot } from './googleCapture';
 
 vi.mock('./api', () => ({ api: { planGooglePrint: vi.fn(), showGoogleView: vi.fn(), captureGoogleView: vi.fn(), endGooglePrint: vi.fn() } }));
 
@@ -137,7 +137,7 @@ describe('captureGoogle', () => {
 
   it("takes each page's pictures in order for its capture, names that capture in the print, then closes the view", async () => {
     plan.mockResolvedValue(started([town, { ...town, west: -73.89, east: -73.87 }]));
-    show.mockResolvedValue(true);
+    show.mockResolvedValue('ready');
     capture.mockResolvedValue(true);
     const { h, notes } = host();
     const r = req();
@@ -160,19 +160,31 @@ describe('captureGoogle', () => {
 
   it('looks at a view again while it is still drawing, before moving on', async () => {
     plan.mockResolvedValue(started([town]));
-    show.mockResolvedValue(true);
+    show.mockResolvedValue('ready');
     capture.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true);
     await captureGoogle(host().h, { print: req() });
-    expect(capture).toHaveBeenCalledTimes(shown().length + 2);
+    // Each new look first makes sure the view still shows the picture.
+    expect(capture).toHaveBeenCalledTimes(show.mock.calls.length);
     const bounds = capture.mock.calls.map((c) => c[0].bounds);
     expect(bounds[1]).toEqual(bounds[0]);
     expect(bounds[2]).toEqual(bounds[0]);
     expect(bounds[3]).not.toEqual(bounds[0]);
   });
 
+  it('waits, saying so, while the app is covered or minimized', async () => {
+    plan.mockResolvedValue(started([town]));
+    show.mockResolvedValueOnce('hidden').mockResolvedValueOnce('hidden').mockResolvedValue('ready');
+    capture.mockResolvedValue(true);
+    const { h, notes } = host();
+    await captureGoogle(h, { print: req() });
+    expect(notes.filter((n) => n === PAUSED)).toHaveLength(2);
+    expect(show.mock.calls[2][0]).toEqual(show.mock.calls[0][0]);
+    expect(capture).toHaveBeenCalledTimes(show.mock.calls.length - 2);
+  });
+
   it('names the next pictures to load ahead, across pages, up to the limit', async () => {
     plan.mockResolvedValue(started([town, { ...town, west: -73.89, east: -73.87 }]));
-    show.mockResolvedValue(true);
+    show.mockResolvedValue('ready');
     capture.mockResolvedValue(true);
     await captureGoogle(host().h, { print: req() });
     const all = shown();
@@ -182,7 +194,7 @@ describe('captureGoogle', () => {
 
   it("captures Google's terrain map no deeper than its own last step", async () => {
     plan.mockResolvedValue(started([town]));
-    show.mockResolvedValue(true);
+    show.mockResolvedValue('ready');
     capture.mockResolvedValue(true);
     const r = { title: 'T', imagery: { source: 'google-terrain', planPrints: false } } as unknown as PrintRequest;
     await captureGoogle(host().h, { print: r });
@@ -196,7 +208,7 @@ describe('captureGoogle', () => {
 
   it("stops with a message when Google's map does not load, and still closes the view", async () => {
     plan.mockResolvedValue(started([town]));
-    show.mockResolvedValue(false);
+    show.mockResolvedValue('waiting');
     const { h, notes } = host();
     const r = req();
     await expect(captureGoogle(h, { print: r })).rejects.toMatch(/did not finish loading/);
@@ -208,7 +220,7 @@ describe('captureGoogle', () => {
 
   it('stops at the next picture once nobody wants them', async () => {
     plan.mockResolvedValue(started([town]));
-    show.mockResolvedValue(true);
+    show.mockResolvedValue('ready');
     const { h, stop } = host();
     capture.mockImplementation(async () => {
       stop();
@@ -221,7 +233,7 @@ describe('captureGoogle', () => {
 
   it('runs one capture at a time, and a failed one does not block the next', async () => {
     plan.mockResolvedValue(started([town]));
-    show.mockResolvedValueOnce(false).mockResolvedValue(true);
+    show.mockResolvedValueOnce('waiting').mockResolvedValue('ready');
     capture.mockResolvedValue(true);
     const first = captureGoogle(host().h, { print: req() });
     const second = captureGoogle(host().h, { print: req() });

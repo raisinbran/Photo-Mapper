@@ -15,6 +15,14 @@ const SHOWN_MS = 300;
 
 type Page = { el: HTMLIFrameElement; loadedAt?: number; shownAt?: number };
 const pages = new Map<string, Page>();
+/** When the view last came back into sight; a page needs its time to draw again from then. */
+let seenSince = 0;
+
+// A web view draws nothing while its window is covered or minimized, so nothing shown then counts.
+document.addEventListener('visibilitychange', () => {
+  seenSince = performance.now();
+  for (const page of pages.values()) page.shownAt = undefined;
+});
 
 function load(src: string, cut: number): Page {
   const el = document.createElement('iframe');
@@ -34,9 +42,10 @@ function load(src: string, cut: number): Page {
 
 /**
  * Loads the pages for `shots`, shows the first once it has had time to draw, and says whether its
- * picture can be taken. The others load ahead unseen; pages no longer asked for are dropped.
+ * picture can be taken, or 'hidden' while the view is not drawn at all. The others load ahead
+ * unseen; pages no longer asked for are dropped.
  */
-function show(map: GoogleMap, shots: Shot[]): boolean {
+function show(map: GoogleMap, shots: Shot[]): boolean | 'hidden' {
   const cut = leftCut(window.innerWidth);
   const wanted = shots.map((s) => embedViewAt(map, s.lat, s.lng, s.zoom, cut, EMBED_TOP_CUT).src);
   for (const [src, page] of pages) {
@@ -48,7 +57,8 @@ function show(map: GoogleMap, shots: Shot[]): boolean {
   for (const src of wanted) if (!pages.has(src)) pages.set(src, load(src, cut));
   const current = pages.get(wanted[0]);
   const now = performance.now();
-  if (current?.loadedAt === undefined || now < current.loadedAt + DRAW_MS) return false;
+  if (document.hidden) return 'hidden';
+  if (current?.loadedAt === undefined || now < Math.max(current.loadedAt, seenSince) + DRAW_MS) return false;
   if (current.shownAt === undefined) {
     for (const page of pages.values()) {
       page.shownAt = undefined;
@@ -60,4 +70,9 @@ function show(map: GoogleMap, shots: Shot[]): boolean {
   return now - current.shownAt >= SHOWN_MS;
 }
 
-(window as unknown as { pmShow: typeof show }).pmShow = show;
+/** Whether the page just pictured has stayed on screen since it was shown. */
+function steady(): boolean {
+  return !document.hidden && [...pages.values()].some((page) => page.shownAt !== undefined);
+}
+
+Object.assign(window, { pmShow: show, pmSteady: steady });

@@ -72,7 +72,7 @@
       usable: [0, 0, request.frame.map[2], request.frame.map[3]],
     }),
     // window.__pm.googleShowMs makes each picture slow, so a test can act during a capture.
-    show_google_view: () => new Promise((r) => setTimeout(() => r(true), window.__pm.googleShowMs || 0)),
+    show_google_view: () => new Promise((r) => setTimeout(() => r('ready'), window.__pm.googleShowMs || 0)),
     capture_google_view: () => true,
     end_google_print: () => null,
     thumbnail: () =>

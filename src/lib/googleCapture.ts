@@ -151,6 +151,7 @@ export interface GoogleHost {
 }
 
 export const STOPPED = "Capturing Google's map was stopped.";
+export const PAUSED = 'Capturing is paused while Photo Mapper is covered or minimized. Bring it to the front to continue.';
 
 /** One capture at a time: a second one waits, as starting it would end the first. */
 let turn: Promise<unknown> = Promise.resolve();
@@ -197,19 +198,19 @@ async function capture(
       for (const [k, shot] of shots.entries()) {
         if (host.stopped()) throw STOPPED;
         const which = pages.length > 1 ? ` for page ${index + 1} of ${pages.length}` : '';
-        host.capturing(`Capturing Google's map${which}, picture ${k + 1} of ${shots.length}. Keep the app open.`);
+        const note = `Capturing Google's map${which}, picture ${k + 1} of ${shots.length}. Keep the app open.`;
         const { bounds, off } = viewBounds(map, shot, [width, height], started.usable);
         if (off) {
           throw `Google's map could not be moved over all of page ${index + 1}, which reaches too near the top or foot of the map. Publish an area nearer the equator.`;
         }
-        const loaded = await api.showGoogleView({ session, shots: all.slice(taken, taken + 1 + PAGES_AHEAD) });
+        const view = { session, shots: all.slice(taken, taken + 1 + PAGES_AHEAD) };
         taken += 1;
-        if (!loaded) {
-          throw "Google's map did not finish loading. Check the connection, or untick \"Include the map imagery\" and make the page again.";
-        }
+        await shown(host, view, note);
         // Native code looks until two pictures in a row are the same, and ends the looking itself.
         while (!(await api.captureGoogleView({ session, page: index, frame, bounds }))) {
           await new Promise((r) => setTimeout(r, LOOK_AGAIN_MS));
+          // The window may have been covered or minimized, which the view waits out.
+          await shown(host, view, note);
         }
       }
     }
@@ -217,5 +218,19 @@ async function capture(
   } finally {
     host.capturing(null);
     await api.endGooglePrint();
+  }
+}
+
+/** Waits until the view shows the picture to take, however long the app stays out of sight. */
+async function shown(host: GoogleHost, view: Parameters<typeof api.showGoogleView>[0], note: string): Promise<void> {
+  for (;;) {
+    if (host.stopped()) throw STOPPED;
+    host.capturing(note);
+    const answer = await api.showGoogleView(view);
+    if (answer === 'ready') return;
+    if (answer === 'waiting') {
+      throw "Google's map did not finish loading. Check the connection, or untick \"Include the map imagery\" and make the page again.";
+    }
+    host.capturing(PAUSED);
   }
 }

@@ -1352,10 +1352,15 @@ struct GoogleShow {
 /// Longest wait for Google's page for one view to load and draw.
 const GOOGLE_PAGE_WAIT: Duration = Duration::from_secs(22);
 
-/// Has the view show the next picture of a print over Google's map; false when Google's page did
-/// not load in time. Checked while waiting, so a print ended or turned off meanwhile stops.
+/// Has the view show the next picture of a print over Google's map. Answers `Waiting` when
+/// Google's page did not load in time, and `Hidden` at once while the window is covered or
+/// minimized, for the window to ask again. Checked while waiting, so a print ended or turned off
+/// meanwhile stops.
 #[tauri::command]
-async fn show_google_view(app: tauri::AppHandle, request: GoogleShow) -> CmdResult<bool> {
+async fn show_google_view(
+    app: tauri::AppHandle,
+    request: GoogleShow,
+) -> CmdResult<google_view::Shown> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let shots = serde_json::to_string(&request.shots).map_err(|e| e.to_string())?;
@@ -1375,12 +1380,16 @@ async fn show_google_view(app: tauri::AppHandle, request: GoogleShow) -> CmdResu
                 }
                 session.source().to_string()
             };
-            if google_view::show(&google_view::get(&app)?, &source, &shots)? {
-                return Ok(true);
+            match google_view::show(&google_view::get(&app)?, &source, &shots)? {
+                google_view::Shown::Ready => return Ok(google_view::Shown::Ready),
+                google_view::Shown::Hidden => {
+                    std::thread::sleep(Duration::from_millis(250));
+                    return Ok(google_view::Shown::Hidden);
+                }
+                google_view::Shown::Waiting => std::thread::sleep(Duration::from_millis(50)),
             }
-            std::thread::sleep(Duration::from_millis(50));
         }
-        Ok(false)
+        Ok(google_view::Shown::Waiting)
     })
     .await
     .map_err(|e| format!("Showing Google's map stopped unexpectedly: {e}"))?
@@ -1409,6 +1418,10 @@ async fn capture_google_view(app: tauri::AppHandle, capture: GoogleCapture) -> C
     }
     let shot = snapshot::take(&google_view::get(&app)?).await?;
     tauri::async_runtime::spawn_blocking(move || {
+        // Covered or minimized while the picture was taken: it may be blank, so it is not counted.
+        if !google_view::steady(&google_view::get(&app)?)? {
+            return Ok(false);
+        }
         let state = app.state::<AppState>();
         let mut slot = state
             .google_print

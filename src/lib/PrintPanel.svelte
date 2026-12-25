@@ -33,6 +33,7 @@
     planPrints = $bindable(),
     request,
     before,
+    capturing = false,
     onareas,
     ondismiss,
     layout = null,
@@ -60,6 +61,8 @@
      * the request); throws why it failed. A `draft` takes fewer pictures.
      */
     before?: (r: PrintRequest, draft: boolean) => Promise<void>;
+    /** Google's map is being captured, which leaving Publish stops. */
+    capturing?: boolean;
     /** Switches to printing several saved areas into one file. */
     onareas: () => void;
     ondismiss: () => void;
@@ -286,7 +289,7 @@
     {#if stage === 'done'}
       <button class="btn primary" onclick={ondismiss}>Dismiss</button>
     {:else}
-      <button class="btn" onclick={ondismiss} disabled={busy}>Cancel</button>
+      <button class="btn" onclick={ondismiss} disabled={busy && !capturing}>Cancel</button>
       <button class="btn primary" onclick={save} disabled={!canSave}>Save PDF…</button>
     {/if}
   </header>

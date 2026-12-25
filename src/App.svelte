@@ -1088,6 +1088,7 @@
               bind:planPrints={maptilerPrints}
               request={printRequest}
               before={(r, draft) => beforePrint({ print: r }, draft)}
+              capturing={captureNote !== null}
               onareas={() => (printMode = 'areas')}
               ondismiss={closePrint}
               layout={printLayout}
@@ -1114,6 +1115,7 @@
                 if (b && permits(mapScope, b as Basemap)) basemap = b as Basemap;
               }}
               before={(r) => beforePrint({ publish: r })}
+              capturing={captureNote !== null}
               onsingle={() => (printMode = 'view')}
               picker={mapPicker}
               tools={publishTools}
@@ -1430,7 +1432,8 @@
   }
   .capture-note {
     position: fixed;
-    bottom: var(--space-2);
+    /* Above the buttons under the Publish page. */
+    bottom: calc(var(--control-height) + var(--space-card-gap) * 3 + var(--space-2));
     left: 50%;
     transform: translateX(-50%);
     z-index: 4;
