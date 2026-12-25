@@ -31,42 +31,29 @@ fn trial(app: &AppHandle, out: &std::path::Path, log: &mut String) -> Result<(),
     let main = app.get_webview_window("main").ok_or("no main window")?;
     main.set_position(LogicalPosition::new(60.0, 60.0)).map_err(text)?;
     main.set_size(LogicalSize::new(1200.0, 760.0)).map_err(text)?;
-    let host = app.get_window("main").ok_or("no main window")?;
-    let page = || WebviewUrl::App("spike.html".into());
-    for case in ["front", "borderless", "child-shown", "child-outside"] {
-        let (webview, window) = if case.starts_with("child") {
-            let x = if case == "child-shown" { 0.0 } else { 4000.0 };
-            // A second web view inside the app's own window: in view, or past its right edge.
-            let child = host
-                .add_child(
-                    tauri::webview::WebviewBuilder::new(format!("spike-{case}"), page()),
-                    LogicalPosition::new(x, 0.0),
-                    LogicalSize::new(900.0, 620.0),
-                )
-                .map_err(text)?;
-            (child, None)
-        } else {
-            let mut builder = WebviewWindowBuilder::new(app, format!("spike-{case}"), page())
-                .title("Capture trial")
-                .inner_size(900.0, 620.0)
-                .focused(case == "front");
-            builder = if case == "borderless" {
-                // No title bar: macOS does not pull such a window back onto the screen.
-                builder.decorations(false).shadow(false).skip_taskbar(true).position(-20000.0, -20000.0)
-            } else {
-                builder.position(100.0, 100.0)
-            };
-            let window = builder.build().map_err(text)?;
-            (window.as_ref().clone(), Some(window))
+    for case in ["front", "covered", "offscreen", "hidden"] {
+        let mut builder = WebviewWindowBuilder::new(app, format!("spike-{case}"), WebviewUrl::App("spike.html".into()))
+            .title("Capture trial")
+            .inner_size(900.0, 620.0)
+            .focused(case == "front");
+        builder = match case {
+            "offscreen" => builder.position(-20000.0, -20000.0),
+            "hidden" => builder.position(100.0, 100.0).visible(false),
+            _ => builder.position(100.0, 100.0),
         };
+        let window = builder.build().map_err(text)?;
+        if case == "covered" {
+            std::thread::sleep(Duration::from_secs(1));
+            main.set_focus().map_err(text)?;
+        }
         std::thread::sleep(Duration::from_secs(2));
         let mut pictures = Vec::new();
         for (i, url) in PLACES.iter().enumerate() {
-            webview
+            window
                 .eval(format!("document.querySelector('iframe').src = '{url}'"))
                 .map_err(text)?;
             std::thread::sleep(LOAD);
-            match tauri::async_runtime::block_on(crate::snapshot::take(&webview)) {
+            match tauri::async_runtime::block_on(crate::snapshot::take(window.as_ref())) {
                 Ok(img) => {
                     img.save(out.join(format!("{case}-{i}.png"))).map_err(|e| e.to_string())?;
                     let _ = writeln!(
@@ -75,7 +62,7 @@ fn trial(app: &AppHandle, out: &std::path::Path, log: &mut String) -> Result<(),
                         img.width(),
                         img.height(),
                         commonest(&img) * 100.0,
-                        window.as_ref().and_then(|w| w.outer_position().ok()),
+                        window.outer_position().ok(),
                     );
                     pictures.push(img);
                 }
@@ -92,10 +79,7 @@ fn trial(app: &AppHandle, out: &std::path::Path, log: &mut String) -> Result<(),
                 changed as f64 * 100.0 / f64::from(a.width() * a.height())
             );
         }
-        match window {
-            Some(w) => w.close().map_err(text)?,
-            None => webview.close().map_err(text)?,
-        }
+        window.close().map_err(text)?;
     }
     Ok(())
 }
