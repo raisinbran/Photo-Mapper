@@ -6,6 +6,10 @@ mod decode;
 mod drawing_import;
 mod drawing_store;
 mod export;
+/// The build script's icon drawing, compiled here only so that `cargo test` covers it.
+#[cfg(test)]
+#[path = "../icon.rs"]
+mod icon;
 mod import;
 mod link;
 mod lock;
@@ -21,6 +25,8 @@ mod snapshot;
 mod test_support;
 mod thumbs;
 mod tiles;
+#[cfg(windows)]
+mod window_icon;
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -2114,7 +2120,9 @@ pub fn run() {
                     window = window.profile_identifier(profile::webview_store_id(&dir));
                 }
             }
-            window.build()?;
+            let _window = window.build()?;
+            #[cfg(windows)]
+            window_icon::keep_sized(&_window)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
