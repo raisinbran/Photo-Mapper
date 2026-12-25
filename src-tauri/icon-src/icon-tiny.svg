@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 <defs><clipPath id="tile"><rect x="0" y="0" width="512" height="512" rx="108"/></clipPath><clipPath id="ph"><rect x="116" y="56" width="280" height="280" rx="34"/></clipPath></defs>
 <rect x="0" y="0" width="512" height="512" rx="108" fill="#08304b"/>
-<g clip-path="url(#tile)"><path d="M 579 420 C 581 475 527 552 473 589 C 419 627 324 649 256 646 C 188 643 118 608 64 570 C 9 532 -65 475 -71 420 C -77 365 -29 274 26 241 C 80 207 183 215 256 217 C 329 220 411 223 465 257 C 519 291 578 365 579 420 Z" fill="#0a6a9f" stroke="#7fd6f7" stroke-width="26"/></g>
+<g clip-path="url(#tile)"><path d="M 579 420 C 581 475 527 552 473 589 C 419 627 324 649 256 646 C 188 643 118 608 64 570 C 9 532 -65 475 -71 420 C -77 365 -29 274 26 241 C 80 207 183 215 256 217 C 329 220 411 223 465 257 C 519 291 578 365 579 420 Z" fill="#5aa04c" stroke="#e6f2d8" stroke-width="26"/></g>
 <path d="M 148 24 L 364 24 A 64 64 0 0 1 428 88 L 428 312 C 428 332 418 355 402 368 L 256 494 L 110 368 C 94 355 84 332 84 312 L 84 88 A 64 64 0 0 1 148 24 Z" fill="#ffffff" />
 <g clip-path="url(#ph)"><rect x="116" y="56" width="280" height="280" rx="0" fill="#62bfec"/><path d="M 266.3 331.0 L 308.2 325.2 L 330.6 297.6 L 289.7 301.7 Z" fill="#515b65" />
 <path d="M 289.7 301.7 L 330.6 297.6 L 330.6 283.7 L 289.7 287.0 Z" fill="#6b767f" />
