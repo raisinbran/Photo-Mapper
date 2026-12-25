@@ -20,9 +20,10 @@
     type AreaHost,
     type PageSettings,
   } from './printAreas';
-  import { canSavePreview, checkPagesLine, DEFAULT_MARGIN, inTurn, MARGINS, PAPERS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
+  import { canSavePreview, checkPagesLine, DEFAULT_MARGIN, inTurn, MARGINS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
+  import PaperPicker from './PaperPicker.svelte';
   import type { PrintableMap } from './online';
 
   let {
@@ -496,15 +497,8 @@
           <span>Name</span>
           <input type="text" maxlength={NAME_MAX} value={area.name} onchange={(e) => update(area, { name: e.currentTarget.value })} />
         </label>
+        <PaperPicker value={area.paper} onchange={(paper) => update(area, { paper })} />
         <div class="row">
-          <label class="field grow">
-            <span>Paper</span>
-            <select value={area.paper} onchange={(e) => update(area, { paper: e.currentTarget.value as Paper })}>
-              {#each PAPERS as p (p.value)}
-                <option value={p.value}>{p.label}</option>
-              {/each}
-            </select>
-          </label>
           <label class="field">
             <span>Orientation</span>
             <select value={area.landscape ? 'landscape' : 'portrait'} onchange={(e) => update(area, { landscape: e.currentTarget.value === 'landscape' })}>
@@ -549,15 +543,8 @@
         </label>
         <label class="opt"><input type="checkbox" bind:checked={keyPage} /> Key page</label>
         {#if keyPage}
+          <PaperPicker label="Key page paper" value={keyPaper} onchange={(paper) => (keyPaper = paper)} />
           <div class="row">
-            <label class="field grow">
-              <span>Key page paper</span>
-              <select bind:value={keyPaper}>
-                {#each PAPERS as p (p.value)}
-                  <option value={p.value}>{p.label}</option>
-                {/each}
-              </select>
-            </label>
             <label class="field">
               <span>Orientation</span>
               <select bind:value={keyLandscape}>

@@ -269,7 +269,8 @@ export type Relinked = {
   reason: string | null;
 };
 
-export type Paper = 'letter' | 'legal' | 'tabloid' | 'a4' | 'a3';
+/** A standard size's name (see `paper.ts`), or a typed one such as `custom:24x36in`. */
+export type Paper = string;
 /** The page margins the app offers: inch steps and their nearest whole millimetres. */
 export type Margin = '0.25in' | '0.5in' | '0.75in' | '1in' | '1.25in' | '6mm' | '13mm' | '19mm' | '25mm' | '32mm';
 /** What the window asks to print: typed settings, and what it showed. Never a path. */

@@ -12,11 +12,13 @@ mod furniture;
 pub mod google;
 pub mod imagery;
 pub mod job;
+mod paper;
 mod pdf;
 pub mod preview;
 pub mod publish;
 
 use crate::cad::Fill;
+pub use paper::Paper;
 pub use pdf::Jpeg;
 use pdf::{encodable, fit_text, text_width, Canvas};
 use serde::{Deserialize, Serialize};
@@ -48,52 +50,6 @@ const WGS84_E2: f64 = 0.006_694_379_990_14;
 const MARKER_COLOUR: [u8; 3] = [200, 48, 48];
 const FRAME_GREY: [u8; 3] = [140, 140, 140];
 const TEXT_BLACK: [u8; 3] = [0, 0, 0];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Paper {
-    Letter,
-    Legal,
-    Tabloid,
-    A4,
-    A3,
-}
-
-impl Paper {
-    /// The name stored in the library, the same as the serialised one.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Paper::Letter => "letter",
-            Paper::Legal => "legal",
-            Paper::Tabloid => "tabloid",
-            Paper::A4 => "a4",
-            Paper::A3 => "a3",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Paper> {
-        [
-            Paper::Letter,
-            Paper::Legal,
-            Paper::Tabloid,
-            Paper::A4,
-            Paper::A3,
-        ]
-        .into_iter()
-        .find(|p| p.as_str() == s)
-    }
-
-    /// Portrait width and height in points.
-    fn size(self) -> (f64, f64) {
-        match self {
-            Paper::Letter => (612.0, 792.0),
-            Paper::Legal => (612.0, 1008.0),
-            Paper::Tabloid => (792.0, 1224.0),
-            Paper::A4 => (595.28, 841.89),
-            Paper::A3 => (841.89, 1190.55),
-        }
-    }
-}
 
 /// The page margins a person can choose: the usual inch steps and their nearest whole millimetres.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]

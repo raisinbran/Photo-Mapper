@@ -436,7 +436,12 @@ pub fn maptiler_allows(scenes: &[Scene], plan_prints: bool, dpi: f64) -> Result<
     if dpi > MAPTILER_MAX_DPI {
         return Err("MapTiler allows printing at up to 300 DPI.".into());
     }
-    if scenes.iter().any(|s| !matches!(s.page.paper, Paper::A4)) {
+    let a4 = Paper::A4.size();
+    let over_a4 = |p: Paper| {
+        let (w, h) = p.size();
+        w > a4.0 + 0.5 || h > a4.1 + 0.5
+    };
+    if scenes.iter().any(|s| over_a4(s.page.paper)) {
         return Err(
             "MapTiler allows printed maps up to A4 size (Letter is slightly wider). Choose A4 \
              paper, or pick another map to print over."
