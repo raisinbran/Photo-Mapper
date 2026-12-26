@@ -180,19 +180,28 @@ pub fn plans(scenes: &[Scene], dpi: f64, max_side: u32) -> Vec<PagePlan> {
         .collect()
 }
 
-/// A place as a fraction of the Web Mercator world: x east from 180° W, y south from the top.
-fn world(lon: f64, lat: f64) -> [f64; 2] {
-    let lat = lat.clamp(-85.051_128_78, 85.051_128_78).to_radians();
+/// A place as a fraction of the Web Mercator world: x east from 180° W, y south from the top,
+/// with latitude held within `max_lat`.
+fn world(lon: f64, lat: f64, max_lat: f64) -> [f64; 2] {
+    let lat = lat.clamp(-max_lat, max_lat).to_radians();
     [
         (lon + 180.0) / 360.0,
         (1.0 - (std::f64::consts::FRAC_PI_4 + lat / 2.0).tan().ln() / std::f64::consts::PI) / 2.0,
     ]
 }
 
-/// Edges as world fractions: west, north, east, south.
+/// A page's edges as world fractions: west, north, east, south. The map ends at 85°.
 fn edges(west: f64, south: f64, east: f64, north: f64) -> [f64; 4] {
-    let [x0, y0] = world(west, north);
-    let [x1, y1] = world(east, south);
+    let [x0, y0] = world(west, north, 85.051_128_78);
+    let [x1, y1] = world(east, south, 85.051_128_78);
+    [x0, y0, x1, y1]
+}
+
+/// A picture's edges as world fractions. Zoomed far out, a picture reaches past the end of the
+/// map, so its latitudes are not held at 85° (y then runs below 0 or above 1).
+fn picture_edges(at: &Bounds) -> [f64; 4] {
+    let [x0, y0] = world(at.west, at.north, 89.999);
+    let [x1, y1] = world(at.east, at.south, 89.999);
     [x0, y0, x1, y1]
 }
 
@@ -202,7 +211,7 @@ fn edges(west: f64, south: f64, east: f64, north: f64) -> [f64; 4] {
 /// misses the page.
 fn paint(canvas: &mut RgbImage, page: &PagePlan, shot: &RgbImage, at: &Bounds) -> Option<[u32; 4]> {
     let [px0, py0, px1, py1] = edges(page.west, page.south, page.east, page.north);
-    let [mut cx0, cy0, mut cx1, cy1] = edges(at.west, at.south, at.east, at.north);
+    let [mut cx0, cy0, mut cx1, cy1] = picture_edges(at);
     // The copy of the picture nearest the page, so both sides of the 180° meridian line up.
     let shift = (((px0 + px1) - (cx0 + cx1)) / 2.0).round();
     cx0 += shift;
@@ -321,9 +330,11 @@ fn alike(a: &[u8], b: &[u8]) -> bool {
 
 /// Whether two pictures show places at least a quarter of a picture apart.
 fn apart(a: &Bounds, b: &Bounds) -> bool {
-    let [ax0, ay0, ax1, ay1] = edges(a.west, a.south, a.east, a.north);
-    let [bx0, by0, bx1, by1] = edges(b.west, b.south, b.east, b.north);
-    let dx = ((ax0 + ax1) - (bx0 + bx1)).abs() / 2.0;
+    let [ax0, ay0, ax1, ay1] = picture_edges(a);
+    let [bx0, by0, bx1, by1] = picture_edges(b);
+    // The world repeats east to west: pictures one world apart show the same place.
+    let dx = ((ax0 + ax1) - (bx0 + bx1)).abs() / 2.0 % 1.0;
+    let dx = dx.min(1.0 - dx);
     let dy = ((ay0 + ay1) - (by0 + by1)).abs() / 2.0;
     dx > (ax1 - ax0) / 4.0 || dy > (ay1 - ay0) / 4.0
 }
@@ -790,7 +801,7 @@ impl Session {
                  or smaller pages."
             ));
         }
-        let [x0, y0, x1, y1] = edges(at.west, at.south, at.east, at.north);
+        let [x0, y0, x1, y1] = picture_edges(&at);
         let [_, _, uw, uh] = self.frame.usable();
         let ratio = ((x1 - x0) / (y1 - y0)) / (uw / uh);
         if !(0.98..=1.02).contains(&ratio) {
@@ -1248,6 +1259,32 @@ mod tests {
         assert_eq!(s.finish(&mut scenes, 50.0, 4000).unwrap(), vec![1]);
         assert!(looks_blank(&solid([0, 0, 0])));
         assert!(!looks_blank(&textured(9)));
+    }
+
+    #[test]
+    fn pictures_one_world_apart_show_the_same_place() {
+        let at = |west: f64| Bounds {
+            west,
+            south: -10.0,
+            east: west + 100.0,
+            north: 10.0,
+        };
+        assert!(!apart(&at(-200.0), &at(160.0)));
+        assert!(apart(&at(-200.0), &at(-20.0)));
+    }
+
+    #[test]
+    fn a_picture_reaching_past_the_end_of_the_map_keeps_its_shape() {
+        let at = Bounds {
+            west: -60.0,
+            south: 60.0,
+            east: 60.0,
+            north: 87.0,
+        };
+        let [_, y0, _, _] = picture_edges(&at);
+        assert!(y0 < 0.0);
+        let [_, held, _, _] = edges(at.west, at.south, at.east, at.north);
+        assert!(held.abs() < 1e-9);
     }
 
     #[test]

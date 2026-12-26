@@ -49,7 +49,8 @@ export type Shot = { lng: number; lat: number; zoom: number };
 
 /**
  * The pictures one page needs: the deepest zoom (up to Google's last) whose detail matches the
- * page's imagery, or the deepest that keeps within `budget` pictures, and a grid of map centres
+ * page's imagery, or the deepest that keeps within `budget` pictures, but never one where the world
+ * is smaller than a picture (which would show more than 360 degrees), and a grid of map centres
  * whose usable parts cover the page's area. `usable` is the usable part's size and `offset` how
  * far its centre sits from the map's centre, both in CSS pixels; `dpr` is device pixels per CSS
  * pixel, which Google's map draws at. With `align`, how far Google's page centre sits up and left of
@@ -74,7 +75,9 @@ export function planShots(
     Math.log2(page.width / (dpr * WORLD * spanX)),
     Math.log2(page.height / (dpr * WORLD * spanY)),
   );
-  let zoom = Math.max(0, Math.min(maxZoom, Math.ceil(Number.isFinite(want) ? want : 0)));
+  // At this zoom and deeper the world is at least as large as a picture, so none shows it twice.
+  const minZoom = Math.max(0, Math.ceil(Math.log2(Math.max(usable.width, usable.height) / WORLD)));
+  let zoom = Math.max(minZoom, Math.min(maxZoom, Math.ceil(Number.isFinite(want) ? want : 0)));
   for (;;) {
     const world = WORLD * 2 ** zoom;
     // On the grid, a cell is a whole number of grid steps, and half a step each side is spare.
@@ -84,7 +87,7 @@ export function planShots(
     const cellY = step(usable.height - OVERLAP) / world;
     const nx = Math.ceil((spanX + spare) / cellX - 1e-9);
     const ny = Math.ceil((spanY + spare) / cellY - 1e-9);
-    if (nx * ny <= Math.max(1, budget) || zoom === 0) {
+    if (nx * ny <= Math.max(1, budget) || zoom <= minZoom) {
       // The grid is centred on the page, so any overhang is shared by both sides.
       let sx = x0 + (spanX - nx * cellX) / 2 - offset.x / world;
       let sy = y0 + (spanY - ny * cellY) / 2 - offset.y / world;
