@@ -17,6 +17,7 @@ pub mod logo;
 mod paper;
 mod pdf;
 pub mod preview;
+pub mod progress;
 pub mod publish;
 pub mod setview;
 
