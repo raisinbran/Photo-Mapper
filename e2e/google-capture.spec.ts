@@ -86,6 +86,9 @@ test('a capture for several areas is left like any other, with Cancel', async ({
   await expect(note).toBeHidden();
   await page.getByRole('button', { name: /^Preview \d*/ }).click();
   await expect(note).toBeVisible();
+  // The bar fills as the pictures are taken.
+  const bar = page.getByRole('progressbar', { name: 'Making the pages' });
+  await expect.poll(async () => Number(await bar.getAttribute('aria-valuenow'))).toBeGreaterThan(3);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(note).toBeHidden();
   expect(await calls(page, 'prepare_publish')).toHaveLength(0);

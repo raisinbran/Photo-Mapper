@@ -30,6 +30,7 @@ mod tiles;
 #[cfg(windows)]
 mod window_icon;
 
+use print::progress::Meter;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1117,6 +1118,7 @@ fn add_imagery(
     draft: &mut print::job::Draft,
     choice: &print::imagery::ImageryChoice,
     grant: PrintGrant,
+    meter: &Meter,
 ) -> CmdResult<Vec<usize>> {
     use print::imagery;
     let (source, labels, custom_id, epoch) = match grant {
@@ -1174,6 +1176,7 @@ fn add_imagery(
         imagery::service_name(source),
         &credit,
         imagery::file_tiles(source),
+        meter,
     )?;
     Ok(Vec::new())
 }
@@ -1529,7 +1532,9 @@ async fn prepare_print(
         let mut draft = print::job::draft(&*lock(&state)?, &request)?;
         set_logo(&state, &mut draft, &request.items)?;
         let check = match (&request.imagery, grant) {
-            (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant)?,
+            (Some(choice), Some(grant)) => {
+                add_imagery(&state, &mut draft, choice, grant, &Meter::silent())?
+            }
             _ => Vec::new(),
         };
         keep_print(&state, draft.render()?, check)
@@ -1539,11 +1544,13 @@ async fn prepare_print(
 }
 
 /// Composes every included area of a print set into one file, as `prepare_print` does for one
-/// page, and keeps it for saving. Saving uses `save_print`.
+/// page, and keeps it for saving. Saving uses `save_print`. `progress` hears how much of the work
+/// is done; it never says all of it, since only the answer means the pages are ready.
 #[tauri::command]
 async fn prepare_publish(
     app: tauri::AppHandle,
     request: print::publish::PublishRequest,
+    progress: Channel<print::progress::Progress>,
 ) -> CmdResult<PrintPreview> {
     let grant = {
         let state = app.state::<AppState>();
@@ -1559,11 +1566,15 @@ async fn prepare_publish(
         let _admitted = print_admit(&state.print_busy)?;
         let mut draft = print::publish::draft_publish(&*lock(&state)?, &request)?;
         set_logo(&state, &mut draft, &request.items)?;
+        let meter = Meter::new(move |p| {
+            let _ = progress.send(p);
+        });
+        meter.expect(draft.scenes.len() * print::progress::PAGE + print::progress::LAST);
         let check = match (&request.imagery, grant) {
-            (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant)?,
+            (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant, &meter)?,
             _ => Vec::new(),
         };
-        keep_print(&state, draft.render()?, check)
+        keep_print(&state, draft.render_with(&meter)?, check)
     })
     .await
     .map_err(|e| format!("Preparing the pages stopped unexpectedly: {e}"))?

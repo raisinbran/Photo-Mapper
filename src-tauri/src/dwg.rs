@@ -168,7 +168,15 @@ pub(crate) mod tests {
         let path = dir
             .path()
             .join(format!("fake{}", NEXT.fetch_add(1, Ordering::Relaxed)));
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        // Written by another program: a file this one has open to write cannot be run, and a test
+        // starting its own converter meanwhile would carry that open file along.
+        let written = Command::new("sh")
+            .args(["-c", "printf '%s' \"$1\" > \"$0\""])
+            .arg(&path)
+            .arg(format!("#!/bin/sh\n{body}\n"))
+            .status()
+            .unwrap();
+        assert!(written.success());
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         path
     }

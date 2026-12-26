@@ -26,7 +26,8 @@
   import PageItemsFields from './PageItemsFields.svelte';
   import { noFilters, type Filters } from './filters';
   import { captureView, viewFilters, viewItems } from './sheetView';
-  import ProgressBar from './ProgressBar.svelte';
+  import { captureProgress, nextProgress, pagesProgress, type JobProgress } from './jobProgress';
+  import JobProgressRow from './JobProgressRow.svelte';
   import { defaultItems, pageItems, type ItemSettings } from './pageItems';
   import PaperPicker from './PaperPicker.svelte';
   import type { PrintableMap } from './online';
@@ -72,8 +73,11 @@
     basemap?: string;
     /** Puts a set's filters and map back. */
     onrestore?: (filters: Filters, basemap: string | null) => void;
-    /** Work done before the pages are made, such as capturing Google's map; throws why it failed. */
-    before?: (r: PublishRequest) => Promise<void>;
+    /**
+     * Work done before the pages are made, such as capturing Google's map; throws why it failed.
+     * `onpicture` hears how many of the capture's pictures are taken.
+     */
+    before?: (r: PublishRequest, onpicture: (done: number, total: number) => void) => Promise<void>;
     /** Google's map is being captured, which leaving Publish stops. */
     capturing?: boolean;
     /** Frames the map on an area. */
@@ -128,6 +132,9 @@
   let keyMargin = $state<Margin>(DEFAULT_MARGIN);
 
   let stage = $state<'edit' | 'preparing' | 'preview' | 'saving' | 'done'>('edit');
+  /** How far the pages being made are, and when their work began. */
+  let progress = $state.raw<JobProgress | null>(null);
+  let startedAt = $state<number | null>(null);
   let preview = $state.raw<PrintPreview | null>(null);
   /** The areas the previewed file was made from, to name its pages. */
   let previewAreas = $state.raw<PrintArea[]>([]);
@@ -370,13 +377,21 @@
     drawing = false;
     confirming = null;
     prepared = JSON.stringify(c);
+    progress = null;
+    startedAt = null;
     stage = 'preparing';
     const key = keyPage ? { paper: keyPaper, landscape: keyLandscape, margin: keyMargin } : null;
     const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery, pageItems(items));
     try {
       const p = await inTurn(async () => {
-        if (before) await before(request);
-        return api.preparePublish(request);
+        startedAt = Date.now();
+        let captured = false;
+        const report = (p: JobProgress) => (progress = nextProgress(progress, p));
+        await before?.(request, (done, total) => {
+          captured = true;
+          report(captureProgress(done, total));
+        });
+        return api.preparePublish(request, (p) => report(pagesProgress(p, captured)));
       });
       preview = p;
       previewAreas = includedAreas(set);
@@ -690,7 +705,7 @@
       </button>
     </div>
     {#if stage === 'preparing'}
-      <div class="sheets"><div class="pub-updating"><ProgressBar label="Making the pages" /></div></div>
+      <div class="sheets"><div class="pub-updating"><JobProgressRow name="Making the pages" {progress} {startedAt} /></div></div>
     {:else if (stage === 'preview' || stage === 'saving') && preview && pageSvg}
       <div class="sheets">
         {#key imageUrl}

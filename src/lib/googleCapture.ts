@@ -162,15 +162,17 @@ let turn: Promise<unknown> = Promise.resolve();
 /**
  * Captures Google's map under every page of the print `target` names, before it is prepared, and
  * names the capture in the print's imagery choice so the print uses these pictures and no others.
- * `pageShots` is the most pictures for a page; fewer make a coarser page sooner.
+ * `pageShots` is the most pictures for a page; fewer make a coarser page sooner. `onpicture` hears
+ * how many of all the pictures are taken.
  * Throws a message the person can act on.
  */
 export function captureGoogle(
   host: GoogleHost,
   target: { print: PrintRequest } | { publish: PublishRequest },
   pageShots = PAGE_SHOTS,
+  onpicture?: (done: number, total: number) => void,
 ): Promise<void> {
-  const next = turn.then(() => capture(host, target, pageShots));
+  const next = turn.then(() => capture(host, target, pageShots, onpicture));
   turn = next.catch(() => {});
   return next;
 }
@@ -179,6 +181,7 @@ async function capture(
   host: GoogleHost,
   target: { print: PrintRequest } | { publish: PublishRequest },
   pageShots: number,
+  onpicture?: (done: number, total: number) => void,
 ): Promise<void> {
   if (host.stopped()) throw STOPPED;
   const [width, height] = host.viewport();
@@ -197,6 +200,7 @@ async function capture(
     const planned = pages.map((page) => planShots(page, usable, offset, host.dpr(), budget, googleMaxZoom(map), align));
     const all = planned.flat();
     let taken = 0;
+    onpicture?.(taken, all.length);
     for (const [index, shots] of planned.entries()) {
       for (const [k, shot] of shots.entries()) {
         if (host.stopped()) throw STOPPED;
@@ -215,6 +219,7 @@ async function capture(
           // The window may have been covered or minimized, which the view waits out.
           await shown(host, view, note);
         }
+        onpicture?.(taken, all.length);
       }
     }
     if (choice) choice.capture = session;
