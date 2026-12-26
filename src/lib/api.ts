@@ -329,8 +329,6 @@ export type PrintPreview = {
   bytes: number;
   /** Pages in the file; the preview shows the first. */
   pages: number;
-  /** Pages (from 1) where Google's map may not have drawn; saving asks about them first. */
-  checkPages: number[];
 };
 /** Another page of a prepared file, drawn from the same bytes. */
 export type PrintPagePreview = { svg: string; widthPt: number; heightPt: number; summary: PrintSummary };
