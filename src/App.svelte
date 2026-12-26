@@ -234,8 +234,8 @@
   let stageW = $state(0);
   let stageH = $state(0);
   let mapMoving = $state(false);
-  /** Google's map is being captured, which the whole window is given to. */
-  let capturing = $state(false);
+  /** What is being captured of Google's map for a PDF, or null. */
+  let captureNote = $state<string | null>(null);
   /** The narrow window keeps the photos and drawings behind a button. */
   let sideOpen = $state(false);
   /** The side of the pictures in the Publish view's photo list. */
@@ -586,20 +586,17 @@
   async function beforePrint(target: { print: PrintRequest } | { publish: PublishRequest }, draft = false) {
     const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
     if (!needsCapture(choice)) return;
-    const host = mapView?.googleHost();
-    if (!host) throw "Google's map is not shown on the map now. Show it, or untick \"Include the map imagery\".";
-    // The map's own box in the page is put back exactly, or the capture would count as a new view.
-    const back = mapView?.keepView();
-    capturing = true;
-    try {
-      await tick();
-      mapView?.resize();
-      await captureGoogle(host, target, draft ? DRAFT_SHOTS : undefined);
-    } finally {
-      capturing = false;
-      await tick();
-      back?.();
-    }
+    await captureGoogle(
+      {
+        viewport: () => [window.innerWidth, window.innerHeight],
+        dpr: () => window.devicePixelRatio || 1,
+        capturing: (note) => (captureNote = note),
+        // Leaving Publish ends the capture at its next picture.
+        stopped: () => !printOpen,
+      },
+      target,
+      draft ? DRAFT_SHOTS : undefined,
+    );
   }
 
   /** Photos is its own page, so an idle Publish view is closed rather than left behind it. */
@@ -935,7 +932,7 @@
     <h3>Map</h3>
     <label class="pub-map">
       Map under the page
-      <select value={shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys))} disabled={capturing} onchange={(e) => (basemap = e.currentTarget.value as Basemap)}>
+      <select value={shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys))} onchange={(e) => (basemap = e.currentTarget.value as Basemap)}>
         {#each basemapChoices(custom, mapKeys) as b (b.id)}
           {@const allowed = permits(mapScope, b.id)}
           <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
@@ -957,6 +954,9 @@
 
 <svelte:window onkeydown={onescape} />
 
+{#if captureNote}
+  <p class="capture-note" role="status">{captureNote}</p>
+{/if}
 <div class="shell" class:publishing={printOpen && screen === 'map'}>
   <nav class="sidebar" aria-label="Main">
     <div class="brand">Photo Mapper</div>
@@ -1003,8 +1003,7 @@
         {/if}
         <div
           class="map-holder"
-          class:capturing
-          style={printLayout && !capturing ? boxStyle(printLayout.map) : ''}
+          style={printLayout ? boxStyle(printLayout.map) : ''}
         >
         {#if mapMounted}
           {#key source}
@@ -1089,6 +1088,7 @@
               bind:planPrints={maptilerPrints}
               request={printRequest}
               before={(r, draft) => beforePrint({ print: r }, draft)}
+              capturing={captureNote !== null}
               onareas={() => (printMode = 'areas')}
               ondismiss={closePrint}
               layout={printLayout}
@@ -1115,6 +1115,7 @@
                 if (b && permits(mapScope, b as Basemap)) basemap = b as Basemap;
               }}
               before={(r) => beforePrint({ publish: r })}
+              capturing={captureNote !== null}
               onsingle={() => (printMode = 'view')}
               picker={mapPicker}
               tools={publishTools}
@@ -1422,17 +1423,28 @@
     padding: var(--space-card-gap);
     height: 100%;
   }
-  /* The live map fills its card, or in the Publish view the page's map box; while Google's map is
-     captured it has the whole window, as the pictures need. */
+  /* The live map fills its card, or in the Publish view the page's map box. */
   .map-holder {
     position: absolute;
     inset: 0;
     /* The pins carry their own stacking order; it stays within the map, under Publish's page. */
     isolation: isolate;
   }
-  .map-holder.capturing {
+  .capture-note {
     position: fixed;
+    /* Above the buttons under the Publish page. */
+    bottom: calc(var(--control-height) + var(--space-card-gap) * 3 + var(--space-2));
+    left: 50%;
+    transform: translateX(-50%);
     z-index: 4;
+    margin: 0;
+    max-width: 80%;
+    padding: var(--space-1) var(--space-2);
+    background: var(--color-card);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    font-size: var(--text-xs);
+    pointer-events: none;
   }
   .publishing .map-card {
     grid-area: stage;

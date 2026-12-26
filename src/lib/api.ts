@@ -548,7 +548,10 @@ export const api = {
   planGooglePrint: (target: ({ print: PrintRequest } | { publish: PublishRequest }) & { frame: GoogleFrame }) =>
     invoke<GooglePrintStarted>('plan_google_print', { request: target }),
   /** Takes a picture of the window and keeps the map's part for one page of that print. */
+  showGoogleView: (request: { session: number; shots: { lng: number; lat: number; zoom: number }[] }) =>
+    invoke<'ready' | 'waiting' | 'hidden'>('show_google_view', { request }),
   captureGoogleView: (capture: GoogleCapture) => invoke<boolean>('capture_google_view', { capture }),
+  endGooglePrint: () => invoke<void>('end_google_print'),
   /** Page `page` (from 0) of the file `token` names. */
   printPagePreview: (token: number, page: number) =>
     invoke<PrintPagePreview>('print_page_preview', { token, page }),

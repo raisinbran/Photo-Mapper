@@ -1,14 +1,15 @@
 /**
- * Printing over Google's map. Google offers no tiles the app may fetch, so the map is captured
- * from the app's own window: for each page, the map is moved over the page's area at a whole zoom
- * step, Google's embedded map is left to load, and native code takes a picture of the window and
- * keeps the map's part for that page. Native code chooses that part, away from Google's own
- * buttons and boxes at the map's edges, and keeps Google's credit line from the foot of every
- * picture; it prints one, with Google's name, over the bottom right of the page's map.
+ * Printing over Google's map. Google offers no tiles the app may fetch, so the map is pictured in a
+ * second view of the app's window that nobody sees (`src-tauri/src/google_view.rs`), while the app
+ * stays usable: for each page, the view shows Google's embedded map over the page's area at a whole
+ * zoom step, and native code takes a picture of it and keeps the map's part for that page. Native
+ * code chooses that part, away from Google's own buttons and boxes at the map's edges, and keeps
+ * Google's credit line from the foot of every picture; it prints one, with Google's name, over the
+ * bottom right of the page's map.
  */
 import { api, type GoogleFrame, type GooglePagePlan, type ImageryChoice, type PrintRequest, type PublishRequest } from './api';
 import { EMBED_TOP_CUT, leftCut } from './embedCover';
-import { EMBED_GRID, GOOGLE_MAXZOOM, googleMaxZoom, type GoogleMap } from './online';
+import { EMBED_GRID, GOOGLE_MAXZOOM, embedViewAt, googleMaxZoom, type GoogleMap } from './online';
 
 /** Most pictures for a page of the live preview: about the map as it is on screen, in seconds. */
 export const DRAFT_SHOTS = 4;
@@ -108,106 +109,134 @@ export function planShots(
   }
 }
 
-/** What the capture needs from the map on screen. */
+/**
+ * The area a picture's usable part (`usable`: left, top, width, height in the view's CSS pixels)
+ * shows when a view `width` by `height` shows `shot`, and whether Google's page could not be put
+ * where the shot asks (as too near the top or foot of the map).
+ */
+export function viewBounds(
+  map: GoogleMap,
+  shot: Shot,
+  [width, height]: [number, number],
+  [left, top, w, h]: [number, number, number, number],
+) {
+  const cut = leftCut(width);
+  const page = embedViewAt(map, shot.lat, shot.lng, shot.zoom, cut, EMBED_TOP_CUT);
+  const world = WORLD * 2 ** shot.zoom;
+  // The view's centre is half the cut strips right of and below the centre of Google's page.
+  const x = mercX(page.lng) * world + cut / 2;
+  const y = mercY(page.lat) * world + EMBED_TOP_CUT / 2;
+  // Across the 180° meridian the two centres may be a whole world apart.
+  const dx = (((x - mercX(shot.lng) * world) % world) + world * 1.5) % world - world / 2;
+  const off = Math.max(Math.abs(dx), Math.abs(y - mercY(shot.lat) * world)) > 1;
+  const edge = lngOf((x - width / 2 + left) / world);
+  const west = ((((edge + 180) % 360) + 360) % 360) - 180;
+  const yTop = (y - height / 2 + top) / world;
+  return {
+    bounds: { west, east: west + (w / world) * 360, north: latOf(yTop), south: latOf(yTop + h / world) },
+    off,
+  };
+}
+
+/** What a capture needs from the app's window. */
 export interface GoogleHost {
-  /** The map's box in the window, in CSS pixels. */
-  box(): { x: number; y: number; width: number; height: number };
-  /** The window's size in CSS pixels. */
+  /** The window's size in CSS pixels, which the view for the pictures takes. */
   viewport(): [number, number];
   /** Device pixels per CSS pixel. */
   dpr(): number;
-  /**
-   * Moves the map, then waits for Google's page for that view to load and draw; false on timeout.
-   * Google's pages for `next`, the pictures after this one, start loading meanwhile, unseen.
-   */
-  show(shot: Shot, next: Shot[]): Promise<boolean>;
-  /** The place under a point of the map box, in CSS pixels from its top left. */
-  unproject(x: number, y: number): { lng: number; lat: number };
-  /** Shows only Google's map and this note while pictures are taken; null shows everything again. */
+  /** Says what is being captured; null when done. */
   capturing(note: string | null): void;
-  /** Keeps the camera as it is now; the returned function puts it back. */
-  keep(): () => void;
+  /** True once nobody wants the pictures any more. */
+  stopped(): boolean;
 }
 
-/** Where the host's map sits in the window now. */
-function frameOf(host: GoogleHost): GoogleFrame {
-  const b = host.box();
-  return { map: [b.x, b.y, b.width, b.height], viewport: host.viewport() };
-}
+export const STOPPED = "Capturing Google's map was stopped.";
+export const PAUSED = 'Capturing is paused while Photo Mapper is covered or minimized. Bring it to the front to continue.';
 
-function sameFrame(a: GoogleFrame, b: GoogleFrame): boolean {
-  const x = [...a.map, ...a.viewport];
-  const y = [...b.map, ...b.viewport];
-  return x.every((v, i) => Math.abs(v - y[i]) <= 0.5);
-}
-
-export const FRAME_CHANGED =
-  'The window changed size while Google\'s map was being captured. Keep the window as it is until the capture is done, then try again.';
+/** One capture at a time: a second one waits, as starting it would end the first. */
+let turn: Promise<unknown> = Promise.resolve();
 
 /**
  * Captures Google's map under every page of the print `target` names, before it is prepared, and
  * names the capture in the print's imagery choice so the print uses these pictures and no others.
  * `pageShots` is the most pictures for a page; fewer make a coarser page sooner.
- * Stops if the window changes size or the map cannot be moved where a picture needs it. Throws a
- * message the person can act on.
+ * Throws a message the person can act on.
  */
-export async function captureGoogle(
+export function captureGoogle(
   host: GoogleHost,
   target: { print: PrintRequest } | { publish: PublishRequest },
   pageShots = PAGE_SHOTS,
 ): Promise<void> {
-  const frame = frameOf(host);
+  const next = turn.then(() => capture(host, target, pageShots));
+  turn = next.catch(() => {});
+  return next;
+}
+
+async function capture(
+  host: GoogleHost,
+  target: { print: PrintRequest } | { publish: PublishRequest },
+  pageShots: number,
+): Promise<void> {
+  if (host.stopped()) throw STOPPED;
+  const [width, height] = host.viewport();
+  const frame: GoogleFrame = { map: [0, 0, width, height], viewport: [width, height] };
   const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
-  const maxZoom = googleMaxZoom((choice?.source ?? 'google') as GoogleMap);
+  const map = (choice?.source ?? 'google') as GoogleMap;
   const started = await api.planGooglePrint({ ...target, frame });
   const { session, pages } = started;
-  const [left, top, width, height] = started.usable;
-  const usable = { width, height };
-  const offset = { x: left + width / 2 - frame.map[2] / 2, y: top + height / 2 - frame.map[3] / 2 };
+  const [left, top, w, h] = started.usable;
+  const usable = { width: w, height: h };
+  const offset = { x: left + w / 2 - width / 2, y: top + h / 2 - height / 2 };
   const budget = Math.max(1, Math.min(pageShots, Math.floor(FILE_SHOTS / Math.max(1, pages.length))));
-  const restore = host.keep();
   try {
-    // Google's page centre sits half its cut strips up and left of the map's centre.
-    const align = { x: leftCut(frame.map[2]) / 2, y: EMBED_TOP_CUT / 2 };
-    const planned = pages.map((page) => planShots(page, usable, offset, host.dpr(), budget, maxZoom, align));
+    // Google's page centre sits half its cut strips up and left of the view's centre.
+    const align = { x: leftCut(width) / 2, y: EMBED_TOP_CUT / 2 };
+    const planned = pages.map((page) => planShots(page, usable, offset, host.dpr(), budget, googleMaxZoom(map), align));
     const all = planned.flat();
     let taken = 0;
     for (const [index, shots] of planned.entries()) {
       for (const [k, shot] of shots.entries()) {
+        if (host.stopped()) throw STOPPED;
         const which = pages.length > 1 ? ` for page ${index + 1} of ${pages.length}` : '';
-        host.capturing(`Capturing Google's map${which}, picture ${k + 1} of ${shots.length}. Keep this window open.`);
-        const loaded = await host.show(shot, all.slice(taken + 1, taken + 1 + PAGES_AHEAD));
-        taken += 1;
-        const now = frameOf(host);
-        // Checked first: a resize also stops the page from loading, and is the reason to give.
-        if (!sameFrame(frame, now)) throw FRAME_CHANGED;
-        if (!loaded) {
-          throw "Google's map did not finish loading. Check the connection, or untick \"Include the map imagery\" and make the page again.";
-        }
-        const nw = host.unproject(left, top);
-        const se = host.unproject(left + width, top + height);
-        const centre = host.unproject(frame.map[2] / 2, frame.map[3] / 2);
-        // Near the map's edge the map cannot be moved all the way; that part would be left out.
-        const world = WORLD * 2 ** shot.zoom;
-        const off = Math.max(
-          Math.abs(mercX(centre.lng) - mercX(shot.lng)) * world,
-          Math.abs(mercY(centre.lat) - mercY(shot.lat)) * world,
-        );
-        if (off > 1) {
+        const note = `Capturing Google's map${which}, picture ${k + 1} of ${shots.length}. Keep the app open.`;
+        const { bounds, off } = viewBounds(map, shot, [width, height], started.usable);
+        if (off) {
           throw `Google's map could not be moved over all of page ${index + 1}, which reaches too near the top or foot of the map. Publish an area nearer the equator.`;
         }
-        const east = se.lng < nw.lng ? se.lng + 360 : se.lng;
-        const bounds = { west: nw.lng, south: se.lat, east, north: nw.lat };
+        const view = { session, shots: all.slice(taken, taken + 1 + PAGES_AHEAD) };
+        taken += 1;
+        await shown(host, view, note);
         // Native code looks until two pictures in a row are the same, and ends the looking itself.
-        while (!(await api.captureGoogleView({ session, page: index, frame: frameOf(host), bounds }))) {
+        while (!(await api.captureGoogleView({ session, page: index, frame, bounds }))) {
           await new Promise((r) => setTimeout(r, LOOK_AGAIN_MS));
+          // The window may have been covered or minimized, which the view waits out.
+          await shown(host, view, note);
         }
       }
     }
-    const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
     if (choice) choice.capture = session;
   } finally {
     host.capturing(null);
-    restore();
+    await api.endGooglePrint();
+  }
+}
+
+/** Waits until the view shows the picture to take, however long the app stays out of sight. */
+async function shown(host: GoogleHost, view: Parameters<typeof api.showGoogleView>[0], note: string): Promise<void> {
+  let said = note;
+  for (;;) {
+    if (host.stopped()) throw STOPPED;
+    host.capturing(said);
+    const answer = await api.showGoogleView(view);
+    if (answer === 'ready') {
+      if (said !== note) host.capturing(note);
+      return;
+    }
+    if (answer === 'waiting') {
+      throw "Google's map did not finish loading. Check the connection, or untick \"Include the map imagery\" and make the page again.";
+    }
+    // Kept until the view is seen again, or the note would be replaced before anyone could read it.
+    said = PAUSED;
+    host.capturing(said);
   }
 }

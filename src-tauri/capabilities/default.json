@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window may call only the app's own library commands. No core or plugin permissions: the native photo picker is opened by Rust, not by the renderer.",
-  "windows": ["main"],
+  "description": "The main web view may call only the app's own library commands. No core or plugin permissions: the native photo picker is opened by Rust, not by the renderer.",
+  "webviews": ["main"],
   "permissions": ["allow-app-info", "allow-list-points", "allow-set-flag", "allow-report-metrics",
     "allow-import-photos", "allow-cancel-import", "allow-export-preview", "allow-export-photos", "allow-cancel-export", "allow-check-files",
     "allow-thumbnail", "allow-photo-view", "allow-online-maps", "allow-set-online-maps", "allow-online-tile", "allow-clear-tile-cache", "allow-custom-imagery", "allow-set-custom-imagery", "allow-remove-custom-imagery", "allow-map-keys", "allow-set-map-key", "allow-remove-map-key", "allow-clear-map-key-tiles", "allow-maptiler-logo", "allow-open-maptiler", "allow-backup-library", "allow-restore-state", "allow-stage-restore", "allow-discard-restore", "allow-list-roots", "allow-relink-root", "allow-open-osm-copyright",
@@ -14,7 +14,7 @@
     "allow-list-print-sets", "allow-create-print-set", "allow-rename-print-set", "allow-delete-print-set",
     "allow-set-print-set-project",
     "allow-save-print-set-view", "allow-add-print-area",
-    "allow-update-print-area", "allow-delete-print-area", "allow-duplicate-print-area", "allow-reorder-print-areas", "allow-prepare-publish", "allow-print-page-preview", "allow-plan-google-print", "allow-capture-google-view",
+    "allow-update-print-area", "allow-delete-print-area", "allow-duplicate-print-area", "allow-reorder-print-areas", "allow-prepare-publish", "allow-print-page-preview", "allow-plan-google-print", "allow-capture-google-view", "allow-show-google-view", "allow-end-google-print",
     "allow-list-groups", "allow-create-group", "allow-rename-group", "allow-delete-group", "allow-set-group-members",
     "allow-remove-photos"]
 }
