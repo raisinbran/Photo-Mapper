@@ -9,6 +9,8 @@ import {
   printArea,
   printBlocked,
   printExtent,
+  frameFor,
+  uprightBounds,
   imageryChoice,
   landscapeFor,
   MARGINS,
@@ -93,9 +95,9 @@ describe('printArea', () => {
   it('refuses a map that has not loaded, such as one just replaced', () => {
     expect(printArea(null)).toMatch(/still loading/);
   });
-  it('refuses a turned or tilted camera, since the page is north-up and flat', () => {
-    expect(printArea({ ...settled, bearing: 12 })).toMatch(/north-up/);
-    expect(printArea({ ...settled, pitch: 30 })).toMatch(/north-up/);
+  it('refuses a tilted camera, since the page is flat, and takes a turned one', () => {
+    expect(printArea({ ...settled, bearing: 12 })).toEqual(settled.bounds);
+    expect(printArea({ ...settled, pitch: 30 })).toMatch(/flat/);
   });
 });
 
@@ -136,6 +138,7 @@ describe('buildPrintRequest', () => {
       landscape: false,
       margin: '13mm',
       extent: { west: 170, south: 1, east: 190, north: 2 },
+      bearing: 0,
       photos: [
         { id: 3, lon: 1.5, lat: 2.5 },
         { id: 9, lon: -1, lat: -2 },
@@ -190,5 +193,23 @@ describe('landscapeFor', () => {
     expect(landscapeFor({ west: 0, south: -0.5, east: 0.999, north: 0.5 })).toBe(false);
     // The Paris view from the Mac run: a little taller than wide.
     expect(landscapeFor({ west: 2.3, south: 48.84, east: 2.36, north: 48.8825 })).toBe(false);
+  });
+});
+
+describe('a turned view', () => {
+  const view = { lng: -122.4, lat: 37.75, zoom: 12, width: 1000, height: 600 };
+  it('is the north-up rectangle of the window’s own size and middle, and frames back to the same view', () => {
+    const b = uprightBounds(view);
+    expect(b.east - b.west).toBeCloseTo((1000 / (512 * 2 ** 12)) * 360, 12);
+    expect((b.west + b.east) / 2).toBeCloseTo(view.lng, 12);
+    const f = frameFor(b, view.width, view.height);
+    expect(f.lng).toBeCloseTo(view.lng, 10);
+    expect(f.lat).toBeCloseTo(view.lat, 10);
+    expect(f.zoom).toBeCloseTo(view.zoom, 10);
+  });
+  it('can be published turned but not tilted', () => {
+    const camera = { bearing: 40, pitch: 0, moving: false, bounds: uprightBounds(view) };
+    expect(printArea(camera)).toEqual(camera.bounds);
+    expect(printArea({ ...camera, pitch: 10 })).toContain('tilted');
   });
 });

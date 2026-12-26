@@ -117,6 +117,12 @@
     clearTimeout(timer);
   });
 
+  /** Whether `now` shows another view than `page` does. */
+  function moved(now: PrintRequest, page: PrintRequest) {
+    const r = steady(now, page);
+    return r.extent !== page.extent || r.bearing !== page.bearing;
+  }
+
   // The preview is an SVG drawn from the PDF itself; an <img> shows it without running anything in it.
   $effect(() => {
     if (!preview) return;
@@ -131,7 +137,7 @@
 
   $effect(() => {
     const now = request();
-    offView = made !== null && typeof now !== 'string' && steady(now, made).extent !== made.extent;
+    offView = made !== null && typeof now !== 'string' && moved(now, made);
     stale = true;
     clearTimeout(timer);
     timer = setTimeout(update, opened ? PREVIEW_DELAY_MS : 0);
@@ -188,7 +194,7 @@
         }
         error = null;
         const after = request();
-        offView = typeof after !== 'string' && steady(after, r).extent !== r.extent;
+        offView = typeof after !== 'string' && moved(after, r);
         stale = typeof after === 'string' || pageKey(steady(after, r)) !== key;
       });
     } finally {

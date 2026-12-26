@@ -1441,6 +1441,27 @@ fn set_logo(
     Ok(())
 }
 
+/// Puts each photo's name, and its picture where the page can carry pictures, on every page. A
+/// picture that cannot be read leaves an empty box; a page is never refused for one.
+fn set_pictures(
+    state: &AppState,
+    draft: &mut print::job::Draft,
+    asked: &print::PageItems,
+) -> CmdResult<()> {
+    if !asked.pictures {
+        return Ok(());
+    }
+    let names = lock(state)?
+        .photo_names(&draft.photo_ids())
+        .map_err(|e| e.to_string())?;
+    draft.set_pictures(names, |id| {
+        thumbs::get(&state.store, &state.thumbs_dir, id)
+            .ok()
+            .and_then(print::Jpeg::from_bytes)
+    });
+    Ok(())
+}
+
 /// Asks for a picture file and keeps a copy of it as the logo. `None` when the picker is closed.
 #[tauri::command]
 async fn choose_print_logo(
@@ -1510,6 +1531,7 @@ async fn prepare_print(
         // The library lock covers reading only; map imagery downloads without it.
         let mut draft = print::job::draft(&*lock(&state)?, &request)?;
         set_logo(&state, &mut draft, &request.items)?;
+        set_pictures(&state, &mut draft, &request.items)?;
         if let (Some(choice), Some(grant)) = (&request.imagery, grant) {
             add_imagery(&state, &mut draft, choice, grant, &Meter::silent())?;
         }
@@ -1542,6 +1564,7 @@ async fn prepare_publish(
         let _admitted = print_admit(&state.print_busy)?;
         let mut draft = print::publish::draft_publish(&*lock(&state)?, &request)?;
         set_logo(&state, &mut draft, &request.items)?;
+        set_pictures(&state, &mut draft, &request.items)?;
         let meter = Meter::new(move |p| {
             let _ = progress.send(p);
         });
@@ -2557,6 +2580,7 @@ mod tests {
                 landscape: false,
                 margin_pt: 36.0,
             },
+            bearing: 0.0,
             extent: print::Extent {
                 west: 0.0,
                 south: 0.0,
@@ -2637,6 +2661,7 @@ mod tests {
 
         // Another set, or a left-out area that stays left out, changes nothing.
         let input = |name: &str, included: bool| AreaInput {
+            bearing: 0.0,
             name: name.into(),
             extent: print::Extent {
                 west: 10.0,

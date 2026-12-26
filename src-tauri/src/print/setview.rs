@@ -70,6 +70,13 @@ pub struct SavedItems {
     pub corner: Corner,
     pub logo: SavedLogo,
     pub places: Places,
+    /// Sets saved before pictures existed show them, as a new set does.
+    #[serde(default = "yes")]
+    pub pictures: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl SetView {

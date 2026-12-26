@@ -81,10 +81,13 @@ pub fn preview_page(pdf: &[u8], index: usize) -> Result<Preview, String> {
                 .ok_or_else(|| refuse("an image the page does not hold"))?;
             let _ = write!(
                 body,
-                r#"<image transform="matrix({} 0 0 {} {} {})" width="1" height="1" preserveAspectRatio="none" href="data:image/jpeg;base64,{}"/>"#,
+                r#"<image transform="matrix({} {} {} {} {} {})" width="1" height="1" preserveAspectRatio="none" href="data:image/jpeg;base64,{}"/>"#,
+                // The picture's first row is at the top: SVG runs down it, the PDF box up.
                 fmt(m[0]),
+                fmt(m[1]),
+                fmt(-m[2]),
                 fmt(-m[3]),
-                fmt(m[4]),
+                fmt(m[4] + m[2]),
                 fmt(m[5] + m[3]),
                 base64(data)
             );
@@ -113,8 +116,8 @@ pub fn preview_page(pdf: &[u8], index: usize) -> Result<Preview, String> {
             ("RG", 3) => level.style.stroke = colour(&n),
             ("rg", 3) => level.style.fill = colour(&n),
             ("w", 1) => level.style.width = n[0],
-            // Only the plain scale and move the composer writes for an image's box.
-            ("cm", 6) if n[1] == 0.0 && n[2] == 0.0 && n[0] > 0.0 && n[3] > 0.0 => {
+            // An image's box: scaled, moved and perhaps turned, never mirrored or flattened.
+            ("cm", 6) if n[0] * n[3] - n[1] * n[2] > 0.0 => {
                 placed = Some([n[0], n[1], n[2], n[3], n[4], n[5]]);
             }
             ("m", 2) => {
@@ -500,6 +503,7 @@ mod tests {
                 landscape: true,
                 margin_pt: 36.0,
             },
+            bearing: 0.0,
             extent: Extent {
                 west: -73.91,
                 south: 40.69,
