@@ -193,6 +193,8 @@ pub struct Outline {
     pub number: usize,
     pub name: String,
     pub extent: Extent,
+    /// The bearing the area is turned to about its middle.
+    pub bearing: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -369,7 +371,7 @@ fn validate(s: &Scene) -> Result<(), PrintError> {
 fn validate_outlines(outlines: &[Outline]) -> Result<(), PrintError> {
     for o in outlines {
         let e = o.extent;
-        if !finite(&[e.west, e.south, e.east, e.north])
+        if !finite(&[e.west, e.south, e.east, e.north, o.bearing])
             || e.east <= e.west
             || e.east - e.west > 360.0
             || e.north <= e.south
@@ -454,6 +456,26 @@ pub fn centre(e: Extent) -> (f64, f64) {
 pub(crate) fn projects_large_enough(e: Extent) -> bool {
     let (lo, hi) = (mercator(e.west, e.south), mercator(e.east, e.north));
     hi[0] - lo[0] >= MIN_PROJECTED_SPAN && hi[1] - lo[1] >= MIN_PROJECTED_SPAN
+}
+
+/// The north-up box around `e` turned to `bearing` about its middle: the ground a turned page or
+/// area can show.
+pub(crate) fn turned_extent(e: Extent, bearing: f64) -> Extent {
+    if bearing == 0.0 {
+        return e;
+    }
+    let (sw, ne) = (mercator(e.west, e.south), mercator(e.east, e.north));
+    let (sin, cos) = bearing.to_radians().sin_cos();
+    let (sin, cos) = (sin.abs(), cos.abs());
+    let (w, h) = (ne[0] - sw[0], ne[1] - sw[1]);
+    let (wide, high) = (w * cos + h * sin, w * sin + h * cos);
+    let (x, y) = ((sw[0] + ne[0]) / 2.0, (sw[1] + ne[1]) / 2.0);
+    Extent {
+        west: (x - wide / 2.0).to_degrees(),
+        east: (x + wide / 2.0).to_degrees(),
+        south: unmercator(y - high / 2.0),
+        north: unmercator(y + high / 2.0),
+    }
 }
 
 /// The north-up picture a page's imagery must cover: its box on the page before turning, in
@@ -613,11 +635,15 @@ impl View {
         }
     }
     fn page(&self, lon: f64, lat: f64) -> [f64; 2] {
+        self.turned(self.north_up(lon, lat))
+    }
+    /// Where the place would be on the page were it north up.
+    fn north_up(&self, lon: f64, lat: f64) -> [f64; 2] {
         let [x, y] = mercator(lon, lat);
-        self.turned([
+        [
             self.map_box[0] + (x - self.origin[0]) * self.k,
             self.map_box[1] + (y - self.origin[1]) * self.k,
-        ])
+        ]
     }
     /// A point of the north-up drawing as the turned map shows it: turned counterclockwise by
     /// the bearing about the middle of the map, which brings that compass direction to the top.
@@ -1297,6 +1323,16 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
     Ok(((w, h), c, summary, names))
 }
 
+/// Adds an outline to the path: a rectangle when it is upright on the page.
+fn trace(c: &mut Canvas, corners: &[[f64; 2]; 4]) {
+    let [a, b, d, e] = *corners;
+    if a[1] == b[1] && b[0] == d[0] && d[1] == e[1] {
+        c.rect(a[0], a[1], d[0] - a[0], d[1] - a[1]);
+    } else {
+        c.subpath(corners, true);
+    }
+}
+
 /// Each outline as a blue rectangle with its number, and its name where the name fits, inside
 /// its top-left corner. An outline is drawn on the copy of the world nearest the middle of the
 /// map and on the copies either side, so one that crosses the map's edge on a whole-world key
@@ -1308,23 +1344,33 @@ fn draw_outlines(c: &mut Canvas, v: &View, outlines: &[Outline]) {
         return;
     }
     let [bx, by, bw, bh] = v.map_box;
-    let mut rects = Vec::new();
+    let mut shapes = Vec::new();
     let mut labels = Vec::with_capacity(outlines.len());
     for o in outlines {
         let e = o.extent;
         let nearest = v.wrap((e.west + e.east) / 2.0);
+        let (sin, cos) = o.bearing.to_radians().sin_cos();
         // Visible left, right and top of the widest part drawn.
         let mut widest: Option<(f64, f64, f64)> = None;
         for turn in [-360.0, 0.0, 360.0] {
-            let lo = v.page(e.west + nearest + turn, e.south);
-            let hi = v.page(e.east + nearest + turn, e.north);
-            let (left, right) = (lo[0].max(bx), hi[0].min(bx + bw));
+            let at = |lon: f64, lat: f64| v.north_up(lon + nearest + turn, lat);
+            let (lo, hi) = (at(e.west, e.south), at(e.east, e.north));
+            let (cx, cy) = ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0);
+            // The area turns clockwise by its bearing on the ground; then the page turns it back.
+            let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]].map(|p| {
+                let (dx, dy) = (p[0] - cx, p[1] - cy);
+                v.turned([cx + dx * cos + dy * sin, cy - dx * sin + dy * cos])
+            });
+            let reach = |axis: usize, pick: fn(f64, f64) -> f64| {
+                corners.iter().map(|p| p[axis]).reduce(pick).unwrap_or(0.0)
+            };
+            let (left, right) = (reach(0, f64::min).max(bx), reach(0, f64::max).min(bx + bw));
             if right <= left {
                 continue;
             }
-            rects.push([lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]]);
+            shapes.push(corners);
             if widest.is_none_or(|(l, r, _)| right - left > r - l) {
-                widest = Some((left, right, hi[1].min(by + bh)));
+                widest = Some((left, right, reach(1, f64::max).min(by + bh)));
             }
         }
         if let Some((left, right, top)) = widest {
@@ -1344,14 +1390,14 @@ fn draw_outlines(c: &mut Canvas, v: &View, outlines: &[Outline]) {
     // frame of an overlapping sheet never crosses a label, and the blue text goes last.
     c.stroke_rgb(OUTLINE_CASING);
     c.line_width(OUTLINE_CASING_WIDTH);
-    for [x, y, w, h] in &rects {
-        c.rect(*x, *y, *w, *h);
+    for corners in &shapes {
+        trace(c, corners);
         c.stroke();
     }
     c.stroke_rgb(OUTLINE_BLUE);
     c.line_width(OUTLINE_WIDTH);
-    for [x, y, w, h] in &rects {
-        c.rect(*x, *y, *w, *h);
+    for corners in &shapes {
+        trace(c, corners);
         c.stroke();
     }
     c.fill_rgb(OUTLINE_CASING);
@@ -2382,6 +2428,7 @@ mod tests {
         let mut key = scene();
         key.title = "Second".into();
         key.outlines = vec![Outline {
+            bearing: 0.0,
             number: 1,
             name: "North".into(),
             extent: Extent {
@@ -2419,6 +2466,7 @@ mod tests {
         assert!(render_pages(Vec::<Scene>::new()).is_err());
         let mut bad = scene();
         bad.outlines = vec![Outline {
+            bearing: 0.0,
             number: 1,
             name: "x".repeat(MAX_TEXT_CHARS + 1),
             extent: s.extent,

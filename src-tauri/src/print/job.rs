@@ -11,7 +11,7 @@
 
 use super::imagery::ImageryChoice;
 use super::{
-    filled_extent, ids_on_page, render_pages, Extent, Margin, Marker, Page, Paper,
+    filled_extent, ids_on_page, render_pages, turned_extent, Extent, Margin, Marker, Page, Paper,
     Path as ScenePath, Scene, Summary,
 };
 use super::{Day, Items, Jpeg, PageItems, Picture, MAX_PICTURES};
@@ -97,7 +97,9 @@ impl Draft {
                     return Vec::new();
                 }
                 match &self.content {
-                    Some(c) => ids_on_page(scene, &c.near(&scene.extent)),
+                    Some(c) => {
+                        ids_on_page(scene, &c.near(&turned_extent(scene.extent, scene.bearing)))
+                    }
                     None => ids_on_page(scene, &scene.photos),
                 }
             })
