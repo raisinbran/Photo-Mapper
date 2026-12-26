@@ -4,7 +4,6 @@
   import {
     canSavePreview,
     captureKey,
-    checkPagesLine,
     inTurn,
     MARGINS,
     pageKey,
@@ -341,9 +340,6 @@
       {#if error ?? (image === 'failed' && preview)}
         <p class="error" role="alert">{error ?? PREVIEW_FAILED}</p>
         <button class="btn" onclick={retry} disabled={busy || making}>Try again</button>
-      {/if}
-      {#if preview && checkPagesLine(preview.checkPages)}
-        <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
       {/if}
       {#if saveError}
         <p class="error" role="alert">{saveError}</p>
