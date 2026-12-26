@@ -323,3 +323,203 @@ The built app was launched with the isolated profile, but its window did not app
 | Still looks alive | Not planned for this run |
 
 Section 9c was outside this pass's scope; the earlier reproducibility record is unchanged.
+
+
+## Follow-up pass (2026-12-26) — “Is the time left right?”
+
+This pass used the current main build containing #296 (`7c1ce902c1f0bd743930e6e9cb2fbd066fa0de9b`). The earlier entries above are unchanged. The synthetic `places` library was used with online maps enabled. One set had 20 non-overlapping areas plus its key page (21 pages). WebView2 readings were saved every 0.5 seconds; timing stopped when the first page appeared. Network: Wi-Fi. Windows Animation effects: on.
+
+| Criterion | Run 1 | Run 2 | Run 3 | Run 4 | Run 5 |
+| --- | --- | --- | --- | --- | --- |
+| Close enough to plan by | PASS | PASS | PASS | FAIL | FAIL |
+| Close once under way | PASS | PASS | PASS | FAIL | FAIL |
+| Shows up on time | PASS (3.5 s) | PASS (3.502 s) | PASS (3.501 s) | PASS (12.503 s) | PASS (12.505 s) |
+| Never goes back | PASS | PASS | PASS | PASS | PASS |
+| Still looks alive | NOT RUN; run 1 burst was after completion | Not sampled by instructions | Not sampled by instructions | NOT VERIFIED; bursts captured, streak positions were not clear enough to confirm the three-position rule | Not sampled by instructions |
+
+The first ETA appeared within 2 seconds of the later of 3 seconds after Preview and reaching 3%. Percent never fell and no reading reached 100% before the first page. For the plan criterion, a numeric ETA passed when it was within 10 seconds or its stated range intersected half-to-double the real remaining time. For “under way,” readings from the first quarter onward passed when the range error was at most 30% of real remaining time, or 10 seconds if greater.
+
+### Run 1
+
+| Field | Result |
+| --- | --- |
+| Map / cache | Aerial photos (US); cold; cache cleared before run |
+| Network / pages | Wi-Fi; 21 pages |
+| Whole time | 26.510 s |
+| Stage change and percent | Not observed before the first page |
+| Longest percent pause | <0.5 s at the sampling resolution |
+| Close enough to plan by | PASS (46/46 numeric readings passed) |
+| Close once under way | PASS (39/39 readings passed) |
+| Shows up on time | PASS; first shown at 3.500 s (~25 s left); threshold time 3.000 s |
+| Never goes back | PASS |
+| Still looks alive | NOT RUN; screenshot burst landed after completion |
+
+| At least | Seconds | Percent | Time left shown | Real time left |
+| ---: | ---: | ---: | --- | ---: |
+| 5% | 1.500 | 6.3% | Estimating… | 25.010 s |
+| 10% | 3.000 | 12.1% | Estimating… | 23.510 s |
+| 15% | 4.000 | 16.7% | ~25 s left | 22.510 s |
+| 20% | 5.000 | 21.8% | ~20 s left | 21.510 s |
+| 25% | 6.000 | 25.2% | ~20 s left | 20.510 s |
+| 30% | 7.500 | 30.2% | ~20 s left | 19.010 s |
+| 35% | 9.000 | 35.0% | ~20 s left | 17.510 s |
+| 40% | 10.500 | 41.7% | ~20 s left | 16.010 s |
+| 45% | 11.501 | 47.6% | ~15 s left | 15.009 s |
+| 50% | 12.500 | 50.8% | ~15 s left | 14.010 s |
+| 55% | 14.000 | 55.5% | ~15 s left | 12.510 s |
+| 60% | 16.000 | 61.6% | ~15 s left | 10.510 s |
+| 65% | 17.000 | 65.0% | ~10 s left | 9.510 s |
+| 70% | 18.500 | 70.1% | ~10 s left | 8.010 s |
+| 75% | 20.500 | 76.3% | ~10 s left | 6.010 s |
+| 80% | 21.500 | 80.3% | ~10 s left | 5.010 s |
+| 85% | 23.000 | 85.2% | <5 s left | 3.510 s |
+| 90% | 24.505 | 91.0% | <5 s left | 2.005 s |
+| 95% | 26.000 | 97.1% | <5 s left | 0.510 s |
+
+### Run 2
+
+| Field | Result |
+| --- | --- |
+| Map / cache | Aerial photos (US); cold; cache cleared before run |
+| Network / pages | Wi-Fi; 21 pages |
+| Whole time | 18.009 s |
+| Stage change and percent | Not observed before the first page |
+| Longest percent pause | <0.5 s at the sampling resolution |
+| Close enough to plan by | PASS (28/28 numeric readings passed) |
+| Close once under way | PASS (25/25 readings passed) |
+| Shows up on time | PASS; first shown at 3.502 s (~20 s left); threshold time 3.000 s |
+| Never goes back | PASS |
+| Still looks alive | Not sampled by instructions |
+
+| At least | Seconds | Percent | Time left shown | Real time left |
+| ---: | ---: | ---: | --- | ---: |
+| 5% | 1.501 | 7.3% | Estimating… | 16.508 s |
+| 10% | 2.504 | 11.7% | Estimating… | 15.505 s |
+| 15% | 3.502 | 17.2% | ~20 s left | 14.507 s |
+| 20% | 4.003 | 20.6% | ~20 s left | 14.006 s |
+| 25% | 5.004 | 26.3% | ~20 s left | 13.005 s |
+| 30% | 6.003 | 32.4% | ~15 s left | 12.006 s |
+| 35% | 6.501 | 35.0% | ~15 s left | 11.508 s |
+| 40% | 7.504 | 41.3% | ~15 s left | 10.505 s |
+| 45% | 8.502 | 47.2% | ~15 s left | 9.507 s |
+| 50% | 9.504 | 52.9% | ~10 s left | 8.505 s |
+| 55% | 10.504 | 57.1% | ~10 s left | 7.505 s |
+| 60% | 11.001 | 60.2% | ~10 s left | 7.008 s |
+| 65% | 12.004 | 65.5% | ~10 s left | 6.005 s |
+| 70% | 13.002 | 70.6% | ~10 s left | 5.007 s |
+| 75% | 14.004 | 76.7% | ~10 s left | 4.005 s |
+| 80% | 15.004 | 83.1% | <5 s left | 3.005 s |
+| 85% | 15.504 | 85.5% | <5 s left | 2.505 s |
+| 90% | 16.504 | 92.2% | <5 s left | 1.505 s |
+| 95% | 17.004 | 95.4% | <5 s left | 1.005 s |
+
+### Run 3
+
+| Field | Result |
+| --- | --- |
+| Map / cache | Aerial photos (US); warm; no cache clear |
+| Network / pages | Wi-Fi; 21 pages |
+| Whole time | 5.002 s |
+| Stage change and percent | Not observed before the first page |
+| Longest percent pause | <0.5 s at the sampling resolution |
+| Close enough to plan by | PASS (3/3 numeric readings passed) |
+| Close once under way | PASS (3/3 readings passed) |
+| Shows up on time | PASS; first shown at 3.501 s (<5 s left); threshold time 3.000 s |
+| Never goes back | PASS |
+| Still looks alive | Not sampled by instructions |
+
+| At least | Seconds | Percent | Time left shown | Real time left |
+| ---: | ---: | ---: | --- | ---: |
+| 5% | 0.501 | 9.3% | Estimating… | 4.501 s |
+| 10% | 1.001 | 22.7% | Estimating… | 4.001 s |
+| 15% | 1.001 | 22.7% | Estimating… | 4.001 s |
+| 20% | 1.001 | 22.7% | Estimating… | 4.001 s |
+| 25% | 1.501 | 31.6% | Estimating… | 3.501 s |
+| 30% | 1.501 | 31.6% | Estimating… | 3.501 s |
+| 35% | 2.001 | 40.4% | Estimating… | 3.001 s |
+| 40% | 2.001 | 40.4% | Estimating… | 3.001 s |
+| 45% | 2.501 | 53.7% | Estimating… | 2.501 s |
+| 50% | 2.501 | 53.7% | Estimating… | 2.501 s |
+| 55% | 3.001 | 62.6% | Estimating… | 2.001 s |
+| 60% | 3.001 | 62.6% | Estimating… | 2.001 s |
+| 65% | 3.501 | 71.5% | <5 s left | 1.501 s |
+| 70% | 3.501 | 71.5% | <5 s left | 1.501 s |
+| 75% | 4.001 | 84.7% | <5 s left | 1.001 s |
+| 80% | 4.001 | 84.7% | <5 s left | 1.001 s |
+| 85% | 4.501 | 93.6% | <5 s left | 0.501 s |
+| 90% | 4.501 | 93.6% | <5 s left | 0.501 s |
+| 95% | — | Not reached before the first page | — | — |
+
+### Run 4
+
+| Field | Result |
+| --- | --- |
+| Map / cache | Google satellite (embedded); warm; no cache clear |
+| Network / pages | Wi-Fi; 21 pages |
+| Whole time | 287.012 s |
+| Stage change and percent | 286.504 s at 95.0% |
+| Longest percent pause | 2.0 s |
+| Close enough to plan by | FAIL (523/549 numeric readings passed) |
+| Close once under way | FAIL (346/430 readings passed) |
+| Shows up on time | PASS; first shown at 12.503 s (~6 min left); threshold time 11.503 s |
+| Never goes back | PASS |
+| Still looks alive | NOT VERIFIED; three bursts were captured, but streak positions could not be confirmed clearly |
+
+| At least | Seconds | Percent | Time left shown | Real time left |
+| ---: | ---: | ---: | --- | ---: |
+| 5% | 17.504 | 5.1% | ~6 min left | 269.508 s |
+| 10% | 32.004 | 10.0% | ~5 min left | 255.008 s |
+| 15% | 47.002 | 15.2% | ~4 min left | 240.010 s |
+| 20% | 61.501 | 20.0% | ~4 min left | 225.511 s |
+| 25% | 77.002 | 25.2% | ~4 min left | 210.010 s |
+| 30% | 91.502 | 30.1% | ~4 min left | 195.510 s |
+| 35% | 106.002 | 35.0% | ~3 min left | 181.010 s |
+| 40% | 121.501 | 40.1% | ~3 min left | 165.511 s |
+| 45% | 136.001 | 45.0% | ~3 min left | 151.011 s |
+| 50% | 152.001 | 50.2% | ~3 min left | 135.011 s |
+| 55% | 167.500 | 55.1% | ~2 min left | 119.512 s |
+| 60% | 183.500 | 60.2% | ~2 min left | 103.512 s |
+| 65% | 198.500 | 65.1% | ~2 min left | 88.512 s |
+| 70% | 213.500 | 70.0% | ~2 min left | 73.512 s |
+| 75% | 229.004 | 75.2% | ~1 min left | 58.008 s |
+| 80% | 243.005 | 80.0% | ~1 min left | 44.007 s |
+| 85% | 258.001 | 85.2% | ~50 s left | 29.011 s |
+| 90% | 272.503 | 90.1% | ~35 s left | 14.509 s |
+| 95% | 286.504 | 95.0% | ~20 s left | 0.508 s |
+
+### Run 5
+
+| Field | Result |
+| --- | --- |
+| Map / cache | Google satellite (embedded); warm; no cache clear |
+| Network / pages | Wi-Fi; 21 pages |
+| Whole time | 288.515 s |
+| Stage change and percent | Not observed before the first page |
+| Longest percent pause | 2.0 s |
+| Close enough to plan by | FAIL (525/552 numeric readings passed) |
+| Close once under way | FAIL (348/432 readings passed) |
+| Shows up on time | PASS; first shown at 12.505 s (~6 min left); threshold time 11.500 s |
+| Never goes back | PASS |
+| Still looks alive | Not sampled by instructions |
+
+| At least | Seconds | Percent | Time left shown | Real time left |
+| ---: | ---: | ---: | --- | ---: |
+| 5% | 18.000 | 5.1% | ~6 min left | 270.515 s |
+| 10% | 33.004 | 10.0% | ~5 min left | 255.511 s |
+| 15% | 48.504 | 15.2% | ~5 min left | 240.011 s |
+| 20% | 63.004 | 20.0% | ~4 min left | 225.511 s |
+| 25% | 79.003 | 25.2% | ~4 min left | 209.512 s |
+| 30% | 93.503 | 30.1% | ~4 min left | 195.012 s |
+| 35% | 107.503 | 35.0% | ~3 min left | 181.012 s |
+| 40% | 123.003 | 40.1% | ~3 min left | 165.512 s |
+| 45% | 138.002 | 45.0% | ~3 min left | 150.513 s |
+| 50% | 154.002 | 50.2% | ~3 min left | 134.513 s |
+| 55% | 169.002 | 55.1% | ~2 min left | 119.513 s |
+| 60% | 185.002 | 60.2% | ~2 min left | 103.513 s |
+| 65% | 200.001 | 65.1% | ~2 min left | 88.514 s |
+| 70% | 214.500 | 70.0% | ~2 min left | 74.015 s |
+| 75% | 229.501 | 75.2% | ~1 min left | 59.014 s |
+| 80% | 244.003 | 80.0% | ~1 min left | 44.512 s |
+| 85% | 259.001 | 85.2% | ~50 s left | 29.514 s |
+| 90% | 273.505 | 90.1% | ~35 s left | 15.010 s |
+| 95% | — | Not reached before the first page | — | — |
