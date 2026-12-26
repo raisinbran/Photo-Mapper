@@ -32,6 +32,30 @@ describe('needsCapture', () => {
 
 describe('planShots', () => {
   const usable = { width: 800, height: 500 };
+  // A one-page map zoomed out to photos on three continents, in a window wider than a small world.
+  it('never plans a picture wider than the world, and still covers a whole-world page', () => {
+    const page = { west: -180, east: 180, north: 80, south: -60, width: 2100, height: 1500 };
+    for (const [vw, vh] of [[800, 560], [1280, 800], [1920, 1040], [2560, 1440]]) {
+      const part: [number, number, number, number] = [52, 52, vw - 108, vh - 160];
+      for (const budget of [1, 4, 36]) {
+        const shots = planShots(page, { width: part[2], height: part[3] }, { x: -2, y: -28 }, 1, budget, 19, { x: 28, y: 28 });
+        const spans = shots.map((shot) => {
+          const { bounds, off } = viewBounds('google', shot, [vw, vh], part);
+          expect(off).toBe(false);
+          expect(bounds.east - bounds.west).toBeLessThanOrEqual(360);
+          // Native code paints the copy of a picture nearest the page.
+          const [a, b] = [mercX(bounds.west), mercX(bounds.east)];
+          const shift = Math.round(0.5 - (a + b) / 2);
+          return { x0: a + shift, x1: b + shift, y0: mercY(bounds.north), y1: mercY(bounds.south) };
+        });
+        for (let x = 0; x <= 1; x += 0.01) {
+          for (let y = mercY(80); y <= mercY(-60); y += 0.01) {
+            expect(spans.some((r) => x >= r.x0 - 1e-9 && x <= r.x1 + 1e-9 && y >= r.y0 - 1e-9 && y <= r.y1 + 1e-9)).toBe(true);
+          }
+        }
+      }
+    }
+  });
   it("picks the zoom whose detail matches the page and covers the whole area", () => {
     const shots = planShots(town, usable, { x: 0, y: 0 }, 1, 36);
     const z = shots[0].zoom;
