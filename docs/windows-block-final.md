@@ -1,6 +1,8 @@
-# Photo Mapper final V1 checks on Windows (paste everything below into Claude Code on the PC)
+# Photo Mapper final V1 checks on Windows (paste everything below into Claude Code or Codex on the PC)
 
-Run this after the owner has merged pull requests #227 to #232, so the build includes them; section 9b also needs #241. You are checking Photo Mapper on this Windows PC for its V1 release. Work in the Photo-Mapper checkout on this PC. Record what you see; do not fix app code in this run. A reproduced app defect gets a short note in the report and a separate issue, not a code change.
+Claude Code and Codex can both run this, in a local session on this Windows PC, not a cloud one. The session needs network access, the build tools and permission to control the app's window. Use the ways of driving and reading the app that each section names. If your session can't do a check in any of those ways, record it NOT RUN and say what was missing; never count it as a PASS.
+
+Run this after the owner has merged pull requests #227 to #232, so the build includes them; section 9b also needs #241, and the time-left check in section 7 needs #296. You are checking Photo Mapper on this Windows PC for its V1 release. Work in the Photo-Mapper checkout on this PC. Record what you see; do not fix app code in this run. A reproduced app defect gets a short note in the report and a separate issue, not a code change.
 
 ## 0. Privacy hook first
 
@@ -83,6 +85,34 @@ Online maps on, plain street map, test library only.
 - Turn the network off after the map has drawn and publish over Google satellite: record the message. Turn the network back on.
 - Publish one page over the plain street map; compare the preview with the saved PDF (map area, credit placement, page size). Over Google satellite, check the PDF has exactly one Google credit, over the map's bottom right, and nothing similar at the foot of the page.
 
+### Is the time left right? (#296)
+
+This needs #296 in the build; without it, record NOT RUN with that reason. You do all of the measuring; the owner watches nothing. To run only this check, do sections 0 and 1, this check, then sections 10 and 11.
+
+Set up once, in a test library that holds the `places` set (section 2's, or a new one), online maps on:
+
+1. **Show on map** the Yosemite photo and zoom to about zoom 16. Open **Publish**, then **Several areas**, and click **New set**. Click **Add current view** eight times, moving the map by a whole window between clicks so that no two areas overlap. Leave **Key page** and **Include the map imagery** ticked: nine pages.
+2. Write a script that reads the bar twice a second and saves each reading with the seconds since the click on **Preview 9 pages**: the words in the bar, the percent and the time left, exactly as shown. Read them from the page through the WebView2 debugging port, as the [December 23 run](v1-checks-windows-combined-2026-12.md) did, or with UI Automation. If readings come more than 2 s apart, use another way; the check needs them that close.
+3. Do five runs with the same areas. Leave the app alone during each and keep its window in view, and stop the clock when the first page shows.
+
+| Run | Map under the page | Before it |
+| --- | --- | --- |
+| 1 and 2 | Aerial photos (US) | **Clear cached map tiles** in Settings, each time |
+| 3 | Aerial photos (US) | Nothing, so the tiles are already on this computer |
+| 4 and 5 | Google satellite (embedded) | Nothing |
+
+If run 1 takes under a minute, add areas (20 at most) until it takes longer, and start again with that set. If a run ends with a message instead of pages, record its words and do that run once more.
+
+Work the results out from the saved readings, not by eye. The **real time left** at a reading is the run's whole time less the seconds passed. The app's words stand for a range: "~25 s left" is 20 to 25 s, "<5 s left" is 0 to 5 s, and "~2 min left" is 1.5 to 2.5 min ("~1 min left" is 55 s to 1.5 min). A reading is off by the distance from the real time left to the nearest end of its range. Record PASS or FAIL for each run on each line:
+
+- **Close enough to plan by:** every time left shown, the first included, is off by 10 s or less, or its range reaches between half and double the real time left.
+- **Close once under way:** after the first quarter of the run's time, at least 9 in 10 of the times shown are off by no more than 30% of the real time left, or 10 s if that is more.
+- **Shows up on time:** the time left first shows within 2 s of the bar being both 3 s old and at 3%. Until then it says "Estimating…". Record the second it first showed.
+- **Never goes back:** no percent is lower than the one before it, and none reaches 100% before the first page shows.
+- **Still looks alive:** early, midway and late in runs 1 and 4, take 8 pictures of the bar about a quarter of a second apart. The streak of light in the filled part is in at least three different places each time. If Windows' **Animation effects** are off, the app leaves the streak out on purpose: record NOT RUN and leave the setting as it is.
+
+A FAIL here is a result to record, not something to fix or repeat until it passes.
+
 ## 8. Installed app and notices (R18)
 
 - Run the NSIS setup from step 1.4 for the current user. Record each screen's words. Launch the installed app once from the Start menu with `PHOTO_MAPPER_PROFILE` set to a new empty folder under `%TEMP%` (set it for that launch only), check Settings > About, then quit it.
@@ -121,9 +151,11 @@ Following [Rebuild comparison and candidate hashes](build/reproducibility.md): c
 ## 10. Report and publish
 
 1. Write `docs/v1-checks-windows-final-2026-12.md`: the build identity and hashes from step 1, then one table per section with each check's result and a short note. Fill the Windows row of the record in `docs/build/reproducibility.md` from section 9c. No paths, names or logs.
+   For "Is the time left right?" in section 7, also give each run its own small table, so the bar can be tuned from the report: the map, wired or Wi-Fi, the number of pages, the whole time, the seconds at which the words changed from "Getting the map…" to "Making the pages…" and the percent then, the longest time the percent stood still, and one row for each 5% gained (seconds passed, percent, time left as shown, real time left).
+   If the report file already exists from an earlier run, add this run under a dated heading and leave the earlier results as they are.
 2. Commit it on `native/v1-windows-final` and push: `git push -u origin native/v1-windows-final`. The privacy hook must pass; never bypass it.
 3. Open a draft pull request into main titled "Docs: Windows final V1 checks (2026-12)", with the repository's PR template headings and "Docs only, no app change" under Changes. Do not merge it.
 
 ## 11. Cleanup (last, after every section has a result)
 
-Quit the app. Delete only the test library folders, fixture folders, export and PDF folders, the MSI extraction folder and the second clone that this run created under `%TEMP%`. Leave the current build and the checkout.
+Quit the app. Delete only the test library folders, fixture folders, export and PDF folders, the time-left readings and pictures, the MSI extraction folder and the second clone that this run created under `%TEMP%`. Leave the current build and the checkout.
