@@ -214,3 +214,112 @@ backed up first, and restored and compared by hash afterwards.
 - A second import request while the file dialog was open left the message "Photos could not be
   imported: An import is already running." on the map with no way to dismiss it, until the app was
   restarted. It covers part of the bottom of the map, including part of Google's logo.
+
+## Follow-up pass (2026-12-26) — current main and #296 time-left check
+
+This pass followed sections 0 and 1, the specified check in section 7, and sections 10 and 11. Earlier results above are unchanged. No app code was changed.
+
+### Build identity and setup
+
+| Item | Value |
+| --- | --- |
+| Commit | `7c1ce902c1f0bd743930e6e9cb2fbd066fa0de9b` (main; includes #296) |
+| Windows | Windows 10 Home 26H2, build 26300.10253 |
+| WebView2 | 159.0.4402.78 |
+| Node / rustc | v26.13.0 / 1.99.1 |
+| `npm ci` | PASS |
+| `npm run check` | PASS — 57 test files, 503 tests; svelte-check had 0 errors and 0 warnings |
+| `cargo test` | PASS — 639 passed, 1 ignored, 0 failed. The first sandboxed attempt could not bind local test sockets; the elevated rerun passed. |
+| Release build | INCOMPLETE — the executable and NSIS setup were made; MSI packaging failed because WiX could not access the Windows Installer service. |
+| `photo-mapper.exe` SHA-256 | `18022496cc756ae9c23e364f2b2103f76f145ec37154db04c8361c355ca0ef19` |
+| NSIS setup SHA-256 | `2aaf4ee5b43a974b7b2a541625f3489e726cc5bf227290f20ca494e5ac38ad8d` |
+| MSI SHA-256 | NOT PRODUCED |
+| `places` fixtures | 6 synthetic files, 0 mismatches |
+| Isolated profile | `<profile>` under `<temp>`; newly created and empty |
+| Windows animation effects | ON; queried and left unchanged |
+
+### 7. Is the time left right? (#296) — NOT RUN
+
+The built app was launched with the isolated profile, but its window did not appear in the desktop automation inventory. The launch process was outside the signed-in desktop UI context, so the required visible UI interaction could not be done. No preview click, timing readings, or pictures were captured. All five runs below are NOT RUN; no owner library or photos were opened.
+
+#### Run 1
+
+| Field | Result |
+| --- | --- |
+| Map / cache | Aerial photos (US); clear cached map tiles planned |
+| Network / pages | Connection type not recorded; 9 pages planned |
+| Whole time | NOT RUN |
+| Stage change and percent | NOT RUN |
+| Longest percent pause | NOT RUN |
+| Rows at each 5% gain | None; no readings captured |
+| Close enough to plan by | NOT RUN |
+| Close once under way | NOT RUN |
+| Shows up on time | NOT RUN |
+| Never goes back | NOT RUN |
+| Still looks alive | NOT RUN; the progress bar was not observable |
+
+#### Run 2
+
+| Field | Result |
+| --- | --- |
+| Map / cache | Aerial photos (US); clear cached map tiles planned |
+| Network / pages | Connection type not recorded; 9 pages planned |
+| Whole time | NOT RUN |
+| Stage change and percent | NOT RUN |
+| Longest percent pause | NOT RUN |
+| Rows at each 5% gain | None; no readings captured |
+| Close enough to plan by | NOT RUN |
+| Close once under way | NOT RUN |
+| Shows up on time | NOT RUN |
+| Never goes back | NOT RUN |
+| Still looks alive | Not planned for this run |
+
+#### Run 3
+
+| Field | Result |
+| --- | --- |
+| Map / cache | Aerial photos (US); warm cache planned |
+| Network / pages | Connection type not recorded; 9 pages planned |
+| Whole time | NOT RUN |
+| Stage change and percent | NOT RUN |
+| Longest percent pause | NOT RUN |
+| Rows at each 5% gain | None; no readings captured |
+| Close enough to plan by | NOT RUN |
+| Close once under way | NOT RUN |
+| Shows up on time | NOT RUN |
+| Never goes back | NOT RUN |
+| Still looks alive | Not planned for this run |
+
+#### Run 4
+
+| Field | Result |
+| --- | --- |
+| Map / cache | Google satellite (embedded); no cache clear planned |
+| Network / pages | Connection type not recorded; 9 pages planned |
+| Whole time | NOT RUN |
+| Stage change and percent | NOT RUN |
+| Longest percent pause | NOT RUN |
+| Rows at each 5% gain | None; no readings captured |
+| Close enough to plan by | NOT RUN |
+| Close once under way | NOT RUN |
+| Shows up on time | NOT RUN |
+| Never goes back | NOT RUN |
+| Still looks alive | NOT RUN; the progress bar was not observable |
+
+#### Run 5
+
+| Field | Result |
+| --- | --- |
+| Map / cache | Google satellite (embedded); no cache clear planned |
+| Network / pages | Connection type not recorded; 9 pages planned |
+| Whole time | NOT RUN |
+| Stage change and percent | NOT RUN |
+| Longest percent pause | NOT RUN |
+| Rows at each 5% gain | None; no readings captured |
+| Close enough to plan by | NOT RUN |
+| Close once under way | NOT RUN |
+| Shows up on time | NOT RUN |
+| Never goes back | NOT RUN |
+| Still looks alive | Not planned for this run |
+
+Section 9c was outside this pass's scope; the earlier reproducibility record is unchanged.
