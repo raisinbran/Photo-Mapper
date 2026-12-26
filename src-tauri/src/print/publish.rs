@@ -607,6 +607,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn progress_counts_each_page_and_leaves_the_last_step_to_the_answer() {
+        use crate::print::progress::{tests::watched, Stage, LAST, PAGE};
+        let dir = Scratch::new("publish-progress");
+        let (s, r) = set_up(&dir);
+        let draft = draft_publish(&s, &r).unwrap();
+        let work = draft.scenes.len() * PAGE;
+        let seen = watched(|m| {
+            m.expect(work + LAST);
+            draft.render_with(m).unwrap();
+            // Whatever was held back as too soon after another report.
+            m.begin(Stage::Pages);
+        });
+        assert_eq!((seen[0].stage, seen[0].fraction), (Stage::Pages, 0.0));
+        let done = work as f64 / (work + LAST) as f64;
+        assert_eq!(seen.last().unwrap().fraction, done);
+        assert!(done < 1.0);
+    }
+
+    #[test]
     fn a_fixed_scale_sheet_prints_at_its_scale() {
         let dir = Scratch::new("publish-scale");
         let (s, r) = set_up(&dir);

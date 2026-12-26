@@ -81,6 +81,7 @@ Checked against main [5ca7098][base23] on 2026-12-23. No pull request was open. 
 - [ ] **Left over from the final runs, both systems** ([Windows steps][winblock], [macOS steps][macblock]): the 500-file import (section 4), the narrow-window rest (section 3), the unitless DXF and a wrong zone (section 9), and the short stopped-export note ([#252][p252]). [macOS done][maccombined], except taking a unit override off again; Windows open.
 - [ ] **Left over, Windows only:** the full [#149][workflow] workflow with relink and hashes (section 6), placing the synthetic drawings (section 9), the 10,000-photo catalog, and a Google page published with the network really off (section 7).
 - [x] **Left over, macOS only:** Google's page after a live window resize ([#249][p249]): [PASS][maccombined].
+- [ ] **Time left while several areas are made, both systems** ([#296][p296]): measured by the local agent against a real map download and Google's map (section 7, "Is the time left right?", in the [Windows][winblock] and [macOS][macblock] steps).
 - [ ] **Candidate packages:** freeze one commit, build it on both systems, and record SHA-256 and the rebuild comparison in the [reproducibility record][repro] (section 9c). First open and notices on those packages.
 - [ ] **Owner's manual UI lookover** of the installed candidate, before the release PR ([#236][p236]); no screenshots.
 
@@ -182,6 +183,7 @@ This is a source and evidence inventory written in the cloud at [5ca7098][base23
 [p287]: https://github.com/raisinbran/Photo-Mapper/pull/287
 [p288]: https://github.com/raisinbran/Photo-Mapper/pull/288
 [p289]: https://github.com/raisinbran/Photo-Mapper/pull/289
+[p296]: https://github.com/raisinbran/Photo-Mapper/pull/296
 [requirements]: https://github.com/raisinbran/Photo-Mapper/blob/cd2b808d712dbdce05ad739f526ea33fcd975442/dev-plan/01-product-requirements.md
 [beta-decision]: https://github.com/raisinbran/Photo-Mapper/issues/6#issuecomment-7423119412
 [arch-decision]: https://github.com/raisinbran/Photo-Mapper/issues/6#issuecomment-7430683575

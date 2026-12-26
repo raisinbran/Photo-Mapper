@@ -585,7 +585,11 @@
   }
 
   /** Captures Google's map for the pages first, when Google's map is what they print over. */
-  async function beforePrint(target: { print: PrintRequest } | { publish: PublishRequest }, draft = false) {
+  async function beforePrint(
+    target: { print: PrintRequest } | { publish: PublishRequest },
+    draft = false,
+    onpicture?: (done: number, total: number) => void,
+  ) {
     const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
     if (!needsCapture(choice)) return;
     await captureGoogle(
@@ -598,6 +602,7 @@
       },
       target,
       draft ? DRAFT_SHOTS : undefined,
+      onpicture,
     );
   }
 
@@ -1125,7 +1130,7 @@
                 filters = pruneGroups(f, groups).filters;
                 if (b && permits(mapScope, b as Basemap)) basemap = b as Basemap;
               }}
-              before={(r) => beforePrint({ publish: r })}
+              before={(r, onpicture) => beforePrint({ publish: r }, false, onpicture)}
               capturing={captureNote !== null}
               onsingle={() => (printMode = 'view')}
               picker={mapPicker}

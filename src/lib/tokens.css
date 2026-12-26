@@ -62,6 +62,10 @@
   /* A printed page is white in either theme, so its preview is too. */
   --color-paper: #ffffff;
   --color-paper-text: #16181d;
+  /* A progress bar's empty part, the text on it, and the light that crosses the filled part. */
+  --color-progress-track: #8a909a;
+  --color-on-track: #1f2328;
+  --color-sheen: #ffffff33;
   --color-drawing: #d9480f;
   /* A photo pin's frame: white on any map, in either theme. */
   --color-pin-frame: #ffffff;
@@ -99,6 +103,10 @@
   --color-on-accent: #16171a;
   --color-paper: #ffffff;
   --color-paper-text: #16181d;
+  /* A progress bar's empty part, the text on it, and the light that crosses the filled part. */
+  --color-progress-track: #80858f;
+  --color-on-track: #16171a;
+  --color-sheen: #ffffff33;
   --color-drawing: #d9480f;
   /* A photo pin's frame: white on any map, in either theme. */
   --color-pin-frame: #ffffff;

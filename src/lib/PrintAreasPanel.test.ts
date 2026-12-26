@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../test/dom';
 import { box } from '../test/reactive.svelte';
 import PrintAreasPanel from './PrintAreasPanel.svelte';
-import { api, type PrintArea, type PrintPreview, type PrintSet } from './api';
+import { api, type PrintArea, type PrintPreview, type PrintSet, type PublishRequest } from './api';
 import type { CameraState } from './printJob';
 
 vi.mock('./api', () => ({
@@ -55,7 +55,10 @@ const file: PrintPreview = {
 const still: CameraState = { moving: false, bearing: 0, pitch: 0, bounds: { west: 10, south: 20, east: 11, north: 21 } };
 
 let mounted: ReturnType<typeof render> | undefined;
-async function mountPanel(camera: CameraState | null = still) {
+async function mountPanel(
+  camera: CameraState | null = still,
+  before?: (r: PublishRequest, onpicture: (done: number, total: number) => void) => Promise<void>,
+) {
   const calls = { onshow: vi.fn(), ondismiss: vi.fn() };
   mounted = render(PrintAreasPanel, {
     host: null,
@@ -64,6 +67,7 @@ async function mountPanel(camera: CameraState | null = still) {
     map: { source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false },
     imagery: true,
     planPrints: false,
+    before,
     ...calls,
   });
   await mounted.settle();
@@ -184,7 +188,7 @@ describe('PrintAreasPanel', () => {
       drawings: [],
       imagery: { source: 'usgs', planPrints: false },
       items: { count: true, dateRange: false, printed: null, revised: null, caption: null, logo: null, places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' }, pictures: true },
-    });
+    }, expect.any(Function));
     expect(text()).toContain('Page 1 of 3: Key page');
     expect(text()).toContain('Viewed 0 of 3 pages.');
     expect(button('Save PDF').disabled).toBe(true);
@@ -201,6 +205,57 @@ describe('PrintAreasPanel', () => {
     await mounted!.settle();
     expect(m.savePrint).toHaveBeenCalledWith(9);
     expect(text()).toContain('Saved Site.pdf.');
+  });
+
+  it('fills the bar with what native code reports, starting empty each time', async () => {
+    let finish = (_: PrintPreview) => {};
+    m.preparePublish.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    await mountPanel();
+    const bar = () => labelled('Making the pages');
+    const start = async () => {
+      button('Preview 3 pages').click();
+      await mounted!.settle();
+      expect(bar().getAttribute('role')).toBe('progressbar');
+      expect(bar().hasAttribute('aria-valuenow')).toBe(false);
+      return m.preparePublish.mock.lastCall![1];
+    };
+    const report = await start();
+    report({ stage: 'map', fraction: 0.42 });
+    await mounted!.settle();
+    expect(bar().getAttribute('aria-valuenow')).toBe('42');
+    expect(text()).toContain('42.0%');
+    expect(text()).toContain('Getting the map…');
+    finish(file);
+    await mounted!.settle();
+    expect(bar()).toBeNull();
+    expect(text()).toContain('Page 1 of 3');
+    button('Place areas').click();
+    await mounted!.settle();
+    await start();
+    // Pages are made one file at a time, so an unfinished one would hold up the next test.
+    finish(file);
+    await mounted!.settle();
+  });
+
+  it('counts a capture of Google’s map as part of the work', async () => {
+    let finish = (_: PrintPreview) => {};
+    m.preparePublish.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    let captured = () => {};
+    await mountPanel(still, async (_, onpicture) => {
+      onpicture(1, 2);
+      await new Promise<void>((resolve) => (captured = resolve));
+      onpicture(2, 2);
+    });
+    button('Preview 3 pages').click();
+    await mounted!.settle();
+    expect(labelled('Making the pages').getAttribute('aria-valuenow')).toBe('47');
+    captured();
+    await mounted!.settle();
+    m.preparePublish.mock.lastCall![1]({ stage: 'pages', fraction: 0.5 });
+    await mounted!.settle();
+    expect(labelled('Making the pages').getAttribute('aria-valuenow')).toBe('97');
+    finish(file);
+    await mounted!.settle();
   });
 
   it('says so when the sets cannot be read again after a refused publish', async () => {

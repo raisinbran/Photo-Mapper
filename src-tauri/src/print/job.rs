@@ -10,6 +10,7 @@
 //! the name never holds a partial file and nothing is replaced without the person's confirmation.
 
 use super::imagery::ImageryChoice;
+use super::progress::{self, Meter, Stage};
 use super::{
     filled_extent, ids_on_page, render_pages, turned_extent, Extent, Margin, Marker, Page, Paper,
     Path as ScenePath, Scene, Summary,
@@ -142,14 +143,25 @@ impl Draft {
 
     /// Draws every page into one file.
     pub fn render(self) -> Result<Prepared, String> {
+        self.render_with(&Meter::silent())
+    }
+
+    /// As `render`, counting each page on `meter` once it is drawn.
+    pub fn render_with(self, meter: &Meter) -> Result<Prepared, String> {
         let content = self.content;
+        // A page's scene is asked for once the page before it is drawn.
+        let mut drawn = 0;
         let pages = self.scenes.into_iter().map(|mut scene| {
+            meter.did(drawn);
+            drawn = progress::PAGE;
             if let Some(c) = &content {
                 c.fill(&mut scene);
             }
             scene
         });
+        meter.begin(Stage::Pages);
         let (pdf, summaries) = render_pages(pages).map_err(|e| e.to_string())?;
+        meter.did(progress::PAGE);
         Ok(Prepared {
             pdf,
             summaries,

@@ -1,6 +1,8 @@
 import { test, expect, openApp, mapSettled } from './app';
 
 test('a pin that joins another fades out where it stands, and its count fades across', async ({ page }) => {
+  // Waiting for the map to settle five times takes most of the usual 30 seconds.
+  test.slow();
   await openApp(page);
   await mapSettled(page);
   // Each frame, the opacity of any pin on its way out.
