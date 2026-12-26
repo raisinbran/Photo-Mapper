@@ -2,7 +2,7 @@
   import { onMount, type Snippet, untrack } from 'svelte';
   import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type SetView, type PublishRequest } from './api';
   import AreaOverlay from './AreaOverlay.svelte';
-  import {
+  import { halfTurn,
     buildPublishRequest,
     DEFAULT_PAGE,
     includedAreas,
@@ -315,7 +315,7 @@
         setId = s.id;
       }
       if (s.areas.length >= MAX_AREAS) throw new Error(`A sheet set can hold at most ${MAX_AREAS} areas.`);
-      const a = await api.addPrintArea(s.id, { name: newAreaName(s.areas), extent, ...newAreaPage(nextPage, extent), included: true });
+      const a = await api.addPrintArea(s.id, { name: newAreaName(s.areas), extent, ...newAreaPage(nextPage, extent), bearing: 0, included: true });
       areaId = a.id;
     });
   }
@@ -631,6 +631,21 @@
             </select>
           </label>
         </div>
+        <label class="field">
+          <span>Turn (degrees)</span>
+          <input
+            type="number"
+            min="-180"
+            max="180"
+            step="any"
+            value={area.bearing}
+            onchange={(e) => {
+              const deg = e.currentTarget.valueAsNumber;
+              if (Number.isFinite(deg) && Math.abs(deg) <= 360) void update(area, { bearing: halfTurn(deg) });
+              else e.currentTarget.value = String(area.bearing);
+            }}
+          />
+        </label>
         <p class="muted">
           {area.scale === null ? 'Drag the frame on the map to move or resize it.' : 'Drag the frame on the map to move it.'}
         </p>
@@ -694,6 +709,7 @@
         if (a) choose(a);
       }}
       onchange={(a, extent) => update(a, { extent })}
+      onturn={(a, bearing) => update(a, { bearing })}
       ondraw={add}
       oncanceldraw={() => (drawing = false)}
     />

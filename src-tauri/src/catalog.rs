@@ -470,6 +470,26 @@ impl Store {
         Ok(out)
     }
 
+    /// The file names of these photos, without their folders.
+    pub fn photo_names(&self, ids: &[i64]) -> Result<Vec<(i64, String)>> {
+        let mut out = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut stmt = self.conn().prepare(&format!(
+                "SELECT id, rel_path FROM photo WHERE id IN ({marks})"
+            ))?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(chunk), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (id, path) = row?;
+                let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+                out.push((id, name));
+            }
+        }
+        Ok(out)
+    }
+
     /// The camera's local date and time of each photo that has one.
     pub fn photo_walls(&self, ids: &[i64]) -> Result<Vec<(i64, String)>> {
         let mut out = Vec::with_capacity(ids.len());

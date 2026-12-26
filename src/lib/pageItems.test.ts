@@ -5,7 +5,7 @@ const now = new Date(2026, 0, 5, 23, 30);
 
 describe('page items', () => {
   it('add only the photo count to start', () => {
-    expect(pageItems(defaultItems(), now)).toEqual({ count: true, dateRange: false, printed: null, revised: null, caption: null, logo: null, places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' } });
+    expect(pageItems(defaultItems(), now)).toEqual({ count: true, dateRange: false, printed: null, revised: null, caption: null, logo: null, places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' }, pictures: true });
   });
 
   it("send the computer's own date as the print date, and typed items as they are", () => {

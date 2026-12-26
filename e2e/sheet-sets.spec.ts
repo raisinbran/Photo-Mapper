@@ -14,6 +14,7 @@ const view = {
     corner: 'topLeft',
     logo: 'off',
     places: { count: 'left', dateRange: 'left', printed: 'right', revised: 'left' },
+    pictures: true,
   },
 };
 

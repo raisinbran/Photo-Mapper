@@ -14,6 +14,7 @@ export type ItemSettings = {
   /** Counts choices of logo file. */
   logoVersion: number;
   places: PageItems['places'];
+  pictures: boolean;
 };
 
 export const defaultItems = (): ItemSettings => ({
@@ -26,6 +27,7 @@ export const defaultItems = (): ItemSettings => ({
   logo: '',
   logoVersion: 0,
   places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' },
+  pictures: true,
 });
 
 /** The composer's limit for the caption, in characters. */
@@ -58,5 +60,6 @@ export function pageItems(s: ItemSettings, now = new Date()): PageItems {
     caption: s.caption.trim() ? { text: s.caption, corner: s.corner } : null,
     logo: s.logo ? { side: s.logo, version: s.logoVersion } : null,
     places: { ...s.places },
+    pictures: s.pictures,
   };
 }

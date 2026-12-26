@@ -289,11 +289,15 @@ export type PageItems = {
   logo: { side: 'left' | 'right'; version: number } | null;
   /** Where each detail stands under the map. */
   places: Record<'count' | 'dateRange' | 'printed' | 'revised', Slot>;
+  /** Each photo's picture by its dot; numbers and a key page when they cannot fit. */
+  pictures: boolean;
 };
 /** What the window asks to print: typed settings, and what it showed. Never a path. */
 export type PrintRequest = {
   title: string;
   subtitle: string;
+  /** The compass direction at the top of the page, in degrees; `extent` is turned to it. */
+  bearing: number;
   paper: Paper;
   landscape: boolean;
   margin: Margin;
@@ -345,6 +349,8 @@ export type PrintArea = {
   landscape: boolean;
   margin: Margin;
   scale: number | null;
+  /** The compass direction at the top of the area's sheet, in degrees; `extent` is turned to it. */
+  bearing: number;
   /** Whether the area is printed when the set is. */
   included: boolean;
   /** Goes up by one on every change. */
@@ -383,6 +389,7 @@ export type SetView = {
     corner: CaptionCorner;
     logo: 'off' | 'left' | 'right';
     places: PageItems['places'];
+    pictures: boolean;
   };
 };
 /** Every setting of an area. A fixed-scale box is sized for its page around the box's centre. */

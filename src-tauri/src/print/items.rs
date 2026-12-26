@@ -128,6 +128,8 @@ pub struct PageItems {
     pub caption: Option<Caption>,
     pub logo: Option<LogoRef>,
     pub places: Places,
+    /// Whether each photo's picture stands by its dot.
+    pub pictures: bool,
 }
 
 impl Default for PageItems {
@@ -140,6 +142,7 @@ impl Default for PageItems {
             caption: None,
             logo: None,
             places: Places::default(),
+            pictures: true,
         }
     }
 }
@@ -155,6 +158,11 @@ pub struct Items {
     /// The logo's picture and corner, put here by the command that reads it from the folder.
     pub logo: Option<(Side, Jpeg)>,
     pub places: Places,
+    /// The photos' pictures and names, put here by the command that reads them. Without it the
+    /// page has plain dots.
+    pub pictures: Option<Arc<HashMap<i64, super::Picture>>>,
+    /// The page that only shows where the sheets are, so its dots stay plain.
+    pub plain_dots: bool,
     /// The day each photo was taken, for the photos that have one.
     pub days: Arc<HashMap<i64, Day>>,
 }
@@ -187,6 +195,8 @@ impl Items {
             caption,
             logo: None,
             places: asked.places,
+            pictures: None,
+            plain_dots: false,
             days: Arc::new(days),
         })
     }

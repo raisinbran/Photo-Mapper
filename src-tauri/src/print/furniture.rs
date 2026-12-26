@@ -44,7 +44,7 @@ pub(super) struct Rect {
 }
 
 impl Rect {
-    fn overlaps(&self, o: &Rect) -> bool {
+    pub(super) fn overlaps(&self, o: &Rect) -> bool {
         self.x < o.x + o.w && o.x < self.x + self.w && self.y < o.y + o.h && o.y < self.y + self.h
     }
 
@@ -121,7 +121,7 @@ impl Layout {
     }
 
     /// What already stands on the map.
-    fn taken(&self) -> Vec<Rect> {
+    pub(super) fn taken(&self) -> Vec<Rect> {
         [
             Some(self.scale),
             self.credits.as_ref().map(|c| c.0),
@@ -262,6 +262,16 @@ pub(super) fn layout(
     })
 }
 
+/// The room the north arrow at `c` takes.
+pub(super) fn north_box(c: [f64; 2]) -> Rect {
+    Rect {
+        x: c[0] - NORTH_R,
+        y: c[1] - NORTH_R,
+        w: 2.0 * NORTH_R,
+        h: 2.0 * NORTH_R,
+    }
+}
+
 /// The centre of the north arrow: the top right corner if no photo is under it, else the top left,
 /// else the bottom left, else the same corners moved in a little. With no clear spot, the one
 /// covering the fewest photos.
@@ -354,8 +364,10 @@ fn draw_captured(c: &mut Canvas, at: &Captured, credit: &MapCredit) {
     c.text(x, y, MAP_CREDIT_NAME_PT, &credit.name);
 }
 
-/// The map is always drawn north-up.
-fn draw_north(c: &mut Canvas, [x, y]: [f64; 2]) {
+/// The arrow points to the map's north, which is up unless the map is turned.
+fn draw_north(c: &mut Canvas, [x, y]: [f64; 2], bearing: f64) {
+    let (sin, cos) = bearing.to_radians().sin_cos();
+    let at = |dx: f64, dy: f64| [x + dx * cos - dy * sin, y + dx * sin + dy * cos];
     c.fill_rgb(WHITE);
     c.stroke_rgb(GREY);
     c.line_width(0.5);
@@ -363,16 +375,13 @@ fn draw_north(c: &mut Canvas, [x, y]: [f64; 2]) {
     c.fill_nonzero(true);
     c.fill_rgb(BLACK);
     c.subpath(
-        &[
-            [x, y + 9.5],
-            [x + 4.0, y - 2.0],
-            [x, y + 0.5],
-            [x - 4.0, y - 2.0],
-        ],
+        &[at(0.0, 9.5), at(4.0, -2.0), at(0.0, 0.5), at(-4.0, -2.0)],
         true,
     );
     c.fill_nonzero(false);
-    c.text(x - text_width("N", 7.0) / 2.0, y - 9.0, 7.0, "N");
+    // The letter stays upright, carried round with the arrow's tail.
+    let [nx, ny] = at(0.0, -6.5);
+    c.text(nx - text_width("N", 7.0) / 2.0, ny - 2.5, 7.0, "N");
 }
 
 pub(super) fn draw(
@@ -381,6 +390,7 @@ pub(super) fn draw(
     scale: &Scale,
     captured: Option<&MapCredit>,
     north: [f64; 2],
+    bearing: f64,
 ) {
     if let Some((r, lines)) = &at.credits {
         // Only the box lets the map through; the words stay solid.
@@ -415,7 +425,7 @@ pub(super) fn draw(
         draw_captured(c, at, credit);
     }
     draw_scale(c, at.scale, scale);
-    draw_north(c, north);
+    draw_north(c, north, bearing);
 }
 
 #[cfg(test)]
