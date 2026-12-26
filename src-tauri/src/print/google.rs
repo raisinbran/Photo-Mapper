@@ -1,7 +1,8 @@
 //! Google's map under a printed page. Google offers no tiles the app may fetch, so its imagery
-//! comes from the app's own window: the window shows Google's embedded map over each page's area,
-//! native code takes a picture of the window (`crate::snapshot`), and each picture is drawn into
-//! the page's imagery at the place it shows. The window says where a picture lies; it never sends
+//! comes from the app's own window: a view nobody sees (`crate::google_view`) shows Google's
+//! embedded map over each page's area, native code takes a picture of it (`crate::snapshot`), and
+//! each picture is drawn into the page's imagery at the place it shows. The window says where a
+//! picture lies; it never sends
 //! an address. Google's credit is printed once, over the bottom right of the page's map: Google's
 //! name and the provider credit captured from the foot of its map, as Google asks for screenshots.
 //! Nothing similar goes in the page's footer.

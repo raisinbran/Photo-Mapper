@@ -45,6 +45,7 @@
     basemap = '',
     onrestore,
     before,
+    capturing = false,
     onshow,
     ondismiss,
     onsingle,
@@ -77,6 +78,8 @@
      * `onpicture` hears how many of the capture's pictures are taken.
      */
     before?: (r: PublishRequest, onpicture: (done: number, total: number) => void) => Promise<void>;
+    /** Google's map is being captured, which leaving Publish stops. */
+    capturing?: boolean;
     /** Frames the map on an area. */
     onshow: (e: Extent) => void;
     ondismiss: () => void;
@@ -92,7 +95,8 @@
 
   /** Whether the view can be left now; a save or a change under way keeps it open. */
   export function idle(): boolean {
-    return !(working);
+    // Leaving stops a capture of Google's map, so it does not keep the view open.
+    return !working || capturing;
   }
 
   let sets = $state.raw<PrintSet[]>([]);
@@ -493,7 +497,7 @@
     </div>
     <p class="pub-summary">{preview && stage !== 'edit' ? `${preview.pages} pages. ${formatBytes(preview.bytes)} PDF.` : ''}</p>
     {@render extra?.()}
-    <button class="btn" onclick={ondismiss} disabled={working}>{stage === 'done' ? 'Close' : 'Cancel'}</button>
+    <button class="btn" onclick={ondismiss} disabled={working && !capturing}>{stage === 'done' ? 'Close' : 'Cancel'}</button>
     {#if stage !== 'done'}
       <button class="btn primary" onclick={save} disabled={stage !== 'preview' || working || !canSavePreview(image)}>Save PDF…</button>
     {/if}
