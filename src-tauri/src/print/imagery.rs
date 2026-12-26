@@ -253,8 +253,24 @@ fn fetch_all<T: Send>(
     }
 }
 
+/// The tiles `down` zooms up that cover `tiles`, each once.
+fn parents(tiles: &[(u32, u32)], down: u32) -> Vec<(u32, u32)> {
+    let mut parents: Vec<(u32, u32)> = tiles.iter().map(|&(x, y)| (x >> down, y >> down)).collect();
+    parents.sort_unstable();
+    parents.dedup();
+    parents
+}
+
+/// How many tiles to expect for a page: its own, and every one that could be fetched from the
+/// `floor` to show through them.
+fn expected_tiles(plan: &Plan, floor: Option<u32>) -> usize {
+    let tiles = plan.tiles();
+    tiles.len() + floor.map_or(0, |f| parents(&tiles, plan.z - f).len())
+}
+
 /// The plan's tiles with the service's coarse world picture showing wherever they are see-through
-/// or missing, as off the coast in USGS's aerial photos. Parent tiles are fetched only for those.
+/// or missing, as off the coast in USGS's aerial photos. Parent tiles are fetched only for those;
+/// `meter` counts the others as done once it is known that they are not needed.
 fn fetch_floored(
     source: &dyn TileSource,
     plan: &Plan,
@@ -273,11 +289,9 @@ fn fetch_floored(
                 .is_none_or(|tile| tile.pixels().any(|p| p.0[3] < 255))
         })
         .collect();
-    let mut parents: Vec<(u32, u32)> = holed.iter().map(|&(x, y)| (x >> down, y >> down)).collect();
-    parents.sort_unstable();
-    parents.dedup();
-    // A tile or two, known only now, so they are not counted.
-    let coarse = fetch_all(source, floor, &parents, decode, &Meter::silent())?;
+    let needed = parents(&holed, down);
+    meter.did((parents(&wanted, down).len() - needed.len()) * progress::TILE);
+    let coarse = fetch_all(source, floor, &needed, decode, meter)?;
     // The part of a parent one tile covers, in the parent's pixels.
     let side = (TILE_PX >> down).max(1);
     let within = |v: u32| ((v & ((1 << down) - 1)) * TILE_PX) >> down;
@@ -404,8 +418,12 @@ pub fn underlay(
         .iter()
         .map(|scene| plan(scene, max_zoom, dpi, budget))
         .collect();
-    let tiles: usize = plans.iter().map(|p| p.tiles().len()).sum();
-    meter.expect(tiles * layers * progress::TILE + plans.len() * progress::STITCH);
+    let floor = |plan: &Plan| source.floor_zoom().filter(|&floor| plan.z > floor);
+    let tiles: usize = plans
+        .iter()
+        .map(|p| expected_tiles(p, floor(p)) + labels.map_or(0, |_| p.tiles().len()))
+        .sum();
+    meter.expect(tiles * progress::TILE + plans.len() * progress::STITCH);
     meter.begin(Stage::Map);
     for (scene, plan) in scenes.iter_mut().zip(&plans) {
         let failed = |e: String| {
@@ -414,9 +432,9 @@ pub fn underlay(
                  connection, or untick \"Include the map imagery\" and make the page again."
             )
         };
-        let mut tiles = match source.floor_zoom() {
-            Some(floor) if plan.z > floor => fetch_floored(source, plan, floor, meter),
-            _ => fetch_all(source, plan.z, &plan.tiles(), decode, meter),
+        let mut tiles = match floor(plan) {
+            Some(floor) => fetch_floored(source, plan, floor, meter),
+            None => fetch_all(source, plan.z, &plan.tiles(), decode, meter),
         }
         .map_err(failed)?;
         if let Some(labels) = labels {
@@ -1110,5 +1128,96 @@ mod tests {
         parents.sort_unstable();
         parents.dedup();
         assert_eq!(parents.len(), count);
+    }
+    /// As `Coast`, with the columns `hole` names missing. While it answers for the floor it notes
+    /// the share that the bar shows.
+    struct Shore<'a> {
+        hole: fn(u32) -> bool,
+        meter: &'a Meter<'a>,
+        share: &'a Mutex<f64>,
+        from_floor: Mutex<Vec<f64>>,
+    }
+
+    impl TileSource for Shore<'_> {
+        fn max_zoom(&self) -> u32 {
+            16
+        }
+        fn floor_zoom(&self) -> Option<u32> {
+            Some(8)
+        }
+        fn fetch(&self, z: u32, x: u32, _y: u32) -> Result<Fetched, String> {
+            if z == 8 {
+                // Sent at once, so the share noted is not an older one.
+                self.meter.begin(Stage::Map);
+                let share = *self.share.lock().unwrap();
+                self.from_floor.lock().unwrap().push(share);
+            } else if (self.hole)(x) {
+                return Ok(Fetched::Missing);
+            }
+            Ok(Fetched::Image(png([0, 0, 255, 255], TILE_PX)))
+        }
+    }
+
+    #[test]
+    fn progress_waits_for_the_tiles_fetched_from_the_floor() {
+        // Wide enough that the page comes from just above the floor, with many tiles under it.
+        let wide = Extent {
+            west: -73.0,
+            south: 40.0,
+            east: -69.5,
+            north: 42.5,
+        };
+        // Half the detail of a real page, which keeps the test short.
+        let dpi = PRINT_DPI / 2.0;
+        let page = scene(wide, Paper::Letter);
+        let p = plan(&page, 16, dpi, MAX_PAGE_TILES);
+        assert_eq!(p.z, 9);
+        let under = parents(&p.tiles(), 1).len();
+        assert!(under > 5, "{under}");
+        let work = (p.tiles().len() + under) * progress::TILE + progress::STITCH;
+        let of_all = |done: usize| done as f64 / (work + progress::LAST) as f64;
+        // Every column missing, some, and none.
+        let holes: [fn(u32) -> bool; 3] = [|_| true, |x| x % 8 == 0, |_| false];
+        for (i, hole) in holes.into_iter().enumerate() {
+            let share = Mutex::new(0.0);
+            let shares = Mutex::new(Vec::new());
+            let meter = Meter::new(|p| {
+                *share.lock().unwrap() = p.fraction;
+                shares.lock().unwrap().push(p.fraction);
+            });
+            let source = Shore {
+                hole,
+                meter: &meter,
+                share: &share,
+                from_floor: Mutex::new(Vec::new()),
+            };
+            let mut scenes = vec![page.clone()];
+            meter.expect(progress::LAST);
+            underlay(
+                &mut scenes,
+                &source,
+                None,
+                dpi,
+                "aerial photo",
+                "Credit",
+                MAX_FILE_TILES,
+                &meter,
+            )
+            .unwrap();
+            // Whatever was held back as too soon after another report.
+            meter.begin(Stage::Pages);
+            let from_floor = source.from_floor.lock().unwrap();
+            match i {
+                0 => assert_eq!(from_floor.len(), under),
+                1 => assert!(!from_floor.is_empty() && from_floor.len() < under),
+                _ => assert!(from_floor.is_empty()),
+            }
+            // A tile still being fetched is never counted, nor the picture made from it.
+            let most = of_all(work - progress::STITCH - progress::TILE);
+            assert!(from_floor.iter().all(|&s| s <= most), "{from_floor:?}");
+            let shares = shares.lock().unwrap();
+            assert!(shares.windows(2).all(|w| w[0] <= w[1]));
+            assert_eq!(*shares.last().unwrap(), of_all(work));
+        }
     }
 }
