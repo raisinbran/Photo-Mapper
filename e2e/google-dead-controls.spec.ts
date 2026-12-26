@@ -25,6 +25,17 @@ async function openOnGoogle(page: Page, options = {}, row = ROW) {
   await expect(page.locator('.embed iframe:not(.loading)')).toHaveCount(1);
 }
 
+/**
+ * Waits for the hint to lie on Google's Terms link. Both are measured each time: the page still slides
+ * the last few pixels onto its grid when it is first shown, so a place read once can be out of date.
+ */
+async function hintOverTerms(page: Page) {
+  const link = page.frameLocator('.embed iframe:not(.loading)').locator('.gm-style-cc', { hasText: 'Conditions' });
+  await expect
+    .poll(async () => Math.abs((await page.locator('.dead-hints > div').boundingBox())!.x - (await link.boundingBox())!.x))
+    .toBeLessThan(1);
+}
+
 test('the live Google map hides its dead controls, draws nothing over them, and keeps the credit', async ({ page }) => {
   await openOnGoogle(page);
   const row = page.frameLocator('.embed iframe:not(.loading)');
@@ -35,10 +46,10 @@ test('the live Google map hides its dead controls, draws nothing over them, and 
   }
   await expect(page.locator('.embed > :not(iframe)')).toHaveCount(0);
   // The tooltip's box covers the whole link, whose width depends on Google's language.
+  await hintOverTerms(page);
   const link = (await row.locator('.gm-style-cc', { hasText: 'Conditions' }).boundingBox())!;
   expect(link.width).toBeGreaterThan(60);
   const hint = page.locator('.dead-hints > div');
-  await expect.poll(async () => Math.abs((await hint.boundingBox())!.x - link.x)).toBeLessThan(1);
   expect(Math.abs((await hint.boundingBox())!.width - link.width)).toBeLessThan(1);
   await page.mouse.move(link.x + 3, link.y + link.height / 2);
   await expect(page.getByText(/^Nonfunctional: Google's Terms link/)).toBeVisible();
@@ -65,6 +76,5 @@ test('in a right-to-left language the credit stays clear of the strip cut off th
   const map = (await page.locator('.map').boundingBox())!;
   const credit = (await row.locator('.gm-style-cc', { hasText: '©2026' }).boundingBox())!;
   expect(credit.x).toBeGreaterThanOrEqual(map.x);
-  const link = (await row.locator('.gm-style-cc', { hasText: 'Conditions' }).boundingBox())!;
-  await expect.poll(async () => Math.abs((await page.locator('.dead-hints > div').boundingBox())!.x - link.x)).toBeLessThan(1);
+  await hintOverTerms(page);
 });
