@@ -59,18 +59,39 @@ impl Canvas {
     pub(crate) fn byte_len(&self) -> usize {
         self.ops.len() + self.images.iter().map(|i| i.bytes.len()).sum::<usize>()
     }
+    /// Draws `image` as `size` (width, height) points centred on `centre`, turned `degrees`
+    /// counterclockwise.
+    pub(crate) fn image_turned(
+        &mut self,
+        image: Jpeg,
+        centre: [f64; 2],
+        [w, h]: [f64; 2],
+        degrees: f64,
+    ) {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (a, b, c, d) = (w * cos, w * sin, -h * sin, h * cos);
+        self.place(
+            image,
+            [
+                a,
+                b,
+                c,
+                d,
+                centre[0] - (a + c) / 2.0,
+                centre[1] - (b + d) / 2.0,
+            ],
+        );
+    }
     /// Draws `image` stretched over the box at `x`, `y` (bottom left), `w` by `h` points.
     pub(crate) fn image(&mut self, image: Jpeg, x: f64, y: f64, w: f64, h: f64) {
+        self.place(image, [w, 0.0, 0.0, h, x, y]);
+    }
+    /// Draws `image` with its unit square taken to the page by `matrix`.
+    fn place(&mut self, image: Jpeg, matrix: [f64; 6]) {
         let name = self.images.len();
         self.images.push(image);
         self.save();
-        self.op(&format!(
-            "{} 0 0 {} {} {} cm",
-            num(w),
-            num(h),
-            num(x),
-            num(y)
-        ));
+        self.op(&format!("{} cm", matrix.map(num).join(" ")));
         self.op(&format!("/Im{name} Do"));
         self.restore();
     }

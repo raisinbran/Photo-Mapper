@@ -2576,6 +2576,7 @@ mod tests {
                 landscape: false,
                 margin_pt: 36.0,
             },
+            bearing: 0.0,
             extent: print::Extent {
                 west: 0.0,
                 south: 0.0,
@@ -2656,6 +2657,7 @@ mod tests {
 
         // Another set, or a left-out area that stays left out, changes nothing.
         let input = |name: &str, included: bool| AreaInput {
+            bearing: 0.0,
             name: name.into(),
             extent: print::Extent {
                 west: 10.0,

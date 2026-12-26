@@ -193,6 +193,8 @@ pub struct Outline {
     pub number: usize,
     pub name: String,
     pub extent: Extent,
+    /// The bearing the area is turned to about its middle.
+    pub bearing: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -202,6 +204,9 @@ pub struct Scene {
     pub attribution: Vec<String>,
     pub page: Page,
     pub extent: Extent,
+    /// The compass direction at the top of the map, in degrees; 0 is north up. The map shows the
+    /// extent's rectangle turned to this about its middle.
+    pub bearing: f64,
     pub photos: Vec<Marker>,
     pub drawings: Vec<Path>,
     pub outlines: Vec<Outline>,
@@ -287,6 +292,9 @@ fn validate(s: &Scene) -> Result<(), PrintError> {
             "the margin must be between 0 and a quarter of the page",
         ));
     }
+    if !s.bearing.is_finite() || s.bearing.abs() > 360.0 {
+        return Err(invalid("the map's turn is not an angle"));
+    }
     let e = s.extent;
     if !finite(&[e.west, e.south, e.east, e.north]) {
         return Err(invalid("the area has a missing coordinate"));
@@ -363,7 +371,7 @@ fn validate(s: &Scene) -> Result<(), PrintError> {
 fn validate_outlines(outlines: &[Outline]) -> Result<(), PrintError> {
     for o in outlines {
         let e = o.extent;
-        if !finite(&[e.west, e.south, e.east, e.north])
+        if !finite(&[e.west, e.south, e.east, e.north, o.bearing])
             || e.east <= e.west
             || e.east - e.west > 360.0
             || e.north <= e.south
@@ -450,15 +458,43 @@ pub(crate) fn projects_large_enough(e: Extent) -> bool {
     hi[0] - lo[0] >= MIN_PROJECTED_SPAN && hi[1] - lo[1] >= MIN_PROJECTED_SPAN
 }
 
-/// The box the map fills on the scene's page, in points (x, y, width, height), and the extent's
-/// corners on the unit-sphere Web Mercator (south-west, north-east), as the composer draws them.
+/// The north-up box around `e` turned to `bearing` about its middle: the ground a turned page or
+/// area can show.
+pub(crate) fn turned_extent(e: Extent, bearing: f64) -> Extent {
+    if bearing == 0.0 {
+        return e;
+    }
+    let (sw, ne) = (mercator(e.west, e.south), mercator(e.east, e.north));
+    let (sin, cos) = bearing.to_radians().sin_cos();
+    let (sin, cos) = (sin.abs(), cos.abs());
+    let (w, h) = (ne[0] - sw[0], ne[1] - sw[1]);
+    let (wide, high) = (w * cos + h * sin, w * sin + h * cos);
+    let (x, y) = ((sw[0] + ne[0]) / 2.0, (sw[1] + ne[1]) / 2.0);
+    Extent {
+        west: (x - wide / 2.0).to_degrees(),
+        east: (x + wide / 2.0).to_degrees(),
+        south: unmercator(y - high / 2.0),
+        north: unmercator(y + high / 2.0),
+    }
+}
+
+/// The north-up picture a page's imagery must cover: its box on the page before turning, in
+/// points, and its corners on the unit-sphere Web Mercator (south-west, north-east). For a page
+/// that is north up this is the map's own box; for a turned one, the upright box round it.
 pub(crate) fn map_placement(scene: &Scene) -> ([f64; 4], [f64; 2], [f64; 2]) {
     let e = scene.extent;
-    let v = View::new(map_frame(scene.page), e);
+    let v = View::new(map_frame(scene.page), e, scene.bearing);
+    let (sw, ne) = (mercator(e.west, e.south), mercator(e.east, e.north));
+    let [sin, cos] = v.turn.map(f64::abs);
+    let [x, y, w, h] = v.map_box;
+    let (wide, high) = (w * cos + h * sin, w * sin + h * cos);
+    let around = [x - (wide - w) / 2.0, y - (high - h) / 2.0, wide, high];
+    let mid = [(sw[0] + ne[0]) / 2.0, (sw[1] + ne[1]) / 2.0];
+    let half = [wide / v.k / 2.0, high / v.k / 2.0];
     (
-        v.map_box,
-        mercator(e.west, e.south),
-        mercator(e.east, e.north),
+        around,
+        [mid[0] - half[0], mid[1] - half[1]],
+        [mid[0] + half[0], mid[1] + half[1]],
     )
 }
 
@@ -579,14 +615,18 @@ struct View {
     centre_lon: f64,
     /// The latitude through the vertical middle of the map, where the scale bar holds.
     mid_lat: f64,
+    /// The sine and cosine of the bearing.
+    turn: [f64; 2],
 }
 
 impl View {
-    fn new(frame: [f64; 4], e: Extent) -> View {
+    fn new(frame: [f64; 4], e: Extent, bearing: f64) -> View {
         let lo = mercator(e.west, e.south);
         let hi = mercator(e.east, e.north);
         let (map_box, k) = fit(frame, hi[0] - lo[0], hi[1] - lo[1]);
+        let (sin, cos) = bearing.to_radians().sin_cos();
         View {
+            turn: [sin, cos],
             origin: lo,
             k,
             map_box,
@@ -595,11 +635,24 @@ impl View {
         }
     }
     fn page(&self, lon: f64, lat: f64) -> [f64; 2] {
+        self.turned(self.north_up(lon, lat))
+    }
+    /// Where the place would be on the page were it north up.
+    fn north_up(&self, lon: f64, lat: f64) -> [f64; 2] {
         let [x, y] = mercator(lon, lat);
         [
             self.map_box[0] + (x - self.origin[0]) * self.k,
             self.map_box[1] + (y - self.origin[1]) * self.k,
         ]
+    }
+    /// A point of the north-up drawing as the turned map shows it: turned counterclockwise by
+    /// the bearing about the middle of the map, which brings that compass direction to the top.
+    fn turned(&self, p: [f64; 2]) -> [f64; 2] {
+        let [sin, cos] = self.turn;
+        let [x, y, w, h] = self.map_box;
+        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+        let (dx, dy) = (p[0] - cx, p[1] - cy);
+        [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos]
     }
     /// The whole-turn shift that puts longitude `lon` nearest the middle of the map.
     fn wrap(&self, lon: f64) -> f64 {
@@ -1144,7 +1197,7 @@ where
 /// for every credit. Lets a caller refuse a page before it downloads imagery for it.
 pub fn check_layout(scene: &Scene) -> Result<(), PrintError> {
     validate(scene)?;
-    let v = View::new(map_frame(scene.page), scene.extent);
+    let v = View::new(map_frame(scene.page), scene.extent, scene.bearing);
     if !finite(&v.map_box) || !v.k.is_finite() || v.k <= 0.0 {
         return Err(invalid("the area cannot be scaled onto this page"));
     }
@@ -1157,7 +1210,7 @@ pub fn check_layout(scene: &Scene) -> Result<(), PrintError> {
 /// The ids of those of `photos` that show on the scene's map, once each, by the test that draws
 /// their dots.
 pub(crate) fn ids_on_page(scene: &Scene, photos: &[Marker]) -> Vec<i64> {
-    let v = View::new(map_frame(scene.page), scene.extent);
+    let v = View::new(map_frame(scene.page), scene.extent, scene.bearing);
     marker_points(&v, photos).into_iter().map(|p| p.0).collect()
 }
 
@@ -1168,7 +1221,7 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
     validate(scene)?;
     let (w, h) = scene.page.size();
     let m = scene.page.margin_pt;
-    let v = View::new(map_frame(scene.page), scene.extent);
+    let v = View::new(map_frame(scene.page), scene.extent, scene.bearing);
     if !finite(&v.map_box) || !v.k.is_finite() || v.k <= 0.0 {
         return Err(invalid("the area cannot be scaled onto this page"));
     }
@@ -1185,7 +1238,17 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
     c.rect(bx, by, bw, bh);
     c.clip();
     if let Some(image) = &scene.backdrop {
-        c.image(image.clone(), bx, by, bw, bh);
+        if scene.bearing == 0.0 {
+            c.image(image.clone(), bx, by, bw, bh);
+        } else {
+            let ([x, y, w, h], _, _) = map_placement(scene);
+            c.image_turned(
+                image.clone(),
+                [x + w / 2.0, y + h / 2.0],
+                [w, h],
+                scene.bearing,
+            );
+        }
     }
     let paths = draw_drawings(&mut c, &v, &scene.drawings);
     let (shown, points): (Vec<i64>, Vec<[f64; 2]>) =
@@ -1221,6 +1284,7 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
         &bar.scale(),
         scene.map_credit.as_ref(),
         north,
+        scene.bearing,
     );
 
     let top = h - m;
@@ -1259,6 +1323,16 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
     Ok(((w, h), c, summary, names))
 }
 
+/// Adds an outline to the path: a rectangle when it is upright on the page.
+fn trace(c: &mut Canvas, corners: &[[f64; 2]; 4]) {
+    let [a, b, d, e] = *corners;
+    if a[1] == b[1] && b[0] == d[0] && d[1] == e[1] {
+        c.rect(a[0], a[1], d[0] - a[0], d[1] - a[1]);
+    } else {
+        c.subpath(corners, true);
+    }
+}
+
 /// Each outline as a blue rectangle with its number, and its name where the name fits, inside
 /// its top-left corner. An outline is drawn on the copy of the world nearest the middle of the
 /// map and on the copies either side, so one that crosses the map's edge on a whole-world key
@@ -1270,23 +1344,33 @@ fn draw_outlines(c: &mut Canvas, v: &View, outlines: &[Outline]) {
         return;
     }
     let [bx, by, bw, bh] = v.map_box;
-    let mut rects = Vec::new();
+    let mut shapes = Vec::new();
     let mut labels = Vec::with_capacity(outlines.len());
     for o in outlines {
         let e = o.extent;
         let nearest = v.wrap((e.west + e.east) / 2.0);
+        let (sin, cos) = o.bearing.to_radians().sin_cos();
         // Visible left, right and top of the widest part drawn.
         let mut widest: Option<(f64, f64, f64)> = None;
         for turn in [-360.0, 0.0, 360.0] {
-            let lo = v.page(e.west + nearest + turn, e.south);
-            let hi = v.page(e.east + nearest + turn, e.north);
-            let (left, right) = (lo[0].max(bx), hi[0].min(bx + bw));
+            let at = |lon: f64, lat: f64| v.north_up(lon + nearest + turn, lat);
+            let (lo, hi) = (at(e.west, e.south), at(e.east, e.north));
+            let (cx, cy) = ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0);
+            // The area turns clockwise by its bearing on the ground; then the page turns it back.
+            let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]].map(|p| {
+                let (dx, dy) = (p[0] - cx, p[1] - cy);
+                v.turned([cx + dx * cos + dy * sin, cy - dx * sin + dy * cos])
+            });
+            let reach = |axis: usize, pick: fn(f64, f64) -> f64| {
+                corners.iter().map(|p| p[axis]).reduce(pick).unwrap_or(0.0)
+            };
+            let (left, right) = (reach(0, f64::min).max(bx), reach(0, f64::max).min(bx + bw));
             if right <= left {
                 continue;
             }
-            rects.push([lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]]);
+            shapes.push(corners);
             if widest.is_none_or(|(l, r, _)| right - left > r - l) {
-                widest = Some((left, right, hi[1].min(by + bh)));
+                widest = Some((left, right, reach(1, f64::max).min(by + bh)));
             }
         }
         if let Some((left, right, top)) = widest {
@@ -1306,14 +1390,14 @@ fn draw_outlines(c: &mut Canvas, v: &View, outlines: &[Outline]) {
     // frame of an overlapping sheet never crosses a label, and the blue text goes last.
     c.stroke_rgb(OUTLINE_CASING);
     c.line_width(OUTLINE_CASING_WIDTH);
-    for [x, y, w, h] in &rects {
-        c.rect(*x, *y, *w, *h);
+    for corners in &shapes {
+        trace(c, corners);
         c.stroke();
     }
     c.stroke_rgb(OUTLINE_BLUE);
     c.line_width(OUTLINE_WIDTH);
-    for [x, y, w, h] in &rects {
-        c.rect(*x, *y, *w, *h);
+    for corners in &shapes {
+        trace(c, corners);
         c.stroke();
     }
     c.fill_rgb(OUTLINE_CASING);
@@ -1344,6 +1428,7 @@ mod tests {
                 landscape: true,
                 margin_pt: 0.5 * INCH,
             },
+            bearing: 0.0,
             extent: Extent {
                 west: -1.0,
                 south: -1.0,
@@ -1513,6 +1598,7 @@ mod tests {
         assert!((e.south + MAX_LAT).abs() < 1e-9 && (e.north - MAX_LAT).abs() < 1e-9);
         assert!(render(&Scene {
             extent: e,
+            bearing: 0.0,
             page: letter(false),
             ..scene()
         })
@@ -1893,6 +1979,7 @@ mod tests {
                 east: 1.0,
                 north: 80.0,
             },
+            0.0,
         );
         assert!(v.mid_lat > 50.0 && v.mid_lat < 70.0, "{}", v.mid_lat);
         let v = View::new(
@@ -1903,6 +1990,7 @@ mod tests {
                 east: 1.0,
                 north: 1.0,
             },
+            0.0,
         );
         // One degree of longitude at the equator is about 111.32 km on WGS 84.
         let one_degree = metres_per_point(&v, 0.0) * v.k * 1f64.to_radians();
@@ -1975,7 +2063,7 @@ mod tests {
             landscape: false,
             margin_pt: 595.28 / 4.0,
         };
-        let v = View::new(map_frame(s.page), s.extent);
+        let v = View::new(map_frame(s.page), s.extent, 0.0);
         let at = place(&s, &v, &Bar::new(&s, &v)).unwrap();
         let (r, lines) = at.credits.unwrap();
         assert_eq!(lines.join(" "), credit);
@@ -2313,7 +2401,7 @@ mod tests {
             let (lon, mid) = centre(e);
             assert!((lon - -73.9).abs() < 1e-9 && (mid - lat).abs() < 1e-9);
             let frame = map_frame(page);
-            let v = View::new(frame, e);
+            let v = View::new(frame, e, 0.0);
             for (got, want) in v.map_box.iter().zip(frame) {
                 assert!((got - want).abs() < 1e-6, "{scale} {:?}", v.map_box);
             }
@@ -2340,6 +2428,7 @@ mod tests {
         let mut key = scene();
         key.title = "Second".into();
         key.outlines = vec![Outline {
+            bearing: 0.0,
             number: 1,
             name: "North".into(),
             extent: Extent {
@@ -2377,6 +2466,7 @@ mod tests {
         assert!(render_pages(Vec::<Scene>::new()).is_err());
         let mut bad = scene();
         bad.outlines = vec![Outline {
+            bearing: 0.0,
             number: 1,
             name: "x".repeat(MAX_TEXT_CHARS + 1),
             extent: s.extent,
@@ -2418,5 +2508,56 @@ mod tests {
         assert_eq!(footer.lines[2].0, 700.0 - w("14 photos"));
         assert_eq!(footer.dot, Some(700.0 - w("14 photos") - 10.0));
         assert!(footer_lines(&parts, true, 200.0).is_err());
+    }
+
+    #[test]
+    fn a_turned_page_turns_the_places_the_north_arrow_and_the_imagery() {
+        let mut s = scene();
+        let north_of_middle = Marker {
+            id: 1,
+            lon: 0.0,
+            lat: 0.5,
+        };
+        s.photos = vec![north_of_middle];
+        let upright = View::new(map_frame(s.page), s.extent, 0.0);
+        let [x, y, w, h] = upright.map_box;
+        let middle = [x + w / 2.0, y + h / 2.0];
+        let up = upright.page(0.0, 0.5);
+        assert!(up[1] > middle[1] && (up[0] - middle[0]).abs() < 1e-6);
+        // East at the top puts north on the left.
+        let turned = View::new(map_frame(s.page), s.extent, 90.0);
+        let left = turned.page(0.0, 0.5);
+        assert!(left[0] < middle[0] && (left[1] - middle[1]).abs() < 1e-6);
+        assert!((middle[0] - left[0] - (up[1] - middle[1])).abs() < 1e-6);
+
+        // The picture under a turned map is the upright box round it.
+        s.bearing = 30.0;
+        let (around, sw, ne) = map_placement(&s);
+        assert!(around[2] > w && around[3] > h);
+        let v = View::new(map_frame(s.page), s.extent, 30.0);
+        for corner in [[x, y], [x + w, y], [x, y + h], [x + w, y + h]] {
+            // Turning a corner of the map back lands inside that box.
+            let back = View::new(map_frame(s.page), s.extent, -30.0).turned(corner);
+            assert!(back[0] >= around[0] - 1e-6 && back[0] <= around[0] + around[2] + 1e-6);
+            assert!(back[1] >= around[1] - 1e-6 && back[1] <= around[1] + around[3] + 1e-6);
+        }
+        assert!(((ne[0] - sw[0]) * v.k - around[2]).abs() < 1e-6);
+
+        s.backdrop = Some(imagery::encode(&image::RgbImage::new(8, 8)).unwrap());
+        let (pdf, _) = render(&s).unwrap();
+        let svg = preview::preview(&pdf).unwrap().svg;
+        let image = &svg[svg.find("<image transform=\"matrix(").unwrap()..];
+        let numbers: Vec<f64> = image["<image transform=\"matrix(".len()..]
+            .split(')')
+            .next()
+            .unwrap()
+            .split(' ')
+            .map(|n| n.parse().unwrap())
+            .collect();
+        // Turned 30 degrees: the picture's width now climbs as it goes right.
+        assert!((numbers[1] / numbers[0] - 30f64.to_radians().tan()).abs() < 1e-3);
+
+        s.bearing = f64::NAN;
+        assert!(render(&s).is_err());
     }
 }

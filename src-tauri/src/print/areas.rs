@@ -51,6 +51,9 @@ pub struct PrintArea {
     pub landscape: bool,
     pub margin: Margin,
     /// The scale as a denominator (1:`scale`), or `None` to fit the area to the page.
+    /// The compass direction at the top of the area's sheet, in degrees; `extent` is turned to it
+    /// about its middle.
+    pub bearing: f64,
     pub scale: Option<u32>,
     /// Whether the area is printed when the set is.
     pub included: bool,
@@ -67,6 +70,10 @@ pub struct AreaInput {
     pub paper: Paper,
     pub landscape: bool,
     pub margin: Margin,
+    /// The compass direction at the top of the area's sheet, in degrees; `extent` is turned to it
+    /// about its middle.
+    #[serde(default)]
+    pub bearing: f64,
     pub scale: Option<u32>,
     pub included: bool,
 }
@@ -143,6 +150,19 @@ pub fn clean_extent(e: Extent, page: Page, scale: Option<u32>) -> Result<Extent>
         return bad("An area is too small to publish.");
     }
     Ok(out)
+}
+
+/// The bearing as stored: within (-180, 180], to a hundredth of a degree.
+pub fn clean_bearing(b: f64) -> Result<f64> {
+    if !b.is_finite() || b.abs() > 360.0 {
+        return Err(StoreError::InvalidValue(
+            "An area's turn must be a number of degrees from -360 to 360.",
+        ));
+    }
+    let b = (b * 100.0).round() / 100.0;
+    let b = b - 360.0 * ((b - 180.0) / 360.0).ceil();
+    // No negative zero, so a stored value reads back as itself.
+    Ok(b + 0.0)
 }
 
 /// Schema v13: resizes every stored fixed-scale box to the page's map box at its scale around
@@ -244,6 +264,7 @@ fn read_area(r: &Row<'_>) -> rusqlite::Result<(PrintArea, String, String)> {
             scale: scale.and_then(|s| u32::try_from(s).ok()),
             included: r.get::<_, i64>(10)? == 1,
             revision: r.get(11)?,
+            bearing: r.get(14)?,
         },
         r.get(12)?,
         r.get(7)?,
@@ -252,11 +273,11 @@ fn read_area(r: &Row<'_>) -> rusqlite::Result<(PrintArea, String, String)> {
 
 /// Every area row in set order with its stored place, for the read check.
 fn read_area_placed(r: &Row<'_>) -> rusqlite::Result<((PrintArea, String, String), i64)> {
-    Ok((read_area(r)?, r.get(14)?))
+    Ok((read_area(r)?, r.get(15)?))
 }
 
 const AREA_COLUMNS: &str = "id, set_id, name, west, south, east, north, paper, landscape, \
-                            scale, included, revision, name_key, margin";
+                            scale, included, revision, name_key, margin, bearing";
 
 /// The name with " copy", or " copy 2" and up, cut so the whole stays within the name limit.
 fn copy_name(name: &str, n: usize) -> String {
@@ -329,7 +350,8 @@ impl Store {
             let extent_ok =
                 clean_extent(area.extent, area.page(), None).is_ok_and(|e| e == area.extent);
             let scale_ok = area.scale.is_none_or(|s| FIXED_SCALES.contains(&s));
-            if !name_ok || !extent_ok || !scale_ok || !fits_its_scale(&area) {
+            let bearing_ok = clean_bearing(area.bearing).is_ok_and(|b| b == area.bearing);
+            if !name_ok || !extent_ok || !bearing_ok || !scale_ok || !fits_its_scale(&area) {
                 return Err(bad());
             }
             let set = index.get(&area.set_id).ok_or_else(bad)?;
@@ -451,7 +473,7 @@ impl Store {
         self.conn().execute(
             "UPDATE print_area SET name = ?2, name_key = ?3, west = ?4, south = ?5, east = ?6,
              north = ?7, paper = ?8, landscape = ?9, scale = ?10, included = ?11, margin = ?12,
-             revision = revision + 1
+             bearing = ?13, revision = revision + 1
              WHERE id = ?1",
             params![
                 id,
@@ -466,6 +488,7 @@ impl Store {
                 input.scale,
                 i64::from(input.included),
                 input.margin.as_str(),
+                clean_bearing(input.bearing)?,
             ],
         )?;
         self.print_area(id)
@@ -500,6 +523,7 @@ impl Store {
             }
         };
         let input = AreaInput {
+            bearing: original.bearing,
             name: name.clone(),
             extent: original.extent,
             paper: original.paper,
@@ -651,8 +675,8 @@ fn insert_area(
     }
     tx.execute(
         "INSERT INTO print_area (set_id, position, name, name_key, west, south, east, north,
-         paper, landscape, scale, included, margin)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+         paper, landscape, scale, included, margin, bearing)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             set_id,
             place,
@@ -667,6 +691,7 @@ fn insert_area(
             input.scale,
             i64::from(input.included),
             input.margin.as_str(),
+            clean_bearing(input.bearing)?,
         ],
     )?;
     Ok(tx.last_insert_rowid())
@@ -694,6 +719,7 @@ mod tests {
 
     fn area(name: &str, west: f64) -> AreaInput {
         AreaInput {
+            bearing: 0.0,
             name: name.into(),
             extent: Extent {
                 west,
@@ -1178,5 +1204,32 @@ mod tests {
         s.delete_group(GroupKind::Project, project).unwrap();
         let read = &s.print_sets().unwrap()[0];
         assert_eq!((read.project, read.view.as_ref()), (None, Some(&view)));
+    }
+
+    #[test]
+    fn an_areas_turn_is_kept_within_half_a_turn_and_survives_a_copy() {
+        let dir = Scratch::new("areas-turned");
+        let mut s = store(&dir);
+        let set = s.create_print_set("Turned").unwrap().id;
+        let turned = AreaInput {
+            bearing: 270.0,
+            ..area("North", -73.9)
+        };
+        let a = s.add_print_area(set, &turned).unwrap();
+        assert_eq!(a.bearing, -90.0);
+        assert_eq!(s.duplicate_print_area(a.id).unwrap().bearing, -90.0);
+        let back = AreaInput {
+            bearing: -180.0,
+            ..turned
+        };
+        assert_eq!(s.update_print_area(a.id, &back).unwrap().bearing, 180.0);
+        assert_eq!(s.print_sets().unwrap()[0].areas[0].bearing, 180.0);
+        for bad in [f64::NAN, 361.0] {
+            let bad = AreaInput {
+                bearing: bad,
+                ..back.clone()
+            };
+            assert!(s.update_print_area(a.id, &bad).is_err());
+        }
     }
 }

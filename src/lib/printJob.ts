@@ -56,6 +56,34 @@ export function printExtent(b: Bounds): PrintRequest['extent'] {
   return { west, south: Math.max(b.south, -90), east, north: Math.min(b.north, 90) };
 }
 
+/** The tile size MapLibre measures zoom in: the world is this many pixels wide at zoom 0. */
+const WORLD_PX = 512;
+
+const mercatorY = (lat: number) => (1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2;
+const latitude = (y: number) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI;
+
+/** A map's view: its middle, zoom and size on screen. */
+export type MapFrame = { lng: number; lat: number; zoom: number; width: number; height: number };
+
+/**
+ * The north-up rectangle of a turned map's view: the ground the window would show with the same
+ * middle, zoom and size were north up. The page is this rectangle turned to the map's bearing.
+ */
+export function uprightBounds(v: MapFrame): Bounds {
+  const world = WORLD_PX * 2 ** v.zoom;
+  const span = (v.width / world) * 360;
+  const y = mercatorY(v.lat);
+  const half = v.height / world / 2;
+  return { west: v.lng - span / 2, east: v.lng + span / 2, south: latitude(y + half), north: latitude(y - half) };
+}
+
+/** The middle and zoom at which a window of this size shows the whole of `b`, north up. */
+export function frameFor(b: Bounds, width: number, height: number): { lng: number; lat: number; zoom: number } {
+  const [top, bottom] = [mercatorY(b.north), mercatorY(b.south)];
+  const zoom = Math.log2(Math.min(width / ((b.east - b.west) / 360), height / (bottom - top)) / WORLD_PX);
+  return { lng: (b.west + b.east) / 2, lat: latitude((top + bottom) / 2), zoom };
+}
+
 /**
  * Why the print panel can't open now, or null when it can. The fixture points are test data and
  * never printed; with no map there is nothing to print. Whether the map is ready is checked again
@@ -74,14 +102,13 @@ export type CameraState = { moving: boolean; bearing: number; pitch: number; bou
  * The area to print, from the camera at the moment a page is made, or why there is
  * none. A map that has not loaded yet (including one just replaced) or is still moving (dragging,
  * zooming, or flying to a photo or a drawing) is refused rather than printed from an older view.
- * The page is drawn north-up and flat, so a turned or tilted camera is refused too.
+ * The page is flat, so a tilted camera is refused too. A turned one is published turned: its
+ * `bounds` are then the upright rectangle (`uprightBounds`).
  */
 export function printArea(camera: CameraState | null): Bounds | string {
   if (!camera) return 'The map is still loading.';
   if (camera.moving) return 'The map is still moving.';
-  if (Math.abs(camera.bearing) > 1e-9 || Math.abs(camera.pitch) > 1e-9) {
-    return 'The map is turned or tilted, and the page can only be published north-up and flat.';
-  }
+  if (Math.abs(camera.pitch) > 1e-9) return 'The map is tilted, and the page can only be published flat.';
   return camera.bounds;
 }
 
@@ -129,8 +156,10 @@ export function steady(r: PrintRequest, last: PrintRequest | null): PrintRequest
   if (!last) return r;
   const a = r.extent;
   const b = last.extent;
-  const same = (['west', 'south', 'east', 'north'] as const).every((k) => Math.abs(a[k] - b[k]) < SAME_DEG);
-  return same ? { ...r, extent: b } : r;
+  const same =
+    Math.abs(r.bearing - last.bearing) < SAME_DEG &&
+    (['west', 'south', 'east', 'north'] as const).every((k) => Math.abs(a[k] - b[k]) < SAME_DEG);
+  return same ? { ...r, extent: b, bearing: last.bearing } : r;
 }
 
 /** What a page is made from; two requests with the same key make the same page. */
@@ -166,6 +195,7 @@ export function buildPrintRequest(
   photos: (Point & { lon: number; lat: number })[],
   drawings: MapDrawing[],
   imagery: ImageryChoice | null = null,
+  bearing = 0,
 ): PrintRequest {
   return {
     title: settings.title.trim(),
@@ -174,6 +204,7 @@ export function buildPrintRequest(
     landscape: settings.landscape,
     margin: settings.margin,
     extent: printExtent(bounds),
+    bearing,
     photos: photos.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
     drawings: drawings.map((d) => ({ id: d.id, display: d.display })),
     imagery,

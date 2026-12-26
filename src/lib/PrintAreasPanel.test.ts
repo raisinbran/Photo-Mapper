@@ -35,6 +35,7 @@ const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
   landscape: true,
   margin: '0.5in',
   scale: null,
+  bearing: 0,
   included: true,
   revision: id * 10,
   ...over,
@@ -112,6 +113,7 @@ describe('PrintAreasPanel', () => {
       landscape: false,
       margin: '0.5in',
       scale: null,
+      bearing: 0,
       included: true,
     });
     expect(m.listPrintSets).toHaveBeenCalledTimes(2);

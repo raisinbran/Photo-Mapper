@@ -11,7 +11,7 @@
 
 use super::imagery::ImageryChoice;
 use super::{
-    filled_extent, ids_on_page, render_pages, Extent, Margin, Marker, Page, Paper,
+    filled_extent, ids_on_page, render_pages, turned_extent, Extent, Margin, Marker, Page, Paper,
     Path as ScenePath, Scene, Summary,
 };
 use super::{Day, Items, Jpeg, PageItems, Picture, MAX_PICTURES};
@@ -61,6 +61,9 @@ pub struct PrintRequest {
     pub landscape: bool,
     pub margin: Margin,
     pub extent: Extent,
+    /// The compass direction at the top of the map, in degrees; the extent is turned to it.
+    #[serde(default)]
+    pub bearing: f64,
     pub photos: Vec<PhotoRef>,
     pub drawings: Vec<DrawingRef>,
     /// The online map to print under the page, or `None` for a page on white.
@@ -94,7 +97,9 @@ impl Draft {
                     return Vec::new();
                 }
                 match &self.content {
-                    Some(c) => ids_on_page(scene, &c.near(&scene.extent)),
+                    Some(c) => {
+                        ids_on_page(scene, &c.near(&turned_extent(scene.extent, scene.bearing)))
+                    }
                     None => ids_on_page(scene, &scene.photos),
                 }
             })
@@ -218,6 +223,14 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         landscape: request.landscape,
         margin_pt: request.margin.pt(),
     };
+    // Google's map is a page of its own that only moves and scales.
+    let google = request
+        .imagery
+        .as_ref()
+        .is_some_and(|c| c.source.starts_with("google"));
+    if google && request.bearing != 0.0 {
+        return Err("Google's map can't be turned. Turn north up, or pick another map.".into());
+    }
     Ok(Scene {
         title: request.title.clone(),
         subtitle: request.subtitle.clone(),
@@ -225,6 +238,7 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         page,
         // The map's view, with more map around it to fill the page's map box.
         extent: filled_extent(request.extent, page),
+        bearing: request.bearing,
         photos,
         drawings,
         backdrop: None,
@@ -801,6 +815,7 @@ pub(crate) mod tests {
             paper: Paper::Letter,
             landscape: true,
             margin: Margin::In050,
+            bearing: 0.0,
             extent: Extent {
                 west: -73.91,
                 south: 40.69,
@@ -1123,6 +1138,7 @@ pub(crate) mod tests {
             paper: Paper::Letter,
             landscape: true,
             margin: Margin::In050,
+            bearing: 0.0,
             extent: Extent {
                 west: 179.995,
                 south: 9.995,
