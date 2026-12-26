@@ -229,8 +229,11 @@ pub struct MapCredit {
     pub size: [f64; 2],
 }
 
-/// Most pages one file takes.
+/// Most map pages one file takes: a full sheet set and its key page.
 pub const MAX_PAGES: usize = 51;
+/// Most photo-key pages that can follow them. They are bounded apart from the maps, so a full
+/// set whose photos are numbered still publishes.
+pub const MAX_KEY_PAGES: usize = 51;
 /// Largest file the composer writes, over all its pages.
 pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024 * 1024;
 /// The fixed scales an area can use, as denominators: 1" = 20', 40', 50' and 100' (1:240, 1:480,
@@ -1173,6 +1176,12 @@ where
                 &heading,
                 &names,
             ));
+            if keys.len() > MAX_KEY_PAGES {
+                return Err(invalid(format!(
+                    "the photo key would run past {MAX_KEY_PAGES} pages; print fewer photos or \
+                     areas"
+                )));
+            }
         }
     }
     if pages.is_empty() {
@@ -2455,6 +2464,36 @@ mod tests {
             render(&letter).unwrap().0,
             render_pages([&letter]).unwrap().0
         );
+    }
+
+    #[test]
+    fn photo_key_pages_count_towards_their_own_limit_on_top_of_a_full_set() {
+        let numbered = |photos: i64| {
+            let mut s = scene();
+            s.page.paper = Paper::Letter;
+            s.photos = (0..photos)
+                .map(|id| Marker {
+                    id,
+                    lon: 0.0,
+                    lat: 0.0,
+                })
+                .collect();
+            let names = (0..photos).map(|id| {
+                let name = format!("{id}.jpg");
+                (id, Picture { jpeg: None, name })
+            });
+            s.items.pictures = Some(std::sync::Arc::new(names.collect()));
+            s
+        };
+        // One key page a map: every map page and as many key pages still make a file.
+        let one = numbered(61);
+        let (_, summaries) = render_pages(std::iter::repeat_n(&one, MAX_PAGES)).unwrap();
+        assert_eq!(summaries.len(), MAX_PAGES + MAX_KEY_PAGES);
+        // Two key pages a map run past the key's own limit.
+        let two = numbered(200);
+        assert_eq!(render_pages([&two]).unwrap().1.len(), 3);
+        let err = render_pages(std::iter::repeat_n(&two, MAX_PAGES)).unwrap_err();
+        assert!(err.to_string().contains("photo key"), "{err}");
     }
 
     #[test]
