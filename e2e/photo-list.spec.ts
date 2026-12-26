@@ -22,6 +22,8 @@ const rowsInSight = (page: Page) =>
   });
 
 test('with 1,000 photos the list keeps most of its column, with pictures', async ({ page }) => {
+  // Settling a map of 1,000 photos takes most of the usual 30 seconds on CI.
+  test.slow();
   await page.setViewportSize({ width: 1280, height: 800 });
   await openApp(page, { points: many });
   await mapSettled(page);
@@ -31,6 +33,8 @@ test('with 1,000 photos the list keeps most of its column, with pictures', async
 });
 
 test('one photo can be switched off the page and back on', async ({ page }) => {
+  // Settling a map of 1,000 photos takes most of the usual 30 seconds on CI.
+  test.slow();
   await page.setViewportSize({ width: 1280, height: 800 });
   await openApp(page, { points: many });
   await mapSettled(page);
