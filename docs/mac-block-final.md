@@ -1,4 +1,6 @@
-# Photo Mapper final V1 checks on the Mac (paste everything below into Claude Code on the Mac)
+# Photo Mapper final V1 checks on the Mac (paste everything below into Claude Code or Codex on the Mac)
+
+Claude Code and Codex can both run this, in a local session on this Mac, not a cloud one. The session needs network access, the build tools and permission to control the app's window. Use the ways of driving and reading the app that each section names. If your session can't do a check in any of those ways, record it NOT RUN and say what was missing; never count it as a PASS.
 
 Run this after the owner has merged pull requests #227 to #232, so the build includes them; section 9b also needs #241, and the time-left check in section 7 needs #296. You are checking Photo Mapper on this Mac for its V1 release. Work in the Photo-Mapper checkout on this Mac. Record what you see; do not fix app code in this run. A reproduced app defect gets a short note in the report and a separate issue, not a code change.
 
