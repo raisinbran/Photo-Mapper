@@ -58,7 +58,7 @@
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
-  import { captureGoogle, DRAFT_SHOTS, needsCapture } from './lib/googleCapture';
+  import { captureGoogle, needsCapture } from './lib/googleCapture';
   import PhotoPreview from './lib/PhotoPreview.svelte';
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
@@ -601,7 +601,7 @@
         stopped: () => !printOpen,
       },
       target,
-      draft ? DRAFT_SHOTS : undefined,
+      draft,
       onpicture,
     );
   }

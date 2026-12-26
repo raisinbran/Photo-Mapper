@@ -1192,6 +1192,10 @@ struct GooglePrintFor {
     print: Option<print::job::PrintRequest>,
     publish: Option<print::publish::PublishRequest>,
     frame: print::google::Frame,
+    /// Whether the pictures are for the live preview, which may be drawn from them again after the
+    /// map moves a little. A file to save is only ever drawn from pictures of exactly its pages.
+    #[serde(default)]
+    preview: bool,
 }
 
 /// A print over Google's map, started: its number, which the pictures and the print name, the
@@ -1249,12 +1253,15 @@ async fn plan_google_print(
         )?;
         let [ux, uy, uw, uh] = request.frame.usable();
         let [mx, my, _, _] = request.frame.map;
+        let mut pictures =
+            print::google::Session::new(session, source, epoch, request.frame, plans.clone());
+        if request.preview {
+            pictures = pictures.for_preview();
+        }
         *state
             .google_print
             .lock()
-            .map_err(|_| "Google's map could not be used.".to_string())? = Some(
-            print::google::Session::new(session, source, epoch, request.frame, plans.clone()),
-        );
+            .map_err(|_| "Google's map could not be used.".to_string())? = Some(pictures);
         Ok(GooglePrintStarted {
             session,
             pages: plans,
