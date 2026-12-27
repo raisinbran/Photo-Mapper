@@ -13,8 +13,7 @@
   import { tooltip } from './tooltip';
   import MapControls from './MapControls.svelte';
   import { wrapBearing } from './turn';
-  import type { Located } from './geo';
-  import { percentile, type Bounds } from './geo';
+  import { percentile, pointBounds, type Bounds, type Located } from './geo';
   import StackPopover from './StackPopover.svelte';
   import MapCredit from './MapCredit.svelte';
   import { api } from './api';
@@ -575,15 +574,6 @@
     };
   }
 
-  function dataBounds(list: Located[]): [[number, number], [number, number]] {
-    const lons = list.map((a) => a.lon);
-    const lats = list.map((a) => a.lat);
-    return [
-      [Math.min(...lons), Math.min(...lats)],
-      [Math.max(...lons), Math.max(...lats)],
-    ];
-  }
-
   function applyPalette() {
     if (!map) return;
     map.setPaintProperty('background', 'background-color', cssVar('--color-card-inset'));
@@ -746,7 +736,7 @@
         // With nothing to frame, the whole world; bounds, when there are some, win over these.
         center: [0, 20],
         zoom: 1,
-        bounds: frame.length > 0 ? dataBounds(frame) : (drawingBounds(drawings) ?? undefined),
+        bounds: frame.length > 0 ? pointBounds(frame) : (drawingBounds(drawings) ?? undefined),
         fitBoundsOptions: { padding: 48, maxZoom: 15 },
         attributionControl: false,
         // Flat: it turns, but never tilts.
@@ -864,7 +854,7 @@
   $effect(() => {
     const list = frame;
     if (!loaded || !map || list === initialFrame) return;
-    if (list.length > 0) fitBox(dataBounds(list));
+    if (list.length > 0) fitBox(pointBounds(list));
   });
 
   $effect(() => {
@@ -982,7 +972,7 @@
   /** Frames every photo on the map now. */
   export function fitPoints() {
     personMoves();
-    if (points.length > 0) fitBox(dataBounds(points), 24);
+    if (points.length > 0) fitBox(pointBounds(points), 24);
   }
 
   /** Why the map can't be turned now, or null when it can. */
