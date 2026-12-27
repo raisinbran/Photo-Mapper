@@ -5,7 +5,13 @@ import { render } from '../test/dom';
 import { box } from '../test/reactive.svelte';
 import AreaOverlay from './AreaOverlay.svelte';
 import type { PrintArea } from './api';
-import type { AreaHost } from './printAreas';
+import { DEFAULT_PAGE, shapeOf, type AreaHost, type PageSettings } from './printAreas';
+
+/** The shape of a Letter landscape map window, which frames keep. */
+const R = shapeOf(DEFAULT_PAGE);
+const near = (got: object, want: Record<string, number>) => {
+  for (const [k, v] of Object.entries(want)) expect((got as Record<string, number>)[k], k).toBeCloseTo(v, 6);
+};
 
 let mounted: ReturnType<typeof render> | undefined;
 
@@ -54,12 +60,14 @@ function mountOverlay(props: Partial<Props> = {}) {
     areas: box(props.areas ?? [area(1)]),
     drawing: box(props.drawing ?? false),
     busy: box(props.busy ?? false),
+    next: box<PageSettings>(props.next ?? DEFAULT_PAGE),
   };
   mounted = render(AreaOverlay, {
     get host() { return live.host.value; },
     get areas() { return live.areas.value; },
     get drawing() { return live.drawing.value; },
     get busy() { return live.busy.value; },
+    get next() { return live.next.value; },
     selectedId: props.selectedId ?? null,
     ...calls,
   } as never);
@@ -85,16 +93,32 @@ describe('AreaOverlay', () => {
     expect(frames[1].textContent).toContain('2. South');
   });
 
-  it('makes a new area from a box dragged on the map, and ignores a click', () => {
+  it('makes a new area of the page\u2019s shape from a drag, or places one with a click', () => {
     const calls = mountOverlay({ drawing: true });
     const layer = q('.sketch-layer');
-    pointer(layer, 'pointerdown', 100, 100);
-    pointer(layer, 'pointerup', 103, 102);
-    expect(calls.ondraw).not.toHaveBeenCalled();
     pointer(layer, 'pointerdown', 300, 100);
     pointer(layer, 'pointermove', 100, 300);
     pointer(layer, 'pointerup', 100, 300);
-    expect(calls.ondraw).toHaveBeenCalledWith({ west: 1, south: -3, east: 3, north: -1 });
+    near(calls.ondraw.mock.calls[0][0], { west: 3 - 2 * R, south: -3, east: 3, north: -1 });
+    // A click places the frame that was under the pointer.
+    pointer(layer, 'pointerdown', 500, 500);
+    pointer(layer, 'pointerup', 502, 501);
+    const e = calls.ondraw.mock.calls[1][0];
+    expect((e.east - e.west) / (e.north - e.south)).toBeCloseTo(R, 6);
+    expect((e.east + e.west) / 2).toBeCloseTo(5.02, 6);
+  });
+
+  it('shows the frame under the pointer before it is placed, in the chosen page\u2019s shape', () => {
+    const { live } = mountOverlay({ drawing: true });
+    pointer(q('.sketch-layer'), 'pointermove', 500, 500);
+    flushSync();
+    const shape = () => parseFloat(q('.sketch').style.width) / parseFloat(q('.sketch').style.height);
+    expect(shape()).toBeCloseTo(R, 3);
+    live.next.value = { ...DEFAULT_PAGE, landscape: false };
+    flushSync();
+    pointer(q('.sketch-layer'), 'pointermove', 500, 500);
+    flushSync();
+    expect(shape()).toBeCloseTo(shapeOf({ ...DEFAULT_PAGE, landscape: false }), 3);
   });
 
   it('moves an area dragged by its label, and leaves one that was only clicked', () => {
@@ -121,7 +145,8 @@ describe('AreaOverlay', () => {
     pointer(corner, 'pointerdown', 300, 200);
     pointer(corner, 'pointermove', 400, 300);
     pointer(corner, 'pointerup', 400, 300);
-    expect(calls.onchange.mock.calls[0][1]).toEqual({ west: 1, south: -3, east: 4, north: -1 });
+    // Pulled further down than the shape is wide, so the height sets the size.
+    near(calls.onchange.mock.calls[0][1], { west: 1, south: -3, east: 1 + 2 * R, north: -1 });
     mounted!.destroy();
     mountOverlay({ selectedId: 1, areas: [area(1, { scale: 480 })] });
     expect(mounted!.target.querySelector('.handle')).toBeNull();
@@ -134,9 +159,11 @@ describe('AreaOverlay', () => {
     key('ArrowRight', { shiftKey: true });
     expect(calls.onchange.mock.calls[0][1]).toEqual({ west: 1.5, south: -2, east: 3.5, north: -1 });
     key('ArrowRight', { altKey: true });
-    expect(calls.onchange.mock.calls[1][1]).toEqual({ west: 1, south: -2, east: 3.1, north: -1 });
+    near(calls.onchange.mock.calls[1][1], { west: 1, south: -1 - 2.1 / R, east: 3.1, north: -1 });
     key('ArrowUp', { altKey: true });
-    expect(calls.onchange.mock.calls[2][1]).toEqual({ west: 1, south: -1.9, east: 3, north: -1 });
+    const up = calls.onchange.mock.calls[2][1];
+    expect((up.east - up.west) / (up.north - up.south)).toBeCloseTo(R, 6);
+    expect(up.east).toBeLessThan(3);
     mounted!.destroy();
     const fixed = mountOverlay({ areas: [area(1, { scale: 480 })] });
     q('.tag').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true }));

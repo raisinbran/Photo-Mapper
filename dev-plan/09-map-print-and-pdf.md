@@ -18,6 +18,9 @@ These override the proposed behavior below where they differ. This section holds
 - Later, on rotation: "If you think this is not practical to implement, that is fine; but it MUST be possible to rotate the map in the publisher/output PDF."
 
 - 2026-12-25, asked "Are these on the PDF? They're only known through Duet: a last revised date, a caption box, turning each layout item on or off and placing it, and custom paper size." The owner answered: "All of them--yes."
+- On areas and their page, asked whether fit-to-page maps should stop filling the page with extra map: "No, do not bring blank margins." "The way to prevent this situation from ever arising is, when the user is setting up the print area(s), the user selects the paper size to use for each print area, and the print area they place down or that is hovering on their mouse corresponds to the pdf map window with the exact aspect ratio matching that of the pdf paper." (2026-12-27)
+- "NEVER resize the map beyond the exact locations and dimensions specified by the user." (2026-12-27)
+- "the map window's dimensions in the pdf should always have mathematically clean divisible numbers e.g. 9.500" by 16.000"; don't use decimal number intervals lower than 0.125". This applies to the metric sizes as well, e.g. 240mm by 320mm, except in the metric's case should use intervals no smaller than integer millimeters." (2026-12-27)
 
 ### Reported, not confirmed
 

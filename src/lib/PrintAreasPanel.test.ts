@@ -111,7 +111,8 @@ describe('PrintAreasPanel', () => {
     await mounted!.settle();
     expect(m.addPrintArea).toHaveBeenCalledWith(1, {
       name: 'Area 4',
-      extent: { west: 10, south: 20, east: 11, north: 21 },
+      // The largest box of the page's shape inside the view: narrower, never larger.
+      extent: { west: expect.closeTo(10.0617, 3), south: 20, east: expect.closeTo(10.9383, 3), north: 21 },
       paper: 'letter',
       // A degree of latitude at 20° N is taller on the map than a degree of longitude is wide.
       landscape: false,

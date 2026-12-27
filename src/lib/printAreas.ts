@@ -1,5 +1,6 @@
 import type { AreaInput, Extent, Margin, Paper, PrintArea, PrintRequest, PrintSet, PublishRequest } from './api';
 import { DEFAULT_MARGIN, landscapeFor } from './printJob';
+import { mapWindow } from './publishView';
 
 /** The fixed scales the app offers, as 1:denominator, with the label the sheets print. */
 export const SCALES: { value: number; label: string }[] = [
@@ -97,8 +98,63 @@ export function boxBetween(a: Pt, b: Pt): Rect {
 
 export type Handle = 'nw' | 'ne' | 'sw' | 'se';
 
-/** The box with one corner dragged by (dx, dy), never smaller than `min` either way. */
-export function resized(r: Rect, handle: Handle, dx: number, dy: number, min = MIN_DRAW_PX): Rect {
+/** Width over height of the map window on this page: the shape every area for it is given. */
+export function shapeOf(p: PageSettings): number {
+  const map = mapWindow(p.paper, p.landscape, p.margin);
+  return map.width / map.height;
+}
+
+/** The box of shape `ratio` that a drag from `a` to `b` makes: `a` is one corner. */
+export function shapedBox(a: Pt, b: Pt, ratio: number): Rect {
+  const w = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y) * ratio);
+  const h = w / ratio;
+  return { x: b.x < a.x ? a.x - w : a.x, y: b.y < a.y ? a.y - h : a.y, w, h };
+}
+
+/** The largest box of shape `ratio` in the middle of `r`, so nothing outside `r` is taken in. */
+export function inside(r: Rect, ratio: number): Rect {
+  const w = Math.min(r.w, r.h * ratio);
+  const h = w / ratio;
+  return { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h) / 2, w, h };
+}
+
+const mercY = (lat: number) => Math.asinh(Math.tan((lat * Math.PI) / 180));
+const latOf = (y: number) => (Math.atan(Math.sinh(y)) * 180) / Math.PI;
+
+/** The box of shape `ratio` on the map with the same middle as `e`: the largest inside it, or one of its ground area. */
+export function shapedExtent(e: Extent, ratio: number, keep: 'inside' | 'area'): Extent {
+  const w = ((e.east - e.west) * Math.PI) / 180;
+  const [lo, hi] = [mercY(e.south), mercY(e.north)];
+  const h = hi - lo;
+  if (Math.abs(w / h / ratio - 1) < 5e-4) return e;
+  const width = keep === 'inside' ? Math.min(w, h * ratio) : Math.sqrt(w * h * ratio);
+  const height = width / ratio;
+  const limit = mercY(LAT_LIMIT);
+  const middle = Math.max(-limit + height / 2, Math.min(limit - height / 2, (lo + hi) / 2));
+  const lon = (e.west + e.east) / 2;
+  const half = Math.min(180, (width * 90) / Math.PI);
+  return {
+    west: lon - half,
+    east: lon + half,
+    south: Math.max(-LAT_LIMIT, latOf(middle - height / 2)),
+    north: Math.min(LAT_LIMIT, latOf(middle + height / 2)),
+  };
+}
+
+/** The area a fixed scale covers around a place: the same sums as the composer's `fixed_extent`. */
+export function fixedExtent(lon: number, lat: number, p: PageSettings & { scale: number }): Extent {
+  const map = mapWindow(p.paper, p.landscape, p.margin);
+  const phi = (lat * Math.PI) / 180;
+  const n = 6_378_137 / Math.sqrt(1 - 0.006_694_379_990_14 * Math.sin(phi) ** 2);
+  const perPt = (p.scale * 0.0254) / 72 / (n * Math.cos(phi));
+  const [halfX, halfY] = [(map.width * perPt) / 2, (map.height * perPt) / 2];
+  const y = mercY(lat);
+  const halfLon = (halfX * 180) / Math.PI;
+  return { west: lon - halfLon, east: lon + halfLon, south: latOf(y - halfY), north: latOf(y + halfY) };
+}
+
+/** The box with one corner dragged by (dx, dy), never smaller than `min` either way; a `ratio` holds its shape. */
+export function resized(r: Rect, handle: Handle, dx: number, dy: number, min = MIN_DRAW_PX, ratio?: number): Rect {
   let left = r.x;
   let top = r.y;
   let right = r.x + r.w;
@@ -107,6 +163,14 @@ export function resized(r: Rect, handle: Handle, dx: number, dy: number, min = M
   else right = Math.max(right + dx, left + min);
   if (handle === 'nw' || handle === 'ne') top = Math.min(top + dy, bottom - min);
   else bottom = Math.max(bottom + dy, top + min);
+  if (ratio) {
+    // The way the pointer went further sets the size; the other side follows the shape.
+    const w = Math.abs(dx) >= Math.abs(dy) * ratio ? right - left : (bottom - top) * ratio;
+    if (handle === 'nw' || handle === 'sw') left = right - w;
+    else right = left + w;
+    if (handle === 'nw' || handle === 'ne') top = bottom - w / ratio;
+    else bottom = top + w / ratio;
+  }
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
 
@@ -119,10 +183,10 @@ export function halfTurn(deg: number): number {
  * `resized` for a box turned clockwise by `bearing` about its middle: the drag is read along the
  * box's own sides, and the opposite corner stays where it is on screen.
  */
-export function resizedTurned(r: Rect, handle: Handle, dx: number, dy: number, bearing: number, min = MIN_DRAW_PX): Rect {
+export function resizedTurned(r: Rect, handle: Handle, dx: number, dy: number, bearing: number, min = MIN_DRAW_PX, ratio?: number): Rect {
   const a = (bearing * Math.PI) / 180;
   const [sin, cos] = [Math.sin(a), Math.cos(a)];
-  const own = resized(r, handle, dx * cos + dy * sin, dy * cos - dx * sin, min);
+  const own = resized(r, handle, dx * cos + dy * sin, dy * cos - dx * sin, min, ratio);
   // How far the middle moved along the box's sides, turned back onto the screen.
   const mx = own.x + own.w / 2 - (r.x + r.w / 2);
   const my = own.y + own.h / 2 - (r.y + r.h / 2);

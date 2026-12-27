@@ -507,16 +507,21 @@ pub(crate) fn subtitle_room(page: Page) -> f64 {
     page.size().0 - 2.0 * page.margin_pt
 }
 
-/// The box the map may use on a page: inside the margins, below the title and above the footer.
+/// The box the map uses on a page: the room inside the margins, below the title and above the
+/// footer, rounded down to whole eighths of an inch, or whole millimetres on metric paper (owner
+/// rule, 2026-12-27), and centred in that room.
 fn map_frame(page: Page) -> [f64; 4] {
     let (w, h) = page.size();
     let m = page.margin_pt;
-    [
-        m,
-        m + FOOTER_PT,
-        w - 2.0 * m,
-        h - 2.0 * m - TITLE_PT - FOOTER_PT,
-    ]
+    let step = if page.paper.metric() {
+        72.0 / 25.4
+    } else {
+        9.0
+    };
+    let clean = |room: f64| (room / step + 1e-6).floor() * step;
+    let (aw, ah) = (w - 2.0 * m, h - 2.0 * m - TITLE_PT - FOOTER_PT);
+    let (fw, fh) = (clean(aw), clean(ah));
+    [m + (aw - fw) / 2.0, m + FOOTER_PT + (ah - fh) / 2.0, fw, fh]
 }
 
 /// The area that fills the page's map box exactly at scale 1:`scale` around a centre, with the
@@ -560,12 +565,15 @@ pub fn fixed_extent(lon: f64, lat: f64, page: Page, scale: u32) -> Result<Extent
 /// whole area still shows at the same size. The growth stops at one world's width and at the
 /// map's latitude limit (moving the box away from the limit first); past those the map is
 /// letterboxed as before. An area that already has the box's shape, such as a fixed-scale one,
-/// comes back as it was.
+/// comes back as it was, as does one within rounding of that shape (drawn on screen to it).
 pub fn filled_extent(e: Extent, page: Page) -> Extent {
     let [_, _, fw, fh] = map_frame(page);
     let (lo, hi) = (mercator(e.west, e.south), mercator(e.east, e.north));
     let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
     if !(fw > 0.0 && fh > 0.0 && w > 0.0 && h > 0.0) || !finite(&[w, h]) {
+        return e;
+    }
+    if ((w / h) / (fw / fh) - 1.0).abs() < 5e-4 {
         return e;
     }
     let shape = fw / fh;
@@ -1480,8 +1488,9 @@ mod tests {
     #[test]
     fn the_layout_reference_letterboxes_without_cropping() {
         // #103, with the bands and margins of PR 247: tabloid landscape, quarter-inch margins,
-        // a 30 pt title band and a 26 pt footer give a 1188 x 700 pt frame; 2:1, 1:2 and
-        // 1188:700 extents fill 1188 x 594, 350 x 700 and all of it.
+        // a 30 pt title band and a 26 pt footer leave 1188 x 700 pt, and the window is the whole
+        // eighths of an inch in it, 1188 x 693; 2:1, 1:2 and 1188:693 extents fill 1188 x 594,
+        // 346.5 x 693 and all of it.
         let page = Page {
             paper: Paper::Tabloid,
             landscape: true,
@@ -1489,18 +1498,36 @@ mod tests {
         };
         let (w, h) = page.size();
         let frame = map_frame(page);
-        assert_eq!(frame, [18.0, 18.0 + 26.0, w - 36.0, h - 36.0 - 30.0 - 26.0]);
-        assert_eq!((frame[2], frame[3]), (1188.0, 700.0));
+        assert_eq!(frame, [18.0, 18.0 + 26.0 + 3.5, w - 36.0, 693.0]);
+        assert_eq!((frame[2], frame[3]), (w - 36.0, 693.0));
+        assert!(h - 36.0 - 30.0 - 26.0 - 693.0 < 9.0);
         for (ew, eh, want) in [
             (2.0, 1.0, (1188.0, 594.0)),
-            (1.0, 2.0, (350.0, 700.0)),
-            (1188.0, 700.0, (1188.0, 700.0)),
+            (1.0, 2.0, (346.5, 693.0)),
+            (1188.0, 693.0, (1188.0, 693.0)),
         ] {
             let ([x, y, bw, bh], _) = fit(frame, ew, eh);
             assert!((bw - want.0).abs() < 1e-9 && (bh - want.1).abs() < 1e-9);
             assert!(x >= frame[0] && y >= frame[1]);
             assert!(x + bw <= frame[0] + frame[2] + 1e-9 && y + bh <= frame[1] + frame[3] + 1e-9);
         }
+    }
+
+    #[test]
+    fn a_fixed_scale_footprint_matches_the_window() {
+        let e = fixed_extent(
+            10.0,
+            40.0,
+            Page {
+                margin_pt: 36.0,
+                ..letter(true)
+            },
+            240,
+        )
+        .unwrap();
+        // `printAreas.test.ts` holds the same numbers for the frame placed on the map.
+        assert!((e.west - 9.999_643_07).abs() < 1e-8, "{}", e.west);
+        assert!((e.north - 40.000_181_15).abs() < 1e-8, "{:.8}", e.north);
     }
 
     fn letter(landscape: bool) -> Page {

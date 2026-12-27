@@ -2,15 +2,18 @@
   import { untrack } from 'svelte';
   import type { Extent, PrintArea } from './api';
   import {
-    boxBetween,
     extentOf,
+    fixedExtent,
     MIN_DRAW_PX,
     halfTurn,
     rectOf,
     resizedTurned,
+    shapedBox,
+    shapeOf,
     shifted,
     type AreaHost,
     type Handle,
+    type PageSettings,
     type Pt,
     type Rect,
   } from './printAreas';
@@ -20,6 +23,7 @@
     areas,
     selectedId,
     drawing,
+    next,
     busy,
     onselect,
     onchange,
@@ -33,6 +37,8 @@
     selectedId: number | null;
     /** Whether a drag on the map draws a new area instead of moving the map. */
     drawing: boolean;
+    /** The page a new area is for: its frame has this map window's shape. */
+    next: PageSettings;
     /** While a change is being saved, frames can't be moved. */
     busy: boolean;
     onselect: (id: number) => void;
@@ -48,13 +54,15 @@
    * the areas being read again, drawing switched, or a change being saved.
    */
   type Drag = { pointer: number; id: number; handle: Handle | 'move'; from: Pt; start: Rect; rect: Rect };
-  type Sketch = { pointer: number; from: Pt; rect: Rect };
+  type Sketch = { pointer: number; from: Pt; to: Pt };
   let drag = $state<Drag | null>(null);
   let sketch = $state<Sketch | null>(null);
   /** A drag of the turn handle: `from` is the pointer's direction from the frame's middle. */
   type Twist = { pointer: number; id: number; middle: Pt; from: number; start: number; bearing: number };
   let twist = $state<Twist | null>(null);
   let layer = $state<HTMLDivElement>();
+  /** Where the pointer is while placing, so the frame to be placed follows it. */
+  let hover = $state<Pt | null>(null);
 
   function cancel() {
     drag = null;
@@ -88,6 +96,7 @@
     void drawing;
     void busy;
     untrack(cancel);
+    untrack(() => (hover = null));
   });
 
   /** A new drag starts only with no other under way, on a settled map, with nothing being saved. */
@@ -121,7 +130,14 @@
     const dx = p.x - drag.from.x;
     const dy = p.y - drag.from.y;
     const turn = areas.find((x) => x.id === drag!.id)?.bearing ?? 0;
-    drag.rect = drag.handle === 'move' ? shifted(drag.start, dx, dy) : resizedTurned(drag.start, drag.handle, dx, dy, turn);
+    drag.rect =
+      drag.handle === 'move' ? shifted(drag.start, dx, dy) : resizedTurned(drag.start, drag.handle, dx, dy, turn, MIN_DRAW_PX, ratioOf(drag.id));
+  }
+
+  /** The shape an area's page gives it, which resizing keeps. */
+  function ratioOf(id: number): number | undefined {
+    const a = areas.find((x) => x.id === id);
+    return a && shapeOf(a);
   }
 
   /** Ends only the drag this pointer started, and saves the box where the pointer was let go. */
@@ -161,7 +177,8 @@
     onselect(a.id);
     if (e.altKey) {
       if (a.scale !== null) return;
-      onchange(a, extentOf(resizedTurned(r, 'se', d[0], d[1], a.bearing), host));
+      const ratio = shapeOf(a);
+      onchange(a, extentOf(resizedTurned(r, 'se', d[0] || d[1] * ratio, d[1] || d[0] / ratio, a.bearing, MIN_DRAW_PX, ratio), host));
     } else {
       onchange(a, extentOf(shifted(r, d[0], d[1]), host));
     }
@@ -197,16 +214,45 @@
     if (a && t.bearing !== t.start) onturn(a, t.bearing);
   }
 
+  /**
+   * The frame a new area would take with the pointer at `p`: at a fixed scale, that scale's
+   * footprint; fitted to its page, a box of the page's shape across two fifths of the view.
+   */
+  function ghost(p: Pt): Rect | null {
+    if (!host || !layer) return null;
+    if (next.scale !== null) {
+      const at = host.unproject(p.x, p.y);
+      return rectOf(fixedExtent(at.lon, at.lat, { ...next, scale: next.scale }), host);
+    }
+    const ratio = shapeOf(next);
+    const view = layer.getBoundingClientRect();
+    const w = 0.4 * Math.min(view.width, view.height * ratio) || 200;
+    return { x: p.x - w / 2, y: p.y - w / ratio / 2, w, h: w / ratio };
+  }
+
+  /** A short drag, or any drag at a fixed scale, places the frame under the pointer. */
+  function placed(s: Sketch): Rect | null {
+    const short = Math.abs(s.to.x - s.from.x) < MIN_DRAW_PX && Math.abs(s.to.y - s.from.y) < MIN_DRAW_PX;
+    return short || next.scale !== null ? ghost(s.to) : shapedBox(s.from, s.to, shapeOf(next));
+  }
+
+  const preview = $derived.by(() => {
+    void tick;
+    if (sketch) return placed(sketch);
+    return hover ? ghost(hover) : null;
+  });
+
   function startSketch(e: PointerEvent) {
     if (!canStart(e)) return;
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     const p = point(e);
-    sketch = { pointer: e.pointerId, from: p, rect: { ...p, w: 0, h: 0 } };
+    sketch = { pointer: e.pointerId, from: p, to: p };
   }
 
   function growSketch(e: PointerEvent) {
-    if (sketch && e.pointerId === sketch.pointer) sketch.rect = boxBetween(sketch.from, point(e));
+    if (sketch && e.pointerId === sketch.pointer) sketch.to = point(e);
+    else if (!sketch) hover = point(e);
   }
 
   function endSketch(e: PointerEvent) {
@@ -214,9 +260,9 @@
     growSketch(e);
     const s = sketch;
     sketch = null;
-    if (!s || !host) return;
-    if (s.rect.w < MIN_DRAW_PX || s.rect.h < MIN_DRAW_PX) return;
-    ondraw(extentOf(s.rect, host));
+    const r = host && placed(s);
+    if (!host || !r) return;
+    ondraw(extentOf(r, host));
   }
 
   function onkey(e: KeyboardEvent) {
@@ -306,9 +352,10 @@
         onpointerup={endSketch}
         onpointercancel={lose}
         onlostpointercapture={lose}
+        onpointerleave={() => (hover = null)}
       >
-        {#if sketch}
-          <div class="frame chosen sketch" style={style(sketch.rect)}></div>
+        {#if preview}
+          <div class="frame chosen sketch" style={style(preview)}></div>
         {/if}
       </div>
     {/if}

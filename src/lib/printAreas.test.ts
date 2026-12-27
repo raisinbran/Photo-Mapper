@@ -7,6 +7,10 @@ import {
   moved,
   newAreaName,
   newAreaPage,
+  DEFAULT_PAGE,
+  fixedExtent,
+  shapedExtent,
+  shapeOf,
   newSetName,
   pageName,
   publishBlocked,
@@ -183,5 +187,35 @@ describe('a turned box', () => {
   });
   it('keeps turns within half a turn', () => {
     expect([halfTurn(270), halfTurn(-180), halfTurn(180), halfTurn(15)]).toEqual([-90, 180, 180, 15]);
+  });
+});
+
+describe('page-shaped areas', () => {
+  const page = { ...DEFAULT_PAGE };
+  const shape = (e: { west: number; south: number; east: number; north: number }) => {
+    const y = (lat: number) => Math.asinh(Math.tan((lat * Math.PI) / 180));
+    return (((e.east - e.west) * Math.PI) / 180) / (y(e.north) - y(e.south));
+  };
+  const view = { west: 10, south: 40, east: 10.02, north: 40.01 };
+
+  it('takes the largest box inside a view, or keeps the ground area through a change of page', () => {
+    const inner = shapedExtent(view, shapeOf(page), 'inside');
+    expect(shape(inner)).toBeCloseTo(shapeOf(page), 9);
+    expect(inner.west).toBeGreaterThanOrEqual(view.west);
+    expect(inner.south).toBeGreaterThanOrEqual(view.south - 1e-9);
+    const tall = shapedExtent(inner, shapeOf({ ...page, landscape: false }), 'area');
+    expect(shape(tall)).toBeCloseTo(shapeOf({ ...page, landscape: false }), 9);
+    // Turning back gives the box it started as.
+    const back = shapedExtent(tall, shapeOf(page), 'area');
+    expect(back.west).toBeCloseTo(inner.west, 7);
+    expect(back.north).toBeCloseTo(inner.north, 7);
+    expect(shapedExtent(inner, shapeOf(page), 'area')).toBe(inner);
+  });
+
+  it('gives a fixed scale the footprint the composer does', () => {
+    const e = fixedExtent(10, 40, { ...page, scale: 240 });
+    // `a_fixed_scale_footprint_matches_the_window` in print/mod.rs holds the same numbers.
+    expect(e.west).toBeCloseTo(9.99964307, 8);
+    expect(e.north).toBeCloseTo(40.00018115, 8);
   });
 });

@@ -165,16 +165,15 @@ pub fn clean_bearing(b: f64) -> Result<f64> {
     Ok(b + 0.0)
 }
 
-/// Schema v13: resizes every stored fixed-scale box to the page's map box at its scale around
-/// the box's own centre, now that pages have quarter-inch margins and thinner bands. An area
+/// Schema v13 and v17: resizes every stored fixed-scale box to the page's map box at its scale around
+/// the box's own centre, after the page's margins, bands or map window changed. An area
 /// whose larger box would reach past the map's latitude limit keeps its box and fits it to the
 /// page instead, so the library still opens. Each changed area's revision goes up, so a publish
 /// prepared before the change is refused.
 pub(crate) fn resize_fixed_boxes(conn: &rusqlite::Connection) -> Result<()> {
-    let rows: Vec<(i64, Extent, String, bool, u32)> = {
-        // Every row has the default margin here: the column was added in this step.
+    let rows: Vec<(i64, Extent, String, bool, u32, String)> = {
         let mut stmt = conn.prepare(
-            "SELECT id, west, south, east, north, paper, landscape, scale FROM print_area
+            "SELECT id, west, south, east, north, paper, landscape, scale, margin FROM print_area
              WHERE scale IS NOT NULL ORDER BY id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -189,21 +188,24 @@ pub(crate) fn resize_fixed_boxes(conn: &rusqlite::Connection) -> Result<()> {
                 r.get(5)?,
                 r.get::<_, i64>(6)? == 1,
                 r.get(7)?,
+                r.get::<_, String>(8)?,
             ))
         })?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    for (id, extent, paper, landscape, scale) in rows {
+    for (id, extent, paper, landscape, scale, margin) in rows {
         // An unknown paper is left for the library's own check to refuse, as before.
-        let Some(paper) = Paper::parse(&paper) else {
+        let (Some(paper), Some(margin)) = (Paper::parse(&paper), Margin::parse(&margin)) else {
             continue;
         };
         let page = Page {
             paper,
             landscape,
-            margin_pt: DEFAULT_MARGIN.pt(),
+            margin_pt: margin.pt(),
         };
         match clean_extent(extent, page, Some(scale)) {
+            // An earlier step of the same upgrade may already have sized it.
+            Ok(e) if e == extent => 0,
             Ok(e) => conn.execute(
                 "UPDATE print_area SET west = ?1, south = ?2, east = ?3, north = ?4,
                  revision = revision + 1 WHERE id = ?5",
