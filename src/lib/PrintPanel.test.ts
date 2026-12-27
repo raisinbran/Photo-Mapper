@@ -4,6 +4,7 @@ import { fromStore, writable } from 'svelte/store';
 import { render } from '../test/dom';
 import PrintPanel from './PrintPanel.svelte';
 import { api, type PrintPreview, type PrintRequest } from './api';
+import type { PagesProgress } from './jobProgress';
 import { defaultPrintSettings, PREVIEW_DELAY_MS } from './printJob';
 import type { PrintableMap } from './online';
 
@@ -69,7 +70,11 @@ async function imageLoads(kind = 'load') {
   await mounted!.settle();
 }
 /** A panel over a request the test can change, as the settings and the map change it in the app. */
-function mountLive(first: PrintRequest | string, before?: (r: PrintRequest, draft: boolean) => Promise<void>) {
+function mountLive(
+  first: PrintRequest | string,
+  before?: (r: PrintRequest, draft: boolean, onpicture: (done: number, total: number) => void) => Promise<void>,
+  captureNote: string | null = null,
+) {
   const now = writable(first);
   const current = fromStore(now);
   mounted = render(PrintPanel, {
@@ -82,6 +87,7 @@ function mountLive(first: PrintRequest | string, before?: (r: PrintRequest, draf
       return typeof r === 'string' ? r : { ...r, imagery: r.imagery && { ...r.imagery } };
     },
     before,
+    captureNote,
     onareas: vi.fn(),
     ondismiss: vi.fn(),
   });
@@ -166,7 +172,7 @@ describe('PrintPanel', () => {
     prepare.mockResolvedValue({ ...page, token: 8 });
     await changed();
     expect(prepare).toHaveBeenCalledTimes(2);
-    expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'AB' }));
+    expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'AB' }), expect.any(Function));
     expect(button('Save PDF').disabled).toBe(true);
     await imageLoads();
     save.mockResolvedValue(null);
@@ -187,7 +193,7 @@ describe('PrintPanel', () => {
     await mounted!.settle();
     await changed();
     expect(prepare).toHaveBeenCalledTimes(2);
-    expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'New' }));
+    expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'New' }), expect.any(Function));
   });
 
   it('makes no new page when the map comes back to the same view', async () => {
@@ -267,6 +273,47 @@ describe('PrintPanel', () => {
     expect(prepare).not.toHaveBeenCalled();
   });
 
+  it("shows the share done, the time left and the picture being taken, then the page's own share", async () => {
+    let onpicture!: (done: number, total: number) => void;
+    let captured!: () => void;
+    const before = (r: PrintRequest, _draft: boolean, report: (done: number, total: number) => void) => {
+      onpicture = report;
+      r.imagery!.capture = 1;
+      return new Promise<void>((resolve) => (captured = resolve));
+    };
+    let report!: (p: PagesProgress) => void;
+    let made!: (p: PrintPreview) => void;
+    prepare.mockImplementation((_r, onProgress) => {
+      report = onProgress;
+      return new Promise<PrintPreview>((resolve) => (made = resolve));
+    });
+    const note = "Capturing page 1 of 4, Google: picture 2 of 9. Keep the app open.";
+    vi.useFakeTimers();
+    try {
+      mountLive(google(), before, note);
+      await vi.advanceTimersByTimeAsync(0);
+      const bar = () => q('.pub-updating')!.textContent!.replace(/\s+/g, ' ');
+      expect(bar()).toContain(note);
+      onpicture(1, 4);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(bar()).toContain('Getting the map…');
+      expect(bar()).toContain('23.7%');
+      expect(bar()).toContain('~35 s left');
+      captured();
+      await vi.advanceTimersByTimeAsync(0);
+      report({ stage: 'pages', fraction: 0.5 });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(bar()).toContain('Making the page…');
+      expect(bar()).toContain('97.5%');
+      // Print work is taken in turns, so this page has to finish for the next test's to start.
+      made(page);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(q('.pub-updating')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("captures Google's map for a new page shape, not for a new title, and in full only to save", async () => {
     let session = 0;
     const before = vi.fn(async (r: PrintRequest) => {
@@ -274,11 +321,11 @@ describe('PrintPanel', () => {
     });
     const now = mountLive(google(), before);
     await mounted!.settle();
-    expect(before).toHaveBeenLastCalledWith(expect.anything(), true);
+    expect(before).toHaveBeenLastCalledWith(expect.anything(), true, expect.any(Function));
     now.set(google({ title: 'New' }));
     await changed();
     expect(before).toHaveBeenCalledOnce();
-    expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'New', imagery: expect.objectContaining({ capture: 1 }) }));
+    expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'New', imagery: expect.objectContaining({ capture: 1 }) }), expect.any(Function));
     now.set(google({ title: 'New', paper: 'a4' }));
     await changed();
     expect(before).toHaveBeenCalledTimes(2);
@@ -289,7 +336,7 @@ describe('PrintPanel', () => {
     button('Save PDF').click();
     await mounted!.settle();
     expect(before).toHaveBeenCalledTimes(3);
-    expect(before).toHaveBeenLastCalledWith(expect.anything(), false);
+    expect(before).toHaveBeenLastCalledWith(expect.anything(), false, expect.any(Function));
     // The full page is on screen before the save dialog opens.
     expect(save).not.toHaveBeenCalled();
     await imageLoads();

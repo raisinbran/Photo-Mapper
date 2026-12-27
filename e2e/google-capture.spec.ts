@@ -61,7 +61,7 @@ test('the app stays in use while pictures of Google’s map are taken', async ({
     pm.googleShowMs = 200;
   });
   await page.getByRole('button', { name: 'Publish' }).click();
-  const note = page.getByRole('status').filter({ hasText: 'Capturing Google' });
+  const note = page.getByRole('status').filter({ hasText: /Capturing .*Google/ });
   await expect(note).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Publish map to PDF' })).toBeVisible();
   // Leaving Publish ends the capture and closes the view.
@@ -82,7 +82,7 @@ test('a capture for several areas is left like any other, with Cancel', async ({
     pm.googlePages = Array.from({ length: 40 }, () => ({ west: -82, east: -81.999, north: 29.651, south: 29.65, width: 100, height: 100 }));
     pm.googleShowMs = 200;
   });
-  const note = page.getByRole('status').filter({ hasText: 'Capturing Google' });
+  const note = page.getByRole('status').filter({ hasText: /Capturing .*Google/ });
   await expect(note).toBeHidden();
   await page.getByRole('button', { name: /^Preview \d*/ }).click();
   await expect(note).toBeVisible();
