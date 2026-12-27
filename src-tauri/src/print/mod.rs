@@ -943,15 +943,18 @@ fn figure(n: u32, exp: i32) -> String {
     out
 }
 
-/// Feet to the inch: whole from ten up, to a tenth below.
+/// Feet to the inch, to three figures or the nearest whole foot, whichever is finer, so the
+/// written scale is within half a percent of the bar.
 fn feet(v: f64) -> String {
+    let exp: i32 = match v {
+        v if v >= 99.95 => 0,
+        v if v >= 9.995 => -1,
+        v if v >= 0.9995 => -2,
+        _ => -3,
+    };
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let (tenths, whole) = ((v * 10.0).round() as u32, v.round() as u32);
-    if whole >= 10 {
-        figure(whole, 0)
-    } else {
-        figure(tenths, -1)
-    }
+    let n = (v * 10f64.powi(-exp)).round() as u32;
+    figure(n, exp)
 }
 
 fn latitude_note(lat: f64) -> String {
@@ -2077,7 +2080,12 @@ mod tests {
         assert_eq!(figure(50, -6), "0.00005");
         assert_eq!(
             (feet(9.96), feet(9.44), feet(1234.4)),
-            ("10".into(), "9.4".into(), "1,234".into())
+            ("9.96".into(), "9.44".into(), "1,234".into())
+        );
+        // Rounding to the whole foot would put 12.4 three percent out.
+        assert_eq!(
+            (feet(12.4), feet(10.49), feet(40.0), feet(114.4)),
+            ("12.4".into(), "10.5".into(), "40".into(), "114".into())
         );
         assert_eq!(latitude_note(-0.01), "Scale true at latitude 0.0\u{b0}");
         assert_eq!(latitude_note(37.76), "Scale true at latitude 37.8\u{b0} N");
