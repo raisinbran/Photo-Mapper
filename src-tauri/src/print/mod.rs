@@ -898,11 +898,79 @@ fn metres_per_point(v: &View, lat: f64) -> f64 {
     n * phi.cos() / v.k
 }
 
-/// The longest 1, 2 or 5 times a power of ten that is at most `max` metres, as that multiple
-/// and power, so its label is written exactly.
+/// Whether one written scale holds over the whole map: the ground a point stands for differs
+/// by under 1% between its bottom and top.
+fn scale_holds(v: &View) -> bool {
+    let across = |lat| metres_per_point(v, lat);
+    ((across(v.south) - across(v.north)) / across(v.mid_lat)).abs() < 0.01
+}
+
+/// The metric sheet scale, 1:n, that the map is at, if any.
+fn metric_scale(mpp: f64) -> Option<u32> {
+    let ratio = mpp / (0.0254 / 72.0);
+    [500, 1000]
+        .into_iter()
+        .find(|&n| (ratio / f64::from(n) - 1.0).abs() < 0.005)
+}
+
+/// The first round number of feet to the inch that is not under `feet`, allowing half a percent.
+fn round_feet(feet: f64) -> f64 {
+    let unit = 10f64.powi(feet.log10().floor() as i32 - 1);
+    [
+        10.0, 12.5, 15.0, 17.5, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0, 70.0, 75.0, 80.0,
+        90.0, 100.0,
+    ]
+    .into_iter()
+    // 12.5 and 17.5 serve only as 125, 175 and up, never as a fraction of a foot.
+    .filter(|m: &f64| m.fract() == 0.0 || unit >= 10.0)
+    .map(|m| m * unit)
+    .find(|&n| n >= feet * 0.995)
+    .unwrap_or(100.0 * unit)
+}
+
+/// The extent widened about its middle until an inch of the printed map is a round number of
+/// feet, so the written scale is one a survey drawing would use (owner rule, 2026-12-27).
+/// Nothing in view is lost. It is left alone where it is already at such a scale or a metric
+/// sheet scale, where no one scale holds over the map, and where widening would pass the map's
+/// limits.
+pub fn round_scale_extent(e: Extent, page: Page) -> Extent {
+    let v = View::new(map_frame(page), e, 0.0);
+    let mpp = metres_per_point(&v, v.mid_lat);
+    let feet = mpp * 72.0 / FOOT_M;
+    if !(feet.is_finite() && feet > 0.0) || !scale_holds(&v) || metric_scale(mpp).is_some() {
+        return e;
+    }
+    let grow = round_feet(feet) / feet;
+    if (grow - 1.0).abs() < 0.005 {
+        return e;
+    }
+    let (lo, hi) = (mercator(e.west, e.south), mercator(e.east, e.north));
+    let middle = (lo[1] + hi[1]) / 2.0;
+    let half = (hi[1] - lo[1]) / 2.0 * grow;
+    let (south, north) = (unmercator(middle - half), unmercator(middle + half));
+    let lon = (e.west + e.east) / 2.0;
+    let half_lon = (e.east - e.west) / 2.0 * grow;
+    if south < -MAX_LAT || north > MAX_LAT || half_lon > 180.0 {
+        return e;
+    }
+    Extent {
+        west: lon - half_lon,
+        south,
+        east: lon + half_lon,
+        north,
+    }
+}
+
+/// The longest 1, 2, 2.5 or 5 times a power of ten that is at most `max` metres, as whole digits
+/// and a power, so its label is written exactly.
 fn nice_length(max: f64) -> (u32, i32) {
     let exp = max.log10().floor() as i32;
-    let fits = |m: u32| f64::from(m) * 10f64.powi(exp) <= max * (1.0 + 1e-12);
+    // At a round scale a round length fills the room exactly, give or take rounding error.
+    let reach = 1.0 + 1e-6;
+    let fits = |m: u32| f64::from(m) * 10f64.powi(exp) <= max * reach;
+    if !fits(5) && max * reach >= 25.0 * 10f64.powi(exp - 1) {
+        return (25, exp - 1);
+    }
     let mult = [5, 2, 1].into_iter().find(|&m| fits(m)).unwrap_or(1);
     (mult, exp)
 }
@@ -1001,13 +1069,9 @@ impl Bar {
         let map_w = v.map_box[2];
         let room = (map_w - 60.0).max(map_w * 0.2);
         let max = 144f64.min(usable * 0.3).min(room) * mpp;
-        // The ground a point of paper stands for, as the `n` of 1:n.
-        let ratio = mpp / (0.0254 / 72.0);
         // A sheet at a metric scale is read in metres; anything else in feet, as North American
         // survey drawings are (owner rule, 2026-12-27), and in miles from a mile up.
-        let metric = [500.0, 1000.0]
-            .into_iter()
-            .find(|n| (ratio / n - 1.0).abs() < 0.005);
+        let metric = metric_scale(mpp);
         let (unit, suffix) = match metric {
             Some(_) => (1.0, " m"),
             None if max >= MILE_M => (MILE_M, " MI"),
@@ -1025,13 +1089,17 @@ impl Bar {
             })
             .collect();
         let ground = metres((mult, exp)) * unit;
-        // A written scale is given only where one holds over the whole map.
-        let across = |lat| metres_per_point(v, lat);
-        let even = ((across(v.south) - across(v.north)) / mpp).abs() < 0.01;
+        // A written scale is given only where one holds over the whole map, and only in round
+        // numbers; `round_scale_extent` puts the map at one.
+        let feet_per_inch = mpp * 72.0 / FOOT_M;
+        let round = round_feet(feet_per_inch);
         let caption = match metric {
-            _ if !even => latitude_note(v.mid_lat),
-            Some(n) => format!("SCALE: 1:{n}"),
-            None => format!("SCALE: 1\" = {}'", feet(mpp * 72.0 / FOOT_M)),
+            _ if !scale_holds(v) => latitude_note(v.mid_lat),
+            Some(n) => format!("SCALE: 1:{}", figure(n, 0)),
+            None if (round / feet_per_inch - 1.0).abs() < 0.005 => {
+                format!("SCALE: 1\" = {}'", feet(round))
+            }
+            None => String::new(),
         };
         Bar {
             ground,
@@ -1971,15 +2039,16 @@ mod tests {
             east: 0.003,
             north: 0.003,
         };
+        s.extent = round_scale_extent(s.extent, s.page);
         let bar = Bar::new(&s, &View::new(map_frame(s.page), s.extent, 0.0));
         let figures: Vec<&str> = bar.ticks.iter().map(|t| t.1.as_str()).collect();
-        assert_eq!(figures, ["0", "20", "50", "100", "200"]);
-        assert!((bar.ground - 200.0 * 0.3048).abs() < 1e-9);
-        assert!(bar.caption.starts_with("SCALE: 1\" = "), "{}", bar.caption);
+        assert_eq!(figures, ["0", "25", "50", "100", "250"]);
+        assert!((bar.ground - 250.0 * 0.3048).abs() < 1e-9);
+        assert_eq!(bar.caption, "SCALE: 1\" = 125'");
         // Each figure is outlined in white and then lettered; nothing is boxed behind them.
         let text = pdf_text(&s).0;
-        assert_eq!(text.matches("(200) Tj 0 Tr ET").count(), 1);
-        assert_eq!(text.matches("(200) Tj ET").count(), 1);
+        assert_eq!(text.matches("(250) Tj 0 Tr ET").count(), 1);
+        assert_eq!(text.matches("(250) Tj ET").count(), 1);
         assert!(!text.contains("latitude"));
     }
 
@@ -2070,7 +2139,8 @@ mod tests {
     #[test]
     fn the_scale_bar_uses_ground_distance_at_the_middle_latitude() {
         assert_eq!(nice_length(1234.0), (1, 3));
-        assert_eq!(nice_length(4.9), (2, 0));
+        assert_eq!(nice_length(4.9), (25, -1));
+        assert_eq!(nice_length(2.4), (2, 0));
         assert_eq!(nice_length(0.6), (5, -1));
         assert_eq!(nice_length(1000.0), (1, 3));
         assert_eq!(figure(0, -2), "0");
@@ -2087,6 +2157,21 @@ mod tests {
             (feet(12.4), feet(10.49), feet(40.0), feet(114.4)),
             ("12.4".into(), "10.5".into(), "40".into(), "114".into())
         );
+        assert_eq!(
+            [12.4, 10.0, 20.04, 114.0, 19_016.0]
+                .map(round_feet)
+                .map(feet),
+            ["15", "10", "20", "125", "20,000"]
+        );
+        // The page's map is widened to the round scale its caption states.
+        let s = scene();
+        let wider = round_scale_extent(s.extent, s.page);
+        assert!(wider.west <= s.extent.west && wider.east >= s.extent.east);
+        let v = View::new(map_frame(s.page), wider, 0.0);
+        let at = metres_per_point(&v, v.mid_lat) * 72.0 / FOOT_M;
+        assert!((round_feet(at) / at - 1.0).abs() < 1e-9, "{at}");
+        assert_eq!(round_scale_extent(wider, s.page), wider);
+        assert!(Bar::new(&s, &v).caption.starts_with("SCALE: 1\" = "));
         assert_eq!(latitude_note(-0.01), "Scale true at latitude 0.0\u{b0}");
         assert_eq!(latitude_note(37.76), "Scale true at latitude 37.8\u{b0} N");
         // A wide page further north gets a shorter bar for the same width of longitude.

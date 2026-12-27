@@ -1,2 +1,2 @@
 Kind: patch
-Change: The PDF scale is a survey-style graphic scale in feet with no white box (#305).
+Change: The PDF scale is a survey-style graphic scale in round numbers with no white box (#305).
