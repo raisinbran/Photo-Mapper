@@ -348,8 +348,9 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
      ALTER TABLE print_set ADD COLUMN view TEXT;",
     // v16: a sheet's area can be turned.
     "ALTER TABLE print_area ADD COLUMN bearing REAL NOT NULL DEFAULT 0;",
-    // v17: the page's map window has clean dimensions, so fixed-scale areas are sized again.
-    "",
+    // v17: the map window has clean dimensions and no area is held to a fixed scale. Each keeps
+    // its box as it was saved; only the scale is let go.
+    "UPDATE print_area SET scale = NULL, revision = revision + 1 WHERE scale IS NOT NULL;",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.
@@ -380,7 +381,7 @@ impl Store {
         for (target, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
             let tx = self.conn.transaction()?;
             tx.execute_batch(sql)?;
-            if target == 12 || target == 16 {
+            if target == 12 {
                 crate::print::areas::resize_fixed_boxes(&tx)?;
             }
             tx.pragma_update(None, "user_version", target as i64 + 1)?;

@@ -41,7 +41,8 @@
     /** While a change is being saved, frames can't be moved. */
     busy: boolean;
     onselect: (id: number) => void;
-    onchange: (area: PrintArea, extent: Extent) => void;
+    /** `sized` says the box changed size, not just place. */
+    onchange: (area: PrintArea, extent: Extent, sized: boolean) => void;
     onturn: (area: PrintArea, bearing: number) => void;
     ondraw: (extent: Extent) => void;
     oncanceldraw: () => void;
@@ -148,7 +149,7 @@
     if (!host) return;
     const a = areas.find((x) => x.id === d.id);
     const same = d.rect.x === d.start.x && d.rect.y === d.start.y && d.rect.w === d.start.w && d.rect.h === d.start.h;
-    if (a && !same) onchange(a, extentOf(d.rect, host));
+    if (a && !same) onchange(a, extentOf(d.rect, host), d.handle !== 'move');
   }
 
   /**
@@ -175,11 +176,10 @@
     e.preventDefault();
     onselect(a.id);
     if (e.altKey) {
-      if (a.scale !== null) return;
       const ratio = shapeOf(a);
-      onchange(a, extentOf(resizedTurned(r, 'se', d[0] || d[1] * ratio, d[1] || d[0] / ratio, a.bearing, MIN_DRAW_PX, ratio), host));
+      onchange(a, extentOf(resizedTurned(r, 'se', d[0] || d[1] * ratio, d[1] || d[0] / ratio, a.bearing, MIN_DRAW_PX, ratio), host), true);
     } else {
-      onchange(a, extentOf(shifted(r, d[0], d[1]), host));
+      onchange(a, extentOf(shifted(r, d[0], d[1]), host), false);
     }
   }
 
@@ -297,21 +297,21 @@
           class:left-out={!a.included}
           style={style(r, twist?.id === a.id ? twist.bearing : a.bearing)}
         >
-          <!-- The chosen area works as a crop box does: drag inside to move it, and a fitted one's
+          <!-- The chosen area works as a crop box does: drag inside to move it, its
                edges and corners to resize it. -->
           {#if a.id === selectedId}
             <div class="inside" role="presentation" onpointerdown={(e) => grab(e, a, 'move')} onpointermove={follow} onpointerup={release} onpointercancel={lose}
               onlostpointercapture={lose} onwheel={wheel}></div>
           {/if}
           {#each EDGES as [edge, side] (edge)}
-            {@const sizes = a.id === selectedId && a.scale === null}
+            {@const sizes = a.id === selectedId}
             <div class="edge {edge}" class:sizes role="presentation" onpointerdown={(e) => grab(e, a, sizes ? side : 'move')} onpointermove={follow} onpointerup={release} onpointercancel={lose}
               onlostpointercapture={lose} onwheel={wheel}></div>
           {/each}
           <button
             class="tag"
             aria-pressed={a.id === selectedId}
-            aria-label={`Area ${i + 1}, ${a.name}${a.included ? '' : ', left out'}. Arrow keys move it${a.scale === null ? '; Alt with arrow keys resizes it' : ''}; [ and ] turn it.`}
+            aria-label={`Area ${i + 1}, ${a.name}${a.included ? '' : ', left out'}. Arrow keys move it; Alt with arrow keys resizes it; [ and ] turn it.`}
             onpointerdown={(e) => grab(e, a, 'move')}
             onpointermove={follow}
             onpointerup={release}
@@ -335,7 +335,7 @@
               onlostpointercapture={lose}
             ></div>
           {/if}
-          {#if a.id === selectedId && a.scale === null}
+          {#if a.id === selectedId}
             {#each HANDLES as h (h)}
               <div
                 class="handle {h}"

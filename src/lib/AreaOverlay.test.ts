@@ -136,10 +136,10 @@ describe('AreaOverlay', () => {
       south: -3,
       east: 4,
       north: -2,
-    });
+    }, false);
   });
 
-  it('resizes a fit-to-page area by its corner, but offers no corners at a fixed scale', () => {
+  it('resizes an area by its corner, one at a fixed scale too, saying its size changed', () => {
     const calls = mountOverlay({ selectedId: 1 });
     const corner = q('.handle.se');
     pointer(corner, 'pointerdown', 300, 200);
@@ -148,9 +148,11 @@ describe('AreaOverlay', () => {
     // Pulled further down than the shape is wide, so the height sets the size.
     near(calls.onchange.mock.calls[0][1], { west: 1, south: -3, east: 1 + 2 * R, north: -1 });
     mounted!.destroy();
-    mountOverlay({ selectedId: 1, areas: [area(1, { scale: 480 })] });
-    expect(mounted!.target.querySelector('.handle')).toBeNull();
-    expect(mounted!.target.querySelector('.inside')).not.toBeNull();
+    expect(calls.onchange.mock.calls[0][2]).toBe(true);
+    const fixed = mountOverlay({ selectedId: 1, areas: [area(1, { scale: 480 })] });
+    pointer(q('.handle.se'), 'pointerdown', 300, 200);
+    pointer(q('.handle.se'), 'pointerup', 400, 300);
+    expect(fixed.onchange.mock.calls[0][2]).toBe(true);
   });
 
   it('moves the chosen area dragged inside it, and resizes it by an edge, as a crop box does', () => {
@@ -174,7 +176,7 @@ describe('AreaOverlay', () => {
     expect((e.east - e.west) / (e.north - e.south)).toBeCloseTo(shapeOf({ ...DEFAULT_PAGE, landscape: false }), 6);
   });
 
-  it('moves the area with the arrow keys from its label, and resizes a fit-to-page one with Alt', () => {
+  it('moves the area with the arrow keys from its label, and resizes it with Alt', () => {
     const calls = mountOverlay();
     const key = (k: string, more: KeyboardEventInit = {}) =>
       q('.tag').dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...more }));
@@ -186,10 +188,6 @@ describe('AreaOverlay', () => {
     const up = calls.onchange.mock.calls[2][1];
     expect((up.east - up.west) / (up.north - up.south)).toBeCloseTo(R, 6);
     expect(up.east).toBeLessThan(3);
-    mounted!.destroy();
-    const fixed = mountOverlay({ areas: [area(1, { scale: 480 })] });
-    q('.tag').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true }));
-    expect(fixed.onchange).not.toHaveBeenCalled();
   });
 
   it('saves where the pointer was let go, even with no move event before it', () => {

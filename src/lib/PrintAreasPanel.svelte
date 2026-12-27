@@ -2,6 +2,7 @@
   import { onMount, type Snippet, untrack } from 'svelte';
   import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type SetView, type PublishRequest } from './api';
   import AreaOverlay from './AreaOverlay.svelte';
+  import { metricPaper } from './paper';
   import { halfTurn,
     buildPublishRequest,
     DEFAULT_PAGE,
@@ -13,11 +14,12 @@
     newSetName,
     pageName,
     newAreaPage,
+    atScale,
+    scaleOf,
     shapedExtent,
     shapeOf,
     pageOf,
     publishBlocked,
-    SCALES,
     withChanges,
     type AreaHost,
     type PageSettings,
@@ -339,11 +341,24 @@
     run(async () => {
       const next = withChanges(a, changes);
       // A new page size changes the map window's shape, and the area's with it, about its middle.
-      const reshaped = ['paper', 'landscape', 'margin', 'scale'].some((k) => k in changes) && next.scale === null;
+      const reshaped = ['paper', 'landscape', 'margin'].some((k) => k in changes) && next.scale === null;
       if (reshaped) next.extent = shapedExtent(next.extent, shapeOf(next), 'area');
       const stored = await api.updatePrintArea(a.id, next);
       if (stored.id === areaId) nextPage = pageOf(stored);
     });
+
+  /** Feet to the inch on inch paper, the `n` of 1:n on metric, to a tenth. */
+  const perUnit = (a: PrintArea) => (metricPaper(a.paper) ? 1 : 12);
+  const shownScale = (a: PrintArea) => Math.round((scaleOf(a.extent, a) / perUnit(a)) * 10) / 10;
+
+  function setScale(a: PrintArea, field: HTMLInputElement) {
+    const n = field.valueAsNumber * perUnit(a);
+    const extent = n > 0 ? atScale(a.extent, a, n) : null;
+    // Past the map's limit, or no number: the field goes back to what the area is.
+    if (extent && extent.south > -85.0511 && extent.north < 85.0511 && extent.east - extent.west <= 360)
+      void update(a, { extent, scale: null });
+    else field.value = String(shownScale(a));
+  }
 
   const reorder = (index: number, delta: number) =>
     run(async () => {
@@ -628,13 +643,15 @@
         </div>
         <div class="row">
           <label class="field grow">
-            <span>Scale</span>
-            <select value={area.scale ?? 'fit'} onchange={(e) => update(area, { scale: e.currentTarget.value === 'fit' ? null : Number(e.currentTarget.value) })}>
-              <option value="fit">Fit to page</option>
-              {#each SCALES as s (s.value)}
-                <option value={s.value}>{s.label}</option>
-              {/each}
-            </select>
+            <!-- The scale the area prints at; a number typed here sizes the area about its middle. -->
+            <span>{metricPaper(area.paper) ? 'Scale 1:' : 'Scale: 1 inch in feet'}</span>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={shownScale(area)}
+              onchange={(e) => setScale(area, e.currentTarget)}
+            />
           </label>
           <label class="field">
             <span>Margins</span>
@@ -661,7 +678,7 @@
           />
         </label>
         <p class="muted">
-          {area.scale === null ? 'Drag the frame on the map to move or resize it.' : 'Drag the frame on the map to move it.'}
+          Drag inside the frame to move it, its edges or corners to resize it.
         </p>
         <button class="btn" onclick={() => onshow(area.extent)}>Show on map</button>
       </fieldset>
@@ -723,7 +740,7 @@
         const a = set?.areas.find((x) => x.id === id);
         if (a) choose(a);
       }}
-      onchange={(a, extent) => update(a, { extent })}
+      onchange={(a, extent, sized) => update(a, sized ? { extent, scale: null } : { extent })}
       onturn={(a, bearing) => update(a, { bearing })}
       ondraw={add}
       oncanceldraw={() => (drawing = false)}

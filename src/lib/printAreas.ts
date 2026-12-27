@@ -141,6 +141,34 @@ export function shapedExtent(e: Extent, ratio: number, keep: 'inside' | 'area'):
   };
 }
 
+/** Ground metres a mercator radian covers at a latitude, as the composer's scale bar measures it. */
+function metresPerRadian(lat: number): number {
+  const phi = (lat * Math.PI) / 180;
+  return (6_378_137 / Math.sqrt(1 - 0.006_694_379_990_14 * Math.sin(phi) ** 2)) * Math.cos(phi);
+}
+
+/** Metres of paper in a point. */
+const PT_M = 0.0254 / 72;
+
+/** The `n` of the 1:n scale an area prints at on its page, true at its middle. */
+export function scaleOf(e: Extent, p: PageSettings): number {
+  const map = mapWindow(p.paper, p.landscape, p.margin);
+  const [lo, hi] = [mercY(e.south), mercY(e.north)];
+  const perPt = Math.max((((e.east - e.west) * Math.PI) / 180) / map.width, (hi - lo) / map.height);
+  return (perPt * metresPerRadian(latOf((lo + hi) / 2))) / PT_M;
+}
+
+/** The area of its page's shape at 1:n, around the middle of `e`. */
+export function atScale(e: Extent, p: PageSettings, n: number): Extent {
+  const map = mapWindow(p.paper, p.landscape, p.margin);
+  const middle = (mercY(e.south) + mercY(e.north)) / 2;
+  const perPt = (n * PT_M) / metresPerRadian(latOf(middle));
+  const [width, height] = [map.width * perPt, map.height * perPt];
+  const lon = (e.west + e.east) / 2;
+  const half = (width * 90) / Math.PI;
+  return { west: lon - half, east: lon + half, south: latOf(middle - height / 2), north: latOf(middle + height / 2) };
+}
+
 /**
  * The box with a corner or an edge dragged by (dx, dy), never smaller than `min` either way. A
  * `ratio` holds its shape, as a photo editor's crop box does: the opposite corner stays put, or

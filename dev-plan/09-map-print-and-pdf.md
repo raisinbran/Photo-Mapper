@@ -22,6 +22,7 @@ These override the proposed behavior below where they differ. This section holds
 - "NEVER resize the map beyond the exact locations and dimensions specified by the user." (2026-12-27)
 - "the map window's dimensions in the pdf should always have mathematically clean divisible numbers e.g. 9.500" by 16.000"; don't use decimal number intervals lower than 0.125". This applies to the metric sizes as well, e.g. 240mm by 320mm, except in the metric's case should use intervals no smaller than integer millimeters." (2026-12-27)
 - On placing areas: "orientation is irrelevant while the user is choose print area; do not add this." "scale will be be adjusted by the user mainly via the print area boundary mouse controls, similar to the controls available when configuring a crop box in a photo editor application e.g. photoshop, macos photos, etc." "Before V1, it is required that i have the opportunity to review the print area feature to make sure it is implemented properly." (2026-12-27)
+- On typing a scale: "the user is welcome to enter the scale as well in a text/number field as well. when they do this, the print area rectangle/boundary should dynamically adjust to the new values while staying centered on the prior print area's centerpoint; this will cause the least confusion to the user." (2026-12-27)
 
 ### Reported, not confirmed
 

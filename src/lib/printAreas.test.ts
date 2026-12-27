@@ -7,6 +7,8 @@ import {
   moved,
   newAreaName,
   newAreaPage,
+  atScale,
+  scaleOf,
   DEFAULT_PAGE,
   shapedExtent,
   shapeOf,
@@ -223,5 +225,20 @@ describe('resized, holding a shape', () => {
     // Inwards as well, one way only.
     expect(resized(box, 'w', 100, 0, 8, 2)).toEqual({ x: 200, y: 125, w: 100, h: 50 });
     expect(resized(box, 's', 0, -50, 8, 2)).toEqual({ x: 150, y: 100, w: 100, h: 50 });
+  });
+});
+
+describe('a typed scale', () => {
+  const e = { west: 10, south: 40, east: 10.02, north: 40.01 };
+
+  it('sizes the area in its page’s shape about its middle, and reads back', () => {
+    const at = atScale(e, DEFAULT_PAGE, 480);
+    expect(scaleOf(at, DEFAULT_PAGE)).toBeCloseTo(480, 6);
+    expect((at.west + at.east) / 2).toBeCloseTo(10.01, 9);
+    const mid = (x: { south: number; north: number }) => Math.asinh(Math.tan((x.south * Math.PI) / 180)) + Math.asinh(Math.tan((x.north * Math.PI) / 180));
+    expect(mid(at)).toBeCloseTo(mid(e), 12);
+    // 10 inches of map window at 1 inch to 40 feet: 400 feet across.
+    const metres = ((at.east - at.west) * Math.PI) / 180 * 6_378_137 * Math.cos((40.005 * Math.PI) / 180);
+    expect(metres / 0.3048).toBeCloseTo(400, -1);
   });
 });
