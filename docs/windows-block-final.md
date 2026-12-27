@@ -2,7 +2,7 @@
 
 Claude Code and Codex can both run this, in a local session on this Windows PC, not a cloud one. The session needs network access, the build tools and permission to control the app's window. Use the ways of driving and reading the app that each section names. If your session can't do a check in any of those ways, record it NOT RUN and say what was missing; never count it as a PASS.
 
-Run this after the owner has merged pull requests #227 to #232, so the build includes them; section 9b also needs #241, and the time-left check in section 7 needs #296. You are checking Photo Mapper on this Windows PC for its V1 release. Work in the Photo-Mapper checkout on this PC. Record what you see; do not fix app code in this run. A reproduced app defect gets a short note in the report and a separate issue, not a code change.
+Run this after the owner has merged pull requests #227 to #232, so the build includes them; section 9b also needs #241, and in section 7 the time-left check needs #296 and the open-sea check needs #302. You are checking Photo Mapper on this Windows PC for its V1 release. Work in the Photo-Mapper checkout on this PC. Record what you see; do not fix app code in this run. A reproduced app defect gets a short note in the report and a separate issue, not a code change.
 
 ## 0. Privacy hook first
 
@@ -21,7 +21,7 @@ If the installer refuses (another hooks path or pre-push hook), stop and tell th
 
 - Fabricated data only. Never import, copy or describe the owner's real photos or files. Never put user names, machine names, home paths or raw logs in anything you commit or post: write `<profile>`, `<temp>` and `<fixtures>` instead.
 - Every app launch uses an isolated library: set `PHOTO_MAPPER_PROFILE` to a folder under `%TEMP%` that you created for this run. Each new test library gets a new empty folder; relaunching the same library (to check what it kept) reuses that library's folder. Never open the app on the normal library. The installed-app check in section 8 is the one exception, and it says how.
-- Launch the app as the signed-in user, not as administrator. You may drive it with UI Automation and SendKeys; where a check says "mouse click", use a real pointer click (SendInput), not an accessibility invoke.
+- Launch the app as the signed-in user, not as administrator. You may drive it with UI Automation and SendKeys; where a check says "mouse click", use a real pointer click (SendInput), not an accessibility invoke. Windows' own save and open dialogs ignored accessibility clicks in the December 26 run: find their buttons in a screenshot and click there.
 - Never type, read, copy or store an API key or password. Never add a payment method or turn on billing anywhere.
 - Never stop a process you did not start. Quit the app with its own Close or Alt+F4.
 - For each check record PASS, FAIL, INCONCLUSIVE or NOT RUN, with a one-line reason for anything not PASS.
@@ -112,6 +112,19 @@ Work the results out from the saved readings, not by eye. The **real time left**
 - **Still looks alive:** early, midway and late in runs 1 and 4, take 8 pictures of the bar about a quarter of a second apart. The streak of light in the filled part is in at least three different places each time. If Windows' **Animation effects** are off, the app leaves the streak out on purpose: record NOT RUN and leave the setting as it is.
 
 A FAIL here is a result to record, not something to fix or repeat until it passes.
+
+### Google map over open sea, over a coast and with no network (#302)
+
+This needs #302 in the build; without it, record NOT RUN with that reason. To run only this check, do sections 0 and 1, this check, then sections 10 and 11.
+
+In a test library that holds the `places` set (section 2's, or a new one), online maps on. Each page is made in **Publish** as one page, with **Include the map imagery** ticked. The photos may be off the page. The pictures meant below are the ones the app itself takes of Google's map. For each save, record the map, the window size and any message word for word.
+
+The whole-world pages passed on Windows at `58e6ad3` (2026-12-26), as did open ocean over Google street at a close zoom.
+
+1. **Open sea only:** Google satellite, then Google street, the middle of the South Pacific at about zoom 6, then zoom 12. **Save PDF** writes the file and asks nothing about blank or repeated pictures. A message that the map was plain grey is a FAIL; record the colour the map shows there.
+2. **A coast:** Google satellite, then Google street, a view with open sea over about half of the page (the coast north of Santa Cruz, California, at about zoom 10). Save writes the file, the coast has no break at the joins and no part is missing.
+3. **No network:** with the preview of a coast page showing, turn the network off, move the map by a whole window and wait. The app says Google's map did not load or did not finish drawing, and **Save PDF** stays off. Turn the network back on and press **Try again**: the page is made.
+4. **The empty map's colour:** the app takes a page to be empty when Google's map is the grey 229, 227, 223, to within 3 of each. Read the background colour of the element with the class `gm-style` in Google's frame through the WebView2 debugging port, and take pictures of the map about ten times a second while a new place loads, to record any one-colour map seen before the imagery. Do it for Google satellite and for Google street. PASS if both are that grey. Otherwise FAIL, with the colours, since a page of only that colour could then be saved empty.
 
 ## 8. Installed app and notices (R18)
 
