@@ -16,7 +16,7 @@ const SCALE_SIZE: f64 = 7.0;
 /// Height of each of the bar's two rows.
 const BAR_ROW: f64 = 3.0;
 /// How far the white outline reaches past the scale's lines and letters.
-const HALO: f64 = 1.2;
+const HALO: f64 = 0.8;
 /// Small enough to sit quietly on a Letter page, and no larger than Google's credit beside it
 /// (owner rule, 2026-12-25).
 const CREDIT_SIZE: f64 = 5.0;
@@ -143,6 +143,9 @@ impl Layout {
 
 /// The line under the bar, on more than one line where the map is narrower than it.
 fn caption_lines(s: &Scale, map_w: f64) -> Vec<String> {
+    if s.caption.is_empty() {
+        return Vec::new();
+    }
     wrap(s.caption, SCALE_SIZE, (map_w - 2.0 * HALO).max(0.0))
         .unwrap_or_else(|| vec![s.caption.to_string()])
 }

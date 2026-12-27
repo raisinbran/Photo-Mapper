@@ -20,6 +20,7 @@ These override the proposed behavior below where they differ. This section holds
 - 2026-12-25, asked "Are these on the PDF? They're only known through Duet: a last revised date, a caption box, turning each layout item on or off and placing it, and custom paper size." The owner answered: "All of them--yes."
 - On the scale bar's look, with two example images of checkered two-row engineering scales: "clarification: that scale bar is supposed to NOT have a white background. only the scale should be there. the scale graphic--the actual lines and text of the scale--can have a white outline to make it stick out more against a dark map background. Attached are some examples of what your scale should look like. It should be designed comparably to a standard north american civil/survey engineering drawing's scale, which some of the examples sort of approximate." (2026-12-27)
 - On its numbers: "it must always use round numbers [...] numbers divisible by 5, 10, and especially 25 and 100 should take primacy on the scale's labels and breakpoints." (2026-12-27)
+- On widening the map to reach a round written scale: "That's not what I said. What I said is the scale is allowed to have slight variability in size to match the map. NEVER resize the map beyond the exact locations and dimensions specified by the user." (2026-12-27)
 
 ### Reported, not confirmed
 

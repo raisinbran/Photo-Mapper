@@ -21,8 +21,8 @@ use super::job::{
 use super::pdf::{fit_text, text_width};
 use super::PageItems;
 use super::{
-    filled_extent, round_scale_extent, subtitle_room, turned_extent, Extent, Margin, Marker,
-    Outline, Page, Paper, Path as ScenePath, Scene, MAX_LAT, SUBTITLE_PT,
+    filled_extent, subtitle_room, turned_extent, Extent, Margin, Marker, Outline, Page, Paper,
+    Path as ScenePath, Scene, MAX_LAT, SUBTITLE_PT,
 };
 use crate::cad::Fill;
 use crate::db::{Store, StoreError};
@@ -367,7 +367,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
         // A fitted area gets more map around it to fill the page's map box, with its own frame
         // drawn so the sheet still shows which area it is. A fixed-scale area already has the
         // box's shape and fills it.
-        let extent = round_scale_extent(filled_extent(extents[i], pages[i]), pages[i]);
+        let extent = filled_extent(extents[i], pages[i]);
         let outlines = if extent == extents[i] {
             Vec::new()
         } else {
@@ -407,7 +407,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
             ),
             attribution: Vec::new(),
             page,
-            extent: round_scale_extent(filled_extent(key_extent(&shown), page), page),
+            extent: filled_extent(key_extent(&shown), page),
             bearing: 0.0,
             photos: Vec::new(),
             drawings: Vec::new(),

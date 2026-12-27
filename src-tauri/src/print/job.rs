@@ -12,8 +12,8 @@
 use super::imagery::ImageryChoice;
 use super::progress::{self, Meter, Stage};
 use super::{
-    filled_extent, ids_on_page, render_pages, round_scale_extent, turned_extent, Extent, Margin,
-    Marker, Page, Paper, Path as ScenePath, Scene, Summary,
+    filled_extent, ids_on_page, render_pages, turned_extent, Extent, Margin, Marker, Page, Paper,
+    Path as ScenePath, Scene, Summary,
 };
 use super::{Day, Items, Jpeg, PageItems, Picture, MAX_PICTURES};
 use crate::cad::{Feature, Fill};
@@ -249,7 +249,7 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         attribution: Vec::new(),
         page,
         // The map's view, with more map around it to fill the page's map box.
-        extent: round_scale_extent(filled_extent(request.extent, page), page),
+        extent: filled_extent(request.extent, page),
         bearing: request.bearing,
         photos,
         drawings,
