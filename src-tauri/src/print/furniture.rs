@@ -1,7 +1,7 @@
 //! What sits on top of the printed map: the map credits (bottom right corner), the scale bar above
 //! them and the north arrow (a corner clear of photos). Each keeps [`INSET`] from the map's
-//! edges and stands on white, so it reads over dark imagery. All of it is laid out before anything
-//! is drawn, so the pieces can keep out of each other's way.
+//! edges. The scale has no box: its own lines and lettering are outlined in white, so it reads
+//! over dark imagery. All of it is laid out before anything is drawn, so the pieces can keep out of each other's way.
 
 use super::items::{Corner, CAPTION_SIZE};
 use super::pdf::{text_width, wrap, Canvas};
@@ -11,8 +11,12 @@ use super::{invalid, MapCredit, PrintError, MAX_ATTRIBUTION_LINES};
 pub(super) const INSET: f64 = 8.0;
 const PAD: f64 = 3.0;
 
-const LEGEND_SIZE: f64 = 8.0;
-const NOTE_SIZE: f64 = 6.0;
+/// The scale's figures and the line under it.
+const SCALE_SIZE: f64 = 7.0;
+/// Height of each of the bar's two rows.
+const BAR_ROW: f64 = 3.0;
+/// How far the white outline reaches past the scale's lines and letters.
+const HALO: f64 = 1.2;
 /// Small enough to sit quietly on a Letter page, and no larger than Google's credit beside it
 /// (owner rule, 2026-12-25).
 const CREDIT_SIZE: f64 = 5.0;
@@ -55,11 +59,14 @@ impl Rect {
     }
 }
 
-/// The scale bar as measured by the composer.
+/// The scale as measured by the composer.
 pub(super) struct Scale<'a> {
     pub bar_len: f64,
-    pub label: &'a str,
-    pub note: &'a str,
+    /// The bar's divisions from left to right: how far along, as a share of its length, and the
+    /// figure there.
+    pub ticks: &'a [(f64, String)],
+    /// The line under the bar: the written scale, or where the bar holds.
+    pub caption: &'a str,
 }
 
 /// Where the captured credit line and the name beside it go.
@@ -134,21 +141,33 @@ impl Layout {
     }
 }
 
-/// The note under the scale bar, on more than one line where the map is narrower than it.
-fn note_lines(s: &Scale, map_w: f64) -> Vec<String> {
-    wrap(s.note, NOTE_SIZE, (map_w - 2.0 * PAD).max(0.0))
-        .unwrap_or_else(|| vec![s.note.to_string()])
+/// The line under the bar, on more than one line where the map is narrower than it.
+fn caption_lines(s: &Scale, map_w: f64) -> Vec<String> {
+    wrap(s.caption, SCALE_SIZE, (map_w - 2.0 * HALO).max(0.0))
+        .unwrap_or_else(|| vec![s.caption.to_string()])
+}
+
+/// Half the width of the first figure and of the last, which stand out past the bar's ends.
+fn overhang(s: &Scale) -> (f64, f64) {
+    let half = |t: Option<&(f64, String)>| t.map_or(0.0, |t| text_width(&t.1, SCALE_SIZE) / 2.0);
+    (half(s.ticks.first()), half(s.ticks.last()))
 }
 
 fn scale_size(s: &Scale, map_w: f64) -> (f64, f64) {
-    let bar_row = s.bar_len + 4.0 + text_width(s.label, LEGEND_SIZE);
-    let note = note_lines(s, map_w);
-    let w = note
+    let lines = caption_lines(s, map_w);
+    let (before, after) = overhang(s);
+    let w = lines
         .iter()
-        .map(|l| text_width(l, NOTE_SIZE))
-        .fold(bar_row, f64::max)
-        + 2.0 * PAD;
-    let h = NOTE_SIZE * note.len() as f64 + 3.0 + LEGEND_SIZE + 2.0 * PAD;
+        .map(|l| text_width(l, SCALE_SIZE))
+        .fold(before + s.bar_len + after, f64::max)
+        + 2.0 * HALO;
+    // The lines under the bar, the bar, and the figures over it.
+    let h = SCALE_SIZE * lines.len() as f64
+        + 3.0
+        + 2.0 * BAR_ROW
+        + 2.0
+        + 0.75 * SCALE_SIZE
+        + 2.0 * HALO;
     (w, h)
 }
 
@@ -331,25 +350,62 @@ fn white_box(c: &mut Canvas, r: Rect) {
     c.fill_nonzero(false);
 }
 
-fn draw_scale(c: &mut Canvas, r: Rect, s: &Scale) {
-    white_box(c, r);
-    let x = r.x + PAD;
-    // The box was sized from the map's width; its own width wraps the note the same way.
-    let note = note_lines(s, r.w);
-    let y = r.y + PAD + NOTE_SIZE * note.len() as f64 + 2.0;
-    let len = s.bar_len;
-    c.stroke_rgb(BLACK);
-    c.line_width(1.0);
-    c.subpath(
-        &[[x, y + 4.0], [x, y], [x + len, y], [x + len, y + 4.0]],
-        false,
-    );
-    c.subpath(&[[x + len / 2.0, y], [x + len / 2.0, y + 3.0]], false);
-    c.stroke();
+/// Black lettering with a white outline behind it.
+fn outlined(c: &mut Canvas, x: f64, y: f64, s: &str) {
+    c.stroke_rgb(WHITE);
+    c.line_width(2.0 * HALO);
+    c.text_outline(x, y, SCALE_SIZE, s);
     c.fill_rgb(BLACK);
-    c.text(x + len + 4.0, y, LEGEND_SIZE, s.label);
-    for (i, line) in note.iter().rev().enumerate() {
-        c.text(x, r.y + PAD + NOTE_SIZE * i as f64, NOTE_SIZE, line);
+    c.text(x, y, SCALE_SIZE, s);
+}
+
+/// A survey drawing's graphic scale: a bar of two checkered rows, a figure over each division and
+/// the written scale under it.
+fn draw_scale(c: &mut Canvas, r: Rect, s: &Scale) {
+    // The box was sized from the map's width; its own width wraps the caption the same way.
+    let lines = caption_lines(s, r.w);
+    let (before, after) = overhang(s);
+    let len = s.bar_len;
+    let x = r.x + (r.w - (before + len + after)) / 2.0 + before;
+    let y = r.y + HALO + SCALE_SIZE * lines.len() as f64 + 3.0;
+
+    c.stroke_rgb(WHITE);
+    c.line_width(2.0 * HALO);
+    c.rect(x, y, len, 2.0 * BAR_ROW);
+    c.stroke();
+    c.fill_rgb(WHITE);
+    c.rect(x, y, len, 2.0 * BAR_ROW);
+    c.fill_nonzero(false);
+    c.fill_rgb(BLACK);
+    for (i, pair) in s.ticks.windows(2).enumerate() {
+        let (from, to) = (pair[0].0 * len, pair[1].0 * len);
+        let row = if i % 2 == 0 { BAR_ROW } else { 0.0 };
+        c.rect(x + from, y + row, to - from, BAR_ROW);
+        c.fill_nonzero(false);
+    }
+    c.stroke_rgb(BLACK);
+    c.line_width(0.5);
+    c.rect(x, y, len, 2.0 * BAR_ROW);
+    c.stroke();
+
+    // The two end figures always print; one in between only where it has room.
+    let at = |t: &(f64, String)| {
+        let w = text_width(&t.1, SCALE_SIZE);
+        (x + t.0 * len - w / 2.0, w)
+    };
+    let end = s.ticks.last().map_or(0.0, |t| at(t).0);
+    let mut clear = f64::NEG_INFINITY;
+    for (i, tick) in s.ticks.iter().enumerate() {
+        let (left, w) = at(tick);
+        let last = i + 1 == s.ticks.len();
+        if i == 0 || last || (left >= clear && left + w + 2.0 <= end) {
+            outlined(c, left, y + 2.0 * BAR_ROW + 2.0, &tick.1);
+            clear = left + w + 2.0;
+        }
+    }
+    for (i, line) in lines.iter().rev().enumerate() {
+        let left = r.x + (r.w - text_width(line, SCALE_SIZE)) / 2.0;
+        outlined(c, left, r.y + HALO + SCALE_SIZE * i as f64 + 1.0, line);
     }
 }
 
@@ -437,8 +493,8 @@ mod tests {
     fn scale() -> Scale<'static> {
         Scale {
             bar_len: 100.0,
-            label: "500 m",
-            note: "Scale true at latitude 29.7 N",
+            ticks: &[],
+            caption: "Scale true at latitude 29.7 N",
         }
     }
 
@@ -532,8 +588,8 @@ mod tests {
     fn photos_never_push_the_north_arrow_off_a_shallow_map() {
         let s = Scale {
             bar_len: 1.0,
-            label: "5 m",
-            note: "Scale true at latitude 0.0",
+            ticks: &[],
+            caption: "Scale true at latitude 0.0",
         };
         let inside = |map: [f64; 4], [x, y]: [f64; 2]| {
             x - NORTH_R >= 0.0
@@ -541,9 +597,9 @@ mod tests {
                 && y - NORTH_R >= 0.0
                 && y + NORTH_R <= map[3]
         };
-        let shallow = [0.0, 0.0, 120.0, 31.0];
+        let shallow = [0.0, 0.0, 120.0, 36.0];
         let at = layout(shallow, &[], None, &s).expect("the scale fits");
-        assert!(inside(shallow, north_spot(shallow, &at, &[[20.0, 31.0]])));
+        assert!(inside(shallow, north_spot(shallow, &at, &[[20.0, 36.0]])));
         // Every accepted map up to 100 pt, with photos in none, some and all of the arrow's spots.
         for w in 1..=100 {
             for h in 1..=100 {
