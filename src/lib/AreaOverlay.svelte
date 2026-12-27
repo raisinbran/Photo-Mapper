@@ -3,7 +3,6 @@
   import type { Extent, PrintArea } from './api';
   import {
     extentOf,
-    fixedExtent,
     MIN_DRAW_PX,
     halfTurn,
     rectOf,
@@ -214,26 +213,20 @@
     if (a && t.bearing !== t.start) onturn(a, t.bearing);
   }
 
-  /**
-   * The frame a new area would take with the pointer at `p`: at a fixed scale, that scale's
-   * footprint; fitted to its page, a box of the page's shape across two fifths of the view.
-   */
+  /** The frame a click would place: the page's shape across two fifths of the view. */
   function ghost(p: Pt): Rect | null {
-    if (!host || !layer) return null;
-    if (next.scale !== null) {
-      const at = host.unproject(p.x, p.y);
-      return rectOf(fixedExtent(at.lon, at.lat, { ...next, scale: next.scale }), host);
-    }
+    if (!layer) return null;
     const ratio = shapeOf(next);
     const view = layer.getBoundingClientRect();
     const w = 0.4 * Math.min(view.width, view.height * ratio) || 200;
     return { x: p.x - w / 2, y: p.y - w / ratio / 2, w, h: w / ratio };
   }
 
-  /** A short drag, or any drag at a fixed scale, places the frame under the pointer. */
+  /** A short drag places the frame under the pointer; a longer one sizes it, upright or wide as dragged. */
   function placed(s: Sketch): Rect | null {
-    const short = Math.abs(s.to.x - s.from.x) < MIN_DRAW_PX && Math.abs(s.to.y - s.from.y) < MIN_DRAW_PX;
-    return short || next.scale !== null ? ghost(s.to) : shapedBox(s.from, s.to, shapeOf(next));
+    const [w, h] = [Math.abs(s.to.x - s.from.x), Math.abs(s.to.y - s.from.y)];
+    if (w < MIN_DRAW_PX && h < MIN_DRAW_PX) return ghost(s.to);
+    return shapedBox(s.from, s.to, shapeOf({ ...next, landscape: w >= h }));
   }
 
   const preview = $derived.by(() => {
@@ -271,7 +264,16 @@
     else if (drawing) oncanceldraw();
   }
 
-  const HANDLES: Handle[] = ['nw', 'ne', 'sw', 'se'];
+  const HANDLES: Handle[] = ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w'];
+  const EDGES = [['top', 'n'], ['right', 'e'], ['bottom', 's'], ['left', 'w']] as const;
+
+  /** The wheel over a frame zooms the map under it, as it does everywhere else. */
+  function wheel(e: WheelEvent) {
+    const canvas = document.elementsFromPoint?.(e.clientX, e.clientY).find((el) => el.classList.contains('maplibregl-canvas'));
+    if (!canvas) return;
+    e.preventDefault();
+    canvas.dispatchEvent(new WheelEvent('wheel', e));
+  }
   const TURN_STEP = 5;
   const style = (r: Rect, turn = 0) =>
     `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px${turn ? `;transform:rotate(${turn}deg)` : ''}`;
@@ -295,9 +297,16 @@
           class:left-out={!a.included}
           style={style(r, twist?.id === a.id ? twist.bearing : a.bearing)}
         >
-          {#each ['top', 'right', 'bottom', 'left'] as edge (edge)}
-            <div class="edge {edge}" role="presentation" onpointerdown={(e) => grab(e, a, 'move')} onpointermove={follow} onpointerup={release} onpointercancel={lose}
-              onlostpointercapture={lose}></div>
+          <!-- The chosen area works as a crop box does: drag inside to move it, and a fitted one's
+               edges and corners to resize it. -->
+          {#if a.id === selectedId}
+            <div class="inside" role="presentation" onpointerdown={(e) => grab(e, a, 'move')} onpointermove={follow} onpointerup={release} onpointercancel={lose}
+              onlostpointercapture={lose} onwheel={wheel}></div>
+          {/if}
+          {#each EDGES as [edge, side] (edge)}
+            {@const sizes = a.id === selectedId && a.scale === null}
+            <div class="edge {edge}" class:sizes role="presentation" onpointerdown={(e) => grab(e, a, sizes ? side : 'move')} onpointermove={follow} onpointerup={release} onpointercancel={lose}
+              onlostpointercapture={lose} onwheel={wheel}></div>
           {/each}
           <button
             class="tag"
@@ -388,6 +397,20 @@
     pointer-events: auto;
     cursor: move;
   }
+  .inside {
+    position: absolute;
+    inset: 0;
+    pointer-events: auto;
+    cursor: move;
+  }
+  .edge.top.sizes,
+  .edge.bottom.sizes {
+    cursor: ns-resize;
+  }
+  .edge.left.sizes,
+  .edge.right.sizes {
+    cursor: ew-resize;
+  }
   .edge.top,
   .edge.bottom {
     left: 0;
@@ -458,6 +481,28 @@
     border: 2px solid var(--color-accent);
     background: var(--color-surface-raised);
     pointer-events: auto;
+  }
+  .handle.n,
+  .handle.s {
+    left: calc(50% - 8px);
+    cursor: ns-resize;
+  }
+  .handle.n {
+    top: -8px;
+  }
+  .handle.s {
+    bottom: -8px;
+  }
+  .handle.e,
+  .handle.w {
+    top: calc(50% - 8px);
+    cursor: ew-resize;
+  }
+  .handle.e {
+    right: -8px;
+  }
+  .handle.w {
+    left: -8px;
   }
   .handle.nw {
     left: -8px;

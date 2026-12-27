@@ -150,6 +150,28 @@ describe('AreaOverlay', () => {
     mounted!.destroy();
     mountOverlay({ selectedId: 1, areas: [area(1, { scale: 480 })] });
     expect(mounted!.target.querySelector('.handle')).toBeNull();
+    expect(mounted!.target.querySelector('.inside')).not.toBeNull();
+  });
+
+  it('moves the chosen area dragged inside it, and resizes it by an edge, as a crop box does', () => {
+    const calls = mountOverlay({ selectedId: 1 });
+    pointer(q('.inside'), 'pointerdown', 200, 150);
+    pointer(q('.inside'), 'pointerup', 300, 250);
+    near(calls.onchange.mock.calls[0][1], { west: 2, south: -3, east: 4, north: -2 });
+    pointer(q('.edge.right'), 'pointerdown', 300, 150);
+    pointer(q('.edge.right'), 'pointerup', 400, 150);
+    const e = calls.onchange.mock.calls[1][1];
+    near(e, { west: 1, east: 4 });
+    expect((e.east - e.west) / (e.north - e.south)).toBeCloseTo(R, 6);
+    expect((e.north + e.south) / 2).toBeCloseTo(-1.5, 6);
+  });
+
+  it('draws an upright frame from an upright drag', () => {
+    const calls = mountOverlay({ drawing: true });
+    pointer(q('.sketch-layer'), 'pointerdown', 100, 100);
+    pointer(q('.sketch-layer'), 'pointerup', 150, 400);
+    const e = calls.ondraw.mock.calls[0][0];
+    expect((e.east - e.west) / (e.north - e.south)).toBeCloseTo(shapeOf({ ...DEFAULT_PAGE, landscape: false }), 6);
   });
 
   it('moves the area with the arrow keys from its label, and resizes a fit-to-page one with Alt', () => {

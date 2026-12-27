@@ -1513,23 +1513,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_fixed_scale_footprint_matches_the_window() {
-        let e = fixed_extent(
-            10.0,
-            40.0,
-            Page {
-                margin_pt: 36.0,
-                ..letter(true)
-            },
-            240,
-        )
-        .unwrap();
-        // `printAreas.test.ts` holds the same numbers for the frame placed on the map.
-        assert!((e.west - 9.999_643_07).abs() < 1e-8, "{}", e.west);
-        assert!((e.north - 40.000_181_15).abs() < 1e-8, "{:.8}", e.north);
-    }
-
     fn letter(landscape: bool) -> Page {
         Page {
             paper: Paper::Letter,

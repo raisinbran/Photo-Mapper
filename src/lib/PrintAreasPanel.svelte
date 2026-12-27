@@ -308,8 +308,8 @@
       if (set && name.trim() !== set.name) await api.renamePrintSet(set.id, name);
     });
 
-  /** `page` is what the frame was placed with. */
-  function add(extent: Extent, page: PageSettings = nextPage) {
+  /** A new area is fitted to its page, so its size is set on the map, and takes its own shape's orientation. */
+  function add(extent: Extent) {
     drawing = false;
     return run(async () => {
       let s = set;
@@ -318,7 +318,7 @@
         setId = s.id;
       }
       if (s.areas.length >= MAX_AREAS) throw new Error(`A sheet set can hold at most ${MAX_AREAS} areas.`);
-      const a = await api.addPrintArea(s.id, { name: newAreaName(s.areas), extent, ...page, bearing: 0, included: true });
+      const a = await api.addPrintArea(s.id, { name: newAreaName(s.areas), extent, ...newAreaPage({ ...nextPage, scale: null }, extent), bearing: 0, included: true });
       areaId = a.id;
     });
   }
@@ -331,8 +331,8 @@
     }
     // The largest box of the page's shape inside the view, so nothing outside it is taken in.
     const view = printExtent(b);
-    const page = newAreaPage(nextPage, view);
-    void add(shapedExtent(view, shapeOf(page), 'inside'), page);
+    const page = newAreaPage({ ...nextPage, scale: null }, view);
+    void add(shapedExtent(view, shapeOf(page), 'inside'));
   }
 
   const update = (a: PrintArea, changes: Parameters<typeof withChanges>[1]) =>
@@ -574,26 +574,8 @@
       <fieldset class="settings" disabled={locked}>
         <legend>New area</legend>
         <PaperPicker label="New area paper" value={nextPage.paper} onchange={(paper) => (nextPage = { ...nextPage, paper })} />
-        <div class="row">
-          <label class="field">
-            <span>New area orientation</span>
-            <select value={nextPage.landscape ? 'landscape' : 'portrait'} onchange={(e) => (nextPage = { ...nextPage, landscape: e.currentTarget.value === 'landscape' })}>
-              <option value="landscape">Landscape</option>
-              <option value="portrait">Portrait</option>
-            </select>
-          </label>
-          <label class="field grow">
-            <span>New area scale</span>
-            <select value={nextPage.scale ?? 'fit'} onchange={(e) => (nextPage = { ...nextPage, scale: e.currentTarget.value === 'fit' ? null : Number(e.currentTarget.value) })}>
-              <option value="fit">Fit to page</option>
-              {#each SCALES as s (s.value)}
-                <option value={s.value}>{s.label}</option>
-              {/each}
-            </select>
-          </label>
-        </div>
       </fieldset>
-      <p class="muted">The frame on the pointer is the page's map window. Click to place it, or drag to size a fit-to-page one. Press Esc to stop.</p>
+      <p class="muted">Click the map to place the frame on the pointer, or drag to size it. Then pull its corners or edges, as with a crop box. Press Esc to stop.</p>
     {/if}
 
     {#key refused}

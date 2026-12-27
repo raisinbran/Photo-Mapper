@@ -8,7 +8,6 @@ import {
   newAreaName,
   newAreaPage,
   DEFAULT_PAGE,
-  fixedExtent,
   shapedExtent,
   shapeOf,
   newSetName,
@@ -211,11 +210,18 @@ describe('page-shaped areas', () => {
     expect(back.north).toBeCloseTo(inner.north, 7);
     expect(shapedExtent(inner, shapeOf(page), 'area')).toBe(inner);
   });
+});
 
-  it('gives a fixed scale the footprint the composer does', () => {
-    const e = fixedExtent(10, 40, { ...page, scale: 240 });
-    // `a_fixed_scale_footprint_matches_the_window` in print/mod.rs holds the same numbers.
-    expect(e.west).toBeCloseTo(9.99964307, 8);
-    expect(e.north).toBeCloseTo(40.00018115, 8);
+describe('resized, holding a shape', () => {
+  const box = { x: 100, y: 100, w: 200, h: 100 };
+
+  it('keeps the opposite corner for a corner, and the opposite edge, centred, for an edge', () => {
+    expect(resized(box, 'se', 100, 0, 8, 2)).toEqual({ x: 100, y: 100, w: 300, h: 150 });
+    expect(resized(box, 'nw', -100, 0, 8, 2)).toEqual({ x: 0, y: 50, w: 300, h: 150 });
+    expect(resized(box, 'e', 100, 40, 8, 2)).toEqual({ x: 100, y: 75, w: 300, h: 150 });
+    expect(resized(box, 'n', 40, -50, 8, 2)).toEqual({ x: 50, y: 50, w: 300, h: 150 });
+    // Inwards as well, one way only.
+    expect(resized(box, 'w', 100, 0, 8, 2)).toEqual({ x: 200, y: 125, w: 100, h: 50 });
+    expect(resized(box, 's', 0, -50, 8, 2)).toEqual({ x: 150, y: 100, w: 100, h: 50 });
   });
 });

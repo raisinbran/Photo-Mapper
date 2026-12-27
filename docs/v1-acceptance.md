@@ -83,6 +83,7 @@ Checked against main [5ca7098][base23] on 2026-12-23. No pull request was open. 
 - [x] **Left over, macOS only:** Google's page after a live window resize ([#249][p249]): [PASS][maccombined].
 - [ ] **Time left while several areas are made, both systems** ([#296][p296]): measured by the local agent against a real map download and Google's map (section 7, "Is the time left right?", in the [Windows][winblock] and [macOS][macblock] steps).
 - [ ] **Candidate packages:** freeze one commit, build it on both systems, and record SHA-256 and the rebuild comparison in the [reproducibility record][repro] (section 9c). First open and notices on those packages.
+- [ ] **Owner's review of print areas** ([D22][decisions]): the owner checks placing, resizing and page shape before V1 (2026-12-27: "Before V1, it is required that i have the opportunity to review the print area feature to make sure it is implemented properly.")
 - [ ] **Owner's manual UI lookover** of the installed candidate, before the release PR ([#236][p236]); no screenshots.
 
 ### Owner decisions

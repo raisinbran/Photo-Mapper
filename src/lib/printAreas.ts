@@ -96,7 +96,7 @@ export function boxBetween(a: Pt, b: Pt): Rect {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
 }
 
-export type Handle = 'nw' | 'ne' | 'sw' | 'se';
+export type Handle = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w';
 
 /** Width over height of the map window on this page: the shape every area for it is given. */
 export function shapeOf(p: PageSettings): number {
@@ -141,35 +141,32 @@ export function shapedExtent(e: Extent, ratio: number, keep: 'inside' | 'area'):
   };
 }
 
-/** The area a fixed scale covers around a place: the same sums as the composer's `fixed_extent`. */
-export function fixedExtent(lon: number, lat: number, p: PageSettings & { scale: number }): Extent {
-  const map = mapWindow(p.paper, p.landscape, p.margin);
-  const phi = (lat * Math.PI) / 180;
-  const n = 6_378_137 / Math.sqrt(1 - 0.006_694_379_990_14 * Math.sin(phi) ** 2);
-  const perPt = (p.scale * 0.0254) / 72 / (n * Math.cos(phi));
-  const [halfX, halfY] = [(map.width * perPt) / 2, (map.height * perPt) / 2];
-  const y = mercY(lat);
-  const halfLon = (halfX * 180) / Math.PI;
-  return { west: lon - halfLon, east: lon + halfLon, south: latOf(y - halfY), north: latOf(y + halfY) };
-}
-
-/** The box with one corner dragged by (dx, dy), never smaller than `min` either way; a `ratio` holds its shape. */
+/**
+ * The box with a corner or an edge dragged by (dx, dy), never smaller than `min` either way. A
+ * `ratio` holds its shape, as a photo editor's crop box does: the opposite corner stays put, or
+ * the opposite edge with the box centred on the other way.
+ */
 export function resized(r: Rect, handle: Handle, dx: number, dy: number, min = MIN_DRAW_PX, ratio?: number): Rect {
   let left = r.x;
   let top = r.y;
   let right = r.x + r.w;
   let bottom = r.y + r.h;
-  if (handle === 'nw' || handle === 'sw') left = Math.min(left + dx, right - min);
-  else right = Math.max(right + dx, left + min);
-  if (handle === 'nw' || handle === 'ne') top = Math.min(top + dy, bottom - min);
-  else bottom = Math.max(bottom + dy, top + min);
+  if (handle.includes('w')) left = Math.min(left + dx, right - min);
+  if (handle.includes('e')) right = Math.max(right + dx, left + min);
+  if (handle.includes('n')) top = Math.min(top + dy, bottom - min);
+  if (handle.includes('s')) bottom = Math.max(bottom + dy, top + min);
   if (ratio) {
-    // The way the pointer went further sets the size; the other side follows the shape.
-    const w = Math.abs(dx) >= Math.abs(dy) * ratio ? right - left : (bottom - top) * ratio;
-    if (handle === 'nw' || handle === 'sw') left = right - w;
-    else right = left + w;
-    if (handle === 'nw' || handle === 'ne') top = bottom - w / ratio;
-    else bottom = top + w / ratio;
+    const corner = handle.length === 2;
+    // On a corner the way the pointer went further sets the size; an edge sets its own.
+    const byWidth = corner ? Math.abs(dx) >= Math.abs(dy) * ratio : handle === 'e' || handle === 'w';
+    const w = byWidth ? right - left : (bottom - top) * ratio;
+    const h = w / ratio;
+    if (!corner && !byWidth) left = r.x + (r.w - w) / 2;
+    else if (handle.includes('w')) left = right - w;
+    if (!corner && byWidth) top = r.y + (r.h - h) / 2;
+    else if (handle.includes('n')) top = bottom - h;
+    right = left + w;
+    bottom = top + h;
   }
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
