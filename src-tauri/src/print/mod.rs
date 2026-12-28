@@ -619,6 +619,9 @@ struct View {
     centre_lon: f64,
     /// The latitude through the vertical middle of the map, where the scale bar holds.
     mid_lat: f64,
+    /// The latitudes of the map's bottom and top, before any turn.
+    south: f64,
+    north: f64,
     /// The sine and cosine of the bearing.
     turn: [f64; 2],
 }
@@ -636,6 +639,8 @@ impl View {
             map_box,
             centre_lon: (e.west + e.east) / 2.0,
             mid_lat: unmercator((lo[1] + hi[1]) / 2.0),
+            south: unmercator(lo[1]),
+            north: unmercator(hi[1]),
         }
     }
     fn page(&self, lon: f64, lat: f64) -> [f64; 2] {
@@ -893,11 +898,45 @@ fn metres_per_point(v: &View, lat: f64) -> f64 {
     n * phi.cos() / v.k
 }
 
-/// The longest 1, 2 or 5 times a power of ten that is at most `max` metres, as that multiple
-/// and power, so its label is written exactly.
+/// Whether one written scale holds over the whole map: the ground a point stands for differs
+/// by under 1% between its bottom and top.
+fn scale_holds(v: &View) -> bool {
+    let across = |lat| metres_per_point(v, lat);
+    ((across(v.south) - across(v.north)) / across(v.mid_lat)).abs() < 0.01
+}
+
+/// The metric sheet scale, 1:n, that the map is at, if any.
+fn metric_scale(mpp: f64) -> Option<u32> {
+    let ratio = mpp / (0.0254 / 72.0);
+    [500, 1000]
+        .into_iter()
+        .find(|&n| (ratio / f64::from(n) - 1.0).abs() < 0.005)
+}
+
+/// Whether `feet` to the inch is a round number a survey drawing would state, to within the
+/// rounding error of the arithmetic.
+fn is_round_scale(feet: f64) -> bool {
+    let unit = 10f64.powi(feet.log10().floor() as i32 - 1);
+    [
+        10.0, 12.5, 15.0, 17.5, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0, 70.0, 75.0, 80.0,
+        90.0, 100.0,
+    ]
+    .into_iter()
+    // 12.5 and 17.5 serve only as 125, 175 and up, never as a fraction of a foot.
+    .filter(|m: &f64| m.fract() == 0.0 || unit >= 10.0)
+    .any(|m| (m * unit / feet - 1.0).abs() < 1e-4)
+}
+
+/// The longest 1, 2, 2.5 or 5 times a power of ten that is at most `max` metres, as whole digits
+/// and a power, so its label is written exactly.
 fn nice_length(max: f64) -> (u32, i32) {
     let exp = max.log10().floor() as i32;
-    let fits = |m: u32| f64::from(m) * 10f64.powi(exp) <= max * (1.0 + 1e-12);
+    // At a round scale a round length fills the room exactly, give or take rounding error.
+    let reach = 1.0 + 1e-6;
+    let fits = |m: u32| f64::from(m) * 10f64.powi(exp) <= max * reach;
+    if !fits(5) && max * reach >= 25.0 * 10f64.powi(exp - 1) {
+        return (25, exp - 1);
+    }
     let mult = [5, 2, 1].into_iter().find(|&m| fits(m)).unwrap_or(1);
     (mult, exp)
 }
@@ -906,19 +945,50 @@ fn metres(len: (u32, i32)) -> f64 {
     f64::from(len.0) * 10f64.powi(len.1)
 }
 
-/// "500 m", "2 km", "0.05 m": built from digits, so a positive length never shows as zero.
-fn distance_label((mult, exp): (u32, i32)) -> String {
-    let (exp, unit) = if exp >= 3 {
-        (exp - 3, "km")
+/// `n` times ten to the `exp`, written from its digits, so a positive figure never shows as
+/// zero, with commas between thousands.
+fn figure(n: u32, exp: i32) -> String {
+    if n == 0 {
+        return "0".into();
+    }
+    let mut digits = n.to_string();
+    let mut places = 0;
+    if exp >= 0 {
+        digits.push_str(&"0".repeat(exp.unsigned_abs() as usize));
     } else {
-        (exp, "m")
+        places = exp.unsigned_abs() as usize;
+        if digits.len() <= places {
+            digits = format!("{}{digits}", "0".repeat(places + 1 - digits.len()));
+        }
+    }
+    let (whole, part) = digits.split_at(digits.len() - places);
+    let mut out = String::new();
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    let part = part.trim_end_matches('0');
+    if !part.is_empty() {
+        out.push('.');
+        out.push_str(part);
+    }
+    out
+}
+
+/// Feet to the inch, to three figures or the nearest whole foot, whichever is finer, so the
+/// written scale is within half a percent of the bar.
+fn feet(v: f64) -> String {
+    let exp: i32 = match v {
+        v if v >= 99.95 => 0,
+        v if v >= 9.995 => -1,
+        v if v >= 0.9995 => -2,
+        _ => -3,
     };
-    let digits = if exp >= 0 {
-        format!("{mult}{}", "0".repeat(exp.unsigned_abs() as usize))
-    } else {
-        format!("0.{}{mult}", "0".repeat((exp.unsigned_abs() - 1) as usize))
-    };
-    format!("{digits} {unit}")
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = (v * 10f64.powi(-exp)).round() as u32;
+    figure(n, exp)
 }
 
 fn latitude_note(lat: f64) -> String {
@@ -934,14 +1004,27 @@ fn latitude_note(lat: f64) -> String {
     )
 }
 
+/// The size of the lines under the map.
 const LEGEND_SIZE: f64 = 8.0;
 
-/// The scale bar, measured before anything is drawn.
+const FOOT_M: f64 = 0.3048;
+const MILE_M: f64 = 1609.344;
+/// The divisions of a 1, 2 or 5 long bar, in hundredths of it, as survey drawings cut them.
+fn divisions(mult: u32) -> [u32; 5] {
+    match mult {
+        1 => [0, 10, 20, 50, 100],
+        2 => [0, 10, 25, 50, 100],
+        _ => [0, 10, 20, 40, 100],
+    }
+}
+
+/// The graphic scale, measured before anything is drawn.
 struct Bar {
-    length: (u32, i32),
+    /// The bar's length on the ground, in metres.
+    ground: f64,
     points: f64,
-    label: String,
-    note: String,
+    ticks: Vec<(f64, String)>,
+    caption: String,
 }
 
 impl Bar {
@@ -951,20 +1034,52 @@ impl Bar {
         // A very tall area makes a map far narrower than the page; the bar has to fit on the map.
         let map_w = v.map_box[2];
         let room = (map_w - 60.0).max(map_w * 0.2);
-        let length = nice_length(144f64.min(usable * 0.3).min(room) * mpp);
+        let max = 144f64.min(usable * 0.3).min(room) * mpp;
+        // A sheet at a metric scale is read in metres; anything else in feet, as North American
+        // survey drawings are (owner rule, 2026-12-27), and in miles from a mile up.
+        let metric = metric_scale(mpp);
+        let (unit, suffix) = match metric {
+            Some(_) => (1.0, " m"),
+            None if max >= MILE_M => (MILE_M, " MI"),
+            None => (FOOT_M, ""),
+        };
+        let (mult, exp) = nice_length(max / unit);
+        let ticks = divisions(mult)
+            .into_iter()
+            .map(|d| {
+                let mut label = figure(d * mult, exp - 2);
+                if d == 100 {
+                    label.push_str(suffix);
+                }
+                (f64::from(d) / 100.0, label)
+            })
+            .collect();
+        let ground = metres((mult, exp)) * unit;
+        // A written scale is given only where one holds over the whole map and its true value is
+        // round; the map is never resized to reach one (owner rule, 2026-12-27).
+        let feet_per_inch = mpp * 72.0 / FOOT_M;
+        let exact = |n: u32| (mpp / (0.0254 / 72.0) / f64::from(n) - 1.0).abs() < 1e-4;
+        let caption = match metric {
+            _ if !scale_holds(v) => latitude_note(v.mid_lat),
+            Some(n) if exact(n) => format!("SCALE: 1:{}", figure(n, 0)),
+            None if is_round_scale(feet_per_inch) => {
+                format!("SCALE: 1\" = {}'", feet(feet_per_inch))
+            }
+            _ => String::new(),
+        };
         Bar {
-            length,
-            points: metres(length) / mpp,
-            label: distance_label(length),
-            note: latitude_note(v.mid_lat),
+            ground,
+            points: ground / mpp,
+            ticks,
+            caption,
         }
     }
 
     fn scale(&self) -> furniture::Scale<'_> {
         furniture::Scale {
             bar_len: self.points,
-            label: &self.label,
-            note: &self.note,
+            ticks: &self.ticks,
+            caption: &self.caption,
         }
     }
 }
@@ -1324,7 +1439,7 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
         photos,
         paths,
         map_box: v.map_box,
-        scale_bar_m: metres(bar.length),
+        scale_bar_m: bar.ground,
     };
     let names = match marks {
         Some(callouts::Marks::Numbers { names, .. }) => names,
@@ -1881,6 +1996,48 @@ mod tests {
     }
 
     #[test]
+    fn the_scale_is_a_survey_graphic_scale_in_feet_with_no_box() {
+        let mut s = scene();
+        // About 1,100 by 1,100 feet at the equator.
+        s.extent = Extent {
+            west: 0.0,
+            south: 0.0,
+            east: 0.003,
+            north: 0.003,
+        };
+        let bar = Bar::new(&s, &View::new(map_frame(s.page), s.extent, 0.0));
+        let figures: Vec<&str> = bar.ticks.iter().map(|t| t.1.as_str()).collect();
+        assert_eq!(figures, ["0", "20", "50", "100", "200"]);
+        assert!((bar.ground - 200.0 * 0.3048).abs() < 1e-9);
+        // The map stays as asked, about 1" = 114', which is not round, so none is written.
+        assert_eq!(bar.caption, "");
+        // Each figure is outlined in white and then lettered; nothing is boxed behind them.
+        let text = pdf_text(&s).0;
+        assert_eq!(text.matches("(200) Tj 0 Tr ET").count(), 1);
+        assert_eq!(text.matches("(200) Tj ET").count(), 1);
+        assert!(!text.contains("latitude"));
+        assert!(!text.contains("SCALE"));
+        // A fixed scale is round, and written.
+        s.extent = fixed_extent(0.0015, 0.0015, s.page, 240).unwrap();
+        let fixed = Bar::new(&s, &View::new(map_frame(s.page), s.extent, 0.0));
+        assert_eq!(fixed.caption, "SCALE: 1\" = 20'");
+    }
+
+    #[test]
+    fn a_map_of_a_wide_region_states_no_single_written_scale() {
+        let mut s = scene();
+        s.extent = Extent {
+            west: -10.0,
+            south: 30.0,
+            east: 10.0,
+            north: 45.0,
+        };
+        let bar = Bar::new(&s, &View::new(map_frame(s.page), s.extent, 0.0));
+        assert!(bar.caption.starts_with("Scale true at latitude"));
+        assert!(bar.ticks.last().unwrap().1.ends_with(" MI"));
+    }
+
+    #[test]
     fn holes_are_filled_with_the_even_odd_rule() {
         let mut s = scene();
         let outer = ring(
@@ -1953,14 +2110,30 @@ mod tests {
     #[test]
     fn the_scale_bar_uses_ground_distance_at_the_middle_latitude() {
         assert_eq!(nice_length(1234.0), (1, 3));
-        assert_eq!(nice_length(4.9), (2, 0));
+        assert_eq!(nice_length(4.9), (25, -1));
+        assert_eq!(nice_length(2.4), (2, 0));
         assert_eq!(nice_length(0.6), (5, -1));
         assert_eq!(nice_length(1000.0), (1, 3));
-        assert_eq!(distance_label((2, 3)), "2 km");
-        assert_eq!(distance_label((5, 2)), "500 m");
-        assert_eq!(distance_label((2, -1)), "0.2 m");
-        assert_eq!(distance_label((5, -4)), "0.0005 m");
-        assert_eq!(distance_label((1, 5)), "100 km");
+        assert_eq!(figure(0, -2), "0");
+        assert_eq!(figure(500, 0), "500");
+        assert_eq!(figure(100, 1), "1,000");
+        assert_eq!(figure(20, -2), "0.2");
+        assert_eq!(figure(50, -6), "0.00005");
+        assert_eq!(
+            (feet(9.96), feet(9.44), feet(1234.4)),
+            ("9.96".into(), "9.44".into(), "1,234".into())
+        );
+        // Rounding to the whole foot would put 12.4 three percent out.
+        assert_eq!(
+            (feet(12.4), feet(10.49), feet(40.0), feet(114.4)),
+            ("12.4".into(), "10.5".into(), "40".into(), "114".into())
+        );
+        assert!([10.0, 20.0, 40.0, 125.0, 20_000.0]
+            .into_iter()
+            .all(is_round_scale));
+        assert!(![12.4, 20.04, 114.0, 12.5, 19_016.0]
+            .into_iter()
+            .any(is_round_scale));
         assert_eq!(latitude_note(-0.01), "Scale true at latitude 0.0\u{b0}");
         assert_eq!(latitude_note(37.76), "Scale true at latitude 37.8\u{b0} N");
         // A wide page further north gets a shorter bar for the same width of longitude.
@@ -2276,7 +2449,8 @@ mod tests {
         };
         let (text, summary) = pdf_text(&s);
         assert!(summary.scale_bar_m > 0.0 && summary.scale_bar_m < 1.0);
-        assert!(text.contains(" m) Tj") && !text.contains("(0 m) Tj"));
+        // Zero is the bar's first figure alone: its far end never reads as zero.
+        assert_eq!(text.matches("(0) Tj ET").count(), 1);
     }
 
     #[test]

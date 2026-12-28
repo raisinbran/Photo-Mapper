@@ -50,7 +50,7 @@ The owner reviewed the macOS V1 build and rejected it with these points. Each is
 | 9 | Zoom controls follow the light or dark theme | V1 | Open [#278][p278], not merged |
 | 10 | No loading flicker on returning to Photos | built | Merged in [#280][p280]; not seen in the real app |
 | 11 | North arrow inside the PDF map, avoiding pins | V1 | Open [#276][p276], not merged; not seen in the real app |
-| 12 | Scale bar inside the PDF map, above the credits | V1 | Open [#276][p276], not merged; not seen in the real app |
+| 12 | Scale bar inside the PDF map, above the credits; survey-drawing style with no white box ([D21][decisions]) | V1 | Placement merged ([#276][p276]); survey style built, under review; not seen in the real app |
 | 13 | Much shorter credits, inside the map | V1 | On screen: smaller credit merged in [#283][p283]. On the PDF: open [#276][p276], not merged |
 | 14 | Logo, photo timespan, print date and the other layout items | V1 | Open [#281][p281], [#282][p282], [#287][p287], not merged |
 | 15 | Saved projects with preset print areas | V1 | Several saved areas exist ([#170][p170], [#173][p173], [#189][p189]); the project link (D17) is open in [#289][p289], not merged |

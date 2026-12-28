@@ -175,6 +175,19 @@ impl Canvas {
     pub(crate) fn clip(&mut self) {
         self.op("W n");
     }
+    /// The letters' outlines alone, in the stroke colour and line width, with rounded joins.
+    pub(crate) fn text_outline(&mut self, x: f64, y: f64, size: f64, s: &str) {
+        self.op("q");
+        self.op("1 j");
+        self.op(&format!(
+            "BT /F1 {} Tf 1 Tr {} {} Td ({}) Tj 0 Tr ET",
+            num(size),
+            num(x),
+            num(y),
+            escape(s)
+        ));
+        self.op("Q");
+    }
     pub(crate) fn text(&mut self, x: f64, y: f64, size: f64, s: &str) {
         self.op(&format!(
             "BT /F1 {} Tf {} {} Td ({}) Tj ET",

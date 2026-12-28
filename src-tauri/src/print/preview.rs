@@ -68,7 +68,7 @@ pub fn preview_page(pdf: &[u8], index: usize) -> Result<Preview, String> {
     let mut saved: Vec<Level> = Vec::new();
     for line in content.lines() {
         if let Some(text) = line.strip_prefix("BT ") {
-            draw_text(&mut body, text, &level.style.fill)?;
+            draw_text(&mut body, text, &level.style)?;
             continue;
         }
         if let Some(name) = line.strip_suffix(" Do") {
@@ -116,6 +116,8 @@ pub fn preview_page(pdf: &[u8], index: usize) -> Result<Preview, String> {
             ("RG", 3) => level.style.stroke = colour(&n),
             ("rg", 3) => level.style.fill = colour(&n),
             ("w", 1) => level.style.width = n[0],
+            // Round joins, written only around outlined text, which is drawn with them.
+            ("j", 1) if n[0] == 1.0 => {}
             // An image's box: scaled, moved and perhaps turned, never mirrored or flattened.
             ("cm", 6) if n[0] * n[3] - n[1] * n[2] > 0.0 => {
                 placed = Some([n[0], n[1], n[2], n[3], n[4], n[5]]);
@@ -241,21 +243,36 @@ fn colour(n: &[f64]) -> String {
     format!("rgb({},{},{})", c(n[0]), c(n[1]), c(n[2]))
 }
 
-/// One text line, written by the composer as `BT /F1 <size> Tf <x> <y> Td (<text>) Tj ET`.
-fn draw_text(body: &mut String, rest: &str, fill: &str) -> Result<(), String> {
+/// One text line, written by the composer as `BT /F1 <size> Tf <x> <y> Td (<text>) Tj ET`, or
+/// as its outline alone with `1 Tr` before the place and `0 Tr` after the text.
+fn draw_text(body: &mut String, rest: &str, style: &Style) -> Result<(), String> {
     let bad = || refuse("text that cannot be read");
     let rest = rest.strip_prefix("/F1 ").ok_or_else(bad)?;
-    let rest = rest.strip_suffix(") Tj ET").ok_or_else(bad)?;
+    let (rest, outline) = match rest.strip_suffix(") Tj 0 Tr ET") {
+        Some(rest) => (rest, true),
+        None => (rest.strip_suffix(") Tj ET").ok_or_else(bad)?, false),
+    };
     let (head, literal) = rest.split_once(" Td (").ok_or_else(bad)?;
     let words: Vec<&str> = head.split(' ').collect();
-    let [size, "Tf", x, y] = words[..] else {
-        return Err(bad());
+    let (size, x, y) = match words[..] {
+        [size, "Tf", x, y] if !outline => (size, x, y),
+        [size, "Tf", "1", "Tr", x, y] if outline => (size, x, y),
+        _ => return Err(bad()),
+    };
+    let paint = if outline {
+        format!(
+            r#"fill="none" stroke="{}" stroke-width="{}" stroke-linejoin="round""#,
+            style.stroke,
+            fmt(style.width)
+        )
+    } else {
+        format!(r#"fill="{}""#, style.fill)
     };
     let n = numbers(&[size, x, y])?;
     let text = unescape(literal).ok_or_else(bad)?;
     let _ = write!(
         body,
-        r#"<text transform="matrix(1 0 0 -1 {} {})" font-family="Helvetica, Arial, sans-serif" font-size="{}" fill="{fill}" xml:space="preserve">{}</text>"#,
+        r#"<text transform="matrix(1 0 0 -1 {} {})" font-family="Helvetica, Arial, sans-serif" font-size="{}" {paint} xml:space="preserve">{}</text>"#,
         fmt(n[1]),
         fmt(n[2]),
         fmt(n[0]),
