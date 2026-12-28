@@ -126,6 +126,20 @@ The whole-world pages passed on Windows at `58e6ad3` (2026-12-26), as did open o
 3. **No network:** with the preview of a coast page showing, turn the network off, move the map by a whole window and wait. The app says Google's map did not load or did not finish drawing, and **Save PDF** stays off. Turn the network back on and press **Try again**: the page is made.
 4. **The empty map's colour:** the app takes a page to be empty when Google's map is the grey 229, 227, 223, to within 3 of each. Read the background colour of the element with the class `gm-style` in Google's frame through the WebView2 debugging port, and take pictures of the map about ten times a second while a new place loads, to record any one-colour map seen before the imagery. Do it for Google satellite and for Google street. PASS if both are that grey. Otherwise FAIL, with the colours, since a page of only that colour could then be saved empty.
 
+### The preview after a small move of Google's map (#309)
+
+This needs #309 in the build; without it, record NOT RUN with that reason. To run only this check, do sections 0 and 1, this check, then sections 10 and 11.
+
+After a small move of the map the app draws the preview from the pictures of Google's map it already has. After a large move it takes new ones, and the card over the preview then says "Capturing Google's map". Use the `places` set, online maps on, **Publish** as one page with **Include the map imagery** ticked, and a view of the Paris photos, at about zoom 14 or the nearest that shows at least one of them. Do every step over Google satellite, then Google street. Record the window size, and the time from letting go of the map until "Updating" clears.
+
+1. **Speed:** wait for the preview, then drag the map by about a tenth of the page's width, three times, waiting for the preview each time. Go back to the first view, wait, and drag it by a whole page width, three times. PASS if every first small drag updates with no "Capturing Google's map" line and sooner than the large drags. A later small drag may take new pictures, once the moves add up. Record all the times.
+2. **Place:** before and after a small drag, compare the photo dots in the preview with the ground under them. They sit on the same spots, and no join, gap or grey part shows.
+3. **Credit:** before and after a small drag, Google's credit is on the preview once, at the bottom right of the map, and can be read when zoomed in on. If a place where the provider names differ a short way apart is easy to find, repeat it there; if not, say so.
+4. **Zoom:** zoom in one step. The app takes new pictures and the preview is sharp again.
+5. **The saved PDF:** after a small drag, press **Save PDF**. The app takes new pictures before the save dialog opens. Leave Publish, open it again at the same view, and save again. At 400% both PDFs are equally sharp, and show the same map.
+6. **No network:** turn the network off and make a small drag: the preview still updates. Then drag by a whole window: the app says why it cannot, and **Save PDF** stays off. Turn the network back on and press **Try again**: the page is made.
+7. **Memory:** record the memory of the app's process and its WebView2 processes before opening Publish, with the preview showing, and a minute after leaving Publish. About 8 to 37 MB more while the pictures are held is expected.
+
 ## 8. Installed app and notices (R18)
 
 - Run the NSIS setup from step 1.4 for the current user. Record each screen's words. Launch the installed app once from the Start menu with `PHOTO_MAPPER_PROFILE` set to a new empty folder under `%TEMP%` (set it for that launch only), check Settings > About, then quit it.
