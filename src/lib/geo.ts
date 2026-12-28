@@ -51,6 +51,32 @@ export function inBounds(a: Located, b: Bounds): boolean {
 }
 
 /**
+ * The smallest box holding every point, as `[[west, south], [east, north]]`. Longitude runs round
+ * the world, so the box is the world less its widest empty stretch: photos either side of the 180°
+ * meridian get a narrow box whose `east` is past 180, which MapLibre takes. `list` is not empty.
+ */
+export function pointBounds(list: Located[]): [[number, number], [number, number]] {
+  const lons = list.map((a) => (a.lon === 180 ? -180 : a.lon)).sort((x, y) => x - y);
+  const lats = list.map((a) => a.lat);
+  let west = lons[0];
+  let east = lons[lons.length - 1];
+  let widest = west + 360 - east;
+  for (let i = 1; i < lons.length; i++) {
+    const gap = lons[i] - lons[i - 1];
+    // On a tie the box that stays clear of the meridian is kept.
+    if (gap > widest) {
+      widest = gap;
+      west = lons[i];
+      east = lons[i - 1] + 360;
+    }
+  }
+  return [
+    [west, lats.reduce((a, b) => Math.min(a, b))],
+    [east, lats.reduce((a, b) => Math.max(a, b))],
+  ];
+}
+
+/**
  * The rows for a list scope: "all" is every point, located or not and available or not; "view"
  * is the located points inside the current map bounds, and nothing until a map reports bounds
  * (there is no map at all when no photo has a location).

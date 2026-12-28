@@ -563,6 +563,7 @@ mod tests {
                 margin_pt: 36.0,
             },
             extent,
+            bearing: 0.0,
             photos: Vec::new(),
             drawings: Vec::new(),
             outlines: Vec::new(),

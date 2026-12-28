@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::tiles::Scope;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -346,6 +346,8 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     // deleted project leaves its sets, without one.
     "ALTER TABLE print_set ADD COLUMN project_id INTEGER REFERENCES photo_group(id) ON DELETE SET NULL;
      ALTER TABLE print_set ADD COLUMN view TEXT;",
+    // v16: a sheet's area can be turned.
+    "ALTER TABLE print_area ADD COLUMN bearing REAL NOT NULL DEFAULT 0;",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.

@@ -1536,6 +1536,7 @@ mod tests {
         let bk = Scratch::new("rs-bk");
         let src = Scratch::new("rs-bk-src");
         let area = |name: &str, west: f64| AreaInput {
+            bearing: 0.0,
             name: name.into(),
             extent: Extent {
                 west,

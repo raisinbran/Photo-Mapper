@@ -58,7 +58,7 @@
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
-  import { captureGoogle, DRAFT_SHOTS, needsCapture } from './lib/googleCapture';
+  import { captureGoogle, needsCapture } from './lib/googleCapture';
   import PhotoPreview from './lib/PhotoPreview.svelte';
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
@@ -143,6 +143,7 @@
   /** The last failed action, until it is dismissed or an import or export starts. */
   let error = $state<string | null>(null);
   let mapView = $state<MapView>();
+  const turnLock = $derived(mapView?.turnWhyNot() ?? null);
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
   let bench = $state<BenchResult | null>(null);
   let benchRunning = $state(false);
@@ -552,7 +553,7 @@
     await frame();
     await frame();
     await tick();
-    if (printOpen && camera) mapView?.fitView(camera.bounds);
+    if (printOpen && camera) mapView?.fitView(camera.bounds, camera.bearing);
     fitting = false;
   }
 
@@ -566,9 +567,10 @@
     void bounds;
     const why = printBlocked(fixtures, hasContent);
     if (why) return why;
-    const area = printArea(mapView?.camera() ?? null);
+    const camera = mapView?.camera() ?? null;
+    const area = printArea(camera);
     if (typeof area === 'string') return area;
-    return buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints));
+    return buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints), camera?.bearing);
   }
 
   /** What the map draws now, for publishing a sheet set; each sheet keeps what is inside its area. */
@@ -599,7 +601,7 @@
         stopped: () => !printOpen,
       },
       target,
-      draft ? DRAFT_SHOTS : undefined,
+      draft,
       onpicture,
     );
   }
@@ -950,6 +952,11 @@
   <button type="button" aria-label="Zoom out" onclick={() => mapView?.zoomBy(-1)}>−</button>
   <button type="button" aria-label="Zoom in" onclick={() => mapView?.zoomBy(1)}>+</button>
   <button type="button" onclick={() => mapView?.fitPoints()} disabled={plottable.length === 0}>Fit all photos</button>
+  {#if printMode === 'view'}
+    <button type="button" aria-label="Turn the page left" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(-15)}>⟲</button>
+    <button type="button" aria-label="Turn the page right" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(15)}>⟳</button>
+    <button type="button" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(null)}>North up</button>
+  {/if}
 {/snippet}
 {#snippet sideButton()}
   <button type="button" class="side-button" aria-expanded={sideOpen} aria-controls="list-card" onclick={() => (sideOpen = !sideOpen)}>
@@ -959,7 +966,8 @@
 
 <svelte:window onkeydown={onescape} />
 
-{#if captureNote}
+<!-- The Publish view shows this with its progress bar; elsewhere it still has to be seen. -->
+{#if captureNote && !(printOpen && screen === 'map')}
   <p class="capture-note" role="status">{captureNote}</p>
 {/if}
 <div class="shell" class:publishing={printOpen && screen === 'map'}>
@@ -1035,7 +1043,7 @@
               onstart={(ms) => (readiness = mapStarted(ms))}
               pinScale={photoSize}
               active={screen === 'map'}
-              turnable={!printOpen}
+              turnable={!printOpen || printMode === 'view'}
             />
           {/key}
         {/if}
@@ -1092,9 +1100,13 @@
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
               request={printRequest}
-              before={(r, draft) => beforePrint({ print: r }, draft)}
-              capturing={captureNote !== null}
-              onareas={() => (printMode = 'areas')}
+              before={(r, draft, onpicture) => beforePrint({ print: r }, draft, onpicture)}
+              {captureNote}
+              onareas={() => {
+                // Sheet areas are drawn north up.
+                mapView?.areaHost()?.makeLevel();
+                printMode = 'areas';
+              }}
               ondismiss={closePrint}
               layout={printLayout}
               moving={mapMoving}
@@ -1120,7 +1132,7 @@
                 if (b && permits(mapScope, b as Basemap)) basemap = b as Basemap;
               }}
               before={(r, onpicture) => beforePrint({ publish: r }, false, onpicture)}
-              capturing={captureNote !== null}
+              {captureNote}
               onsingle={() => (printMode = 'view')}
               picker={mapPicker}
               tools={publishTools}

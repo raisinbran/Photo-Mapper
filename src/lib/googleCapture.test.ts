@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, type GooglePagePlan, type PrintRequest } from './api';
-import { captureGoogle, needsCapture, OVERLAP, PAGES_AHEAD, PAUSED, planShots, STOPPED, viewBounds, type GoogleHost, type Shot } from './googleCapture';
+import { EMBED_TOP_CUT, leftCut } from './embedCover';
+import { captureGoogle, DRAFT_SHOTS, DRAFT_SPARE, needsCapture, OVERLAP, PAGES_AHEAD, PAUSED, planShots, STOPPED, viewBounds, withSpare, type GoogleHost, type Shot } from './googleCapture';
 
 vi.mock('./api', () => ({ api: { planGooglePrint: vi.fn(), showGoogleView: vi.fn(), captureGoogleView: vi.fn(), endGooglePrint: vi.fn() } }));
 
@@ -32,6 +33,30 @@ describe('needsCapture', () => {
 
 describe('planShots', () => {
   const usable = { width: 800, height: 500 };
+  // A one-page map zoomed out to photos on three continents, in a window wider than a small world.
+  it('never plans a picture wider than the world, and still covers a whole-world page', () => {
+    const page = { west: -180, east: 180, north: 80, south: -60, width: 2100, height: 1500 };
+    for (const [vw, vh] of [[800, 560], [1280, 800], [1920, 1040], [2560, 1440]]) {
+      const part: [number, number, number, number] = [52, 52, vw - 108, vh - 160];
+      for (const budget of [1, 4, 36]) {
+        const shots = planShots(page, { width: part[2], height: part[3] }, { x: -2, y: -28 }, 1, budget, 19, { x: 28, y: 28 });
+        const spans = shots.map((shot) => {
+          const { bounds, off } = viewBounds('google', shot, [vw, vh], part);
+          expect(off).toBe(false);
+          expect(bounds.east - bounds.west).toBeLessThanOrEqual(360);
+          // Native code paints the copy of a picture nearest the page.
+          const [a, b] = [mercX(bounds.west), mercX(bounds.east)];
+          const shift = Math.round(0.5 - (a + b) / 2);
+          return { x0: a + shift, x1: b + shift, y0: mercY(bounds.north), y1: mercY(bounds.south) };
+        });
+        for (let x = 0; x <= 1; x += 0.01) {
+          for (let y = mercY(80); y <= mercY(-60); y += 0.01) {
+            expect(spans.some((r) => x >= r.x0 - 1e-9 && x <= r.x1 + 1e-9 && y >= r.y0 - 1e-9 && y <= r.y1 + 1e-9)).toBe(true);
+          }
+        }
+      }
+    }
+  });
   it("picks the zoom whose detail matches the page and covers the whole area", () => {
     const shots = planShots(town, usable, { x: 0, y: 0 }, 1, 36);
     const z = shots[0].zoom;
@@ -118,6 +143,20 @@ describe('viewBounds', () => {
   });
 });
 
+describe('withSpare', () => {
+  it('grows a page on every side at the same detail, and stops at the ends of the map', () => {
+    const more = withSpare(town, 0.1);
+    expect((town.west - more.west) / (town.east - town.west)).toBeCloseTo(0.1, 6);
+    expect((more.east - town.east) / (town.east - town.west)).toBeCloseTo(0.1, 6);
+    expect(more.width).toBe(Math.round(town.width * 1.2));
+    expect(more.height).toBe(Math.round(town.height * 1.2));
+    const world = withSpare({ west: -180, east: 180, south: -85, north: 85, width: 2000, height: 2000 }, 0.1);
+    expect([world.west, world.east]).toEqual([-180, 180]);
+    expect(world.north).toBeCloseTo(85.0511, 3);
+    expect(world.south).toBeCloseTo(-85.0511, 3);
+  });
+});
+
 describe('captureGoogle', () => {
   const req = () => ({ title: 'T', imagery: { source: 'google', planPrints: false } }) as unknown as PrintRequest;
   const started = (pages: GooglePagePlan[]) => ({ session: 9, pages, usable: [12, 100, 924, 552] as [number, number, number, number] });
@@ -143,7 +182,7 @@ describe('captureGoogle', () => {
     const r = req();
     await captureGoogle(h, { print: r });
     const frame = { map: [0, 0, 1000, 700], viewport: [1000, 700] };
-    expect(plan).toHaveBeenCalledWith({ print: r, frame });
+    expect(plan).toHaveBeenCalledWith({ print: r, frame, preview: false });
     expect(capture).toHaveBeenCalledTimes(shown().length);
     const calls = capture.mock.calls.map((c) => c[0]);
     expect(calls.every((c) => c.session === 9)).toBe(true);
@@ -167,6 +206,44 @@ describe('captureGoogle', () => {
     const all = capture.mock.calls.length;
     expect(all).toBeGreaterThan(2);
     expect(heard).toEqual(Array.from({ length: all + 1 }, (_, i) => [i, all]));
+  });
+
+  it('takes a little more map than the page for the preview, and exactly the page to save', async () => {
+    plan.mockResolvedValue(started([town]));
+    show.mockResolvedValue('ready');
+    capture.mockResolvedValue(true);
+    const areaOf = () => capture.mock.calls.map((c) => c[0].bounds);
+    const margins = () => {
+      const [w, h] = [town.east - town.west, town.north - town.south];
+      const b = areaOf();
+      return [
+        (town.west - Math.min(...b.map((v) => v.west))) / w,
+        (Math.max(...b.map((v) => v.east)) - town.east) / w,
+        (town.south - Math.min(...b.map((v) => v.south))) / h,
+        (Math.max(...b.map((v) => v.north)) - town.north) / h,
+      ];
+    };
+    await captureGoogle(host().h, { print: req() }, true);
+    expect(plan).toHaveBeenLastCalledWith(expect.objectContaining({ preview: true }));
+    expect(capture.mock.calls.length).toBeLessThanOrEqual(DRAFT_SHOTS);
+    for (const m of margins()) expect(m).toBeGreaterThan(DRAFT_SPARE * 0.99);
+    capture.mockClear();
+    show.mockClear();
+    await captureGoogle(host().h, { print: req() });
+    const align = { x: leftCut(1000) / 2, y: EMBED_TOP_CUT / 2 };
+    const exact = planShots(town, { width: 924, height: 552 }, { x: -26, y: 26 }, 2, 36, 19, align);
+    expect(shown()).toEqual(exact);
+  });
+
+  it('gives up the extra map rather than fail where the map ends', async () => {
+    const north = { west: 10, east: 16, south: 82, north: 84.9, width: 1500, height: 1200 };
+    plan.mockResolvedValue(started([north]));
+    show.mockResolvedValue('ready');
+    capture.mockResolvedValue(true);
+    const alone = captureGoogle(host().h, { print: req() }).then(() => true, () => false);
+    const saves = await alone;
+    const previews = await captureGoogle(host().h, { print: req() }, true).then(() => true, () => false);
+    expect(previews).toBe(saves);
   });
 
   it('looks at a view again while it is still drawing, before moving on', async () => {

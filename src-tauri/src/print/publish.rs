@@ -13,6 +13,7 @@
 //! with when it is saved, so the stored box is the printed box.
 
 use super::imagery::ImageryChoice;
+use super::items::Items;
 use super::job::freeze_items;
 use super::job::{
     freeze_content, suggested_name, Draft, DrawingRef, PhotoRef, Prepared, PAGE_BUDGET,
@@ -20,8 +21,8 @@ use super::job::{
 use super::pdf::{fit_text, text_width};
 use super::PageItems;
 use super::{
-    filled_extent, subtitle_room, Extent, Margin, Marker, Outline, Page, Paper, Path as ScenePath,
-    Scene, MAX_LAT, SUBTITLE_PT,
+    filled_extent, subtitle_room, turned_extent, Extent, Margin, Marker, Outline, Page, Paper,
+    Path as ScenePath, Scene, MAX_LAT, SUBTITLE_PT,
 };
 use crate::cad::Fill;
 use crate::db::{Store, StoreError};
@@ -300,10 +301,16 @@ pub struct Content {
 }
 
 impl Content {
+    /// The photos that could show within `extent`.
+    pub(super) fn near(&self, extent: &Extent) -> Vec<Marker> {
+        photos_in(&self.photos, extent)
+    }
+
     /// Puts on `scene` the photos and paths that could show within its extent.
     pub(super) fn fill(&self, scene: &mut Scene) {
-        scene.photos = photos_in(&self.photos, &scene.extent);
-        scene.drawings = paths_in(&self.drawings, &scene.extent);
+        let shown = turned_extent(scene.extent, scene.bearing);
+        scene.photos = photos_in(&self.photos, &shown);
+        scene.drawings = paths_in(&self.drawings, &shown);
     }
 }
 
@@ -332,12 +339,25 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
     if refs(&included) != request.areas {
         return Err(areas_changed());
     }
+    let google = request
+        .imagery
+        .as_ref()
+        .is_some_and(|c| c.source.starts_with("google"));
+    if google && included.iter().any(|a| a.bearing != 0.0) {
+        return Err(
+            "Google's map can't be turned. Turn the areas north up, or pick another map.".into(),
+        );
+    }
     let (photos, drawings) =
         freeze_content(store, &request.photos, &request.drawings, PAGE_BUDGET)?;
 
     let items = freeze_items(store, &request.items, &photos)?;
     let pages: Vec<Page> = included.iter().map(PrintArea::page).collect();
     let extents: Vec<Extent> = included.iter().map(|a| a.extent).collect();
+    let shown: Vec<Extent> = included
+        .iter()
+        .map(|a| turned_extent(a.extent, a.bearing))
+        .collect();
     let count = included.len();
     let sheet = |i: usize| {
         let a = &included[i];
@@ -355,6 +375,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
                 number: i + 1,
                 name: a.name.clone(),
                 extent: extents[i],
+                bearing: a.bearing,
             }]
         };
         Scene {
@@ -363,6 +384,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
             attribution: Vec::new(),
             page: pages[i],
             extent,
+            bearing: a.bearing,
             photos: Vec::new(),
             drawings: Vec::new(),
             backdrop: None,
@@ -385,7 +407,8 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
             ),
             attribution: Vec::new(),
             page,
-            extent: filled_extent(key_extent(&extents), page),
+            extent: filled_extent(key_extent(&shown), page),
+            bearing: 0.0,
             photos: Vec::new(),
             drawings: Vec::new(),
             backdrop: None,
@@ -398,9 +421,13 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
                     number: i + 1,
                     name: a.name.clone(),
                     extent: *e,
+                    bearing: a.bearing,
                 })
                 .collect(),
-            items: items.clone(),
+            items: Items {
+                plain_dots: true,
+                ..items.clone()
+            },
         }
     });
     let scenes = key.into_iter().chain((0..count).map(sheet)).collect();
@@ -424,6 +451,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
 pub(crate) mod tests {
     use super::*;
     use crate::print::areas::{AreaInput, DEFAULT_MARGIN};
+    use crate::print::ids_on_page;
     use crate::print::job::tests::{library, request};
     use crate::print::preview::preview_page;
     use crate::print::render;
@@ -431,6 +459,7 @@ pub(crate) mod tests {
 
     fn input(name: &str, scale: Option<u32>, included: bool) -> AreaInput {
         AreaInput {
+            bearing: 0.0,
             name: name.into(),
             extent: Extent {
                 west: -73.91,
@@ -1072,6 +1101,7 @@ pub(crate) mod tests {
                     margin_pt: DEFAULT_MARGIN.pt(),
                 },
                 extent,
+                bearing: 0.0,
                 photos,
                 drawings,
                 backdrop: None,
@@ -1153,5 +1183,73 @@ pub(crate) mod tests {
         assert_eq!(scale_label(1200), "1\" = 100' (1:1,200)");
         assert_eq!(scale_label(500), "1:500");
         assert_eq!(scale_label(1000), "1:1,000");
+    }
+
+    #[test]
+    fn a_turned_sheet_is_refused_over_googles_map() {
+        let dir = Scratch::new("publish-turned-google");
+        let (s, mut r) = set_up(&dir);
+        let id = r.areas[0].id;
+        let set = s.print_set(r.set_id).unwrap();
+        let a = set.areas.iter().find(|a| a.id == id).unwrap();
+        let turned = AreaInput {
+            name: a.name.clone(),
+            extent: a.extent,
+            paper: a.paper,
+            landscape: a.landscape,
+            margin: a.margin,
+            scale: a.scale,
+            included: a.included,
+            bearing: 40.0,
+        };
+        r.areas[0].revision = s.update_print_area(id, &turned).unwrap().revision;
+        r.imagery = Some(
+            serde_json::from_value(serde_json::json!({ "source": "google-map", "capture": null }))
+                .unwrap(),
+        );
+        let refused = draft_publish(&s, &r).map(|_| ()).unwrap_err();
+        assert!(refused.contains("can't be turned"), "{refused}");
+    }
+
+    #[test]
+    fn a_turned_sheet_is_drawn_turned_and_keeps_what_its_corners_reach() {
+        let dir = Scratch::new("publish-turned");
+        let (s, mut r) = set_up(&dir);
+        let first = r.areas[0].id;
+        let set = s.print_set(r.set_id).unwrap();
+        let a = set.areas.iter().find(|a| a.id == first).unwrap();
+        let turned = AreaInput {
+            name: a.name.clone(),
+            extent: a.extent,
+            paper: a.paper,
+            landscape: a.landscape,
+            margin: a.margin,
+            scale: a.scale,
+            included: a.included,
+            bearing: 40.0,
+        };
+        r.areas[0].revision = s.update_print_area(first, &turned).unwrap().revision;
+        let d = draft_publish(&s, &r).unwrap();
+        assert_eq!(d.scenes[0].bearing, 0.0, "the key page stays north up");
+        assert_eq!(d.scenes[0].outlines[0].bearing, 40.0);
+        assert_eq!(d.scenes[1].bearing, 40.0);
+        let e = d.scenes[1].extent;
+        let wider = turned_extent(e, 40.0);
+        assert!(wider.west < e.west && wider.north > e.north);
+        // Just inside a corner of the upright box: within reach of the turned sheet's own
+        // north-up box, but off the sheet. It must not count, or be read for a picture.
+        let off = Marker {
+            id: 9999,
+            lon: e.west + (e.east - e.west) * 0.02,
+            lat: e.north - (e.north - e.south) * 0.02,
+        };
+        let mut one = d.scenes[1].clone();
+        one.photos = vec![off];
+        assert!(ids_on_page(&one, &one.photos).is_empty());
+        assert_eq!(photos_in(&one.photos, &wider).len(), 1);
+        assert_eq!(crate::print::render(&one).unwrap().1.photos, 0);
+        one.bearing = 0.0;
+        assert_eq!(ids_on_page(&one, &one.photos), [9999]);
+        assert!(d.render().is_ok());
     }
 }

@@ -16,6 +16,8 @@ import {
   SCALES,
   withChanges,
   type Projector,
+  halfTurn,
+  resizedTurned,
 } from './printAreas';
 
 const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
@@ -27,6 +29,7 @@ const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
   landscape: true,
   margin: '0.5in',
   scale: null,
+  bearing: 0,
   included: true,
   revision: id * 10,
   ...over,
@@ -66,6 +69,7 @@ describe('editing areas', () => {
       landscape: true,
       margin: '0.5in',
       scale: 480,
+      bearing: 0,
       included: false,
     });
   });
@@ -149,7 +153,7 @@ describe('publishing a set', () => {
     expect(pageName(0, areas, true)).toBe('Key page');
     expect(pageName(2, areas, true)).toBe('Sheet 2: South');
     expect(pageName(0, areas, false)).toBe('Sheet 1: North');
-    expect(pageName(5, areas, false)).toBe('Page 6');
+    expect(pageName(5, areas, false)).toBe('Photo key');
   });
 });
 
@@ -164,5 +168,20 @@ describe('newAreaPage', () => {
   it('keeps the orientation chosen last for a fixed-scale area, whose box is made in its page’s shape', () => {
     const next = { paper: 'letter' as const, landscape: false, margin: '1in' as const, scale: 240 };
     expect(newAreaPage(next, wide)).toEqual(next);
+  });
+});
+
+describe('a turned box', () => {
+  it('is resized along its own sides with the opposite corner held', () => {
+    // A quarter turn: the box's own right is screen down, and its own down is screen left.
+    const r = { x: 0, y: 0, w: 100, h: 40 };
+    const out = resizedTurned(r, 'se', -10, 20, 90);
+    expect([out.w, out.h]).toEqual([120, 50]);
+    // The own north-west corner shows at the middle turned: (cx + h/2, cy - w/2).
+    const corner = (b: typeof r) => [b.x + b.w / 2 + b.h / 2, b.y + b.h / 2 - b.w / 2];
+    corner(out).forEach((v, i) => expect(v).toBeCloseTo(corner(r)[i], 9));
+  });
+  it('keeps turns within half a turn', () => {
+    expect([halfTurn(270), halfTurn(-180), halfTurn(180), halfTurn(15)]).toEqual([-90, 180, 180, 15]);
   });
 });

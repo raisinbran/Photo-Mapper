@@ -62,6 +62,7 @@
 <details>
 <summary>On the page</summary>
 <fieldset {disabled} aria-label="On the page">
+  <label class="opt"><input type="checkbox" bind:checked={items.pictures} /> Photo pictures by the dots</label>
   <div class="row">
     <label class="opt"><input type="checkbox" bind:checked={items.count} /> Photo count</label>
     {#if items.count}{@render place('count', 'photo count')}{/if}

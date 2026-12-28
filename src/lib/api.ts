@@ -289,11 +289,15 @@ export type PageItems = {
   logo: { side: 'left' | 'right'; version: number } | null;
   /** Where each detail stands under the map. */
   places: Record<'count' | 'dateRange' | 'printed' | 'revised', Slot>;
+  /** Each photo's picture by its dot; numbers and a key page when they cannot fit. */
+  pictures: boolean;
 };
 /** What the window asks to print: typed settings, and what it showed. Never a path. */
 export type PrintRequest = {
   title: string;
   subtitle: string;
+  /** The compass direction at the top of the page, in degrees; `extent` is turned to it. */
+  bearing: number;
   paper: Paper;
   landscape: boolean;
   margin: Margin;
@@ -329,8 +333,6 @@ export type PrintPreview = {
   bytes: number;
   /** Pages in the file; the preview shows the first. */
   pages: number;
-  /** Pages (from 1) where Google's map may not have drawn; saving asks about them first. */
-  checkPages: number[];
 };
 /** Another page of a prepared file, drawn from the same bytes. */
 export type PrintPagePreview = { svg: string; widthPt: number; heightPt: number; summary: PrintSummary };
@@ -345,6 +347,8 @@ export type PrintArea = {
   landscape: boolean;
   margin: Margin;
   scale: number | null;
+  /** The compass direction at the top of the area's sheet, in degrees; `extent` is turned to it. */
+  bearing: number;
   /** Whether the area is printed when the set is. */
   included: boolean;
   /** Goes up by one on every change. */
@@ -383,6 +387,7 @@ export type SetView = {
     corner: CaptionCorner;
     logo: 'off' | 'left' | 'right';
     places: PageItems['places'];
+    pictures: boolean;
   };
 };
 /** Every setting of an area. A fixed-scale box is sized for its page around the box's centre. */
@@ -519,7 +524,11 @@ export const api = {
   /** A larger JPEG for the photo viewer, read from the original each time. */
   photoView: (id: number) => invoke<ArrayBuffer>('photo_view', { id }),
   /** Composes the page from the library; refused if anything differs from what was shown. */
-  preparePrint: (request: PrintRequest) => invoke<PrintPreview>('prepare_print', { request }),
+  preparePrint: (request: PrintRequest, onProgress: (p: PagesProgress) => void) => {
+    const progress = new Channel<PagesProgress>();
+    progress.onmessage = onProgress;
+    return invoke<PrintPreview>('prepare_print', { request, progress });
+  },
   /** Saves the previewed page through the native dialog; null when the person cancels. */
   savePrint: (token: number) => invoke<PrintSaved | null>('save_print', { token }),
   /** Opens a file picker; resolves to the kept logo as a data address, or null if closed. */
@@ -549,8 +558,11 @@ export const api = {
     progress.onmessage = onProgress;
     return invoke<PrintPreview>('prepare_publish', { request, progress });
   },
-  /** Starts a print over Google's map: the area and size each page needs captured. */
-  planGooglePrint: (target: ({ print: PrintRequest } | { publish: PublishRequest }) & { frame: GoogleFrame }) =>
+  /**
+   * Starts a print over Google's map: the area and size each page needs captured. The pictures for a
+   * `preview` can also be used for a page a little way off.
+   */
+  planGooglePrint: (target: ({ print: PrintRequest } | { publish: PublishRequest }) & { frame: GoogleFrame; preview: boolean }) =>
     invoke<GooglePrintStarted>('plan_google_print', { request: target }),
   /** Takes a picture of the window and keeps the map's part for one page of that print. */
   showGoogleView: (request: { session: number; shots: { lng: number; lat: number; zoom: number }[] }) =>
