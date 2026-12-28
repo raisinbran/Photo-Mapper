@@ -325,6 +325,7 @@ describe('PrintPanel', () => {
     await changed();
     expect(before).toHaveBeenCalledOnce();
     expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'New', imagery: expect.objectContaining({ capture: 1 }) }), expect.any(Function));
+    prepare.mockRejectedValueOnce("Google's map did not cover all of page 1.");
     now.set(google({ title: 'New', paper: 'a4' }));
     await changed();
     expect(before).toHaveBeenCalledTimes(2);
@@ -347,6 +348,49 @@ describe('PrintPanel', () => {
     await mounted!.settle();
     expect(before).toHaveBeenCalledTimes(3);
     expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses the pictures held after a small move, and takes new ones when they do not reach', async () => {
+    let session = 0;
+    const before = vi.fn(async (r: PrintRequest) => {
+      r.imagery!.capture = ++session;
+    });
+    const at = (west: number) => google({ extent: { west, south: 0, east: west + 1, north: 1 } });
+    const now = mountLive(at(0), before);
+    await mounted!.settle();
+    now.set(at(0.05));
+    await changed();
+    expect(before).toHaveBeenCalledOnce();
+    expect(prepare).toHaveBeenLastCalledWith(
+      expect.objectContaining({ extent: at(0.05).extent, imagery: expect.objectContaining({ capture: 1 }) }),
+      expect.any(Function),
+    );
+    prepare.mockRejectedValueOnce("Google's map did not cover all of page 1.");
+    now.set(at(0.6));
+    await changed();
+    expect(before).toHaveBeenCalledTimes(2);
+    expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ imagery: expect.objectContaining({ capture: 2 }) }), expect.any(Function));
+    expect(mounted!.target.textContent).not.toContain('did not cover');
+    await imageLoads();
+
+    // A save after a small move takes every picture for exactly the page saved.
+    now.set(at(0.65));
+    await changed();
+    await imageLoads();
+    expect(before).toHaveBeenCalledTimes(2);
+    button('Save PDF').click();
+    await mounted!.settle();
+    expect(before).toHaveBeenCalledTimes(3);
+    expect(before).toHaveBeenLastCalledWith(expect.objectContaining({ extent: at(0.65).extent }), false, expect.any(Function));
+    // Pictures for a saved page are not used for another one.
+    await imageLoads();
+    save.mockResolvedValue(null);
+    await wait(40);
+    await mounted!.settle();
+    now.set(at(0.7));
+    await changed();
+    expect(before).toHaveBeenCalledTimes(4);
+    expect(before).toHaveBeenLastCalledWith(expect.anything(), true, expect.any(Function));
   });
 
   it('makes no page when a capture fails, and saves nothing when the full one does', async () => {

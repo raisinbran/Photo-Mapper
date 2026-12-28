@@ -736,6 +736,19 @@ struct Look {
     looks: u32,
 }
 
+/// Most that the preview's page may be zoomed in from the one its pictures were taken for before new
+/// ones are taken.
+const MOST_ENLARGED: f64 = 1.25;
+
+/// A picture kept to draw the page again once the map has moved a little. Kept as it was taken:
+/// compressing it would make every capture slower.
+struct Kept {
+    at: Bounds,
+    shot: RgbImage,
+    line: Line,
+    flat: Option<[u8; 3]>,
+}
+
 /// The page being drawn: its imagery so far, the parts pictures covered, the one colour each of
 /// them has if it has only one, and the credit lines seen for it.
 struct Current {
@@ -744,6 +757,55 @@ struct Current {
     covered: Vec<Span>,
     flat: Vec<Option<[u8; 3]>>,
     lines: Vec<Line>,
+}
+
+impl Current {
+    fn new(page: usize, plan: &PagePlan) -> Current {
+        Current {
+            page,
+            canvas: RgbImage::from_pixel(plan.width, plan.height, image::Rgb(WHITE)),
+            covered: Vec::new(),
+            flat: Vec::new(),
+            lines: Vec::new(),
+        }
+    }
+
+    fn add_line(&mut self, line: &Line) {
+        if !self.lines.iter().any(|kept| kept.same_as(line)) {
+            self.lines.push(line.clone());
+        }
+    }
+
+    /// The page's imagery and credit lines, once its pictures cover it all and hold a map.
+    fn finish(self) -> Result<(Jpeg, Vec<Line>), String> {
+        let Current {
+            page,
+            canvas,
+            covered,
+            flat,
+            lines,
+        } = self;
+        if !covers(&covered, canvas.width(), canvas.height()) {
+            return Err(format!(
+                "Google's map did not cover all of page {}: the map could not be moved over \
+                 part of it, or the window changed. Make the pages again.",
+                page + 1
+            ));
+        }
+        // With no drawn picture beside them to tell by, pictures that are all the grey Google
+        // shows before its map draws hold no map. Any other one colour is water or empty land.
+        if flat
+            .iter()
+            .all(|c| c.is_some_and(|c| same_colour(&c, &NOT_DRAWN, 3)))
+        {
+            return Err(format!(
+                "Google's map was plain grey over all of page {}: it did not draw, or has \
+                 nothing to show there. Try again, or untick \"Include the map imagery\".",
+                page + 1
+            ));
+        }
+        Ok((super::imagery::encode(&canvas)?, lines))
+    }
 }
 
 /// One picture taken: where, a small grey copy of it, and whether it is nearly one colour.
@@ -768,6 +830,8 @@ pub struct Session {
     captures: usize,
     seen: Vec<Seen>,
     look: Option<Look>,
+    /// The pictures themselves, for a preview whose map may move a little; `None` for a file to save.
+    kept: Option<Vec<Kept>>,
 }
 
 impl Session {
@@ -783,7 +847,14 @@ impl Session {
             captures: 0,
             seen: Vec::new(),
             look: None,
+            kept: None,
         }
+    }
+
+    /// Keeps the pictures too, so the preview can be drawn again after a small move (see `moved`).
+    pub fn for_preview(mut self) -> Session {
+        self.kept = Some(Vec::new());
+        self
     }
 
     pub fn id(&self) -> u64 {
@@ -887,13 +958,9 @@ impl Session {
         if self.done[page].is_some() {
             return Err("That page's map was already captured. Make the pages again.".into());
         }
-        let current = self.current.get_or_insert_with(|| Current {
-            page,
-            canvas: RgbImage::from_pixel(plan.width, plan.height, image::Rgb(WHITE)),
-            covered: Vec::new(),
-            flat: Vec::new(),
-            lines: Vec::new(),
-        });
+        let current = self
+            .current
+            .get_or_insert_with(|| Current::new(page, &plan));
         // Pictures beside each other share a strip of the map. What it showed before this picture,
         // wherever this picture or the other one is a single colour.
         let mut strips: Vec<(Span, RgbImage)> = Vec::new();
@@ -923,8 +990,14 @@ impl Session {
         current.covered.push(covered);
         current.flat.push(flat);
         let line = Line::from(&credit);
-        if !current.lines.iter().any(|kept| kept.same_as(&line)) {
-            current.lines.push(line);
+        current.add_line(&line);
+        if let Some(kept) = &mut self.kept {
+            kept.push(Kept {
+                at,
+                shot: shot.clone(),
+                line,
+                flat,
+            });
         }
         self.seen.push(Seen {
             at,
@@ -936,36 +1009,32 @@ impl Session {
     }
 
     fn finish_current(&mut self) -> Result<(), String> {
-        if let Some(Current {
-            page,
-            canvas,
-            covered,
-            flat,
-            lines,
-        }) = self.current.take()
-        {
-            if !covers(&covered, canvas.width(), canvas.height()) {
-                return Err(format!(
-                    "Google's map did not cover all of page {}: the map could not be moved over \
-                     part of it, or the window changed. Make the pages again.",
-                    page + 1
-                ));
-            }
-            // With no drawn picture beside them to tell by, pictures that are all the grey Google
-            // shows before its map draws hold no map. Any other one colour is water or empty land.
-            if flat
-                .iter()
-                .all(|c| c.is_some_and(|c| same_colour(&c, &NOT_DRAWN, 3)))
-            {
-                return Err(format!(
-                    "Google's map was plain grey over all of page {}: it did not draw, or has \
-                     nothing to show there. Try again, or untick \"Include the map imagery\".",
-                    page + 1
-                ));
-            }
-            self.done[page] = Some((super::imagery::encode(&canvas)?, lines));
+        if let Some(current) = self.current.take() {
+            let page = current.page;
+            self.done[page] = Some(current.finish()?);
         }
         Ok(())
+    }
+
+    /// Page `k` drawn again from the pictures kept, now that it shows `plan`: its imagery, and the
+    /// credit lines of the pictures that reach it. Refused when they do not cover it all, or it is
+    /// zoomed in past `MOST_ENLARGED`.
+    fn moved(&self, k: usize, plan: &PagePlan) -> Result<(Jpeg, Vec<Line>), String> {
+        let detail = |p: &PagePlan| f64::from(p.width) / (p.east - p.west);
+        if detail(plan) > detail(&self.plans[k]) * MOST_ENLARGED {
+            return Err(
+                "The map was zoomed in past Google's pictures. Make the page again.".into(),
+            );
+        }
+        let mut page = Current::new(k, plan);
+        for kept in self.kept.iter().flatten() {
+            if let Some(span) = paint(&mut page.canvas, plan, &kept.shot, &kept.at, |_, _| {}) {
+                page.covered.push(span);
+                page.flat.push(kept.flat);
+                page.add_line(&kept.line);
+            }
+        }
+        page.finish()
     }
 
     /// Whether pictures of different places all show the same thing, as when Google shows a sign-in,
@@ -987,9 +1056,10 @@ impl Session {
     /// Puts the captured imagery under each page, with Google's credit over it. Refused when the
     /// pages are no longer the ones captured, a page is not wholly covered or has no map drawn, or
     /// every picture shows the same thing. The imagery stays in the session, so the same pages with
-    /// another title can be made without new pictures.
+    /// another title can be made without new pictures. For a preview, so can a page a little way off.
     pub fn finish(&mut self, scenes: &mut [Scene], dpi: f64, max_side: u32) -> Result<(), String> {
-        if plans(scenes, dpi, max_side) != self.plans {
+        let pages = plans(scenes, dpi, max_side);
+        if pages != self.plans && (self.kept.is_none() || pages.len() != self.plans.len()) {
             return Err(
                 "The pages changed while Google's map was being captured. Make the pages again."
                     .into(),
@@ -1004,13 +1074,18 @@ impl Session {
                     .into(),
             );
         }
-        for (scene, done) in scenes.iter_mut().zip(&self.done) {
-            let (jpeg, lines) = done.as_ref().ok_or(
+        for (k, scene) in scenes.iter_mut().enumerate() {
+            let done = self.done[k].as_ref().ok_or(
                 "Google's map was not captured for every page. Make the pages again, and keep the \
                  map on screen until it is done.",
             )?;
-            scene.map_credit = combine(lines)?;
-            scene.backdrop = Some(jpeg.clone());
+            let (jpeg, lines) = if pages[k] == self.plans[k] {
+                done.clone()
+            } else {
+                self.moved(k, &pages[k])?
+            };
+            scene.map_credit = combine(&lines)?;
+            scene.backdrop = Some(jpeg);
         }
         Ok(())
     }
@@ -1431,6 +1506,102 @@ mod tests {
             let err = capture(shots).unwrap_err();
             assert!(err.contains("did not load"), "{k}: {err}");
         }
+    }
+
+    /// A preview of `area` from the four coast pictures, the first with a credit of its own, and
+    /// what it makes of the page once the map shows `next`.
+    fn preview_moved(area: Extent, next: Extent) -> Result<Scene, String> {
+        let first = bar(&[(90, 2), (260, 9), (41, 1), (101, 4)], [50, 60, 40]);
+        let mut scenes = vec![scene(area)];
+        let mut s = session(plans(&scenes, 50.0, 4000)).for_preview();
+        for (k, at) in coast_page().1.into_iter().enumerate() {
+            let credit = if k == 0 {
+                (first.clone(), 1.0)
+            } else {
+                plain()
+            };
+            s.add(0, &coast(at, true), at, credit)?;
+        }
+        s.finish(&mut scenes, 50.0, 4000)?;
+        let mut moved = vec![scene(next)];
+        s.finish(&mut moved, 50.0, 4000)?;
+        Ok(moved.remove(0))
+    }
+
+    /// The middle of the small world, reached by all four pictures.
+    fn middle() -> Extent {
+        Extent {
+            west: 0.0205,
+            south: 0.0,
+            east: 0.0595,
+            north: 0.01,
+        }
+    }
+
+    #[test]
+    fn a_preview_moved_a_little_is_drawn_from_the_same_pictures() {
+        let mut next = middle();
+        next.west += 0.003;
+        next.east += 0.003;
+        let moved = preview_moved(middle(), next).unwrap();
+        // The same page, from pictures taken for it.
+        let mut fresh = vec![scene(next)];
+        let mut s = session(plans(&fresh, 50.0, 4000));
+        for at in &coast_page().1[1..] {
+            s.add(0, &coast(*at, true), *at, plain()).unwrap();
+        }
+        s.finish(&mut fresh, 50.0, 4000).unwrap();
+        let (a, b) = (backdrop(&moved), backdrop(&fresh[0]));
+        assert_eq!(a.dimensions(), b.dimensions());
+        let off: u64 = a
+            .as_raw()
+            .iter()
+            .zip(b.as_raw())
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        assert!(off == 0, "{off}");
+        // The first picture no longer reaches the page, so its credit is not on it.
+        let credit = |s: &Scene| s.map_credit.as_ref().unwrap().size;
+        assert_eq!(credit(&moved), credit(&fresh[0]));
+        let still = preview_moved(middle(), middle()).unwrap();
+        assert!(credit(&still)[0] > credit(&moved)[0]);
+    }
+
+    #[test]
+    fn a_preview_moved_past_its_pictures_or_zoomed_in_needs_new_ones() {
+        let grown = |by: f64| {
+            let e = middle();
+            Extent {
+                west: e.west - by,
+                east: e.east + by,
+                ..e
+            }
+        };
+        assert!(preview_moved(middle(), grown(0.01)).is_ok());
+        assert!(preview_moved(middle(), grown(-0.003)).is_ok());
+        let err = preview_moved(middle(), grown(-0.006)).err().unwrap();
+        assert!(err.contains("zoomed in"), "{err}");
+        for by in [0.03, -0.03] {
+            let mut far = middle();
+            far.west += by;
+            far.east += by;
+            let err = preview_moved(middle(), far).err().unwrap();
+            assert!(err.contains("did not cover"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_file_to_save_is_never_drawn_from_pictures_of_another_view() {
+        let mut scenes = vec![scene(middle())];
+        let mut s = session(plans(&scenes, 50.0, 4000));
+        for at in coast_page().1 {
+            s.add(0, &coast(at, true), at, plain()).unwrap();
+        }
+        s.finish(&mut scenes, 50.0, 4000).unwrap();
+        scenes[0].extent.west += 0.001;
+        scenes[0].extent.east += 0.001;
+        let err = s.finish(&mut scenes, 50.0, 4000).unwrap_err();
+        assert!(err.contains("changed"), "{err}");
     }
 
     #[test]
