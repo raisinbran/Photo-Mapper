@@ -20,7 +20,9 @@
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
   import PageItemsFields from './PageItemsFields.svelte';
-  import ProgressBar from './ProgressBar.svelte';
+  import { PAUSED } from './googleCapture';
+  import JobProgressRow from './JobProgressRow.svelte';
+  import { captureProgress, nextProgress, pagesProgress, type JobProgress } from './jobProgress';
   import PaperPicker from './PaperPicker.svelte';
   import type { PrintableMap } from './online';
   import { boxStyle, type PageLayout } from './publishView';
@@ -33,7 +35,7 @@
     planPrints = $bindable(),
     request,
     before,
-    capturing = false,
+    captureNote = null,
     onareas,
     ondismiss,
     layout = null,
@@ -60,9 +62,9 @@
      * Work done before the page is made, such as capturing Google's map (which it then names in
      * the request); throws why it failed. A `draft` takes fewer pictures.
      */
-    before?: (r: PrintRequest, draft: boolean) => Promise<void>;
-    /** Google's map is being captured, which leaving Publish stops. */
-    capturing?: boolean;
+    before?: (r: PrintRequest, draft: boolean, onpicture: (done: number, total: number) => void) => Promise<void>;
+    /** What is being captured of Google's map, which leaving Publish stops; null when nothing is. */
+    captureNote?: string | null;
     /** Switches to printing several saved areas into one file. */
     onareas: () => void;
     ondismiss: () => void;
@@ -89,6 +91,9 @@
   /** The preview is not (yet) of the settings and the map as they are now. */
   let stale = $state(true);
   let making = $state(false);
+  /** The page being composed: how far it is, and since when. */
+  let job = $state.raw<{ startedAt: number; progress: JobProgress | null } | null>(null);
+  const capturing = $derived(captureNote !== null);
   let saved = $state.raw<PrintSaved | null>(null);
   /** Why there is no page for the settings and the map as they are now. */
   let error = $state<string | null>(null);
@@ -148,14 +153,26 @@
   /** Composes the page for `r`, taking pictures of Google's map only when those held don't fit. */
   async function compose(r: PrintRequest, draft: boolean): Promise<PrintPreview> {
     const key = captureKey(r);
-    if (r.imagery && captured?.key === key && (draft || !captured.draft)) {
-      r.imagery.capture = captured.id;
-    } else if (before) {
-      captured = null;
-      await before(r, draft);
-      if (r.imagery?.capture != null) captured = { key, id: r.imagery.capture, draft };
+    job = { startedAt: Date.now(), progress: null };
+    const report = (p: JobProgress) => {
+      if (job) job = { ...job, progress: nextProgress(job.progress, p) };
+    };
+    let pictured = false;
+    try {
+      if (r.imagery && captured?.key === key && (draft || !captured.draft)) {
+        r.imagery.capture = captured.id;
+      } else if (before) {
+        captured = null;
+        await before(r, draft, (done, total) => {
+          pictured = true;
+          report(captureProgress(done, total));
+        });
+        if (r.imagery?.capture != null) captured = { key, id: r.imagery.capture, draft };
+      }
+      return await api.preparePrint(r, (p) => report(pagesProgress(p, pictured, true)));
+    } finally {
+      job = null;
     }
-    return api.preparePrint(r);
   }
 
   /** Makes the preview again if the page has changed; a change meanwhile is picked up after. */
@@ -350,7 +367,7 @@
       {/if}
     {/if}
   </div>
-  <div class="pub-stage" aria-busy={error === null && (stale || making)}>
+  <div class="pub-stage" aria-busy={error === null && (stale || making || job !== null)}>
     {#if imageUrl && preview}
       <img
         class="page"
@@ -362,8 +379,19 @@
         onerror={() => (image = 'failed')}
       />
     {/if}
-    {#if stage !== 'done' && error === null && (stale || making)}
-      <div class="pub-updating"><ProgressBar label="Updating" /></div>
+    {#if stage !== 'done' && error === null && (stale || making || job)}
+      <div class="pub-updating">
+        {#key job?.startedAt}
+          <JobProgressRow
+            name="Updating"
+            waiting="Updating…"
+            progress={job?.progress ?? null}
+            startedAt={job?.startedAt ?? null}
+            detail={captureNote}
+            paused={captureNote === PAUSED}
+          />
+        {/key}
+      </div>
     {/if}
     {#if stage !== 'done'}
       <div class="pub-tools">{@render tools?.()}</div>
