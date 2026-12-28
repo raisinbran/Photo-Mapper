@@ -50,7 +50,7 @@ The owner reviewed the macOS V1 build and rejected it with these points. Each is
 | 9 | Zoom controls follow the light or dark theme | V1 | Open [#278][p278], not merged |
 | 10 | No loading flicker on returning to Photos | built | Merged in [#280][p280]; not seen in the real app |
 | 11 | North arrow inside the PDF map, avoiding pins | V1 | Open [#276][p276], not merged; not seen in the real app |
-| 12 | Scale bar inside the PDF map, above the credits | V1 | Open [#276][p276], not merged; not seen in the real app |
+| 12 | Scale bar inside the PDF map, above the credits; survey-drawing style with no white box ([D21][decisions]) | V1 | Placement merged ([#276][p276]); survey style built, under review; not seen in the real app |
 | 13 | Much shorter credits, inside the map | V1 | On screen: smaller credit merged in [#283][p283]. On the PDF: open [#276][p276], not merged |
 | 14 | Logo, photo timespan, print date and the other layout items | V1 | Open [#281][p281], [#282][p282], [#287][p287], not merged |
 | 15 | Saved projects with preset print areas | V1 | Several saved areas exist ([#170][p170], [#173][p173], [#189][p189]); the project link (D17) is open in [#289][p289], not merged |
@@ -82,7 +82,8 @@ Checked against main [5ca7098][base23] on 2026-12-23. No pull request was open. 
 - [ ] **Left over, Windows only:** the full [#149][workflow] workflow with relink and hashes (section 6), placing the synthetic drawings (section 9), the 10,000-photo catalog, and a Google page published with the network really off (section 7).
 - [x] **Left over, macOS only:** Google's page after a live window resize ([#249][p249]): [PASS][maccombined].
 - [ ] **Time left while several areas are made, both systems** ([#296][p296]): measured by the local agent against a real map download and Google's map (section 7, "Is the time left right?", in the [Windows][winblock] and [macOS][macblock] steps).
-- [ ] **Google map over open sea, over a coast and with no network, both systems** ([#302][p302]): moved to the final runs by the owner ([D21][decisions]), section 7 of the [Windows][winblock] and [macOS][macblock] steps. The whole-world pages passed on Windows before the merge.
+- [ ] **Google map over open sea, over a coast and with no network, both systems** ([#302][p302]): moved to the final runs by the owner ([D23][decisions]), section 7 of the [Windows][winblock] and [macOS][macblock] steps. The whole-world pages passed on Windows before the merge.
+- [ ] **Publish preview progress card, both systems** ([#304](https://github.com/raisinbran/Photo-Mapper/pull/304)): one-page Google preview, the full capture on Save, minimize and return during a capture, Esri or MapTiler tile progress, page numbers over several areas, and switching to Photos during a save's capture. Deferred from the pull request to the final app check (owner, 2026-12-27, chose "Defer to final app check" when asked "Defer PR 304's Windows and Mac app checks until after merge?").
 - [ ] **Candidate packages:** freeze one commit, build it on both systems, and record SHA-256 and the rebuild comparison in the [reproducibility record][repro] (section 9c). First open and notices on those packages.
 - [ ] **Owner's manual UI lookover** of the installed candidate, before the release PR ([#236][p236]); no screenshots.
 

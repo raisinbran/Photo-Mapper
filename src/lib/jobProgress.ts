@@ -22,10 +22,10 @@ export function captureProgress(done: number, total: number): JobProgress {
 }
 
 /** The whole job from what native code reports, after a capture of Google's map or without one. */
-export function pagesProgress(p: PagesProgress, captured: boolean): JobProgress {
+export function pagesProgress(p: PagesProgress, captured: boolean, onePage = false): JobProgress {
   const from = captured ? CAPTURE_SHARE : 0;
   return {
-    label: p.stage === 'map' ? GETTING_MAP : 'Making the pages…',
+    label: p.stage === 'map' ? GETTING_MAP : onePage ? 'Making the page…' : 'Making the pages…',
     fraction: from + (1 - from) * p.fraction,
   };
 }

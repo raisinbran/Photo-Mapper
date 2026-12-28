@@ -204,8 +204,8 @@ async function capture(
     for (const [index, shots] of planned.entries()) {
       for (const [k, shot] of shots.entries()) {
         if (host.stopped()) throw STOPPED;
-        const which = pages.length > 1 ? ` for page ${index + 1} of ${pages.length}` : '';
-        const note = `Capturing Google's map${which}, picture ${k + 1} of ${shots.length}. Keep the app open.`;
+        const what = pages.length > 1 ? `page ${index + 1} of ${pages.length}, Google` : "Google's map";
+        const note = `Capturing ${what}: picture ${k + 1} of ${shots.length}. Keep the app open.`;
         const { bounds, off } = viewBounds(map, shot, [width, height], started.usable);
         if (off) {
           throw `Google's map could not be moved over all of page ${index + 1}, which reaches too near the top or foot of the map. Publish an area nearer the equator.`;

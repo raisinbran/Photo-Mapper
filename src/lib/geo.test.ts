@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inBounds, isLocated, listed, withMissing, percentile } from './geo';
+import { inBounds, isLocated, listed, pointBounds, withMissing, percentile, type Located } from './geo';
 
 const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false, missing: false, rev: null, camera: null, taken: null });
 
@@ -104,5 +104,39 @@ describe('percentile', () => {
     expect(percentile(v, 95)).toBe(95);
     expect(percentile(v, 50)).toBe(50);
     expect(percentile([], 95)).toBe(0);
+  });
+});
+
+describe('pointBounds', () => {
+  const box = (...lons: number[]) => pointBounds(lons.map((lon, id) => ({ id, lon, lat: id }) as Located));
+  const lons = (...list: number[]) => box(...list).map(([x]) => x);
+
+  it('is the plain box for photos clear of the 180° meridian', () => {
+    expect(box(-82.33, -82.28, -82.3)).toEqual([[-82.33, 0], [-82.28, 2]]);
+    expect(lons(-119.5, 2.35)).toEqual([-119.5, 2.35]);
+    expect(lons(12.5)).toEqual([12.5, 12.5]);
+  });
+
+  it('crosses the meridian when that is the shorter way', () => {
+    const [west, east] = lons(-179.95, 179.95);
+    expect(west).toBe(179.95);
+    expect(east).toBeCloseTo(180.05, 9);
+    expect(lons(170, -170, 175)).toEqual([170, 190]);
+  });
+
+  it('leaves out the widest empty stretch of a world-wide set', () => {
+    const [west, east] = lons(-119.5, 2.35, 179.95, -179.95);
+    expect(west).toBe(179.95);
+    expect(east).toBeCloseTo(362.35, 9);
+  });
+
+  it('treats +180 and -180 as one meridian', () => {
+    expect(lons(180, -180)).toEqual([-180, -180]);
+    expect(lons(170, 180)).toEqual([170, 180]);
+    expect(lons(-170, 180)).toEqual([-180, -170]);
+  });
+
+  it('keeps off the meridian when both ways are as short', () => {
+    expect(lons(-90, 90)).toEqual([-90, 90]);
   });
 });

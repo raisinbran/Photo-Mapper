@@ -524,7 +524,11 @@ export const api = {
   /** A larger JPEG for the photo viewer, read from the original each time. */
   photoView: (id: number) => invoke<ArrayBuffer>('photo_view', { id }),
   /** Composes the page from the library; refused if anything differs from what was shown. */
-  preparePrint: (request: PrintRequest) => invoke<PrintPreview>('prepare_print', { request }),
+  preparePrint: (request: PrintRequest, onProgress: (p: PagesProgress) => void) => {
+    const progress = new Channel<PagesProgress>();
+    progress.onmessage = onProgress;
+    return invoke<PrintPreview>('prepare_print', { request, progress });
+  },
   /** Saves the previewed page through the native dialog; null when the person cancels. */
   savePrint: (token: number) => invoke<PrintSaved | null>('save_print', { token }),
   /** Opens a file picker; resolves to the kept logo as a data address, or null if closed. */
