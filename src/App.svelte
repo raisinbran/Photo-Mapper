@@ -966,7 +966,8 @@
 
 <svelte:window onkeydown={onescape} />
 
-{#if captureNote}
+<!-- The Publish view shows this with its progress bar; elsewhere it still has to be seen. -->
+{#if captureNote && !(printOpen && screen === 'map')}
   <p class="capture-note" role="status">{captureNote}</p>
 {/if}
 <div class="shell" class:publishing={printOpen && screen === 'map'}>
@@ -1099,8 +1100,8 @@
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
               request={printRequest}
-              before={(r, draft) => beforePrint({ print: r }, draft)}
-              capturing={captureNote !== null}
+              before={(r, draft, onpicture) => beforePrint({ print: r }, draft, onpicture)}
+              {captureNote}
               onareas={() => {
                 // Sheet areas are drawn north up.
                 mapView?.areaHost()?.makeLevel();
@@ -1131,7 +1132,7 @@
                 if (b && permits(mapScope, b as Basemap)) basemap = b as Basemap;
               }}
               before={(r, onpicture) => beforePrint({ publish: r }, false, onpicture)}
-              capturing={captureNote !== null}
+              {captureNote}
               onsingle={() => (printMode = 'view')}
               picker={mapPicker}
               tools={publishTools}
