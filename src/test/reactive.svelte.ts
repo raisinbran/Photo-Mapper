@@ -10,3 +10,10 @@ export function box<T>(initial: T) {
     },
   };
 }
+
+/** Runs `fn` as an effect of its own, as a component would; returns how to stop it. */
+export function effect(fn: () => void): () => void {
+  return $effect.root(() => {
+    $effect(fn);
+  });
+}
