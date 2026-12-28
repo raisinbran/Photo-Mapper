@@ -4,7 +4,6 @@
   import {
     canSavePreview,
     captureKey,
-    checkPagesLine,
     inTurn,
     MARGINS,
     pageKey,
@@ -150,15 +149,30 @@
     opened = true;
   });
 
-  /** Composes the page for `r`, taking pictures of Google's map only when those held don't fit. */
+  /**
+   * Composes the page for `r`, taking pictures of Google's map only when those held don't fit. A
+   * preview's pictures show a little more than its page, so they often fit after a small move;
+   * native code knows whether they do.
+   */
   async function compose(r: PrintRequest, draft: boolean): Promise<PrintPreview> {
     const key = captureKey(r);
-    job = { startedAt: Date.now(), progress: null };
+    const begin = () => (job = { startedAt: Date.now(), progress: null });
     const report = (p: JobProgress) => {
       if (job) job = { ...job, progress: nextProgress(job.progress, p) };
     };
     let pictured = false;
+    const make = () => api.preparePrint(r, (p) => report(pagesProgress(p, pictured, true)));
+    begin();
     try {
+      if (draft && r.imagery && captured?.draft && captured.key !== key) {
+        r.imagery.capture = captured.id;
+        try {
+          return await make();
+        } catch {
+          // Moved too far: new pictures, below. Any other reason is met again there, and said.
+          begin();
+        }
+      }
       if (r.imagery && captured?.key === key && (draft || !captured.draft)) {
         r.imagery.capture = captured.id;
       } else if (before) {
@@ -169,7 +183,7 @@
         });
         if (r.imagery?.capture != null) captured = { key, id: r.imagery.capture, draft };
       }
-      return await api.preparePrint(r, (p) => report(pagesProgress(p, pictured, true)));
+      return await make();
     } finally {
       job = null;
     }
@@ -358,9 +372,6 @@
       {#if error ?? (image === 'failed' && preview)}
         <p class="error" role="alert">{error ?? PREVIEW_FAILED}</p>
         <button class="btn" onclick={retry} disabled={busy || making}>Try again</button>
-      {/if}
-      {#if preview && checkPagesLine(preview.checkPages)}
-        <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
       {/if}
       {#if saveError}
         <p class="error" role="alert">{saveError}</p>
