@@ -333,8 +333,6 @@ export type PrintPreview = {
   bytes: number;
   /** Pages in the file; the preview shows the first. */
   pages: number;
-  /** Pages (from 1) where Google's map may not have drawn; saving asks about them first. */
-  checkPages: number[];
 };
 /** Another page of a prepared file, drawn from the same bytes. */
 export type PrintPagePreview = { svg: string; widthPt: number; heightPt: number; summary: PrintSummary };
@@ -560,8 +558,11 @@ export const api = {
     progress.onmessage = onProgress;
     return invoke<PrintPreview>('prepare_publish', { request, progress });
   },
-  /** Starts a print over Google's map: the area and size each page needs captured. */
-  planGooglePrint: (target: ({ print: PrintRequest } | { publish: PublishRequest }) & { frame: GoogleFrame }) =>
+  /**
+   * Starts a print over Google's map: the area and size each page needs captured. The pictures for a
+   * `preview` can also be used for a page a little way off.
+   */
+  planGooglePrint: (target: ({ print: PrintRequest } | { publish: PublishRequest }) & { frame: GoogleFrame; preview: boolean }) =>
     invoke<GooglePrintStarted>('plan_google_print', { request: target }),
   /** Takes a picture of the window and keeps the map's part for one page of that print. */
   showGoogleView: (request: { session: number; shots: { lng: number; lat: number; zoom: number }[] }) =>

@@ -13,6 +13,11 @@ import { EMBED_GRID, GOOGLE_MAXZOOM, embedViewAt, googleMaxZoom, type GoogleMap 
 
 /** Most pictures for a page of the live preview: about the map as it is on screen, in seconds. */
 export const DRAFT_SHOTS = 4;
+/**
+ * How much more map than the page the live preview's pictures show on each side, as a share of the
+ * page, so a small move of the map needs no new pictures. The pictures' grid mostly adds more.
+ */
+export const DRAFT_SPARE = 0.1;
 /** Most pictures for one page, and for one file (as native code allows). */
 export const PAGE_SHOTS = 36;
 export const FILE_SHOTS = 600;
@@ -141,6 +146,21 @@ export function viewBounds(
   };
 }
 
+/** `page` with `spare` of its size more on each side, up to the ends of the map and one world wide. */
+export function withSpare(page: GooglePagePlan, spare: number): GooglePagePlan {
+  const [x0, x1, y0, y1] = [mercX(page.west), mercX(page.east), mercY(page.north), mercY(page.south)];
+  const dx = Math.max(0, Math.min(spare * (x1 - x0), (1 - (x1 - x0)) / 2));
+  const [top, foot] = [Math.max(0, y0 - spare * (y1 - y0)), Math.min(1, y1 + spare * (y1 - y0))];
+  return {
+    west: lngOf(x0 - dx),
+    east: lngOf(x1 + dx),
+    north: latOf(top),
+    south: latOf(foot),
+    width: Math.round((page.width * (x1 - x0 + 2 * dx)) / (x1 - x0)),
+    height: Math.round((page.height * (foot - top)) / (y1 - y0)),
+  };
+}
+
 /** What a capture needs from the app's window. */
 export interface GoogleHost {
   /** The window's size in CSS pixels, which the view for the pictures takes. */
@@ -162,17 +182,18 @@ let turn: Promise<unknown> = Promise.resolve();
 /**
  * Captures Google's map under every page of the print `target` names, before it is prepared, and
  * names the capture in the print's imagery choice so the print uses these pictures and no others.
- * `pageShots` is the most pictures for a page; fewer make a coarser page sooner. `onpicture` hears
- * how many of all the pictures are taken.
+ * A `draft`, for the live preview, takes few pictures, which make a coarser page sooner, and a
+ * little more map than the page shows (`DRAFT_SPARE`). `onpicture` hears how many of all the
+ * pictures are taken.
  * Throws a message the person can act on.
  */
 export function captureGoogle(
   host: GoogleHost,
   target: { print: PrintRequest } | { publish: PublishRequest },
-  pageShots = PAGE_SHOTS,
+  draft = false,
   onpicture?: (done: number, total: number) => void,
 ): Promise<void> {
-  const next = turn.then(() => capture(host, target, pageShots, onpicture));
+  const next = turn.then(() => capture(host, target, draft, onpicture));
   turn = next.catch(() => {});
   return next;
 }
@@ -180,7 +201,7 @@ export function captureGoogle(
 async function capture(
   host: GoogleHost,
   target: { print: PrintRequest } | { publish: PublishRequest },
-  pageShots: number,
+  draft: boolean,
   onpicture?: (done: number, total: number) => void,
 ): Promise<void> {
   if (host.stopped()) throw STOPPED;
@@ -188,16 +209,22 @@ async function capture(
   const frame: GoogleFrame = { map: [0, 0, width, height], viewport: [width, height] };
   const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
   const map = (choice?.source ?? 'google') as GoogleMap;
-  const started = await api.planGooglePrint({ ...target, frame });
+  const started = await api.planGooglePrint({ ...target, frame, preview: draft });
   const { session, pages } = started;
   const [left, top, w, h] = started.usable;
   const usable = { width: w, height: h };
   const offset = { x: left + w / 2 - width / 2, y: top + h / 2 - height / 2 };
-  const budget = Math.max(1, Math.min(pageShots, Math.floor(FILE_SHOTS / Math.max(1, pages.length))));
+  const budget = Math.max(1, Math.min(draft ? DRAFT_SHOTS : PAGE_SHOTS, Math.floor(FILE_SHOTS / Math.max(1, pages.length))));
   try {
     // Google's page centre sits half its cut strips up and left of the view's centre.
     const align = { x: leftCut(width) / 2, y: EMBED_TOP_CUT / 2 };
-    const planned = pages.map((page) => planShots(page, usable, offset, host.dpr(), budget, googleMaxZoom(map), align));
+    const shotsOf = (page: GooglePagePlan) => planShots(page, usable, offset, host.dpr(), budget, googleMaxZoom(map), align);
+    const planned = pages.map((page) => {
+      const more = draft ? shotsOf(withSpare(page, DRAFT_SPARE)) : null;
+      // Near the top or foot of the map there may be no more to show.
+      const reached = more?.every((shot) => !viewBounds(map, shot, [width, height], started.usable).off);
+      return more && reached ? more : shotsOf(page);
+    });
     const all = planned.flat();
     let taken = 0;
     onpicture?.(taken, all.length);
