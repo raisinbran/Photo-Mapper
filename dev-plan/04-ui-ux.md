@@ -6,6 +6,12 @@ Follow [Scribe's design guide](https://github.com/raisinbran/scrb/blob/main/docs
 
 Use one tonal visual language, Light/Dark/System (System default), blue for selection and focus (#0077b6 under white text in Light, #0070ad for text; #20b8f0 under dark text in Dark; the app icon has its own colors, in `src-tauri/icon-src/`), semantic status colors, AA text contrast, system fonts, sentence case, 4px spacing grid, 8px card gaps, 16px shared card padding, 10px panel and 6px control radii, 30px aligned controls, and visible keyboard focus. Only design tokens may contain UI colors; both themes have matching token names. Provider cartography and photo pixels are exceptions, not new app color tokens. Target 1280x720 and larger. At narrow widths collapse the 160px labeled sidebar to icons with accessible names and immediate tooltips, following Scribe's roughly 1000px threshold. Preserve a usable list/map content area. The map itself is a deliberate full-width workspace exception to Scribe's ordinary content width cap.
 
+## Options, not one-time exceptions
+
+Owner rule, 2026-12-28: "Avoid one-time exceptions if possible. If one item needs different handling, make it an option with a sensible default."
+
+How it fits with other rules (agent note, not the owner's words): styling still follows Scribe's "No per-screen overrides", so fix the shared token or component rather than adding an option. Differences this guide already states, such as the Map screen's layout, are standing design, not one-time exceptions.
+
 ## Shell and screens
 
 Sidebar: Map, Photos, Projects. Settings and Help in the footer. The active project and filter state are shared between Map and Photos. Use the familiar sidebar | optional list column | content panel pattern on ordinary screens. Map is an explicit exception: left navigation | central map | right-hand photo list, with independent scrolling. Use shared Button, IconButton, Tooltip, Menu, Dialog, Progress, EmptyState, DataView and dismissible panel-anchored banners. Reserve banner space; no layout shift or hidden controls. Do not add a separate resizable inspector as the default; the dedicated right-hand Map photo list is not an inspector.
