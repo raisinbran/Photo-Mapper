@@ -31,6 +31,7 @@
   import { noFilters, type Filters } from './filters';
   import { captureView, viewFilters, viewItems } from './sheetView';
   import { captureProgress, nextProgress, pagesProgress, type JobProgress } from './jobProgress';
+  import { PAUSED } from './googleCapture';
   import JobProgressRow from './JobProgressRow.svelte';
   import { defaultItems, pageItems, type ItemSettings } from './pageItems';
   import PaperPicker from './PaperPicker.svelte';
@@ -49,7 +50,7 @@
     basemap = '',
     onrestore,
     before,
-    capturing = false,
+    captureNote = null,
     onshow,
     ondismiss,
     onsingle,
@@ -82,8 +83,8 @@
      * `onpicture` hears how many of the capture's pictures are taken.
      */
     before?: (r: PublishRequest, onpicture: (done: number, total: number) => void) => Promise<void>;
-    /** Google's map is being captured, which leaving Publish stops. */
-    capturing?: boolean;
+    /** What is being captured of Google's map, which leaving Publish stops; null when nothing is. */
+    captureNote?: string | null;
     /** Frames the map on an area. */
     onshow: (e: Extent) => void;
     ondismiss: () => void;
@@ -139,6 +140,7 @@
   /** How far the pages being made are, and when their work began. */
   let progress = $state.raw<JobProgress | null>(null);
   let startedAt = $state<number | null>(null);
+  const capturing = $derived(captureNote !== null);
   let preview = $state.raw<PrintPreview | null>(null);
   /** The areas the previewed file was made from, to name its pages. */
   let previewAreas = $state.raw<PrintArea[]>([]);
@@ -753,7 +755,13 @@
       </button>
     </div>
     {#if stage === 'preparing'}
-      <div class="sheets"><div class="pub-updating"><JobProgressRow name="Making the pages" {progress} {startedAt} /></div></div>
+      <div class="sheets"><div class="pub-updating"><JobProgressRow
+          name="Making the pages"
+          {progress}
+          {startedAt}
+          detail={captureNote}
+          paused={captureNote === PAUSED}
+        /></div></div>
     {:else if (stage === 'preview' || stage === 'saving') && preview && pageSvg}
       <div class="sheets">
         {#key imageUrl}

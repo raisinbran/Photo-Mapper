@@ -1531,11 +1531,13 @@ async fn remove_print_logo(app: tauri::AppHandle) -> CmdResult<()> {
 
 /// Composes the page from the library as it is now (refusing it if anything differs from what
 /// the window showed) and keeps the PDF for saving. A newer page replaces an older one. Refused
-/// while another page is being made or saved.
+/// while another page is being made or saved. `progress` hears how much of the work is done, as
+/// for `prepare_publish`.
 #[tauri::command]
 async fn prepare_print(
     app: tauri::AppHandle,
     request: print::job::PrintRequest,
+    progress: Channel<print::progress::Progress>,
 ) -> CmdResult<PrintPreview> {
     let grant = {
         let state = app.state::<AppState>();
@@ -1553,13 +1555,15 @@ async fn prepare_print(
         let mut draft = print::job::draft(&*lock(&state)?, &request)?;
         set_logo(&state, &mut draft, &request.items)?;
         set_pictures(&state, &mut draft, &request.items)?;
+        let meter = Meter::new(move |p| {
+            let _ = progress.send(p);
+        });
+        meter.expect(draft.scenes.len() * print::progress::PAGE + print::progress::LAST);
         let check = match (&request.imagery, grant) {
-            (Some(choice), Some(grant)) => {
-                add_imagery(&state, &mut draft, choice, grant, &Meter::silent())?
-            }
+            (Some(choice), Some(grant)) => add_imagery(&state, &mut draft, choice, grant, &meter)?,
             _ => Vec::new(),
         };
-        keep_print(&state, draft.render()?, check)
+        keep_print(&state, draft.render_with(&meter)?, check)
     })
     .await
     .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
