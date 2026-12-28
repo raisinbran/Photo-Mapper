@@ -5,8 +5,9 @@
     boxBetween,
     extentOf,
     MIN_DRAW_PX,
+    halfTurn,
     rectOf,
-    resized,
+    resizedTurned,
     shifted,
     type AreaHost,
     type Handle,
@@ -22,6 +23,7 @@
     busy,
     onselect,
     onchange,
+    onturn,
     ondraw,
     oncanceldraw,
   }: {
@@ -35,6 +37,7 @@
     busy: boolean;
     onselect: (id: number) => void;
     onchange: (area: PrintArea, extent: Extent) => void;
+    onturn: (area: PrintArea, bearing: number) => void;
     ondraw: (extent: Extent) => void;
     oncanceldraw: () => void;
   } = $props();
@@ -48,16 +51,20 @@
   type Sketch = { pointer: number; from: Pt; rect: Rect };
   let drag = $state<Drag | null>(null);
   let sketch = $state<Sketch | null>(null);
+  /** A drag of the turn handle: `from` is the pointer's direction from the frame's middle. */
+  type Twist = { pointer: number; id: number; middle: Pt; from: number; start: number; bearing: number };
+  let twist = $state<Twist | null>(null);
   let layer = $state<HTMLDivElement>();
 
   function cancel() {
     drag = null;
     sketch = null;
+    twist = null;
   }
 
   /** A pointer lost or cancelled ends its own drag, never another one. */
   function lose(e: PointerEvent) {
-    if (drag?.pointer === e.pointerId || sketch?.pointer === e.pointerId) cancel();
+    if (drag?.pointer === e.pointerId || sketch?.pointer === e.pointerId || twist?.pointer === e.pointerId) cancel();
   }
 
   // Bumped on every view change so the frames follow the map.
@@ -84,7 +91,7 @@
   });
 
   /** A new drag starts only with no other under way, on a settled map, with nothing being saved. */
-  const canStart = (e: PointerEvent) => e.button === 0 && !drag && !sketch && !busy && !!host && !host.moving();
+  const canStart = (e: PointerEvent) => e.button === 0 && !drag && !sketch && !twist && !busy && !!host && !host.moving();
 
   const rects = $derived.by(() => {
     void tick;
@@ -113,7 +120,8 @@
     const p = point(e);
     const dx = p.x - drag.from.x;
     const dy = p.y - drag.from.y;
-    drag.rect = drag.handle === 'move' ? shifted(drag.start, dx, dy) : resized(drag.start, drag.handle, dx, dy);
+    const turn = areas.find((x) => x.id === drag!.id)?.bearing ?? 0;
+    drag.rect = drag.handle === 'move' ? shifted(drag.start, dx, dy) : resizedTurned(drag.start, drag.handle, dx, dy, turn);
   }
 
   /** Ends only the drag this pointer started, and saves the box where the pointer was let go. */
@@ -140,6 +148,12 @@
       ArrowUp: [0, -step],
       ArrowDown: [0, step],
     };
+    if ((e.key === '[' || e.key === ']') && !busy && !drag && !sketch && !twist) {
+      e.preventDefault();
+      onselect(a.id);
+      onturn(a, halfTurn(a.bearing + (e.key === '[' ? -TURN_STEP : TURN_STEP)));
+      return;
+    }
     const d = by[e.key];
     const r = rects.get(a.id);
     if (!d || !r || !host || busy || drag || sketch || host.moving()) return;
@@ -147,10 +161,40 @@
     onselect(a.id);
     if (e.altKey) {
       if (a.scale !== null) return;
-      onchange(a, extentOf(resized(r, 'se', d[0], d[1]), host));
+      onchange(a, extentOf(resizedTurned(r, 'se', d[0], d[1], a.bearing), host));
     } else {
       onchange(a, extentOf(shifted(r, d[0], d[1]), host));
     }
+  }
+
+  /** Which way the pointer is from `middle`, in degrees clockwise. */
+  const direction = (p: Pt, middle: Pt) => (Math.atan2(p.y - middle.y, p.x - middle.x) * 180) / Math.PI;
+
+  function grabTurn(e: PointerEvent, a: PrintArea) {
+    const r = rects.get(a.id);
+    if (!canStart(e) || !r) return;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    const middle = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    twist = { pointer: e.pointerId, id: a.id, middle, from: direction(point(e), middle), start: a.bearing, bearing: a.bearing };
+  }
+
+  /** Follows the turn in whole degrees; Shift holds it to steps. */
+  function followTurn(e: PointerEvent) {
+    if (!twist || e.pointerId !== twist.pointer) return;
+    const by = direction(point(e), twist.middle) - twist.from;
+    if (by === 0) return;
+    const to = twist.start + by;
+    twist.bearing = halfTurn(e.shiftKey ? Math.round(to / TURN_STEP) * TURN_STEP : Math.round(to));
+  }
+
+  function releaseTurn(e: PointerEvent) {
+    if (!twist || e.pointerId !== twist.pointer) return;
+    followTurn(e);
+    const t = twist;
+    twist = null;
+    const a = areas.find((x) => x.id === t.id);
+    if (a && t.bearing !== t.start) onturn(a, t.bearing);
   }
 
   function startSketch(e: PointerEvent) {
@@ -177,12 +221,14 @@
 
   function onkey(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
-    if (sketch || drag) cancel();
+    if (sketch || drag || twist) cancel();
     else if (drawing) oncanceldraw();
   }
 
   const HANDLES: Handle[] = ['nw', 'ne', 'sw', 'se'];
-  const style = (r: Rect) => `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`;
+  const TURN_STEP = 5;
+  const style = (r: Rect, turn = 0) =>
+    `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px${turn ? `;transform:rotate(${turn}deg)` : ''}`;
 </script>
 
 <svelte:window onkeydown={onkey} />
@@ -201,7 +247,7 @@
           class="frame"
           class:chosen={a.id === selectedId}
           class:left-out={!a.included}
-          style={style(r)}
+          style={style(r, twist?.id === a.id ? twist.bearing : a.bearing)}
         >
           {#each ['top', 'right', 'bottom', 'left'] as edge (edge)}
             <div class="edge {edge}" role="presentation" onpointerdown={(e) => grab(e, a, 'move')} onpointermove={follow} onpointerup={release} onpointercancel={lose}
@@ -210,7 +256,7 @@
           <button
             class="tag"
             aria-pressed={a.id === selectedId}
-            aria-label={`Area ${i + 1}, ${a.name}${a.included ? '' : ', left out'}. Arrow keys move it${a.scale === null ? '; Alt with arrow keys resizes it' : ''}.`}
+            aria-label={`Area ${i + 1}, ${a.name}${a.included ? '' : ', left out'}. Arrow keys move it${a.scale === null ? '; Alt with arrow keys resizes it' : ''}; [ and ] turn it.`}
             onpointerdown={(e) => grab(e, a, 'move')}
             onpointermove={follow}
             onpointerup={release}
@@ -221,6 +267,19 @@
           >
             {i + 1}. {a.name}
           </button>
+          {#if a.id === selectedId}
+            <div
+              class="turn"
+              role="presentation"
+              aria-hidden="true"
+              title="Drag to turn; hold Shift for 5° steps"
+              onpointerdown={(e) => grabTurn(e, a)}
+              onpointermove={followTurn}
+              onpointerup={releaseTurn}
+              onpointercancel={lose}
+              onlostpointercapture={lose}
+            ></div>
+          {/if}
           {#if a.id === selectedId && a.scale === null}
             {#each HANDLES as h (h)}
               <div
@@ -331,6 +390,19 @@
   .tag:focus-visible {
     outline: 2px solid var(--color-focus);
     outline-offset: 2px;
+  }
+  .turn {
+    position: absolute;
+    left: 50%;
+    top: -30px;
+    width: 14px;
+    height: 14px;
+    margin-left: -7px;
+    border: 2px solid var(--color-accent);
+    border-radius: 50%;
+    background: var(--color-surface-raised);
+    pointer-events: auto;
+    cursor: grab;
   }
   .handle {
     position: absolute;

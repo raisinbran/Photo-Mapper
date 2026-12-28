@@ -18,6 +18,7 @@ const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
   landscape: true,
   margin: '0.5in',
   scale: null,
+  bearing: 0,
   included: true,
   revision: 1,
   ...over,
@@ -47,7 +48,7 @@ function host(level = true) {
 type Props = ComponentProps<typeof AreaOverlay>;
 /** Mounts the overlay; `live` changes its host, areas, drawing and busy props after mounting. */
 function mountOverlay(props: Partial<Props> = {}) {
-  const calls = { onselect: vi.fn(), onchange: vi.fn(), ondraw: vi.fn(), oncanceldraw: vi.fn() };
+  const calls = { onselect: vi.fn(), onchange: vi.fn(), onturn: vi.fn(), ondraw: vi.fn(), oncanceldraw: vi.fn() };
   const live = {
     host: box<AreaHost | null>(props.host === undefined ? host().h : props.host),
     areas: box(props.areas ?? [area(1)]),
@@ -251,5 +252,23 @@ describe('AreaOverlay', () => {
     const calls = mountOverlay({ drawing: true });
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     expect(calls.oncanceldraw).toHaveBeenCalledOnce();
+  });
+});
+
+describe('turned areas', () => {
+  it('draws the frame turned, and the turn handle and [ ] keys change the turn', () => {
+    // The frame spans (100, 100) to (300, 200), so its middle is (200, 150).
+    const { onturn, onchange } = mountOverlay({ areas: [area(1, { bearing: 30 })], selectedId: 1 });
+    expect(q('.frame').getAttribute('style')).toContain('rotate(30deg)');
+    const handle = q('.turn');
+    pointer(handle, 'pointerdown', 200, 80);
+    pointer(handle, 'pointermove', 270, 150);
+    flushSync();
+    expect(q('.frame').getAttribute('style')).toContain('rotate(120deg)');
+    pointer(handle, 'pointerup', 270, 150);
+    expect(onturn).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1 }), 120);
+    q('.tag').dispatchEvent(new KeyboardEvent('keydown', { key: '[', bubbles: true }));
+    expect(onturn).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1 }), 25);
+    expect(onchange).not.toHaveBeenCalled();
   });
 });

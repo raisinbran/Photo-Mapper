@@ -4,7 +4,19 @@
 
 Follow [Scribe's design guide](https://github.com/raisinbran/scrb/blob/main/docs/design/scribe-design-guide.md), based on its documented 2026-11-20 baseline, and [theme tokens](https://github.com/raisinbran/scrb/blob/main/apps/desktop/src/ui/theme/tokens.css). The guide explicitly distinguishes pending tooltip changes from implemented behavior; this app adopts immediate, theme-matched tooltips as the desired behavior rather than copying the old delay. Reuse patterns and, only if reuse rights are confirmed, shared implementation. Do not carry over recording-specific UI.
 
-Use one tonal visual language, Light/Dark/System (System default), blue for selection and focus (#0077b6 under white text in Light, #0070ad for text; #20b8f0 under dark text in Dark; the app icon has its own colors, in `src-tauri/icon-src/`), semantic status colors, AA text contrast, system fonts, sentence case, 4px spacing grid, 8px card gaps, 16px shared card padding, 10px panel and 6px control radii, 30px aligned controls, and visible keyboard focus. Only design tokens may contain UI colors; both themes have matching token names. Provider cartography and photo pixels are exceptions, not new app color tokens. Target 1280x720 and larger. At narrow widths collapse the 160px labeled sidebar to icons with accessible names and immediate tooltips, following Scribe's roughly 1000px threshold. Preserve a usable list/map content area. The map itself is a deliberate full-width workspace exception to Scribe's ordinary content width cap.
+Use one tonal visual language, Light/Dark/System (System default), blue for selection and focus (#0077b6 under white text in Light, #0070ad for text; #20b8f0 under dark text in Dark; the app icon has its own colors, in `src-tauri/icon-src/`), semantic status colors, AA text contrast, system fonts, sentence case, 10px panel and 6px control radii, and visible keyboard focus. Spacing and control size are under "Equal options, equal sizes". Only design tokens may contain UI colors; both themes have matching token names. Provider cartography and photo pixels are exceptions, not new app color tokens. Target 1280x720 and larger. At narrow widths collapse the 160px labeled sidebar to icons with accessible names and immediate tooltips, following Scribe's roughly 1000px threshold. Preserve a usable list/map content area. The map itself is a deliberate full-width workspace exception to Scribe's ordinary content width cap.
+
+## Options, not one-time exceptions
+
+Owner rule, 2026-12-28: "Avoid one-time exceptions if possible. If one item needs different handling, make it an option with a sensible default."
+
+How it fits with other rules (agent note, not the owner's words): a difference in styling is an option too, made as a variant of the shared component or token with a default, never as a change on one screen (Scribe's "No per-screen overrides"). Differences this guide already states, such as the Map screen's layout, are standing design, not one-time exceptions.
+
+## Equal options, equal sizes
+
+Owner rule, 2026-12-28: "Options of equal standing on the same screen or menu use the same text size, control size and spacing."
+
+The shared values: a 4px spacing grid, 8px card gaps, 16px shared card padding and 30px aligned controls.
 
 ## Shell and screens
 

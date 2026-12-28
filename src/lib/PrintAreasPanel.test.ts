@@ -35,6 +35,7 @@ const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
   landscape: true,
   margin: '0.5in',
   scale: null,
+  bearing: 0,
   included: true,
   revision: id * 10,
   ...over,
@@ -49,7 +50,6 @@ const file: PrintPreview = {
   suggestedName: 'Site.pdf',
   bytes: 4096,
   pages: 3,
-  checkPages: [],
 };
 const still: CameraState = { moving: false, bearing: 0, pitch: 0, bounds: { west: 10, south: 20, east: 11, north: 21 } };
 
@@ -116,6 +116,7 @@ describe('PrintAreasPanel', () => {
       landscape: false,
       margin: '0.5in',
       scale: null,
+      bearing: 0,
       included: true,
     });
     expect(m.listPrintSets).toHaveBeenCalledTimes(2);
@@ -185,7 +186,7 @@ describe('PrintAreasPanel', () => {
       photos: [{ id: 5, lon: 0.5, lat: 0.5 }],
       drawings: [],
       imagery: { source: 'usgs', planPrints: false },
-      items: { count: true, dateRange: false, printed: null, revised: null, caption: null, logo: null, places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' } },
+      items: { count: true, dateRange: false, printed: null, revised: null, caption: null, logo: null, places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' }, pictures: true },
     }, expect.any(Function));
     expect(text()).toContain('Page 1 of 3: Key page');
     expect(text()).toContain('Viewed 0 of 3 pages.');

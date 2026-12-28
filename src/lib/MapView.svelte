@@ -13,8 +13,7 @@
   import { tooltip } from './tooltip';
   import MapControls from './MapControls.svelte';
   import { wrapBearing } from './turn';
-  import type { Located } from './geo';
-  import { percentile, type Bounds } from './geo';
+  import { percentile, pointBounds, type Bounds, type Located } from './geo';
   import StackPopover from './StackPopover.svelte';
   import MapCredit from './MapCredit.svelte';
   import { api } from './api';
@@ -30,6 +29,7 @@
   import { basemapChoices, basemapInfo, embedLat, embedNudge, embedSettle, embedView, embedViewAt, googleMaxZoom, keyedService, labelsUrl, layerIsCurrent, parseTileUrl, permits, shownBasemap as shownFor,
     tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type GoogleMap, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
+  import { frameFor, uprightBounds } from './printJob';
   import type { AreaHost } from './printAreas';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
@@ -312,7 +312,7 @@
   /** Degrees the map is turned, for the compass. */
   let bearing = $state(0);
   const GOOGLE_NO_TURN = "Nonfunctional: Google's map can't be turned.";
-  const PUBLISH_NO_TURN = 'Nonfunctional: the page is published north up.';
+  const PUBLISH_NO_TURN = 'Nonfunctional: sheet areas are placed north up; turn each area instead.';
   /** Why the map can't be turned now, or null. Google's page under the map only moves and scales. */
   const turnLocked = $derived(online && credit.embed ? GOOGLE_NO_TURN : turnable ? null : PUBLISH_NO_TURN);
 
@@ -574,15 +574,6 @@
     };
   }
 
-  function dataBounds(list: Located[]): [[number, number], [number, number]] {
-    const lons = list.map((a) => a.lon);
-    const lats = list.map((a) => a.lat);
-    return [
-      [Math.min(...lons), Math.min(...lats)],
-      [Math.max(...lons), Math.max(...lats)],
-    ];
-  }
-
   function applyPalette() {
     if (!map) return;
     map.setPaintProperty('background', 'background-color', cssVar('--color-card-inset'));
@@ -745,7 +736,7 @@
         // With nothing to frame, the whole world; bounds, when there are some, win over these.
         center: [0, 20],
         zoom: 1,
-        bounds: frame.length > 0 ? dataBounds(frame) : (drawingBounds(drawings) ?? undefined),
+        bounds: frame.length > 0 ? pointBounds(frame) : (drawingBounds(drawings) ?? undefined),
         fitBoundsOptions: { padding: 48, maxZoom: 15 },
         attributionControl: false,
         // Flat: it turns, but never tilts.
@@ -863,7 +854,7 @@
   $effect(() => {
     const list = frame;
     if (!loaded || !map || list === initialFrame) return;
-    if (list.length > 0) fitBox(dataBounds(list));
+    if (list.length > 0) fitBox(pointBounds(list));
   });
 
   $effect(() => {
@@ -934,12 +925,17 @@
   export function camera(): CameraState | null {
     if (!map || !loaded) return null;
     const b = map.getBounds();
+    const turned = Math.abs(map.getBearing()) > 1e-9;
+    const box = map.getContainer();
+    const c = map.getCenter();
     return {
       // A still map that has yet to settle would be published, then moved, then published again.
       moving: map.isMoving() || (embedShown !== null && embedSettling),
       bearing: map.getBearing(),
       pitch: map.getPitch(),
-      bounds: { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() },
+      bounds: turned
+        ? uprightBounds({ lng: c.lng, lat: c.lat, zoom: map.getZoom(), width: box.clientWidth, height: box.clientHeight })
+        : { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() },
     };
   }
 
@@ -976,15 +972,32 @@
   /** Frames every photo on the map now. */
   export function fitPoints() {
     personMoves();
-    if (points.length > 0) fitBox(dataBounds(points), 24);
+    if (points.length > 0) fitBox(pointBounds(points), 24);
   }
 
-  /** Takes the map's new size now, then shows a box in the whole of it at once, north up. */
-  export function fitView(b: Bounds) {
+  /** Why the map can't be turned now, or null when it can. */
+  export function turnWhyNot(): string | null {
+    return turnLocked;
+  }
+
+  /** Turns the map by `step` degrees, or back to north up when `step` is null. */
+  export function turnBy(step: number | null) {
+    if (map) turnTo(step === null ? 0 : map.getBearing() + step, true);
+  }
+
+  /** Takes the map's new size now, then shows a box in the whole of it at once, turned to `to`. */
+  export function fitView(b: Bounds, to = 0) {
     if (!map) return;
     map.resize();
     embedNudged = false;
-    map.fitBounds([[b.west, b.south], [b.east, b.north]], { padding: 0, duration: 0 });
+    if (Math.abs(to) < 1e-9) {
+      map.fitBounds([[b.west, b.south], [b.east, b.north]], { padding: 0, duration: 0 });
+      return;
+    }
+    // MapLibre would zoom out to hold the box's corners; the turned page wants the box's own size.
+    const box = map.getContainer();
+    const f = frameFor(b, box.clientWidth, box.clientHeight);
+    map.jumpTo({ center: [f.lng, f.lat], zoom: f.zoom, bearing: to });
   }
 
   /** Keeps the view as it is now; the returned function puts it back. */

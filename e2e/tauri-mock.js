@@ -61,7 +61,7 @@
         token: calls.filter((c) => c.cmd === 'prepare_print').length,
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="#fff"/><rect x="36" y="80" width="${w - 72}" height="${h - 150}" fill="#dde6ea" stroke="#333"/><text x="36" y="60" font-size="20">${request.title}</text></svg>`,
         widthPt: w, heightPt: h, summary: { photos: request.photos.length, paths: 0, mapBox: [0, 0, 1, 1], scaleBarM: 100 },
-        suggestedName: 'map.pdf', bytes: 2048, pages: 1, checkPages: [],
+        suggestedName: 'map.pdf', bytes: 2048, pages: 1,
       };
     },
     // The test drives it through window.__pm.making: report() sends progress, finish() answers.

@@ -180,29 +180,63 @@ pub fn plans(scenes: &[Scene], dpi: f64, max_side: u32) -> Vec<PagePlan> {
         .collect()
 }
 
-/// A place as a fraction of the Web Mercator world: x east from 180° W, y south from the top.
-fn world(lon: f64, lat: f64) -> [f64; 2] {
-    let lat = lat.clamp(-85.051_128_78, 85.051_128_78).to_radians();
+/// A place as a fraction of the Web Mercator world: x east from 180° W, y south from the top,
+/// with latitude held within `max_lat`.
+fn world(lon: f64, lat: f64, max_lat: f64) -> [f64; 2] {
+    let lat = lat.clamp(-max_lat, max_lat).to_radians();
     [
         (lon + 180.0) / 360.0,
         (1.0 - (std::f64::consts::FRAC_PI_4 + lat / 2.0).tan().ln() / std::f64::consts::PI) / 2.0,
     ]
 }
 
-/// Edges as world fractions: west, north, east, south.
+/// A page's edges as world fractions: west, north, east, south. The map ends at 85°.
 fn edges(west: f64, south: f64, east: f64, north: f64) -> [f64; 4] {
-    let [x0, y0] = world(west, north);
-    let [x1, y1] = world(east, south);
+    let [x0, y0] = world(west, north, 85.051_128_78);
+    let [x1, y1] = world(east, south, 85.051_128_78);
     [x0, y0, x1, y1]
+}
+
+/// A picture's edges as world fractions. Zoomed far out, a picture reaches past the end of the
+/// map, so its latitudes are not held at 85° (y then runs below 0 or above 1).
+fn picture_edges(at: &Bounds) -> [f64; 4] {
+    let [x0, y0] = world(at.west, at.north, 89.999);
+    let [x1, y1] = world(at.east, at.south, 89.999);
+    [x0, y0, x1, y1]
+}
+
+/// The part of the page (first and last column, first and last row), in pixels.
+type Span = [u32; 4];
+
+/// The part two spans share, if any.
+fn shared(a: &Span, b: &Span) -> Option<Span> {
+    let s = [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ];
+    (s[0] <= s[2] && s[1] <= s[3]).then_some(s)
+}
+
+/// A copy of the page's pixels in `span`.
+fn copy_of(canvas: &RgbImage, [x0, y0, x1, y1]: Span) -> RgbImage {
+    image::imageops::crop_imm(canvas, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image()
 }
 
 /// Draws `shot`, which shows `at`, into `canvas`, which shows `page`. Each page pixel the picture
 /// covers takes the picture's colour there (bilinear); the rest is left as it was. Returns the
-/// page pixels covered (first and last column, first and last row), or `None` when the picture
-/// misses the page.
-fn paint(canvas: &mut RgbImage, page: &PagePlan, shot: &RgbImage, at: &Bounds) -> Option<[u32; 4]> {
+/// page pixels covered, or `None` when the picture misses the page. `before` sees the page and
+/// those pixels just before they are drawn.
+fn paint(
+    canvas: &mut RgbImage,
+    page: &PagePlan,
+    shot: &RgbImage,
+    at: &Bounds,
+    before: impl FnOnce(&RgbImage, Span),
+) -> Option<Span> {
     let [px0, py0, px1, py1] = edges(page.west, page.south, page.east, page.north);
-    let [mut cx0, cy0, mut cx1, cy1] = edges(at.west, at.south, at.east, at.north);
+    let [mut cx0, cy0, mut cx1, cy1] = picture_edges(at);
     // The copy of the picture nearest the page, so both sides of the 180° meridian line up.
     let shift = (((px0 + px1) - (cx0 + cx1)) / 2.0).round();
     cx0 += shift;
@@ -219,6 +253,8 @@ fn paint(canvas: &mut RgbImage, page: &PagePlan, shot: &RgbImage, at: &Bounds) -
     if i1 < f64::from(i0) || j1 < f64::from(j0) {
         return None;
     }
+    let span = [i0, j0, i1 as u32, j1 as u32];
+    before(canvas, span);
     let texel = |x: i64, y: i64| -> [f64; 3] {
         let x = x.clamp(0, i64::from(shot.width()) - 1) as u32;
         let y = y.clamp(0, i64::from(shot.height()) - 1) as u32;
@@ -243,12 +279,11 @@ fn paint(canvas: &mut RgbImage, page: &PagePlan, shot: &RgbImage, at: &Bounds) -
             canvas.put_pixel(i, j, image::Rgb([mix(0), mix(1), mix(2)]));
         }
     }
-    Some([i0, j0, i1 as u32, j1 as u32])
+    Some(span)
 }
 
-/// Whether `rects` (first and last column, first and last row, as `paint` returns) together
-/// cover every pixel of a `w` by `h` picture.
-fn covers(rects: &[[u32; 4]], w: u32, h: u32) -> bool {
+/// Whether `rects` (as `paint` returns) together cover every pixel of a `w` by `h` picture.
+fn covers(rects: &[Span], w: u32, h: u32) -> bool {
     let cuts = |a: usize, b: usize, end: u32| {
         let mut v: Vec<u32> = vec![0, end];
         v.extend(rects.iter().flat_map(|r| [r[a], r[b] + 1]));
@@ -277,14 +312,19 @@ fn shows_credit(bar: &RgbImage) -> bool {
     items.len() >= 3 && items.iter().any(|(a, b)| b - a >= 4 * bar.height())
 }
 
-/// Whether a picture is nearly one colour, as Google's map is when it has not drawn (or shows an
-/// error or a blank page), and as open water or empty land can also be. Such pages are flagged for
-/// the person to check, not refused.
-fn looks_blank(shot: &RgbImage) -> bool {
+/// Most that a colour may differ, in each of red, green and blue, and still be the same colour.
+const SAME_COLOUR: u8 = 10;
+/// The grey of Google's page where its map has not drawn.
+const NOT_DRAWN: [u8; 3] = [229, 227, 223];
+
+fn same_colour(a: &[u8; 3], b: &[u8; 3], within: u8) -> bool {
+    (0..3).all(|k| a[k].abs_diff(b[k]) <= within)
+}
+
+/// The one colour nearly all of a picture has, as Google's map has where it has not drawn, and as
+/// open water or empty land also has. `None` for a picture with detail in it.
+fn flat_colour(shot: &RgbImage) -> Option<[u8; 3]> {
     let (w, h) = shot.dimensions();
-    if w == 0 || h == 0 {
-        return true;
-    }
     let step = |n: u32| (n / 64).max(1);
     let samples: Vec<[u8; 3]> = (0..h)
         .step_by(step(h) as usize)
@@ -294,14 +334,25 @@ fn looks_blank(shot: &RgbImage) -> bool {
     let median = |k: usize| {
         let mut v: Vec<u8> = samples.iter().map(|p| p[k]).collect();
         v.sort_unstable();
-        v[v.len() / 2]
+        v.get(v.len() / 2).copied()
     };
-    let m = [median(0), median(1), median(2)];
+    let m = [median(0)?, median(1)?, median(2)?];
     let near = samples
         .iter()
-        .filter(|p| (0..3).all(|k| p[k].abs_diff(m[k]) <= 10))
+        .filter(|p| same_colour(p, &m, SAME_COLOUR))
         .count();
-    near * 100 >= samples.len() * 97
+    (near * 100 >= samples.len() * 97).then_some(m)
+}
+
+/// Whether two pictures of the same place show the same map there: at least half of it has the
+/// same colours. Where a map has not drawn beside one that has, next to none of it does.
+fn agree(a: &RgbImage, b: &RgbImage) -> bool {
+    let same = a
+        .pixels()
+        .zip(b.pixels())
+        .filter(|(p, q)| same_colour(&p.0, &q.0, SAME_COLOUR))
+        .count();
+    same * 2 >= a.pixels().len()
 }
 
 /// A 16 by 16 grey copy of a picture, to tell whether two pictures show the same thing.
@@ -321,9 +372,11 @@ fn alike(a: &[u8], b: &[u8]) -> bool {
 
 /// Whether two pictures show places at least a quarter of a picture apart.
 fn apart(a: &Bounds, b: &Bounds) -> bool {
-    let [ax0, ay0, ax1, ay1] = edges(a.west, a.south, a.east, a.north);
-    let [bx0, by0, bx1, by1] = edges(b.west, b.south, b.east, b.north);
-    let dx = ((ax0 + ax1) - (bx0 + bx1)).abs() / 2.0;
+    let [ax0, ay0, ax1, ay1] = picture_edges(a);
+    let [bx0, by0, bx1, by1] = picture_edges(b);
+    // The world repeats east to west: pictures one world apart show the same place.
+    let dx = ((ax0 + ax1) - (bx0 + bx1)).abs() / 2.0 % 1.0;
+    let dx = dx.min(1.0 - dx);
     let dy = ((ay0 + ay1) - (by0 + by1)).abs() / 2.0;
     dx > (ax1 - ax0) / 4.0 || dy > (ay1 - ay0) / 4.0
 }
@@ -652,6 +705,15 @@ fn combine(lines: &[Line]) -> Result<Option<MapCredit>, String> {
     }))
 }
 
+/// Said when a picture of `page` (from 0) was taken before Google's map had drawn.
+fn not_drawn(page: usize) -> String {
+    format!(
+        "Google's map did not finish drawing part of page {}, so no PDF was made. Check the \
+         network connection, then try again.",
+        page + 1
+    )
+}
+
 /// Whether two pictures of one view show no more than stray differences: fewer than one pixel in a
 /// thousand has changed. One map tile still to come changes far more than that.
 fn still(a: &RgbImage, b: &RgbImage) -> bool {
@@ -674,13 +736,83 @@ struct Look {
     looks: u32,
 }
 
-/// The page being drawn: its imagery so far, the parts pictures covered, and the credit lines
-/// seen for it.
+/// Most that the preview's page may be zoomed in from the one its pictures were taken for before new
+/// ones are taken.
+const MOST_ENLARGED: f64 = 1.25;
+
+/// A picture kept to draw the page again once the map has moved a little. Kept as it was taken:
+/// compressing it would make every capture slower.
+struct Kept {
+    at: Bounds,
+    shot: RgbImage,
+    line: Line,
+    flat: Option<[u8; 3]>,
+}
+
+/// The page being drawn: its imagery so far, the parts pictures covered, the one colour each of
+/// them has if it has only one, and the credit lines seen for it.
 struct Current {
     page: usize,
     canvas: RgbImage,
-    covered: Vec<[u32; 4]>,
+    covered: Vec<Span>,
+    flat: Vec<Option<[u8; 3]>>,
     lines: Vec<Line>,
+}
+
+impl Current {
+    fn new(page: usize, plan: &PagePlan) -> Current {
+        Current {
+            page,
+            canvas: RgbImage::from_pixel(plan.width, plan.height, image::Rgb(WHITE)),
+            covered: Vec::new(),
+            flat: Vec::new(),
+            lines: Vec::new(),
+        }
+    }
+
+    fn add_line(&mut self, line: &Line) {
+        if !self.lines.iter().any(|kept| kept.same_as(line)) {
+            self.lines.push(line.clone());
+        }
+    }
+
+    /// The page's imagery and credit lines, once its pictures cover it all and hold a map.
+    fn finish(self) -> Result<(Jpeg, Vec<Line>), String> {
+        let Current {
+            page,
+            canvas,
+            covered,
+            flat,
+            lines,
+        } = self;
+        if !covers(&covered, canvas.width(), canvas.height()) {
+            return Err(format!(
+                "Google's map did not cover all of page {}: the map could not be moved over \
+                 part of it, or the window changed. Make the pages again.",
+                page + 1
+            ));
+        }
+        // With no drawn picture beside them to tell by, pictures that are all the grey Google
+        // shows before its map draws hold no map. Any other one colour is water or empty land.
+        if flat
+            .iter()
+            .all(|c| c.is_some_and(|c| same_colour(&c, &NOT_DRAWN, 3)))
+        {
+            return Err(format!(
+                "Google's map was plain grey over all of page {}: it did not draw, or has \
+                 nothing to show there. Try again, or untick \"Include the map imagery\".",
+                page + 1
+            ));
+        }
+        Ok((super::imagery::encode(&canvas)?, lines))
+    }
+}
+
+/// One picture taken: where, a small grey copy of it, and whether it is nearly one colour.
+struct Seen {
+    at: Bounds,
+    thumb: Vec<u8>,
+    flat: bool,
 }
 
 /// The pages of one print over Google's map and the pictures taken for them so far, page by page,
@@ -696,11 +828,10 @@ pub struct Session {
     done: Vec<Option<(Jpeg, Vec<Line>)>>,
     current: Option<Current>,
     captures: usize,
-    /// Pages (from 0) with a picture that may not show Google's map.
-    uncertain: Vec<usize>,
-    /// Where each picture so far was taken, with a small grey copy of it.
-    seen: Vec<(Bounds, Vec<u8>)>,
+    seen: Vec<Seen>,
     look: Option<Look>,
+    /// The pictures themselves, for a preview whose map may move a little; `None` for a file to save.
+    kept: Option<Vec<Kept>>,
 }
 
 impl Session {
@@ -714,10 +845,16 @@ impl Session {
             plans,
             current: None,
             captures: 0,
-            uncertain: Vec::new(),
             seen: Vec::new(),
             look: None,
+            kept: None,
         }
+    }
+
+    /// Keeps the pictures too, so the preview can be drawn again after a small move (see `moved`).
+    pub fn for_preview(mut self) -> Session {
+        self.kept = Some(Vec::new());
+        self
     }
 
     pub fn id(&self) -> u64 {
@@ -742,19 +879,27 @@ impl Session {
 
     /// Whether Google's map has finished drawing this view of `page`, so the picture can be added:
     /// its credit bar shows and the picture is the same as the last look at the view. Otherwise the
-    /// view is to be looked at again. After `MAX_LOOKS` the picture is taken as it is, for `add` to
-    /// check as ever, and its page is one for the person to check.
-    pub fn settled(&mut self, page: usize, shot: &RgbImage, at: Bounds, credit: &Credit) -> bool {
+    /// view is to be looked at again. After `MAX_LOOKS` a map that still changes is refused, and one
+    /// with no credit bar is left for `add` to refuse.
+    pub fn settled(
+        &mut self,
+        page: usize,
+        shot: &RgbImage,
+        at: Bounds,
+        credit: &Credit,
+    ) -> Result<bool, String> {
         let last = self.look.take().filter(|l| l.page == page && l.at == at);
         let looks = last.as_ref().map_or(0, |l| l.looks) + 1;
-        if shows_credit(&credit.0) && last.is_some_and(|l| still(&l.shot, shot)) {
-            return true;
+        let credited = shows_credit(&credit.0);
+        if credited && last.is_some_and(|l| still(&l.shot, shot)) {
+            return Ok(true);
         }
         if looks >= MAX_LOOKS {
-            if !self.uncertain.contains(&page) {
-                self.uncertain.push(page);
-            }
-            return true;
+            return if credited {
+                Err(not_drawn(page))
+            } else {
+                Ok(true)
+            };
         }
         self.look = Some(Look {
             page,
@@ -762,7 +907,7 @@ impl Session {
             shot: shot.clone(),
             looks,
         });
-        false
+        Ok(false)
     }
 
     /// Adds one picture of `page`: `shot` is the map's usable part, which shows `at`, and
@@ -770,8 +915,7 @@ impl Session {
     /// pictures show are all printed, as one credit (see `combine`). A page's pictures come together:
     /// moving on to another page finishes the one before. Refused when the place does not match
     /// the part of the window kept, misses the page, has nothing written at its foot (see `shows_credit`),
-    /// or shows what another place already showed (Google's map was then showing something else,
-    /// such as a consent or error page).
+    /// or is one colour where a picture beside it shows something else (its map had not drawn).
     pub fn add(
         &mut self,
         page: usize,
@@ -790,7 +934,7 @@ impl Session {
                  or smaller pages."
             ));
         }
-        let [x0, y0, x1, y1] = edges(at.west, at.south, at.east, at.north);
+        let [x0, y0, x1, y1] = picture_edges(&at);
         let [_, _, uw, uh] = self.frame.usable();
         let ratio = ((x1 - x0) / (y1 - y0)) / (uw / uh);
         if !(0.98..=1.02).contains(&ratio) {
@@ -807,100 +951,143 @@ impl Session {
                 page + 1
             ));
         }
-        let blank = looks_blank(shot);
-        let thumb = thumbnail(shot);
-        if !blank
-            && self
-                .seen
-                .iter()
-                .any(|(b, t)| apart(b, &at) && alike(t, &thumb))
-        {
-            return Err(
-                "Google's map showed the same picture for two different places, so it \
-                        was not showing the map (perhaps a sign-in, consent or error page). \
-                        Check Google's map in the window, then try again."
-                    .into(),
-            );
-        }
+        let flat = flat_colour(shot);
         if self.current.as_ref().is_some_and(|c| c.page != page) {
             self.finish_current()?;
         }
         if self.done[page].is_some() {
             return Err("That page's map was already captured. Make the pages again.".into());
         }
-        let current = self.current.get_or_insert_with(|| Current {
-            page,
-            canvas: RgbImage::from_pixel(plan.width, plan.height, image::Rgb(WHITE)),
-            covered: Vec::new(),
-            lines: Vec::new(),
-        });
-        let covered = paint(&mut current.canvas, &plan, shot, &at).ok_or_else(|| {
+        let current = self
+            .current
+            .get_or_insert_with(|| Current::new(page, &plan));
+        // Pictures beside each other share a strip of the map. What it showed before this picture,
+        // wherever this picture or the other one is a single colour.
+        let mut strips: Vec<(Span, RgbImage)> = Vec::new();
+        let (parts, flats) = (&current.covered, &current.flat);
+        let covered = paint(&mut current.canvas, &plan, shot, &at, |canvas, span| {
+            strips.extend(
+                parts
+                    .iter()
+                    .zip(flats)
+                    .filter(|(_, other)| flat.is_some() || other.is_some())
+                    .filter_map(|(part, _)| shared(part, &span))
+                    .map(|strip| (strip, copy_of(canvas, strip))),
+            );
+        })
+        .ok_or_else(|| {
             format!(
                 "A picture of Google's map was outside page {}. Make the pages again.",
                 page + 1
             )
         })?;
+        if strips
+            .iter()
+            .any(|(strip, was)| !agree(was, &copy_of(&current.canvas, *strip)))
+        {
+            return Err(not_drawn(page));
+        }
         current.covered.push(covered);
+        current.flat.push(flat);
         let line = Line::from(&credit);
-        if !current.lines.iter().any(|kept| kept.same_as(&line)) {
-            current.lines.push(line);
+        current.add_line(&line);
+        if let Some(kept) = &mut self.kept {
+            kept.push(Kept {
+                at,
+                shot: shot.clone(),
+                line,
+                flat,
+            });
         }
-        if blank && !self.uncertain.contains(&page) {
-            self.uncertain.push(page);
-        }
-        self.seen.push((at, thumb));
+        self.seen.push(Seen {
+            at,
+            thumb: thumbnail(shot),
+            flat: flat.is_some(),
+        });
         self.captures += 1;
         Ok(())
     }
 
     fn finish_current(&mut self) -> Result<(), String> {
-        if let Some(Current {
-            page,
-            canvas,
-            covered,
-            lines,
-        }) = self.current.take()
-        {
-            if !covers(&covered, canvas.width(), canvas.height()) {
-                return Err(format!(
-                    "Google's map did not cover all of page {}: the map could not be moved over \
-                     part of it, or the window changed. Make the pages again.",
-                    page + 1
-                ));
-            }
-            self.done[page] = Some((super::imagery::encode(&canvas)?, lines));
+        if let Some(current) = self.current.take() {
+            let page = current.page;
+            self.done[page] = Some(current.finish()?);
         }
         Ok(())
     }
 
-    /// Puts the captured imagery under each page, with Google's credit over it, and returns the pages
-    /// (from 0) with a picture that may not show Google's map, for the person to check. Refused
-    /// when the pages are no longer the ones captured, or a page is not wholly covered. The imagery
-    /// stays in the session, so the same pages with another title can be made without new pictures.
-    pub fn finish(
-        &mut self,
-        scenes: &mut [Scene],
-        dpi: f64,
-        max_side: u32,
-    ) -> Result<Vec<usize>, String> {
-        if plans(scenes, dpi, max_side) != self.plans {
+    /// Page `k` drawn again from the pictures kept, now that it shows `plan`: its imagery, and the
+    /// credit lines of the pictures that reach it. Refused when they do not cover it all, or it is
+    /// zoomed in past `MOST_ENLARGED`.
+    fn moved(&self, k: usize, plan: &PagePlan) -> Result<(Jpeg, Vec<Line>), String> {
+        let detail = |p: &PagePlan| f64::from(p.width) / (p.east - p.west);
+        if detail(plan) > detail(&self.plans[k]) * MOST_ENLARGED {
+            return Err(
+                "The map was zoomed in past Google's pictures. Make the page again.".into(),
+            );
+        }
+        let mut page = Current::new(k, plan);
+        for kept in self.kept.iter().flatten() {
+            if let Some(span) = paint(&mut page.canvas, plan, &kept.shot, &kept.at, |_, _| {}) {
+                page.covered.push(span);
+                page.flat.push(kept.flat);
+                page.add_line(&kept.line);
+            }
+        }
+        page.finish()
+    }
+
+    /// Whether pictures of different places all show the same thing, as when Google shows a sign-in,
+    /// consent or error page wherever its map is moved. Some matching pictures among others are
+    /// parts of the map that look the same, such as open sea, and so are pictures of one colour.
+    fn shows_one_thing(&self) -> bool {
+        let Some(first) = self.seen.first() else {
+            return false;
+        };
+        self.seen
+            .iter()
+            .all(|s| !s.flat && alike(&s.thumb, &first.thumb))
+            && self
+                .seen
+                .iter()
+                .any(|a| self.seen.iter().any(|b| apart(&a.at, &b.at)))
+    }
+
+    /// Puts the captured imagery under each page, with Google's credit over it. Refused when the
+    /// pages are no longer the ones captured, a page is not wholly covered or has no map drawn, or
+    /// every picture shows the same thing. The imagery stays in the session, so the same pages with
+    /// another title can be made without new pictures. For a preview, so can a page a little way off.
+    pub fn finish(&mut self, scenes: &mut [Scene], dpi: f64, max_side: u32) -> Result<(), String> {
+        let pages = plans(scenes, dpi, max_side);
+        if pages != self.plans && (self.kept.is_none() || pages.len() != self.plans.len()) {
             return Err(
                 "The pages changed while Google's map was being captured. Make the pages again."
                     .into(),
             );
         }
         self.finish_current()?;
-        for (scene, done) in scenes.iter_mut().zip(&self.done) {
-            let (jpeg, lines) = done.as_ref().ok_or(
+        if self.shows_one_thing() {
+            return Err(
+                "Google's map showed the same picture for every place, so it was not showing \
+                 the map (perhaps a sign-in, consent or error page). Check Google's map in the \
+                 window, then try again."
+                    .into(),
+            );
+        }
+        for (k, scene) in scenes.iter_mut().enumerate() {
+            let done = self.done[k].as_ref().ok_or(
                 "Google's map was not captured for every page. Make the pages again, and keep the \
                  map on screen until it is done.",
             )?;
-            scene.map_credit = combine(lines)?;
-            scene.backdrop = Some(jpeg.clone());
+            let (jpeg, lines) = if pages[k] == self.plans[k] {
+                done.clone()
+            } else {
+                self.moved(k, &pages[k])?
+            };
+            scene.map_credit = combine(&lines)?;
+            scene.backdrop = Some(jpeg);
         }
-        let mut uncertain = self.uncertain.clone();
-        uncertain.sort_unstable();
-        Ok(uncertain)
+        Ok(())
     }
 }
 
@@ -958,6 +1145,7 @@ mod tests {
                 margin_pt: 36.0,
             },
             extent,
+            bearing: 0.0,
             photos: Vec::new(),
             drawings: Vec::new(),
             outlines: Vec::new(),
@@ -1017,6 +1205,17 @@ mod tests {
         RgbImage::from_pixel(40, 20, image::Rgb(c))
     }
 
+    /// One colour with a line across it, so it is not nearly one colour.
+    fn lined(c: [u8; 3]) -> RgbImage {
+        let mut shot = solid(c);
+        for y in 0..20 {
+            for x in 4..7 {
+                shot.put_pixel(x, y, image::Rgb([c[0] / 2, c[1] / 2, c[2] / 2]));
+            }
+        }
+        shot
+    }
+
     /// A picture with detail in it, as real imagery has; `seed` makes it differ.
     fn textured(seed: u32) -> RgbImage {
         RgbImage::from_fn(80, 40, |x, y| {
@@ -1057,8 +1256,8 @@ mod tests {
         let [west, east] = halves();
         let flat = (RgbImage::from_pixel(600, 14, image::Rgb(WHITE)), 1.0);
         // Drawn alike twice, but with no credit bar: Google's page has not drawn yet.
-        assert!(!s.settled(0, &solid([229, 227, 223]), west, &flat));
-        assert!(!s.settled(0, &solid([229, 227, 223]), west, &flat));
+        assert!(!s.settled(0, &solid([229, 227, 223]), west, &flat).unwrap());
+        assert!(!s.settled(0, &solid([229, 227, 223]), west, &flat).unwrap());
         // One tile still to come, then drawn, then the same again.
         let mut part = textured(1);
         for y in 0..10 {
@@ -1066,24 +1265,27 @@ mod tests {
                 part.put_pixel(x, y, image::Rgb([229, 227, 223]));
             }
         }
-        assert!(!s.settled(0, &part, west, &plain()));
-        assert!(!s.settled(0, &textured(1), west, &plain()));
-        assert!(s.settled(0, &textured(1), west, &plain()));
+        let mut look = |shot: &RgbImage, at: Bounds| s.settled(0, shot, at, &plain()).unwrap();
+        assert!(!look(&part, west));
+        assert!(!look(&textured(1), west));
+        assert!(look(&textured(1), west));
         // Another view never settles on the last look at this one.
-        assert!(!s.settled(0, &textured(1), west, &plain()));
-        assert!(!s.settled(0, &textured(1), east, &plain()));
+        assert!(!look(&textured(1), west));
+        assert!(!look(&textured(1), east));
     }
 
     #[test]
-    fn a_view_that_never_settles_is_taken_in_the_end_for_the_person_to_check() {
+    fn a_view_that_never_settles_is_refused_in_the_end() {
         let mut s = session(plans(&[scene(strip_area())], 72.0, 4000));
         let at = halves()[0];
-        let n = (1..).find(|&i| s.settled(0, &textured(i), at, &plain()));
-        assert_eq!(n, Some(MAX_LOOKS));
-        assert_eq!(s.uncertain, vec![0]);
-        // Without the credit bar the picture is still refused.
+        for i in 1..MAX_LOOKS {
+            assert_eq!(s.settled(0, &textured(i), at, &plain()), Ok(false));
+        }
+        let err = s.settled(0, &textured(MAX_LOOKS), at, &plain());
+        assert!(err.unwrap_err().contains("did not finish drawing"));
+        // Without the credit bar the picture itself is refused, as a map that did not load.
         let flat = (RgbImage::from_pixel(600, 14, image::Rgb(WHITE)), 1.0);
-        while !s.settled(0, &textured(1), at, &flat) {}
+        while !s.settled(0, &textured(1), at, &flat).unwrap() {}
         assert!(s.add(0, &textured(1), at, flat).is_err());
     }
 
@@ -1140,8 +1342,8 @@ mod tests {
         let mut scenes = vec![scene(strip_area())];
         let mut s = session(plans(&scenes, 50.0, 4000));
         let [west, east] = halves();
-        s.add(0, &solid([200, 0, 0]), west, plain()).unwrap();
-        s.add(0, &solid([0, 0, 200]), east, plain()).unwrap();
+        s.add(0, &lined([200, 0, 0]), west, plain()).unwrap();
+        s.add(0, &lined([0, 0, 200]), east, plain()).unwrap();
         s.finish(&mut scenes, 50.0, 4000).unwrap();
         // The same page under another title is made from the same pictures; another page is not.
         let mut again = vec![scene(strip_area())];
@@ -1233,33 +1435,249 @@ mod tests {
         assert!(!covers(&[], 20, 5));
     }
 
-    #[test]
-    fn nearly_blank_pictures_are_flagged_for_checking_not_refused() {
-        // G1: a page that may show an error, consent or empty page is named for the person to
-        // check before saving; a picture with detail is not.
-        let mut scenes = vec![scene(strip_area()), scene(strip_area())];
+    const SEA: [u8; 3] = [144, 218, 238];
+
+    /// What `at` shows of a small world: from 0° east, sea, land, sea and land again, each 0.02°
+    /// wide. With `shoals`, both seas have the same shallows, so neither is one colour.
+    fn coast(at: Bounds, shoals: bool) -> RgbImage {
+        RgbImage::from_fn(88, 44, |x, y| {
+            let lon = at.west + (f64::from(x) + 0.5) / 88.0 * (at.east - at.west);
+            let from_mid_sea = ((lon + 0.01).rem_euclid(0.04) - 0.02).abs();
+            image::Rgb(if from_mid_sea >= 0.0115 {
+                let v = (((lon * 4000.0).round() as u32 * 7 + y * 13).wrapping_mul(2_654_435_761)
+                    >> 25) as u8;
+                [100 + v, 90 + v, 60 + v / 2]
+            } else if shoals && from_mid_sea < 0.002 {
+                [170, 230, 240]
+            } else {
+                SEA
+            })
+        })
+    }
+
+    /// A page of that small world, and the four pictures that cover it: sea, land, sea, land.
+    fn coast_page() -> (Vec<Scene>, [Bounds; 4]) {
+        let mut area = strip_area();
+        area.east = 0.08;
+        (
+            vec![scene(area)],
+            [0.01, 0.03, 0.05, 0.07].map(|lon| view(lon, 0.005, 0.022)),
+        )
+    }
+
+    /// Takes `shots` over the coast page and puts them under it.
+    fn capture(shots: [(RgbImage, Credit); 4]) -> Result<(), String> {
+        let (mut scenes, places) = coast_page();
         let mut s = session(plans(&scenes, 50.0, 4000));
-        let [west, east] = halves();
-        s.add(0, &textured(1), west, plain()).unwrap();
-        s.add(0, &textured(2), east, plain()).unwrap();
-        s.add(1, &textured(3), west, plain()).unwrap();
-        s.add(1, &solid([229, 227, 223]), east, plain()).unwrap();
-        assert_eq!(s.finish(&mut scenes, 50.0, 4000).unwrap(), vec![1]);
-        assert!(looks_blank(&solid([0, 0, 0])));
-        assert!(!looks_blank(&textured(9)));
+        for ((shot, credit), at) in shots.into_iter().zip(places) {
+            s.add(0, &shot, at, credit)?;
+        }
+        s.finish(&mut scenes, 50.0, 4000)
     }
 
     #[test]
-    fn one_picture_shown_for_two_places_is_refused() {
+    fn pictures_that_match_among_others_are_kept() {
+        // Seen with a whole-world street map: two pictures of open ocean look the same.
+        for shoals in [true, false] {
+            let shots = coast_page().1.map(|at| coast(at, shoals));
+            assert!(alike(&thumbnail(&shots[0]), &thumbnail(&shots[2])));
+            assert!(!alike(&thumbnail(&shots[0]), &thumbnail(&shots[1])));
+            assert_eq!(flat_colour(&shots[0]).is_none(), shoals);
+            capture(shots.map(|shot| (shot, plain()))).unwrap();
+        }
+    }
+
+    #[test]
+    fn one_picture_that_did_not_draw_among_good_ones_is_refused() {
+        let good = || coast_page().1.map(|at| (coast(at, false), plain()));
+        capture(good()).unwrap();
+        for k in 0..4 {
+            // Google's credit shows but its map is still grey, white or black.
+            for blank in [NOT_DRAWN, WHITE, [0, 0, 0]] {
+                let mut shots = good();
+                shots[k].0 = solid(blank);
+                let err = capture(shots).unwrap_err();
+                assert!(err.contains("did not finish drawing"), "{k}: {err}");
+            }
+            // An error page has no credit bar along its foot.
+            let mut shots = good();
+            let bare = RgbImage::from_pixel(600, 14, image::Rgb(WHITE));
+            shots[k] = (textured(9), (bare, 1.0));
+            let err = capture(shots).unwrap_err();
+            assert!(err.contains("did not load"), "{k}: {err}");
+        }
+    }
+
+    /// A preview of `area` from the four coast pictures, the first with a credit of its own, and
+    /// what it makes of the page once the map shows `next`.
+    fn preview_moved(area: Extent, next: Extent) -> Result<Scene, String> {
+        let first = bar(&[(90, 2), (260, 9), (41, 1), (101, 4)], [50, 60, 40]);
+        let mut scenes = vec![scene(area)];
+        let mut s = session(plans(&scenes, 50.0, 4000)).for_preview();
+        for (k, at) in coast_page().1.into_iter().enumerate() {
+            let credit = if k == 0 {
+                (first.clone(), 1.0)
+            } else {
+                plain()
+            };
+            s.add(0, &coast(at, true), at, credit)?;
+        }
+        s.finish(&mut scenes, 50.0, 4000)?;
+        let mut moved = vec![scene(next)];
+        s.finish(&mut moved, 50.0, 4000)?;
+        Ok(moved.remove(0))
+    }
+
+    /// The middle of the small world, reached by all four pictures.
+    fn middle() -> Extent {
+        Extent {
+            west: 0.0205,
+            south: 0.0,
+            east: 0.0595,
+            north: 0.01,
+        }
+    }
+
+    #[test]
+    fn a_preview_moved_a_little_is_drawn_from_the_same_pictures() {
+        let mut next = middle();
+        next.west += 0.003;
+        next.east += 0.003;
+        let moved = preview_moved(middle(), next).unwrap();
+        // The same page, from pictures taken for it.
+        let mut fresh = vec![scene(next)];
+        let mut s = session(plans(&fresh, 50.0, 4000));
+        for at in &coast_page().1[1..] {
+            s.add(0, &coast(*at, true), *at, plain()).unwrap();
+        }
+        s.finish(&mut fresh, 50.0, 4000).unwrap();
+        let (a, b) = (backdrop(&moved), backdrop(&fresh[0]));
+        assert_eq!(a.dimensions(), b.dimensions());
+        let off: u64 = a
+            .as_raw()
+            .iter()
+            .zip(b.as_raw())
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        assert!(off == 0, "{off}");
+        // The first picture no longer reaches the page, so its credit is not on it.
+        let credit = |s: &Scene| s.map_credit.as_ref().unwrap().size;
+        assert_eq!(credit(&moved), credit(&fresh[0]));
+        let still = preview_moved(middle(), middle()).unwrap();
+        assert!(credit(&still)[0] > credit(&moved)[0]);
+    }
+
+    #[test]
+    fn a_preview_moved_past_its_pictures_or_zoomed_in_needs_new_ones() {
+        let grown = |by: f64| {
+            let e = middle();
+            Extent {
+                west: e.west - by,
+                east: e.east + by,
+                ..e
+            }
+        };
+        assert!(preview_moved(middle(), grown(0.01)).is_ok());
+        assert!(preview_moved(middle(), grown(-0.003)).is_ok());
+        let err = preview_moved(middle(), grown(-0.006)).err().unwrap();
+        assert!(err.contains("zoomed in"), "{err}");
+        for by in [0.03, -0.03] {
+            let mut far = middle();
+            far.west += by;
+            far.east += by;
+            let err = preview_moved(middle(), far).err().unwrap();
+            assert!(err.contains("did not cover"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_file_to_save_is_never_drawn_from_pictures_of_another_view() {
+        let mut scenes = vec![scene(middle())];
+        let mut s = session(plans(&scenes, 50.0, 4000));
+        for at in coast_page().1 {
+            s.add(0, &coast(at, true), at, plain()).unwrap();
+        }
+        s.finish(&mut scenes, 50.0, 4000).unwrap();
+        scenes[0].extent.west += 0.001;
+        scenes[0].extent.east += 0.001;
+        let err = s.finish(&mut scenes, 50.0, 4000).unwrap_err();
+        assert!(err.contains("changed"), "{err}");
+    }
+
+    #[test]
+    fn a_page_of_one_colour_is_kept_unless_it_is_googles_empty_grey() {
+        let small = Extent {
+            west: 0.0,
+            south: 0.0,
+            east: 0.02,
+            north: 0.01,
+        };
+        let page = |area: Extent, places: &[Bounds], colour: [u8; 3]| {
+            let mut scenes = vec![scene(area)];
+            let mut s = session(plans(&scenes, 50.0, 4000));
+            for at in places {
+                s.add(0, &solid(colour), *at, plain())?;
+            }
+            s.finish(&mut scenes, 50.0, 4000)
+        };
+        let [west, _] = halves();
+        for colour in [SEA, [248, 247, 247], [10, 25, 50]] {
+            page(small, &[west], colour).unwrap();
+            page(strip_area(), &halves(), colour).unwrap();
+        }
+        for result in [
+            page(small, &[west], NOT_DRAWN),
+            page(strip_area(), &halves(), NOT_DRAWN),
+        ] {
+            let err = result.unwrap_err();
+            assert!(err.contains("plain grey"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_nearly_one_colour_picture_is_told_from_one_with_detail() {
+        assert_eq!(flat_colour(&solid([0, 0, 0])), Some([0, 0, 0]));
+        assert_eq!(flat_colour(&textured(9)), None);
+        assert_eq!(flat_colour(&lined(SEA)), None);
+    }
+
+    #[test]
+    fn pictures_one_world_apart_show_the_same_place() {
+        let at = |west: f64| Bounds {
+            west,
+            south: -10.0,
+            east: west + 100.0,
+            north: 10.0,
+        };
+        assert!(!apart(&at(-200.0), &at(160.0)));
+        assert!(apart(&at(-200.0), &at(-20.0)));
+    }
+
+    #[test]
+    fn a_picture_reaching_past_the_end_of_the_map_keeps_its_shape() {
+        let at = Bounds {
+            west: -60.0,
+            south: 60.0,
+            east: 60.0,
+            north: 87.0,
+        };
+        let [_, y0, _, _] = picture_edges(&at);
+        assert!(y0 < 0.0);
+        let [_, held, _, _] = edges(at.west, at.south, at.east, at.north);
+        assert!(held.abs() < 1e-9);
+    }
+
+    #[test]
+    fn one_picture_shown_for_every_place_is_refused() {
         // G1: a consent or error page looks the same wherever the map is moved.
-        let mut s = session(plans(&[scene(strip_area())], 50.0, 4000));
-        let [west, east] = halves();
-        s.add(0, &textured(4), west, plain()).unwrap();
-        let err = s.add(0, &textured(4), east, plain()).unwrap_err();
-        assert!(
-            err.contains("same picture for two different places"),
-            "{err}"
-        );
+        let err = capture([4; 4].map(|seed| (textured(seed), plain()))).unwrap_err();
+        assert!(err.contains("same picture for every place"), "{err}");
+        let mut scenes = vec![scene(strip_area())];
+        let mut s = session(plans(&scenes, 50.0, 4000));
+        for at in halves() {
+            s.add(0, &textured(4), at, plain()).unwrap();
+        }
+        assert!(s.finish(&mut scenes, 50.0, 4000).is_err());
     }
 
     /// Pages whose maps are wide, to see lines fit beside each other.

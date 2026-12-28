@@ -5,13 +5,13 @@ import type { ItemSettings } from './pageItems';
 
 export function captureView(title: string, filters: Filters, basemap: string, imagery: boolean, items: ItemSettings): SetView {
   const { camera, from, to, undated, tags, search, area } = filters;
-  const { count, dateRange, printDate, revised, caption, corner, logo, places } = items;
+  const { count, dateRange, printDate, revised, caption, corner, logo, places, pictures } = items;
   return {
     title,
     basemap,
     imagery,
     filters: { camera, from, to, undated, tags: [...tags], search, area: area && { ...area } },
-    items: { count, dateRange, printDate, revised, caption, corner, logo: logo || 'off', places: { ...places } },
+    items: { count, dateRange, printDate, revised, caption, corner, logo: logo || 'off', places: { ...places }, pictures },
   };
 }
 

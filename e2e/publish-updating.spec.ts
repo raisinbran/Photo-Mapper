@@ -11,12 +11,13 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
 
     await page.getByLabel('Title', { exact: true }).fill('North site');
     await expect(bar).toBeVisible();
-    await expect(bar).toHaveText('Updating');
+    await expect(bar).toHaveText('Updating…');
     const sweep = await bar.locator('span').first().evaluate((el) => getComputedStyle(el).animationName);
     if (reducedMotion === 'reduce') expect(sweep).toBe('none');
     else expect(sweep).toContain('sweep');
     const stage = (await page.locator('.pub-stage').boundingBox())!;
-    const box = (await bar.boundingBox())!;
+    // The bar, its share done and its time left sit together in one card.
+    const box = (await page.locator('.pub-updating > .job').boundingBox())!;
     expect(Math.abs(box.x + box.width / 2 - (stage.x + stage.width / 2))).toBeLessThan(2);
     expect(Math.abs(box.y + box.height / 2 - (stage.y + stage.height / 2))).toBeLessThan(2);
 

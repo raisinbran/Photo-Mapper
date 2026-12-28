@@ -2,7 +2,7 @@
   import { onMount, type Snippet, untrack } from 'svelte';
   import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type SetView, type PublishRequest } from './api';
   import AreaOverlay from './AreaOverlay.svelte';
-  import {
+  import { halfTurn,
     buildPublishRequest,
     DEFAULT_PAGE,
     includedAreas,
@@ -20,13 +20,14 @@
     type AreaHost,
     type PageSettings,
   } from './printAreas';
-  import { canSavePreview, checkPagesLine, DEFAULT_MARGIN, inTurn, MARGINS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
+  import { canSavePreview, DEFAULT_MARGIN, inTurn, MARGINS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
   import PageItemsFields from './PageItemsFields.svelte';
   import { noFilters, type Filters } from './filters';
   import { captureView, viewFilters, viewItems } from './sheetView';
   import { captureProgress, nextProgress, pagesProgress, type JobProgress } from './jobProgress';
+  import { PAUSED } from './googleCapture';
   import JobProgressRow from './JobProgressRow.svelte';
   import { defaultItems, pageItems, type ItemSettings } from './pageItems';
   import PaperPicker from './PaperPicker.svelte';
@@ -45,7 +46,7 @@
     basemap = '',
     onrestore,
     before,
-    capturing = false,
+    captureNote = null,
     onshow,
     ondismiss,
     onsingle,
@@ -78,8 +79,8 @@
      * `onpicture` hears how many of the capture's pictures are taken.
      */
     before?: (r: PublishRequest, onpicture: (done: number, total: number) => void) => Promise<void>;
-    /** Google's map is being captured, which leaving Publish stops. */
-    capturing?: boolean;
+    /** What is being captured of Google's map, which leaving Publish stops; null when nothing is. */
+    captureNote?: string | null;
     /** Frames the map on an area. */
     onshow: (e: Extent) => void;
     ondismiss: () => void;
@@ -135,6 +136,7 @@
   /** How far the pages being made are, and when their work began. */
   let progress = $state.raw<JobProgress | null>(null);
   let startedAt = $state<number | null>(null);
+  const capturing = $derived(captureNote !== null);
   let preview = $state.raw<PrintPreview | null>(null);
   /** The areas the previewed file was made from, to name its pages. */
   let previewAreas = $state.raw<PrintArea[]>([]);
@@ -315,7 +317,7 @@
         setId = s.id;
       }
       if (s.areas.length >= MAX_AREAS) throw new Error(`A sheet set can hold at most ${MAX_AREAS} areas.`);
-      const a = await api.addPrintArea(s.id, { name: newAreaName(s.areas), extent, ...newAreaPage(nextPage, extent), included: true });
+      const a = await api.addPrintArea(s.id, { name: newAreaName(s.areas), extent, ...newAreaPage(nextPage, extent), bearing: 0, included: true });
       areaId = a.id;
     });
   }
@@ -631,6 +633,21 @@
             </select>
           </label>
         </div>
+        <label class="field">
+          <span>Turn (degrees)</span>
+          <input
+            type="number"
+            min="-180"
+            max="180"
+            step="any"
+            value={area.bearing}
+            onchange={(e) => {
+              const deg = e.currentTarget.valueAsNumber;
+              if (Number.isFinite(deg) && Math.abs(deg) <= 360) void update(area, { bearing: halfTurn(deg) });
+              else e.currentTarget.value = String(area.bearing);
+            }}
+          />
+        </label>
         <p class="muted">
           {area.scale === null ? 'Drag the frame on the map to move or resize it.' : 'Drag the frame on the map to move it.'}
         </p>
@@ -694,6 +711,7 @@
         if (a) choose(a);
       }}
       onchange={(a, extent) => update(a, { extent })}
+      onturn={(a, bearing) => update(a, { bearing })}
       ondraw={add}
       oncanceldraw={() => (drawing = false)}
     />
@@ -705,7 +723,13 @@
       </button>
     </div>
     {#if stage === 'preparing'}
-      <div class="sheets"><div class="pub-updating"><JobProgressRow name="Making the pages" {progress} {startedAt} /></div></div>
+      <div class="sheets"><div class="pub-updating"><JobProgressRow
+          name="Making the pages"
+          {progress}
+          {startedAt}
+          detail={captureNote}
+          paused={captureNote === PAUSED}
+        /></div></div>
     {:else if (stage === 'preview' || stage === 'saving') && preview && pageSvg}
       <div class="sheets">
         {#key imageUrl}
@@ -730,9 +754,6 @@
           </p>
           <button class="btn" onclick={() => showPage(pageIndex + 1)} disabled={working || pageIndex >= preview.pages - 1}>Next</button>
         </div>
-        {#if checkPagesLine(preview.checkPages)}
-          <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
-        {/if}
         {#if image === 'failed'}
           <p class="error" role="alert">
             This page could not be shown.
