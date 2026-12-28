@@ -7,6 +7,7 @@ import {
   effectivePolicy,
   policyNotes,
   summarizePreview,
+  willCopy,
   canBackup,
   canChooseRestore,
   canRelink,
@@ -169,6 +170,18 @@ describe('conflict preview', () => {
       canReplace: true,
       hasConflicts: true,
     });
+  });
+
+  it('counts the files each policy will write, so the headline matches the copy step', () => {
+    const s = summarizePreview({
+      total: 18,
+      conflicts: [c(1, 'identical'), c(2, 'different'), c(3, 'notAFile')],
+      sharedNames: 0,
+    });
+    expect(s.fresh).toBe(15);
+    expect(willCopy(s, 'skip')).toBe(15);
+    expect(willCopy(s, 'rename')).toBe(18);
+    expect(willCopy(s, 'replace')).toBe(16);
   });
 
   it('offers replace only when an existing file differs, and never by default', () => {

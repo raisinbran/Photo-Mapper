@@ -8,6 +8,9 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
 
 - Before UI work read the [Scribe design guide](https://github.com/raisinbran/scrb/blob/main/docs/design/scribe-design-guide.md).
   Reuse its tokens and interaction rules, not Scribe's code or architecture.
+- A control that does much less than it seems, or nothing, is greyed out with a one-sentence
+  tooltip that starts with one word saying why ("Placeholder:", "Nonfunctional:"); one with no plan
+  to ever work is removed. See "Controls that do less than they seem" in `dev-plan/04-ui-ux.md`.
 - Colours live only in `src/lib/tokens.css`. `src/lib/theme.test.ts` enforces this, matching
   Light/Dark token names and WCAG AA text contrast.
 - The renderer reaches native code only through `src/lib/api.ts`. A new command needs: the Rust
@@ -25,6 +28,8 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   note in `changes/`; a separate release PR bumps the version and writes the history in
   `docs/versioning.md` (rules there). Docs, tests, CI and tool-only PRs add no note.
 - Fixture data is synthetic. Label it as such; never present it as imported photos.
+- Test photos come only from the shared generator (`docs/test-photos.md`); never hand-build them.
+  Add a named set there instead, and run its `--verify` before blaming the app.
 - Comments state a needed fact the code does not.
 - Keep photos, location data, private paths and credentials out of the repository, issues and CI.
 - Install the privacy hook (`python3 tools/install_privacy_hook.py`) and commit with the
@@ -33,7 +38,11 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   MERGE_MODE: manual
   Allowed values: `manual` or `auto`. Only the owner changes this line.
   Independent review is required in both modes: a review comment starting `APPROVED`, stated for
-  the PR's current head, plus passing CI, not a draft, and passing privacy checks.
+  the PR's current head, plus passing CI, not a draft, and passing privacy checks. An approval
+  also covers a newer head reached only by a clean update merge from the target branch (see
+  "Clean update merge" in `agents/pr-review-standard.md`).
+  `APPROVED PENDING CHECKS` counts as `APPROVED` only once every check at the head it names has
+  passed.
   - `manual` (default): the owner performs every merge; agents and threads never merge. For each PR
     the agent tells the owner the merge type (merge commit, squash or rebase) and whether to delete
     the branch.
@@ -46,7 +55,20 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
   plan reviews, research, eligibility checks, specs and docs drafts, but cannot publish (issue #112)
   and its code needs extra QA; hand it only tasks judged safe for it. Codex is a fallback only, when
   the owner asks or Claude is unavailable. Do not overlap native or backend edits between agents.
-- Reviews state `APPROVED` or `REJECTED` at the exact head reviewed.
+- Reviewer statuses. Every review begins with exactly one of three statuses, as its first words:
+  `APPROVED`, `APPROVED PENDING CHECKS` or `REJECTED`, followed by the exact head
+  reviewed. No other wording is a status, and "conditionally approved" approves nothing.
+  `APPROVED PENDING CHECKS` is for a review finished while checks at that head are still running.
+  It counts as `APPROVED` once every check at that SHA passes, with no second review. Follow
+  [the PR review standard](agents/pr-review-standard.md) for complete coverage,
+  evidence, consolidated findings and verification of corrections.
+  A review exists only when its comment is posted on the PR (a formal review where available,
+  otherwise a PR comment) and read back; a verdict in chat, a report, a file or a summary is not a
+  review, and a reviewer must post it before ending the session. Submit it with the `COMMENT` review event:
+  that comment is the formal review. GitHub's Approve and Request changes events are not required
+  (reviewer and author share one GitHub account, so GitHub refuses them); never withhold the
+  comment because one was refused. Authors fill in the pre-review
+  record and read `agents/review-lessons.md` first.
 - Model choice: follow `agents/claude_model_split.md`. Opus only for critical backend or
   infrastructure work; other new tasks run in their own Sonnet 5.5 Medium-effort thread. Several
   threads in parallel are fine; do not limit them without evidence of higher cost.
@@ -57,9 +79,28 @@ issue #6 for the architecture decision and `dev-plan/` for requirements.
 - `pde-gh-write` is permanently forbidden for this repository (see `agents/agent_task_allocation.md`).
 - Cleanup: delete your own temporary files, folders and worktrees when done, and delete merged
   `claude/*` branches. Never run `git worktree prune` from a cloud or sandboxed session.
+- Write each owner decision into the repository in the session it is made (`dev-plan/`, and
+  `docs/v1-acceptance.md` if it changes V1 scope). Never cite a decision as the owner's without
+  their words or the option they chose, with the date; keep agent suggestions separate.
 - No paid services for this app: ad-hoc signing only unless the owner decides to pay.
 - Differences from the Scribe repo's agent docs are listed, with reasons, in
   `agents/scribe-alignment.md`.
+
+## Status reporting rules
+
+These apply to every session that reports PR status to the owner, planners included.
+
+1. Call a PR "ready", or list it as a merge for the owner, only after checking GitHub live in
+   that session for all of: an `APPROVED` review at the PR's current head SHA (or an
+   `APPROVED PENDING CHECKS` whose checks have all passed at that SHA), passing CI at that
+   head, a branch that is up to date, and not a draft. An approval at an
+   older head, or pending CI, is not ready. The one exception is an approval carried by a clean
+   update merge (`agents/pr-review-standard.md`, section 4), which the report names.
+2. Every status list shows each PR's live state taken from GitHub in that session: open or merged,
+   the latest review verdict with its head SHA, and CI. Never take it from memory, earlier chat,
+   a handoff or another agent's summary.
+3. Anything not checked live is labelled "unverified" and is never listed as ready.
+4. A PR waiting on review goes only under "Waiting on review", not under ready.
 
 ## Commands
 

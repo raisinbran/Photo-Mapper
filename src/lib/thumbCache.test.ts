@@ -37,6 +37,27 @@ describe("ThumbCache", () => {
     await c.load(1, "b");
     expect(fetch).toHaveBeenCalledTimes(2);
   });
+  it("keeps several reads waiting when asked to, dropping the oldest past that", async () => {
+    const started: number[] = [];
+    const release: (() => void)[] = [];
+    const c = new ThumbCache(
+      (id) => {
+        started.push(id);
+        return new Promise((r) => release.push(() => r(new ArrayBuffer(2))));
+      },
+      32,
+      1,
+      2,
+    );
+    const reads = [1, 2, 3, 4].map((id) => c.load(id, null).then(() => "ok", (e) => e.name));
+    expect(await reads[1]).toBe("AbortError");
+    for (let i = 0; i < 3; i++) {
+      release[i]();
+      await new Promise((r) => setTimeout(r));
+    }
+    expect(started).toEqual([1, 4, 3]);
+    expect(await Promise.all(reads)).toEqual(["ok", "AbortError", "ok", "ok"]);
+  });
   it("drops and revokes the least recently used preview past the limit", async () => {
     const c = new ThumbCache(bytes, 2);
     const first = await c.load(1, null);

@@ -10,8 +10,9 @@ use serde::Serialize;
 use crate::cad::{dxf, landxml};
 use crate::db::Store;
 use crate::drawing_store::{CrsHint, DrawingFormat, NewDrawing};
+use crate::dwg;
 
-pub const EXTENSIONS: &[&str] = &["dxf", "xml", "landxml"];
+pub const EXTENSIONS: &[&str] = &["dwg", "dxf", "xml", "landxml"];
 /// Largest allowed deviation of a flattened curve from the true curve, in metres.
 const CURVE_TOLERANCE_M: f64 = 0.01;
 
@@ -23,8 +24,9 @@ pub struct Imported {
     pub created: bool,
 }
 
-/// Imports the picked file. Errors are short messages for the person; none contain a path.
-pub fn import(store: &Mutex<Store>, picked: &Path) -> Result<Imported, String> {
+/// Imports the picked file. A DWG is first converted by `converter`, the bundled program.
+/// Errors are short messages for the person; none contain a path.
+pub fn import(store: &Mutex<Store>, picked: &Path, converter: &Path) -> Result<Imported, String> {
     let path = std::fs::canonicalize(picked).map_err(|_| "The drawing could not be opened.")?;
     let meta = std::fs::metadata(&path).map_err(|_| "The drawing could not be opened.")?;
     if !meta.is_file() {
@@ -40,10 +42,12 @@ pub fn import(store: &Mutex<Store>, picked: &Path) -> Result<Imported, String> {
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
+    let is_dwg = ext.as_deref() == Some("dwg");
     let format = match ext.as_deref() {
-        Some("dxf") => DrawingFormat::Dxf,
+        // A converted DWG is read by the DXF reader, so it is stored as one.
+        Some("dwg" | "dxf") => DrawingFormat::Dxf,
         Some("xml" | "landxml") => DrawingFormat::LandXml,
-        _ => return Err("Only ASCII DXF and LandXML drawings can be added for now.".into()),
+        _ => return Err("Only DWG, ASCII DXF and LandXML drawings can be added.".into()),
     };
     let max_bytes = match format {
         DrawingFormat::Dxf => dxf::MAX_FILE_BYTES,
@@ -83,6 +87,10 @@ pub fn import(store: &Mutex<Store>, picked: &Path) -> Result<Imported, String> {
     }
     let (hash, size) = crate::metadata::content_hash(bytes.as_slice())
         .map_err(|_| failed("The drawing could not be read.".into()))?;
+    // The hash and size above are of the drawing on disk, not of its converted copy.
+    if is_dwg {
+        bytes = dwg::to_dxf(converter, &bytes).map_err(&failed)?;
+    }
     let (drawing, crs_hint) = match format {
         DrawingFormat::Dxf => (
             dxf::parse_bytes(&bytes, CURVE_TOLERANCE_M).map_err(|e| failed(e.to_string()))?,
@@ -119,6 +127,10 @@ pub fn import(store: &Mutex<Store>, picked: &Path) -> Result<Imported, String> {
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
+
+    fn import(store: &Mutex<Store>, picked: &Path) -> Result<Imported, String> {
+        super::import(store, picked, Path::new("no-converter"))
+    }
 
     const LINE: &str = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nROAD\n10\n0\n20\n0\n11\n10\n21\n5\n0\nENDSEC\n0\nEOF\n";
 
@@ -330,6 +342,43 @@ mod tests {
             st.drawing_geometry(id).unwrap().unwrap()[0].points[1],
             [30.0, 5.0]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dwg_is_stored_as_read_from_its_converted_copy_with_the_dwg_hash() {
+        let dir = Scratch::new("drw-import-dwg");
+        let s = store(&dir);
+        let file = put(
+            &dir,
+            "site",
+            "plan.DWG",
+            b"AC1032 synthetic, not a real drawing",
+        );
+        let converter = crate::dwg::tests::fake(
+            &dir,
+            &format!("printf '{}' > out.dxf", LINE.replace('\n', "\\n")),
+        );
+        let id = super::import(&s, &file, &converter).unwrap().id;
+        let st = s.lock().unwrap();
+        let d = &st.drawings().unwrap()[0];
+        assert_eq!((d.feature_count, d.size_bytes), (1, 36));
+        assert_eq!(format_of_store(&st, id).0, "dxf");
+        assert_eq!(
+            st.drawing_geometry(id).unwrap().unwrap()[0].points[1],
+            [10.0, 5.0]
+        );
+    }
+
+    #[cfg(unix)]
+    fn format_of_store(st: &Store, id: i64) -> (String, i64) {
+        st.conn()
+            .query_row(
+                "SELECT format, reader_version FROM drawing WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
     }
 
     #[test]

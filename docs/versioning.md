@@ -22,8 +22,9 @@ its version and the date of the commit it was built from in **Settings > About**
   redo the release. After every update from `main`, the release PR is redone from the **latest
   `main`** instead:
   - start from `main`'s version and the full list of notes on `main`
-    (`git ls-tree --name-only origin/main changes/`, each read with
-    `git show origin/main:changes/<name>`), including those the release branch already deleted;
+    (`git ls-tree --name-only origin/main changes/`, which prints each path as `changes/<name>`,
+    each read with `git show origin/main:<path>`), including those the release branch already
+    deleted;
   - pick the number again from that version and all of those notes (a new `minor` note turns a patch
     release into a minor one), set it in the five places, and rewrite the history row from all of
     those notes;
@@ -41,7 +42,8 @@ its version and the date of the commit it was built from in **Settings > About**
   `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json`. `src/lib/about.test.ts` fails if they
   differ, if the version is missing from the history below, or if a change note is malformed.
 - The date in the history below is the day the release PR merged into `main`: the committer date
-  recorded in the merge commit (`git log -1 --format=%cs` on that commit). That date is in the time
+  of the commit that the merge put on `main` (`git log -1 --format=%cs` on that commit), whether
+  the PR was squashed or merged with a merge commit. That date is in the time
   zone recorded with the commit, not converted to UTC, and it is the date **Settings > About** shows
   for a build of that commit. A release PR writes the day it expects to merge; if it merges on
   another day, the next release corrects it.

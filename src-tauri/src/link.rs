@@ -1,11 +1,14 @@
-//! Opens the one web page the app links to: the OpenStreetMap copyright page.
+//! Opens the web pages the app links to: the OpenStreetMap copyright page and, for its credit,
+//! MapTiler's home page.
 //!
-//! The address is a constant. No caller can supply a URL, so the renderer cannot make the app
+//! Each address is a constant. No caller can supply a URL, so the renderer cannot make the app
 //! open anything else.
 
 use std::process::{Command, Stdio};
 
 pub const OSM_COPYRIGHT_URL: &str = "https://www.openstreetmap.org/copyright";
+/// MapTiler's Free plan asks for its logo on the map, linking here.
+pub const MAPTILER_URL: &str = "https://www.maptiler.com/";
 
 /// The program and arguments that hand `url` to the system's default browser, without a shell.
 fn opener(url: &str) -> (String, Vec<String>) {
@@ -25,7 +28,16 @@ fn opener(url: &str) -> (String, Vec<String>) {
 
 /// Opens the OpenStreetMap copyright page in the default browser.
 pub fn open_osm_copyright() -> Result<(), String> {
-    let (program, args) = opener(OSM_COPYRIGHT_URL);
+    open(OSM_COPYRIGHT_URL)
+}
+
+/// Opens MapTiler's home page in the default browser.
+pub fn open_maptiler() -> Result<(), String> {
+    open(MAPTILER_URL)
+}
+
+fn open(url: &str) -> Result<(), String> {
+    let (program, args) = opener(url);
     let mut child = Command::new(&program)
         .args(args)
         .stdin(Stdio::null())
@@ -47,6 +59,7 @@ mod tests {
     #[test]
     fn the_address_is_the_https_osm_copyright_page() {
         assert_eq!(OSM_COPYRIGHT_URL, "https://www.openstreetmap.org/copyright");
+        assert_eq!(MAPTILER_URL, "https://www.maptiler.com/");
     }
 
     #[test]

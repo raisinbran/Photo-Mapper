@@ -1,6 +1,7 @@
 // The renderer's only route to the native side. Each name here needs a matching permission in
 // src-tauri/capabilities/default.json.
 import { Channel, invoke } from '@tauri-apps/api/core';
+import type { PagesProgress } from './jobProgress';
 
 /** A map and list item: an imported photo, or a synthetic fixture point in test profiles. */
 /** A listed photo or fixture. Coordinates are both null when the photo has no usable location. */
@@ -18,6 +19,8 @@ export type Point = {
   camera: string | null;
   /** Calendar date the camera printed (YYYY-MM-DD). No time zone is applied or assumed. */
   taken: string | null;
+  /** The camera's date and time text, to order photos taken on one day. */
+  takenAt?: string | null;
 };
 
 export type PointSource = 'photos' | 'fixtures';
@@ -40,6 +43,17 @@ export type AppInfo = {
   isolatedProfile: boolean;
   bench: boolean;
   backendReadyMs: number;
+  /** An export the app was stopped in the middle of, found at this start; shown once. */
+  interruptedExport: InterruptedExport | null;
+};
+
+export type InterruptedExport = {
+  /** The folder it was copying into, or null when the app's note of it could not be read. */
+  folder: string | null;
+  /** How far that folder could be looked at. */
+  checked: 'done' | 'partly' | 'folderUnavailable' | 'markerUnreadable';
+  /** Files there named like that export's unfinished copies. Never deleted by the app. */
+  possibleLeftovers: string[];
 };
 
 export type Metrics = {
@@ -138,7 +152,7 @@ export type RestoreState = {
   applied: { photos: number; previous: string | null } | null;
 };
 
-export type RootInfo = { id: number; label: string; path: string; photos: number; missing: number };
+export type RootInfo = { id: number; label: string; path: string; photos: number; drawings: number; missing: number };
 
 export type DrawingWarning = { code: string; subject: string; count: number };
 export type DrawingLayer = { name: string; visible: boolean };
@@ -258,20 +272,54 @@ export type Relinked = {
   reason: string | null;
 };
 
-export type Paper = 'letter' | 'legal' | 'tabloid' | 'a4' | 'a3';
+/** A standard size's name (see `paper.ts`), or a typed one such as `custom:24x36in`. */
+export type Paper = string;
+/** The page margins the app offers: inch steps and their nearest whole millimetres. */
+export type Margin = '0.25in' | '0.5in' | '0.75in' | '1in' | '1.25in' | '6mm' | '13mm' | '19mm' | '25mm' | '32mm';
+export type CaptionCorner = 'topLeft' | 'topRight' | 'bottomLeft';
+/** What is added to every page besides the title and the map. Dates are "2026-12-25". */
+export type Slot = 'left' | 'centre' | 'right';
+export type PageItems = {
+  count: boolean;
+  dateRange: boolean;
+  printed: string | null;
+  revised: string | null;
+  caption: { text: string; corner: CaptionCorner } | null;
+  /** The kept logo's corner; `version` changes with the file, so the preview is made again. */
+  logo: { side: 'left' | 'right'; version: number } | null;
+  /** Where each detail stands under the map. */
+  places: Record<'count' | 'dateRange' | 'printed' | 'revised', Slot>;
+  /** Each photo's picture by its dot; numbers and a key page when they cannot fit. */
+  pictures: boolean;
+};
 /** What the window asks to print: typed settings, and what it showed. Never a path. */
 export type PrintRequest = {
   title: string;
   subtitle: string;
+  /** The compass direction at the top of the page, in degrees; `extent` is turned to it. */
+  bearing: number;
   paper: Paper;
   landscape: boolean;
-  marginPt: number;
+  margin: Margin;
   /** Degrees; `east` may pass 180 when the area crosses the antimeridian. */
   extent: { west: number; south: number; east: number; north: number };
   /** Each photo at the position the map showed it. */
   photos: { id: number; lon: number; lat: number }[];
   /** Each drawing with its `display` key as the map showed it. */
   drawings: { id: number; display: string }[];
+  /** The online map to print under the page, or null for a page on white. */
+  imagery: ImageryChoice | null;
+  items?: PageItems;
+};
+/**
+ * The online map to print under a page, named the way its map layer is (`usgs`, `custom-<id>`...).
+ * `planPrints` is the person's word that their MapTiler plan includes printing.
+ */
+export type ImageryChoice = {
+  source: string;
+  planPrints: boolean;
+  /** For Google's map, the number of the capture made for this print (`planGooglePrint`). */
+  capture?: number;
 };
 export type PrintSummary = { photos: number; paths: number; mapBox: [number, number, number, number]; scaleBarM: number };
 /** A composed page: an SVG drawn from the PDF that saving writes, and the number that names it. */
@@ -283,6 +331,96 @@ export type PrintPreview = {
   summary: PrintSummary;
   suggestedName: string;
   bytes: number;
+  /** Pages in the file; the preview shows the first. */
+  pages: number;
+};
+/** Another page of a prepared file, drawn from the same bytes. */
+export type PrintPagePreview = { svg: string; widthPt: number; heightPt: number; summary: PrintSummary };
+export type Extent = { west: number; south: number; east: number; north: number };
+/** One area of a sheet set. `scale` is a denominator (1:scale), or null to fit the page. */
+export type PrintArea = {
+  id: number;
+  setId: number;
+  name: string;
+  extent: Extent;
+  paper: Paper;
+  landscape: boolean;
+  margin: Margin;
+  scale: number | null;
+  /** The compass direction at the top of the area's sheet, in degrees; `extent` is turned to it. */
+  bearing: number;
+  /** Whether the area is printed when the set is. */
+  included: boolean;
+  /** Goes up by one on every change. */
+  revision: number;
+};
+/** A named list of areas printed together; independent of projects, tags and other sets. */
+export type PrintSet = {
+  id: number;
+  name: string;
+  /** The project the set belongs to. */
+  project: number | null;
+  /** What the set remembers, once something has been saved. */
+  view: SetView | null;
+  areas: PrintArea[];
+};
+/** A sheet set's filters (without the project, which is the set's), map, title and page items. */
+export type SetView = {
+  title: string;
+  basemap: string;
+  imagery: boolean;
+  filters: {
+    camera: string;
+    from: string;
+    to: string;
+    undated: 'hide' | 'include' | 'only';
+    tags: number[];
+    search: string;
+    area: { west: number; south: number; east: number; north: number } | null;
+  };
+  items: {
+    count: boolean;
+    dateRange: boolean;
+    printDate: boolean;
+    revised: string;
+    caption: string;
+    corner: CaptionCorner;
+    logo: 'off' | 'left' | 'right';
+    places: PageItems['places'];
+    pictures: boolean;
+  };
+};
+/** Every setting of an area. A fixed-scale box is sized for its page around the box's centre. */
+export type AreaInput = Omit<PrintArea, 'id' | 'setId' | 'revision'>;
+/** Publishes the set's included areas, in order, at the revisions the window showed. */
+export type PublishRequest = {
+  setId: number;
+  title: string;
+  /** The key page's paper, or null for no key page. */
+  keyPage: { paper: Paper; landscape: boolean; margin: Margin } | null;
+  areas: { id: number; revision: number }[];
+  photos: PrintRequest['photos'];
+  drawings: PrintRequest['drawings'];
+  imagery: ImageryChoice | null;
+  items?: PageItems;
+};
+/** The area one page's map shows (degrees; east may pass 180) and its imagery's size in pixels. */
+export type GooglePagePlan = { west: number; south: number; east: number; north: number; width: number; height: number };
+/** Where Google's map sits in the window, in CSS pixels: its box (x, y, width, height) and the window's size. */
+export type GoogleFrame = { map: [number, number, number, number]; viewport: [number, number] };
+/**
+ * A print over Google's map, started: the number its pictures and the print name, each page's area
+ * and size, and the part of the map that pictures keep (left, top, width, height from the map's top left).
+ */
+export type GooglePrintStarted = { session: number; pages: GooglePagePlan[]; usable: [number, number, number, number] };
+/** One window picture for a print over Google's map. Native code chooses which parts of the window are kept. */
+export type GoogleCapture = {
+  session: number;
+  page: number;
+  /** Where the map is now; a window that changed since the print started is refused. */
+  frame: GoogleFrame;
+  /** The area the map's usable part shows, in degrees. */
+  bounds: { west: number; south: number; east: number; north: number };
 };
 export type PrintSaved = { fileName: string; bytes: number; replaced: boolean; tempLeft: string | null };
 
@@ -310,13 +448,36 @@ export const api = {
   },
   cancelExport: () => invoke<void>('cancel_export'),
   checkFiles: () => invoke<CatalogCounts>('check_files'),
-  /** Whether this library may contact the online map service. Off until turned on. */
-  onlineMaps: () => invoke<boolean>('online_maps'),
-  setOnlineMaps: (enabled: boolean) => invoke<void>('set_online_maps', { enabled }),
-  /** PNG bytes of one OpenStreetMap tile; refused natively while online maps are off. */
-  onlineTile: (z: number, x: number, y: number) => invoke<ArrayBuffer>('online_tile', { z, x, y }),
+  /** Whether this library may contact the online map service. On unless turned off. */
+  /** "off", "street" (OpenStreetMap only, agreed before the imagery maps) or "all". */
+  onlineMaps: () => invoke<string>('online_maps'),
+  setOnlineMaps: (scope: 'off' | 'all') => invoke<void>('set_online_maps', { scope }),
+  /** Image bytes of one tile from a named online map; refused natively while online maps are off. */
+  onlineTile: (source: string, z: number, x: number, y: number) =>
+    invoke<ArrayBuffer>('online_tile', { source, z, x, y }),
+  /** Host and credit of the person's own imagery source, or null. The address is never returned. */
+  customImagery: () => invoke<{ host: string; credit: string; id: string } | null>('custom_imagery'),
+  /** Which keyed map services (Esri, MapTiler) have the person's key saved; never the keys. */
+  mapKeys: () => invoke<{ esri: boolean; maptiler: boolean }>('map_keys'),
+  /** Saves the person's own key for a keyed map service; rejects with the reason. */
+  setMapKey: (service: 'esri' | 'maptiler', key: string) =>
+    invoke<{ esri: boolean; maptiler: boolean }>('set_map_key', { service, key }),
+  /** Removes the saved key, and that service's cached tiles. */
+  /** Deletes tiles a key removal left behind; refused while a key is saved for the service. */
+  clearMapKeyTiles: (service: 'esri' | 'maptiler') =>
+    invoke<{ esri: boolean; maptiler: boolean }>('clear_map_key_tiles', { service }),
+  removeMapKey: (service: 'esri' | 'maptiler') =>
+    invoke<{ esri: boolean; maptiler: boolean }>('remove_map_key', { service }),
+  /** MapTiler's logo (SVG bytes) for its credit; same consent rules as its tiles. */
+  maptilerLogo: () => invoke<ArrayBuffer>('maptiler_logo'),
+  /** Opens MapTiler's home page in the browser; the address is fixed natively. */
+  openMaptiler: () => invoke<void>('open_maptiler'),
+  /** Saves the person's own imagery source after native checks; rejects with the reason. */
+  setCustomImagery: (template: string, credit: string) =>
+    invoke<{ host: string; credit: string; id: string } | null>('set_custom_imagery', { template, credit }),
+  removeCustomImagery: () => invoke<null>('remove_custom_imagery'),
   /** Deletes cached online map tiles; they are fetched again when needed. */
-  clearTileCache: () => invoke<{ files: number; bytes: number }>('clear_tile_cache'),
+  clearTileCache: () => invoke<{ files: number; bytes: number; failed: number }>('clear_tile_cache'),
   /** Opens the native folder picker, then writes a verified backup of the catalog; null if closed. */
   backupLibrary: () => invoke<BackupInfo | null>('backup_library'),
   restoreState: () => invoke<RestoreState>('restore_state'),
@@ -324,7 +485,7 @@ export const api = {
   stageRestore: () => invoke<{ photos: number; tempLeft: string | null } | null>('stage_restore'),
   discardRestore: () => invoke<void>('discard_restore'),
   listRoots: () => invoke<RootInfo[]>('list_roots'),
-  /** Opens the native picker for an ASCII DXF; resolves to null when closed without choosing. */
+  /** Opens the native picker for a drawing; resolves to null when closed without choosing. */
   importDrawing: () => invoke<{ id: number; created: boolean } | null>('import_drawing'),
   listDrawings: () => invoke<DrawingInfo[]>('list_drawings'),
   drawingGeometry: (id: number) => invoke<DrawingFeature[]>('drawing_geometry', { id }),
@@ -360,10 +521,57 @@ export const api = {
   openOsmCopyright: () => invoke<void>('open_osm_copyright'),
   /** JPEG bytes of a small preview, made from the original on first use and then cached. */
   thumbnail: (id: number) => invoke<ArrayBuffer>('thumbnail', { id }),
+  /** A larger JPEG for the photo viewer, read from the original each time. */
+  photoView: (id: number) => invoke<ArrayBuffer>('photo_view', { id }),
   /** Composes the page from the library; refused if anything differs from what was shown. */
-  preparePrint: (request: PrintRequest) => invoke<PrintPreview>('prepare_print', { request }),
+  preparePrint: (request: PrintRequest, onProgress: (p: PagesProgress) => void) => {
+    const progress = new Channel<PagesProgress>();
+    progress.onmessage = onProgress;
+    return invoke<PrintPreview>('prepare_print', { request, progress });
+  },
   /** Saves the previewed page through the native dialog; null when the person cancels. */
   savePrint: (token: number) => invoke<PrintSaved | null>('save_print', { token }),
+  /** Opens a file picker; resolves to the kept logo as a data address, or null if closed. */
+  choosePrintLogo: () => invoke<string | null>('choose_print_logo'),
+  printLogo: () => invoke<string | null>('print_logo'),
+  removePrintLogo: () => invoke<void>('remove_print_logo'),
+  /** Every sheet set with its areas in sheet order, sets in name order. */
+  listPrintSets: () => invoke<PrintSet[]>('list_print_sets'),
+  /** Rejects an empty, over-long or already used name (letter case ignored). */
+  createPrintSet: (name: string) => invoke<PrintSet>('create_print_set', { name }),
+  renamePrintSet: (id: number, name: string) => invoke<string>('rename_print_set', { id, name }),
+  setPrintSetProject: (id: number, project: number | null) => invoke<void>('set_print_set_project', { id, project }),
+  savePrintSetView: (id: number, view: SetView) => invoke<void>('save_print_set_view', { id, view }),
+  /** Removes the set and its areas; nothing else changes. */
+  deletePrintSet: (id: number) => invoke<void>('delete_print_set', { id }),
+  /** Adds the area at the end of the set; resolves to it as stored. */
+  addPrintArea: (setId: number, area: AreaInput) => invoke<PrintArea>('add_print_area', { setId, area }),
+  updatePrintArea: (id: number, area: AreaInput) => invoke<PrintArea>('update_print_area', { id, area }),
+  deletePrintArea: (id: number) => invoke<void>('delete_print_area', { id }),
+  /** A copy named "… copy", placed right after the original. */
+  duplicatePrintArea: (id: number) => invoke<PrintArea>('duplicate_print_area', { id }),
+  /** `ids` must name each of the set's areas once. */
+  reorderPrintAreas: (setId: number, ids: number[]) => invoke<void>('reorder_print_areas', { setId, ids }),
+  /** Composes the set's file from the library; refused if the set or the content changed. */
+  preparePublish: (request: PublishRequest, onProgress: (p: PagesProgress) => void) => {
+    const progress = new Channel<PagesProgress>();
+    progress.onmessage = onProgress;
+    return invoke<PrintPreview>('prepare_publish', { request, progress });
+  },
+  /**
+   * Starts a print over Google's map: the area and size each page needs captured. The pictures for a
+   * `preview` can also be used for a page a little way off.
+   */
+  planGooglePrint: (target: ({ print: PrintRequest } | { publish: PublishRequest }) & { frame: GoogleFrame; preview: boolean }) =>
+    invoke<GooglePrintStarted>('plan_google_print', { request: target }),
+  /** Takes a picture of the window and keeps the map's part for one page of that print. */
+  showGoogleView: (request: { session: number; shots: { lng: number; lat: number; zoom: number }[] }) =>
+    invoke<'ready' | 'waiting' | 'hidden'>('show_google_view', { request }),
+  captureGoogleView: (capture: GoogleCapture) => invoke<boolean>('capture_google_view', { capture }),
+  endGooglePrint: () => invoke<void>('end_google_print'),
+  /** Page `page` (from 0) of the file `token` names. */
+  printPagePreview: (token: number, page: number) =>
+    invoke<PrintPagePreview>('print_page_preview', { token, page }),
   /** Projects first, then tags, each in name order. */
   listGroups: () => invoke<PhotoGroup[]>('list_groups'),
   /** Rejects an empty, over-long or already used name (letter case ignored). */

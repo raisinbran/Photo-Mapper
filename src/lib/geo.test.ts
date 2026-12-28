@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coLocated, inBounds, shareOneSpot, isLocated, listed, withMissing, percentile, toFeatureCollection } from './geo';
+import { inBounds, isLocated, listed, pointBounds, withMissing, percentile, type Located } from './geo';
 
 const at = (lon: number, lat: number) => ({ id: 1, label: 'x', lon, lat, flagged: false, missing: false, rev: null, camera: null, taken: null });
 
@@ -81,11 +81,20 @@ describe('inBounds', () => {
   });
 });
 
-describe('toFeatureCollection', () => {
-  it('keeps ids and zero coordinates', () => {
-    const fc = toFeatureCollection([at(0, 0)]);
-    expect(fc.features[0].id).toBe(1);
-    expect(fc.features[0].geometry.coordinates).toEqual([0, 0]);
+describe('inBounds on a turned view', () => {
+  // A square on its corner around 0,0.
+  const view = { west: -10, south: -10, east: 10, north: 10, quad: [[0, 10], [10, 0], [0, -10], [-10, 0]] as [number, number][] };
+
+  it('leaves out what is only inside the box around the view', () => {
+    expect(inBounds(at(0, 0), view)).toBe(true);
+    expect(inBounds(at(8, 8), view)).toBe(false);
+  });
+
+  it('finds a point in another world copy of the view, however far it was panned', () => {
+    for (const shift of [180, 540, 900, -900]) {
+      const over = { ...view, quad: view.quad.map(([x, y]) => [x + shift, y] as [number, number]) };
+      expect(inBounds(at(-179, 0), over), `${shift}`).toBe(true);
+    }
   });
 });
 
@@ -98,33 +107,36 @@ describe('percentile', () => {
   });
 });
 
-describe('coLocated', () => {
-  const pts = [
-    { ...at(10, 20), id: 1 },
-    { ...at(10, 20), id: 2 },
-    { ...at(10, 20.0001), id: 3 },
-    { ...at(180, 5), id: 4 },
-    { ...at(-180, 5), id: 5 },
-  ];
-  it('returns every point at the same coordinates, in order', () => {
-    expect(coLocated(pts, 10, 20).map((p) => p.id)).toEqual([1, 2]);
-  });
-  it('does not merge merely nearby points', () => {
-    expect(coLocated(pts, 10, 20.0001).map((p) => p.id)).toEqual([3]);
-  });
-  it('treats +180 and -180 as one place', () => {
-    expect(coLocated(pts, 180, 5).map((p) => p.id)).toEqual([4, 5]);
-  });
-  it('finds nothing at an empty spot', () => {
-    expect(coLocated(pts, 0, 0)).toEqual([]);
-  });
-});
+describe('pointBounds', () => {
+  const box = (...lons: number[]) => pointBounds(lons.map((lon, id) => ({ id, lon, lat: id }) as Located));
+  const lons = (...list: number[]) => box(...list).map(([x]) => x);
 
-describe('shareOneSpot', () => {
-  it('is true only when all pairs are identical', () => {
-    expect(shareOneSpot([[1, 2], [1, 2], [1, 2]])).toBe(true);
-    expect(shareOneSpot([[1, 2], [1, 2.0000001]])).toBe(false);
-    expect(shareOneSpot([[5, 5]])).toBe(true);
-    expect(shareOneSpot([])).toBe(false);
+  it('is the plain box for photos clear of the 180° meridian', () => {
+    expect(box(-82.33, -82.28, -82.3)).toEqual([[-82.33, 0], [-82.28, 2]]);
+    expect(lons(-119.5, 2.35)).toEqual([-119.5, 2.35]);
+    expect(lons(12.5)).toEqual([12.5, 12.5]);
+  });
+
+  it('crosses the meridian when that is the shorter way', () => {
+    const [west, east] = lons(-179.95, 179.95);
+    expect(west).toBe(179.95);
+    expect(east).toBeCloseTo(180.05, 9);
+    expect(lons(170, -170, 175)).toEqual([170, 190]);
+  });
+
+  it('leaves out the widest empty stretch of a world-wide set', () => {
+    const [west, east] = lons(-119.5, 2.35, 179.95, -179.95);
+    expect(west).toBe(179.95);
+    expect(east).toBeCloseTo(362.35, 9);
+  });
+
+  it('treats +180 and -180 as one meridian', () => {
+    expect(lons(180, -180)).toEqual([-180, -180]);
+    expect(lons(170, 180)).toEqual([170, 180]);
+    expect(lons(-170, 180)).toEqual([-180, -170]);
+  });
+
+  it('keeps off the meridian when both ways are as short', () => {
+    expect(lons(-90, 90)).toEqual([-90, 90]);
   });
 });

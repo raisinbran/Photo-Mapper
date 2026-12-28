@@ -415,11 +415,20 @@ fn collision_key(name: &str) -> String {
         .collect()
 }
 
+/// "name (n).ext", with the stem shortened so the whole name stays within `MAX_NAME` bytes.
 fn numbered(name: &str, n: u32) -> String {
-    match name.rfind('.') {
-        Some(dot) if dot > 0 => format!("{} ({n}){}", &name[..dot], &name[dot..]),
-        _ => format!("{name} ({n})"),
-    }
+    let suffix = format!(" ({n})");
+    let dot = match name.rfind('.') {
+        Some(dot) if dot > 0 => dot,
+        _ => name.len(),
+    };
+    let (stem, ext) = name.split_at(dot);
+    let room = MAX_NAME.saturating_sub(ext.len() + suffix.len());
+    let keep = (0..=room.min(stem.len()))
+        .rev()
+        .find(|i| stem.is_char_boundary(*i))
+        .unwrap_or(0);
+    format!("{}{suffix}{ext}", &stem[..keep])
 }
 
 /// The export item for a catalogued photo. The original is resolved inside its approved root the
@@ -479,6 +488,170 @@ fn find_stale_temps(dest: &Path, now: std::time::SystemTime) -> Vec<String> {
         .collect();
     found.sort();
     found
+}
+
+/// Name of the marker an export keeps in the library folder while it runs.
+const RUNNING: &str = "export-running.json";
+/// A marker larger than this was not written by `Running::begin` and is not read.
+const RUNNING_MAX: u64 = 64 * 1024;
+
+#[derive(Serialize, Deserialize)]
+struct RunningMark {
+    dest: PathBuf,
+    pid: u32,
+    /// Seconds since 1970 when the export started.
+    started: u64,
+}
+
+/// Kept in the library folder while an export runs and removed when it ends, however it ends,
+/// unless the app itself is stopped. It only lets the next start say that an export did not
+/// finish; it is never a reason to delete anything. Best effort: if it cannot be written, or a
+/// file of that name is already there (which is kept as it is), the export still runs and a
+/// forced stop goes unreported.
+pub struct Running(PathBuf);
+
+impl Running {
+    pub fn begin(library: &Path, dest: &Path) -> Option<Running> {
+        let mark = RunningMark {
+            dest: dest.to_path_buf(),
+            pid: std::process::id(),
+            started: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+        };
+        let body = serde_json::to_vec(&mark).ok()?;
+        let path = library.join(RUNNING);
+        // Exclusive creation never follows a link at that name or truncates an existing file.
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .ok()?;
+        let written = file.write_all(&body).and_then(|()| file.sync_all());
+        drop(file);
+        // From here the file is this export's own, so a failed write removes it.
+        let running = Running(path);
+        written.ok()?;
+        Some(running)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// How far the folder of an export the app was stopped in the middle of could be looked at.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Checked {
+    /// Every file in the folder was looked at.
+    Done,
+    /// Some files could not be looked at, so the list may be incomplete.
+    Partly,
+    /// The folder could not be opened (unplugged drive, moved or no permission).
+    FolderUnavailable,
+    /// The marker could not be read, so the folder is not known.
+    MarkerUnreadable,
+}
+
+/// An export the app was stopped in the middle of, found at the next start.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Interrupted {
+    /// The folder it was copying into, or `None` if the marker could not be read.
+    pub folder: Option<String>,
+    pub checked: Checked,
+    /// Files in that folder named like the temporary copies that export would leave, by name.
+    /// A name does not prove the export made a file, so nothing is deleted.
+    pub possible_leftovers: Vec<String>,
+}
+
+/// Run at start, once the library has opened and while this app holds the library lock, so the
+/// app that left a marker has stopped. Reports the export it was running and the files in its
+/// folder that look like that export's unfinished copies. Deletes nothing in the export folder;
+/// removes only the marker, so the report is shown once.
+pub fn recover_interrupted(
+    library: &Path,
+    app_started: std::time::SystemTime,
+) -> Option<Interrupted> {
+    let path = library.join(RUNNING);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        other => other,
+    };
+    let mark = meta
+        .ok()
+        .filter(|m| m.is_file() && m.len() <= RUNNING_MAX)
+        .and_then(|_| std::fs::read(&path).ok())
+        .and_then(|body| serde_json::from_slice::<RunningMark>(&body).ok())
+        .and_then(|mark| {
+            // Two seconds of slack for file systems that store coarse modification times. A start
+            // time that cannot be represented, or is later than this start, is not a real record.
+            let since = std::time::UNIX_EPOCH
+                .checked_add(std::time::Duration::from_secs(
+                    mark.started.saturating_sub(2),
+                ))
+                .filter(|since| *since <= app_started)?;
+            Some((mark, since))
+        });
+    let found = match mark {
+        Some((mark, since)) => {
+            let (checked, possible_leftovers) = look_for_leftovers(&mark, since, app_started);
+            Interrupted {
+                folder: Some(mark.dest.display().to_string()),
+                checked,
+                possible_leftovers,
+            }
+        }
+        None => Interrupted {
+            folder: None,
+            checked: Checked::MarkerUnreadable,
+            possible_leftovers: Vec::new(),
+        },
+    };
+    // Removes a link of that name, never what it points to. A folder of that name stays, and
+    // then no export can write a marker.
+    let _ = std::fs::remove_file(&path);
+    Some(found)
+}
+
+/// Regular files with the generated temporary-name shape and that process id, last written after
+/// that export started and before this start. Only names are collected; nothing is opened.
+fn look_for_leftovers(
+    mark: &RunningMark,
+    since: std::time::SystemTime,
+    app_started: std::time::SystemTime,
+) -> (Checked, Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(&mark.dest) else {
+        return (Checked::FolderUnavailable, Vec::new());
+    };
+    let prefix = format!(".pm-export-{}-", mark.pid);
+    let mut checked = Checked::Done;
+    let mut names = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else {
+            checked = Checked::Partly;
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_temp_name(&name) || !name.starts_with(&prefix) {
+            continue;
+        }
+        let Ok(modified) =
+            std::fs::symlink_metadata(entry.path()).and_then(|m| Ok((m.is_file(), m.modified()?)))
+        else {
+            checked = Checked::Partly;
+            continue;
+        };
+        if modified.0 && modified.1 >= since && modified.1 < app_started {
+            names.push(name);
+        }
+    }
+    names.sort();
+    (checked, names)
 }
 
 /// A temporary file this export created itself. It is removed on drop unless `keep` was called,
@@ -830,12 +1003,35 @@ pub fn run_with(
         // A later photo with the same name as an earlier one never replaces it.
         // Same rule as the preview: only photos that can be written claim a name.
         let first = item.source.is_none() || claimed.insert(collision_key(&safe_name(&item.name)));
+        let chosen = policy;
         let (policy, stamp) = match policy {
             OnConflict::Replace if !first => (OnConflict::Rename, None),
             OnConflict::Replace => (OnConflict::Replace, approved.get(&item.id).cloned()),
             other => (other, None),
         };
-        let result = export_one(item, dest, policy, stamp);
+        // The preview counts these as sharing a name, so the copy must too, whatever the
+        // destination's file system thinks: NTFS keeps "café" (NFC) and "café" (NFD) apart.
+        // Only Skip and Keep both, as the person chose them, change here; Replace is as before.
+        // A later photo sharing a name never takes the plain spelling, even where the file
+        // system would keep the two apart: Skip leaves it out and Keep both numbers it, so the
+        // result matches the preview.
+        if !first && chosen == OnConflict::Skip {
+            report.skipped += 1;
+            report.results.push(FileResult {
+                id: item.id,
+                outcome: Outcome::SkippedExists,
+                saved_as: None,
+                temp_left: None,
+            });
+            progress(i + 1, items.len());
+            continue;
+        }
+        let start = if !first && chosen == OnConflict::Rename {
+            2
+        } else {
+            1
+        };
+        let result = export_one_from(item, dest, policy, stamp, &remove_file, start);
         match result.outcome {
             Outcome::Copied => report.copied += 1,
             Outcome::Replaced => report.replaced += 1,
@@ -848,16 +1044,25 @@ pub fn run_with(
     Ok(report)
 }
 
-fn export_one(item: &Item, dest: &Path, policy: OnConflict, stamp: Option<Stamp>) -> FileResult {
-    export_one_with(item, dest, policy, stamp, &remove_file)
-}
-
+#[cfg(test)]
 fn export_one_with(
     item: &Item,
     dest: &Path,
     policy: OnConflict,
     stamp: Option<Stamp>,
     remove: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> FileResult {
+    export_one_from(item, dest, policy, stamp, remove, 1)
+}
+
+/// `start` is the first name tried: 1 is the plain name, 2 begins at "name (2)".
+fn export_one_from(
+    item: &Item,
+    dest: &Path,
+    policy: OnConflict,
+    stamp: Option<Stamp>,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+    start: u32,
 ) -> FileResult {
     let fail = |outcome| FileResult {
         id: item.id,
@@ -889,7 +1094,7 @@ fn export_one_with(
             }
         }
     };
-    publish(item, dest, &name, policy, temp, hard_link, remove)
+    publish_from(item, dest, &name, policy, temp, hard_link, remove, start)
 }
 
 pub(crate) fn is_read_only(path: &Path) -> bool {
@@ -987,7 +1192,21 @@ fn gave_up(
 }
 
 /// Tries the final name (and, when renaming, the next free numbered ones) until one is created.
+#[cfg(test)]
 fn publish(
+    item: &Item,
+    dest: &Path,
+    name: &str,
+    policy: OnConflict,
+    temp: Temp,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> FileResult {
+    publish_from(item, dest, name, policy, temp, link, remove, 1)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_from(
     item: &Item,
     dest: &Path,
     name: &str,
@@ -995,8 +1214,9 @@ fn publish(
     mut temp: Temp,
     link: impl Fn(&Path, &Path) -> std::io::Result<()>,
     remove: &dyn Fn(&Path) -> std::io::Result<()>,
+    start: u32,
 ) -> FileResult {
-    let mut n = 1;
+    let mut n = start;
     loop {
         let candidate = if n == 1 {
             name.to_string()
@@ -1612,6 +1832,178 @@ mod tests {
         );
     }
 
+    /// Writes the marker a stopped export would have left behind, for `pid`, started `ago`.
+    fn stopped_export(library: &Path, dest: &Path, pid: u32, ago: u64) {
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            - ago;
+        let mark = RunningMark {
+            dest: dest.to_path_buf(),
+            pid,
+            started,
+        };
+        std::fs::write(library.join(RUNNING), serde_json::to_vec(&mark).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_running_marker_is_kept_only_while_an_export_runs() {
+        let lib = Scratch::new("exp-lib");
+        let dst = Scratch::new("exp-dst");
+        let running = Running::begin(lib.path(), dst.path()).expect("marker written");
+        assert_eq!(files_in(lib.path()), [RUNNING]);
+        drop(running);
+        assert!(files_in(lib.path()).is_empty());
+        assert_eq!(
+            recover_interrupted(lib.path(), std::time::SystemTime::now()),
+            None
+        );
+    }
+
+    #[test]
+    fn an_existing_file_or_link_at_the_marker_name_is_never_written_through() {
+        let lib = Scratch::new("exp-lib");
+        let dst = Scratch::new("exp-dst");
+        std::fs::write(lib.path().join(RUNNING), b"someone else's").unwrap();
+        assert!(Running::begin(lib.path(), dst.path()).is_none());
+        assert_eq!(
+            std::fs::read(lib.path().join(RUNNING)).unwrap(),
+            b"someone else's"
+        );
+
+        #[cfg(unix)]
+        {
+            let lib = Scratch::new("exp-lib");
+            let outside = dst.path().join("unrelated.txt");
+            std::fs::write(&outside, b"keep me").unwrap();
+            std::os::unix::fs::symlink(&outside, lib.path().join(RUNNING)).unwrap();
+            assert!(Running::begin(lib.path(), dst.path()).is_none());
+            assert_eq!(std::fs::read(&outside).unwrap(), b"keep me");
+            // Read back as unreadable: a link is never followed, and only the link is removed.
+            let found = recover_interrupted(lib.path(), std::time::SystemTime::now()).unwrap();
+            assert_eq!(found.checked, Checked::MarkerUnreadable);
+            assert_eq!(found.folder, None);
+            assert!(files_in(lib.path()).is_empty());
+            assert_eq!(std::fs::read(&outside).unwrap(), b"keep me");
+        }
+    }
+
+    #[test]
+    fn a_stopped_export_is_reported_and_nothing_in_its_folder_is_deleted() {
+        let lib = Scratch::new("exp-lib");
+        let dst = Scratch::new("exp-dst");
+        let now = std::time::SystemTime::now();
+        let before_start = now - std::time::Duration::from_secs(7200);
+        let during = now - std::time::Duration::from_secs(60);
+        let after_start = now + std::time::Duration::from_secs(60);
+        let mk = |name: &str, when: std::time::SystemTime| {
+            let f = std::fs::File::create(dst.path().join(name)).unwrap();
+            f.set_modified(when).unwrap();
+        };
+        stopped_export(lib.path(), dst.path(), 4242, 600);
+        mk(".pm-export-4242-17-0.part", during); // listed
+        mk(".pm-export-4242-17-1.part", during); // listed
+        mk(".pm-export-4242-9-0.part", before_start); // same id, older than that export
+        mk(".pm-export-4242-17-2.part", after_start); // written after this start
+        mk(".pm-export-42420-1-0.part", during); // another process id
+        mk(".pm-export-77-1-0.part", during); // another export
+        mk(".pm-export-4242-x.part", during); // not the generated shape
+        mk("photo.jpg", during);
+        std::fs::create_dir(dst.path().join(".pm-export-4242-1-1.part")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            dst.path().join("photo.jpg"),
+            dst.path().join(".pm-export-4242-3-3.part"),
+        )
+        .unwrap();
+        let before = files_in(dst.path());
+
+        let found = recover_interrupted(lib.path(), now).expect("stopped export found");
+        assert_eq!(found.folder, Some(dst.path().display().to_string()));
+        assert_eq!(found.checked, Checked::Done);
+        assert_eq!(
+            found.possible_leftovers,
+            [".pm-export-4242-17-0.part", ".pm-export-4242-17-1.part"]
+        );
+        assert_eq!(files_in(dst.path()), before, "nothing deleted");
+        assert!(files_in(lib.path()).is_empty(), "marker removed");
+        // Shown once: the next start finds nothing.
+        assert_eq!(recover_interrupted(lib.path(), now), None);
+    }
+
+    #[test]
+    fn a_marker_that_cannot_be_read_still_reports_a_stopped_export() {
+        let now = std::time::SystemTime::now();
+        let lib = Scratch::new("exp-lib");
+        std::fs::write(lib.path().join(RUNNING), b"not json").unwrap();
+        let found = recover_interrupted(lib.path(), now).unwrap();
+        assert_eq!(
+            (found.folder, found.checked),
+            (None, Checked::MarkerUnreadable)
+        );
+        assert!(files_in(lib.path()).is_empty());
+
+        let lib = Scratch::new("exp-lib");
+        std::fs::write(
+            lib.path().join(RUNNING),
+            vec![b' '; RUNNING_MAX as usize + 1],
+        )
+        .unwrap();
+        assert_eq!(
+            recover_interrupted(lib.path(), now).unwrap().checked,
+            Checked::MarkerUnreadable
+        );
+
+        // A folder of that name is reported each start and kept; no export can write a marker.
+        let lib = Scratch::new("exp-lib");
+        std::fs::create_dir(lib.path().join(RUNNING)).unwrap();
+        assert_eq!(
+            recover_interrupted(lib.path(), now).unwrap().checked,
+            Checked::MarkerUnreadable
+        );
+        assert!(lib.path().join(RUNNING).is_dir());
+        assert!(Running::begin(lib.path(), lib.path()).is_none());
+    }
+
+    #[test]
+    fn a_start_time_out_of_range_or_after_this_start_is_an_unreadable_marker() {
+        let dst = Scratch::new("exp-dst");
+        std::fs::write(dst.path().join(".pm-export-7-1-0.part"), b"x").unwrap();
+        let before = files_in(dst.path());
+        let now = std::time::SystemTime::now();
+        let later = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 3600;
+        for started in [u64::MAX, later] {
+            let lib = Scratch::new("exp-lib");
+            let mark = RunningMark {
+                dest: dst.path().to_path_buf(),
+                pid: 7,
+                started,
+            };
+            std::fs::write(lib.path().join(RUNNING), serde_json::to_vec(&mark).unwrap()).unwrap();
+            let found = recover_interrupted(lib.path(), now).expect("still reported");
+            assert_eq!(
+                found.checked,
+                Checked::MarkerUnreadable,
+                "started {started}"
+            );
+            assert_eq!(found.folder, None);
+            assert!(files_in(lib.path()).is_empty());
+        }
+        assert_eq!(files_in(dst.path()), before);
+    }
+
+    #[test]
+    fn a_missing_export_folder_is_reported_as_unavailable() {
+        let lib = Scratch::new("exp-lib");
+        let gone = lib.path().join("unplugged-drive");
+        stopped_export(lib.path(), &gone, 7, 60);
+        let found = recover_interrupted(lib.path(), std::time::SystemTime::now()).unwrap();
+        assert_eq!(found.folder, Some(gone.display().to_string()));
+        assert_eq!(found.checked, Checked::FolderUnavailable);
+        assert!(found.possible_leftovers.is_empty());
+    }
+
     #[test]
     fn names_are_made_safe_without_losing_the_original_name() {
         assert_eq!(safe_name("IMG_0001.JPG"), "IMG_0001.JPG");
@@ -1769,6 +2161,91 @@ mod tests {
             assert_eq!((r.copied, r.skipped), (2, 0));
             assert_eq!(files_in(dst.path()).len(), 2);
         }
+    }
+
+    #[test]
+    fn skip_and_keep_both_follow_the_preview_for_names_that_may_be_one_file() {
+        let pairs = [
+            ("cafe\u{301}.jpg", "caf\u{e9}.jpg"),
+            ("stra\u{df}e.jpg", "STRASSE.JPG"),
+            ("Photo.jpg", "PHOTO.JPG"),
+        ];
+        for (x, y) in pairs {
+            for policy in [OnConflict::Skip, OnConflict::Rename] {
+                let src = Scratch::new("exp-src");
+                let dst = Scratch::new("exp-dst");
+                let items = [
+                    item(1, src.path(), x, b"first"),
+                    item(2, src.path(), y, b"second"),
+                ];
+                let pv = preview(&items, dst.path()).unwrap();
+                assert_eq!(pv.shared_names, 1, "{x} / {y}");
+                let r = go(&items, dst.path(), policy);
+                let on_disk = files_in(dst.path());
+                if policy == OnConflict::Skip {
+                    assert_eq!((r.copied, r.skipped), (1, 1), "{x} / {y}");
+                    assert_eq!(r.results[1].outcome, Outcome::SkippedExists);
+                    assert_eq!(on_disk.len(), 1);
+                } else {
+                    assert_eq!((r.copied, r.skipped), (2, 0), "{x} / {y}");
+                    let second = r.results[1].saved_as.clone().unwrap();
+                    assert!(second.contains(" (2)."), "{second}");
+                    assert_eq!(on_disk.len(), 2);
+                    assert_eq!(std::fs::read(dst.path().join(&second)).unwrap(), b"second");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keep_both_numbers_within_the_name_limit_and_continues_the_sequence() {
+        // Case-only twins at the limit: the second spelling must still get its " (2)".
+        let long = "a".repeat(196);
+        let (x, y) = (
+            format!("{long}.jpg"),
+            format!("{}.JPG", long.to_uppercase()),
+        );
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let items = [
+            item(1, src.path(), &x, b"first"),
+            item(2, src.path(), &y, b"second"),
+        ];
+        let r = go(&items, dst.path(), OnConflict::Rename);
+        let second = r.results[1].saved_as.clone().unwrap();
+        assert!(second.ends_with(" (2).JPG"), "{second}");
+        assert!(second.len() <= MAX_NAME, "{} bytes", second.len());
+        assert_eq!(files_in(dst.path()).len(), 2);
+
+        // An occupied "name (2)" moves on to "name (3)", never "name (2) (2)".
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        std::fs::write(dst.path().join("cafe\u{301} (2).jpg"), b"old").unwrap();
+        let items = [
+            item(1, src.path(), "caf\u{e9}.jpg", b"first"),
+            item(2, src.path(), "cafe\u{301}.jpg", b"second"),
+        ];
+        let r = go(&items, dst.path(), OnConflict::Rename);
+        assert_eq!(
+            r.results[1].saved_as.as_deref(),
+            Some("cafe\u{301} (3).jpg")
+        );
+    }
+
+    // macOS folds NFC and NFD into one file, so the second name is taken there.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn replace_still_tries_a_later_shared_name_under_its_own_spelling_first() {
+        let src = Scratch::new("exp-src");
+        let dst = Scratch::new("exp-dst");
+        let items = [
+            item(1, src.path(), "caf\u{e9}.jpg", b"first"),
+            item(2, src.path(), "cafe\u{301}.jpg", b"second"),
+        ];
+        let pv = preview(&items, dst.path()).unwrap();
+        let r = replace_run(&items, dst.path(), &pv);
+        // The file system keeps the two spellings apart, so the second keeps its own name.
+        assert_eq!(r.results[1].saved_as.as_deref(), Some("cafe\u{301}.jpg"));
     }
 
     #[test]

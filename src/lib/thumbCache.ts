@@ -1,4 +1,4 @@
-// A small memory cache of photo previews for the hover card, so a second look at a photo is
+// A small memory cache of photo previews, so a second look at a photo is
 // instant. It holds object URLs, so every eviction revokes one; nothing else keeps them alive.
 
 export type Fetcher = (id: number) => Promise<ArrayBuffer>;
@@ -8,17 +8,25 @@ export class ThumbCache {
   private pending = new Map<string, Promise<string>>();
   /** Bumped by `clear`; an answer that began before it must not touch the cache. */
   private epoch = 0;
+  /** Changes whenever the cache is cleared, so a caller can tell a cleared cache from a displaced read. */
+  get generation(): number {
+    return this.epoch;
+  }
   private active = 0;
-  /** Sweeping over many markers must not queue a decode for each: only the newest one waits. */
-  private waiting: { start: () => void; drop: () => void } | null = null;
+  /**
+   * Reads waiting for a slot, oldest first; the newest starts next. Sweeping over many markers must
+   * not queue a decode for each, so by default only one waits. The list keeps one per row in sight.
+   */
+  private waiting: { start: () => void; drop: () => void }[] = [];
 
   constructor(
     private fetch: Fetcher,
     private limit = 32,
     private maxActive = 2,
+    private maxWaiting = 1,
   ) {}
 
-  /** Runs `job` now if a slot is free, else keeps it as the one waiting job, replacing any older one. */
+  /** Runs `job` now if a slot is free, else keeps it waiting, dropping the oldest past the limit. */
   private schedule(job: () => Promise<ArrayBuffer>): Promise<ArrayBuffer> {
     return new Promise((resolve, reject) => {
       const start = () => {
@@ -27,18 +35,16 @@ export class ThumbCache {
           .then(resolve, reject)
           .finally(() => {
             this.active--;
-            const next = this.waiting;
-            this.waiting = null;
-            next?.start();
+            this.waiting.pop()?.start();
           });
       };
       if (this.active < this.maxActive) return start();
-      this.waiting?.drop();
-      this.waiting = {
+      this.waiting.push({
         start,
         drop: () =>
           reject(new DOMException("A newer preview was wanted.", "AbortError")),
-      };
+      });
+      if (this.waiting.length > this.maxWaiting) this.waiting.shift()?.drop();
     });
   }
 
@@ -91,9 +97,41 @@ export class ThumbCache {
   clear() {
     this.epoch++;
     this.pending.clear();
-    this.waiting?.drop();
-    this.waiting = null;
+    for (const w of this.waiting.splice(0)) w.drop();
     for (const url of this.urls.values()) URL.revokeObjectURL(url);
     this.urls.clear();
   }
+}
+
+export type PreviewResult =
+  | { kind: "ok"; url: string }
+  | { kind: "missing" }
+  /** Pushed out by a newer read twice: never tried, so not a missing preview. */
+  | { kind: "late" };
+
+const isAbort = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
+
+/**
+ * Loads a preview for a card. A read pushed out of the cache's single waiting slot by a newer one
+ * was never tried, so it is asked for once more, but only while `stale()` is false and the cache
+ * has not been cleared meanwhile. A second push-out is reported as late, never as a missing file;
+ * a stale card or a cleared cache is reported as late too, and starts nothing.
+ */
+export async function loadPreview(
+  cache: ThumbCache,
+  id: number,
+  rev: string | null,
+  stale: () => boolean = () => false,
+): Promise<PreviewResult> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (stale()) return { kind: "late" };
+    const generation = cache.generation;
+    try {
+      return { kind: "ok", url: await cache.load(id, rev) };
+    } catch (e) {
+      if (!isAbort(e)) return { kind: "missing" };
+      if (cache.generation !== generation) return { kind: "late" };
+    }
+  }
+  return { kind: "late" };
 }

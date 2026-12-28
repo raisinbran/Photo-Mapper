@@ -4,13 +4,17 @@
 Rust sources come from `cargo metadata --locked` (run `cargo fetch --locked` first so every
 platform's packages are present); npm sources from node_modules (run `npm ci` first). Identical
 texts are written once, followed by the packages that carry them. Every package in the lockfiles
-is included, because shipped status is not known until the built package is inspected. Packages with no, empty or unreadable licence files, and any text altered by redaction, are
-listed at the end, so the file is explicitly a partial collection.
+is included, because shipped status is not known until the built package is inspected. Packages with no, empty or unreadable licence files are
+listed at the end.
 
-The result is a partial, redacted REVIEW copy, not a distribution notice. Any email-like string in
-the text is replaced with "[email omitted]" because the repository's privacy gate rejects emails,
-and the affected packages are listed in the file. Packages whose source ships no licence file get the upstream
-repository's licence text from tools/notices (recorded in sources.json with repository and commit).
+The result carries the licence and notice texts exactly as upstream wrote them (no redaction; emails
+and contact lines inside official licence texts are public and stay). Lines in each text are not
+rewrapped or edited; the only normalisation is trimming leading and trailing whitespace. Packages whose
+source ships no licence file get the upstream repository's licence text from tools/notices (recorded in
+sources.json with repository and commit); where no upstream notice exists the file says so under
+"Standard licence text". Packages with no, empty or unreadable licence files are listed at the end.
+Email addresses in the output must appear in tools/privacy_gate.py's UPSTREAM_NOTICE_EMAILS, which is
+how the privacy gate admits them.
 
     python3 tools/gen_licenses.py          # rewrite the file
     python3 tools/gen_licenses.py --check  # exit 1 if the file is out of date
@@ -27,7 +31,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NOTICES = ROOT / "tools" / "notices"
 OUT = ROOT / "THIRD_PARTY_LICENSES.txt"
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 WANTED = re.compile(r"^(licen[cs]e|copying|notice|unlicense|copyright)([-_.].*)?$", re.I)
 
 
@@ -109,10 +112,9 @@ def platform_npm(npm, lock, bundled):
 def collect(sources):
     """Returns (texts, report). `texts` maps each distinct text to its packages. `report` lists,
     by label: `unavailable` (source directory not present here), `no_file` (directory present, no
-    licence file), `empty` (only empty files), `unreadable` (a read failed), `redacted` (an email
-    was replaced) and `lossy` (invalid UTF-8 was replaced)."""
+    licence file), `empty` (only empty files), `unreadable` (a read failed) and `lossy` (invalid UTF-8 was replaced)."""
     texts = {}
-    report = {k: set() for k in ("unavailable", "no_file", "empty", "unreadable", "redacted", "lossy")}
+    report = {k: set() for k in ("unavailable", "no_file", "empty", "unreadable", "lossy")}
     for label, directory, explicit in sources:
         directory = Path(directory)
         if not directory.is_dir():
@@ -138,10 +140,7 @@ def collect(sources):
             usable = True
             if lossy:
                 report["lossy"].add(label)
-            redacted = EMAIL.sub("[email omitted]", text)
-            if redacted != text:
-                report["redacted"].add(label)
-            texts.setdefault(redacted, set()).add(label)
+            texts.setdefault(text, set()).add(label)
         if not usable and label not in report["unreadable"]:
             report["empty"].add(label)
     return texts, {k: sorted(v) for k, v in report.items()}
@@ -168,22 +167,19 @@ def apply_supplements(texts, report, config, directory, ecosystems):
         texts.setdefault(text, set()).add(label)
         report["no_file"].remove(label)
         report["generic" if entries[key].get("kind") == "generic" else "supplemental"].append(label)
-        if "[email omitted]" in text:
-            report["redacted"].append(label)
-    for k in ("supplemental", "generic", "redacted"):
+    for k in ("supplemental", "generic"):
         report[k] = sorted(set(report[k]))
     return texts, report
 
 
 SECTIONS = (
-    ("unavailable", "Source not available on the machine that generated this file"),
-    ("no_file", "Source present but contains no licence or notice file (SPDX licence is in the inventory)"),
+    ("unavailable", "Optional platform build-tool binaries (dev-only npm packages) not installed on the generating Linux machine; none is shipped in an installer"),
+    ("no_file", "Source present but contains no licence or notice file and no entry in tools/notices (SPDX licence is in the inventory)"),
     ("empty", "Only empty licence or notice files"),
     ("unreadable", "A licence or notice file could not be read"),
     ("lossy", "Text contained invalid UTF-8 and characters were replaced"),
     ("supplemental", "Licence text copied from the upstream repository (tools/notices/sources.json), not from the package"),
     ("generic", "Standard licence text, not the package's own notice (tools/notices/sources.json)"),
-    ("redacted", "Email addresses in the text were replaced with [email omitted]"),
 )
 
 
@@ -235,20 +231,19 @@ def render(texts, report, platform=None):
             "Contains the Rust crates in the target's normal dependency tree (no build or dev dependencies)",
             "and the npm packages that the lockfile does not mark dev-only or that a frontend build with",
             "source maps bundled (every version of such a name). It has NOT been checked against the built",
-            "binary or bundle, so it may omit or over-include packages. The texts are redacted and partly",
-            "supplemented (see the sections at the end), so it is NOT a complete, unmodified notice set.",
+            "binary or bundle, so it may omit or over-include packages. Some texts come from",
+            "the upstream repository or are standard texts (see the sections at the end).",
         ]
     else:
         head = [
-            "Third-party licences and notices: PARTIAL, REDACTED REVIEW COPY",
+            "Third-party licences and notices",
             "",
             "Generated by tools/gen_licenses.py from the Rust and npm lockfiles; do not edit by hand.",
-            "This is NOT a distribution notice. It is a conservative collection of the licence and notice",
-            "files found in the dependencies' sources, for review. It is incomplete: the sections at the end",
-            "list packages whose obligations are unresolved. Email addresses were replaced, and any other",
-            "change is listed at the end, so these are not unmodified upstream texts. A",
-            "complete, unmodified notice set is still an outstanding packaging requirement;",
-            "`--platform` writes an unverified candidate subset for one platform.",
+            "The licence and notice texts of the dependencies, exactly as their authors wrote them, with",
+            "no redaction. Every package in the lockfiles is covered, which is a superset of what any one",
+            "installer ships. Where a package's source has no licence file, the upstream repository's",
+            "text is used; where upstream has none either, a standard licence text with no copyright",
+            "holder is used and listed under \"Standard licence text\" below.",
         ]
     out = head + ["Each text below is followed by the packages that carry it.", ""]
     for text, pkgs in sorted(texts.items(), key=lambda kv: (-len(kv[1]), min(kv[1]))):

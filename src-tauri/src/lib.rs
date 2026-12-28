@@ -5,7 +5,13 @@ mod db;
 mod decode;
 mod drawing_import;
 mod drawing_store;
+mod dwg;
 mod export;
+mod google_view;
+/// The build script's icon drawing, compiled here only so that `cargo test` covers it.
+#[cfg(test)]
+#[path = "../icon.rs"]
+mod icon;
 mod import;
 mod link;
 mod lock;
@@ -16,11 +22,15 @@ mod profile;
 mod relink;
 mod remove;
 mod restore;
+mod snapshot;
 #[cfg(test)]
 mod test_support;
 mod thumbs;
 mod tiles;
+#[cfg(windows)]
+mod window_icon;
 
+use print::progress::Meter;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,6 +39,81 @@ use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
+
+/// What the app's own metadata reader finds in one photo. Used only by `examples/b2_fixtures.rs
+/// --verify`, so generated test photos are checked with the same code the importer uses.
+#[doc(hidden)]
+#[derive(Debug, Default, PartialEq)]
+pub struct PhotoReadback {
+    /// "located", "absent" or "invalid".
+    pub gps_state: &'static str,
+    pub position: Option<(f64, f64)>,
+    pub orientation: Option<u8>,
+    pub size: Option<(u32, u32)>,
+    pub make: Option<String>,
+    pub model: Option<String>,
+    pub captured_utc: Option<String>,
+}
+
+#[doc(hidden)]
+pub fn read_back_photo(path: &Path) -> std::io::Result<PhotoReadback> {
+    let mut reader = std::io::BufReader::new(std::fs::File::open(path)?);
+    let found = metadata::extract(&mut reader)?;
+    let (gps_state, position) = match found.gps() {
+        catalog::Gps::Located { lat, lon } => ("located", Some((lat, lon))),
+        catalog::Gps::Absent => ("absent", None),
+        catalog::Gps::Invalid => ("invalid", None),
+    };
+    Ok(PhotoReadback {
+        gps_state,
+        position,
+        orientation: found.orientation,
+        size: found.width.zip(found.height),
+        make: found.make,
+        model: found.model,
+        captured_utc: found.captured.and_then(|c| c.utc),
+    })
+}
+
+/// What the app's own importer did with a list of files. Used only by `examples/b2_fixtures.rs`
+/// tests, so a generated set is checked against the real import rules.
+#[doc(hidden)]
+#[derive(Debug, Default, PartialEq)]
+pub struct ImportCheck {
+    pub added: usize,
+    pub duplicates: usize,
+    pub failed: usize,
+    /// File names the importer did not add, duplicates excluded (at most the importer's own limit).
+    pub refused: Vec<String>,
+}
+
+/// Imports `files` into a new library in the folder `library`, with the same code the app runs.
+#[doc(hidden)]
+pub fn import_for_check(
+    library: &Path,
+    files: &[std::path::PathBuf],
+) -> Result<ImportCheck, String> {
+    let store = Store::open(&library.join("library.sqlite3")).map_err(|e| e.to_string())?;
+    let store = Mutex::new(store);
+    let report = import::run(
+        &store,
+        files,
+        &AtomicBool::new(false),
+        &library.join("thumbs"),
+        |_| {},
+    );
+    Ok(ImportCheck {
+        added: report.added,
+        duplicates: report.duplicates,
+        failed: report.failed,
+        refused: report
+            .problems
+            .into_iter()
+            .filter(|p| p.reason != import::Reason::Duplicate)
+            .map(|p| p.name)
+            .collect(),
+    })
+}
 
 pub use db::{fixture_anchors, Anchor, Store, StoreError, FIXTURE_COUNT, SCHEMA_VERSION};
 
@@ -45,6 +130,8 @@ struct AppState {
     dir: std::path::PathBuf,
     /// A restore applied at this start, shown once in Settings.
     restored: Option<restore::Applied>,
+    /// An export the app was stopped in the middle of, found at this start.
+    interrupted_export: Option<export::Interrupted>,
     /// True while a backup runs, so two cannot overlap.
     backup: AtomicBool,
     /// Cancel flag of the running export; `None` when idle.
@@ -56,17 +143,22 @@ struct AppState {
     /// Held for a whole import or file check, so a check's earlier view of the files can never
     /// overwrite the state a concurrent import just wrote, or the reverse.
     file_ops: Mutex<()>,
-    /// Built on the first online tile request, never before.
-    tiles: Mutex<Option<Arc<tiles::TileClient>>>,
-    /// Whether online maps may be used, in sync with the library setting (see `tiles::Consent`).
+    /// One client per online map source, each built on that source's first tile request or on a
+    /// cache clear, never at launch. Each caches in its own folder in the app data folder.
+    tiles: tiles::Clients,
+    /// Which online maps may be used, in sync with the library setting (see `tiles::Consent`).
     consent: tiles::Consent,
-    tiles_dir: std::path::PathBuf,
     /// The page last composed for printing and its number. Saving writes exactly these bytes,
     /// and only while they are still the page the window last previewed.
     print_page: Mutex<PrintSlot>,
     /// True while a page is being made or saved. Only one of either runs at a time (see
     /// `print_admit`).
     print_busy: AtomicBool,
+    /// The pages of a print over Google's map and the window pictures taken for them so far,
+    /// from `plan_google_print` until the next print over Google's map starts.
+    google_print: Mutex<Option<print::google::Session>>,
+    /// The number of the last print over Google's map that was started.
+    google_sessions: std::sync::atomic::AtomicU64,
 }
 
 struct PrintPending {
@@ -93,18 +185,83 @@ impl PrintSlot {
         self.last
     }
 
-    /// A copy of the bytes and suggested name of the page named by `token`, if it is still the
-    /// newest one kept. An older preview, or none, is refused, so a save never writes a page
-    /// that was not the one on screen.
-    fn copy(&self, token: u64) -> CmdResult<(Vec<u8>, String)> {
+    /// Draws page `index` (from 0) of the file named by `token`, if it is still the newest one
+    /// kept, with that page's summary.
+    fn page(
+        &self,
+        token: u64,
+        index: usize,
+    ) -> CmdResult<(print::preview::Preview, print::Summary)> {
         match &self.page {
             Some(p) if p.token == token => {
-                Ok((p.prepared.pdf.clone(), p.prepared.suggested_name.clone()))
+                let summary = p
+                    .prepared
+                    .summaries
+                    .get(index)
+                    .cloned()
+                    .ok_or_else(|| "That page is not in this file.".to_string())?;
+                Ok((
+                    print::preview::preview_page(&p.prepared.pdf, index)?,
+                    summary,
+                ))
             }
             _ => {
                 Err("This page is no longer the one being previewed. Prepare it again.".to_string())
             }
         }
+    }
+
+    /// A copy of what saving needs for the page named by `token`, if it is still the newest one
+    /// kept. An older preview, or none, is refused, so a save never writes a page that was not
+    /// the one on screen.
+    fn copy(&self, token: u64) -> CmdResult<ToSave> {
+        match &self.page {
+            Some(p) if p.token == token => Ok(ToSave {
+                pdf: p.prepared.pdf.clone(),
+                suggested_name: p.prepared.suggested_name.clone(),
+                binding: p.prepared.binding.clone(),
+            }),
+            _ => {
+                Err("This page is no longer the one being previewed. Prepare it again.".to_string())
+            }
+        }
+    }
+}
+
+/// What saving a previewed file needs, copied out of the slot so no lock is held while the
+/// save dialog is open.
+struct ToSave {
+    pdf: Vec<u8>,
+    suggested_name: String,
+    binding: Option<print::publish::Binding>,
+}
+
+impl ToSave {
+    /// Refuses a published set whose areas changed after the preview. A single page has nothing
+    /// to check.
+    fn still_current(&self, store: &Store) -> CmdResult<()> {
+        match &self.binding {
+            Some(b) => print::publish::still_current(store, b),
+            None => Ok(()),
+        }
+    }
+
+    /// For a published set: takes the library lock, checks the set is unchanged and returns the
+    /// lock, which the caller keeps until the file is written so the set cannot change between
+    /// the check and the write. A single page has nothing to check and never touches the lock,
+    /// so a slow destination cannot hold up the rest of the app.
+    fn hold_if_bound<'a>(
+        &self,
+        store: &'a Mutex<Store>,
+    ) -> CmdResult<Option<std::sync::MutexGuard<'a, Store>>> {
+        if self.binding.is_none() {
+            return Ok(None);
+        }
+        let guard = store
+            .lock()
+            .map_err(|_| "library lock poisoned".to_string())?;
+        self.still_current(&guard)?;
+        Ok(Some(guard))
     }
 }
 
@@ -127,6 +284,8 @@ struct AppInfo {
     isolated_profile: bool,
     bench: bool,
     backend_ready_ms: u128,
+    /// An export the app was stopped in the middle of, found at this start.
+    interrupted_export: Option<export::Interrupted>,
 }
 
 #[derive(Deserialize)]
@@ -171,6 +330,7 @@ fn app_info(state: tauri::State<'_, AppState>) -> CmdResult<AppInfo> {
         isolated_profile: state.isolated_profile,
         bench: state.bench,
         backend_ready_ms: state.started.elapsed().as_millis(),
+        interrupted_export: state.interrupted_export.clone(),
     })
 }
 
@@ -196,6 +356,8 @@ struct MapPoint {
     camera: Option<String>,
     /// Camera calendar date, `YYYY-MM-DD`, with no time zone applied.
     taken: Option<String>,
+    /// The camera's date and time text, so photos from one day still sort in the order taken.
+    taken_at: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -227,6 +389,7 @@ fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
                 rev: None,
                 camera: None,
                 taken: None,
+                taken_at: None,
             })
             .collect();
         return Ok(MapPoints {
@@ -248,6 +411,7 @@ fn map_points(store: &Store, isolated: bool) -> Result<MapPoints, StoreError> {
             rev: Some(p.content_hash),
             camera: p.camera,
             taken: p.taken,
+            taken_at: p.taken_at,
         })
         .collect();
     Ok(MapPoints {
@@ -282,7 +446,7 @@ fn set_flag(
 #[tauri::command]
 async fn import_photos(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     progress: Channel<import::Progress>,
 ) -> CmdResult<Option<import::Report>> {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -320,13 +484,19 @@ async fn import_photos(
         let state = worker.state::<AppState>();
         let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
         let mut last_sent = Instant::now();
-        Some(import::run(&state.store, &files, &cancel, |p| {
-            // A message per file would flood the IPC bridge on large selections.
-            if p.done == p.total || last_sent.elapsed() >= Duration::from_millis(100) {
-                last_sent = Instant::now();
-                let _ = progress.send(p);
-            }
-        }))
+        Some(import::run(
+            &state.store,
+            &files,
+            &cancel,
+            &state.thumbs_dir,
+            |p| {
+                // A message per file would flood the IPC bridge on large selections.
+                if p.done == p.total || last_sent.elapsed() >= Duration::from_millis(100) {
+                    last_sent = Instant::now();
+                    let _ = progress.send(p);
+                }
+            },
+        ))
     })
     .await;
     if let Ok(mut running) = app.state::<AppState>().import.lock() {
@@ -357,7 +527,7 @@ struct ExportPending {
 #[tauri::command]
 async fn export_preview(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     ids: Vec<i64>,
 ) -> CmdResult<Option<export::Preview>> {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -466,6 +636,8 @@ async fn export_photos(
         // One file job at a time: a relink must not change source paths under a running export.
         let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
         let items = export_items(&state, &pending.ids)?;
+        // Removed when this export ends; left behind only if the app itself is stopped.
+        let _running = export::Running::begin(&state.dir, &pending.dest);
         let mut throttle = export::Throttle::new(Duration::from_millis(100));
         export::run_with(
             &items,
@@ -509,33 +681,61 @@ async fn thumbnail(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Resp
     .map_err(|e| e.to_string())?
 }
 
-/// Whether this library may contact the online map service. Off by default.
+/// A larger picture of one photo for the viewer, read from the original and not kept.
 #[tauri::command]
-fn online_maps(state: tauri::State<'_, AppState>) -> CmdResult<bool> {
-    lock(&state)?.online_maps().map_err(|e| e.to_string())
+async fn photo_view(app: tauri::AppHandle, id: i64) -> CmdResult<tauri::ipc::Response> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        thumbs::view(&state.store, id)
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Which online maps this library may use: "off", "street" (OpenStreetMap only, agreed before the
+/// aerial and satellite services were offered) or "all". Off by default.
+#[tauri::command]
+fn online_maps(state: tauri::State<'_, AppState>) -> CmdResult<&'static str> {
+    Ok(lock(&state)?
+        .online_scope()
+        .map_err(|e| e.to_string())?
+        .as_str())
 }
 
 /// Writes the setting and the in-memory consent together, under the consent lock (the store lock
-/// is taken inside it, never the other way round).
+/// is taken inside it, never the other way round). The window can only turn maps off or agree to
+/// every listed service; "street" exists only as earlier consent carried forward.
 #[tauri::command]
-fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResult<()> {
-    state.consent.set(enabled, || {
+fn set_online_maps(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    scope: String,
+) -> CmdResult<()> {
+    let scope = match scope.as_str() {
+        "off" => tiles::Scope::Off,
+        "all" => tiles::Scope::All,
+        _ => return Err("Unknown online map setting.".into()),
+    };
+    state.consent.set(scope, || {
         lock(&state)?
-            .set_online_maps(enabled)
+            .set_online_scope(scope)
             .map_err(|e| e.to_string())
     })?;
-    if !enabled {
+    if scope == tiles::Scope::Off {
+        // Google's pages for a print stop loading with everything else.
+        google_view::close(&app);
         // Requests that began before this are refused from here on; waiting ones give up now.
-        if let Ok(slot) = state.tiles.lock() {
-            if let Some(client) = slot.as_ref() {
-                client.wake();
-            }
-        }
+        state.tiles.wake_all();
     }
     Ok(())
 }
 
-/// PNG bytes of one OpenStreetMap tile. The request is bound to the current consent epoch on entry,
+/// Image bytes of one tile from the named online map source (`osm`, `usgs`, `eox2016`, the keyed
+/// Esri and MapTiler maps such as `esri` or `maptiler-topo`, or `custom-<id>`; anything else is
+/// refused). A keyed service with no key
+/// saved is refused. The request is bound to the current consent epoch on entry,
 /// before it can wait anywhere, and checked against it after any wait for a slot, after the
 /// cooldown, and once more immediately before it is handed to the HTTP library. That last check is
 /// the logical admission point. Revocation that lands after it cannot recall the request: the
@@ -544,36 +744,39 @@ fn set_online_maps(state: tauri::State<'_, AppState>, enabled: bool) -> CmdResul
 #[tauri::command]
 async fn online_tile(
     app: tauri::AppHandle,
+    source: String,
     z: u32,
     x: u32,
     y: u32,
 ) -> CmdResult<tauri::ipc::Response> {
+    // `custom-<id>` names the person's own source as it was when the window built its layer; any
+    // other custom name is refused. The id is checked again below, under the same lock that
+    // swaps sources, so a request for a replaced source can never reach the new one.
+    let (source, custom_id) = match tiles::parse_custom_name(&source) {
+        Some(id) => (tiles::Source::Custom, Some(id.to_string())),
+        None => (
+            tiles::Source::parse(&source).ok_or("Unknown map source.")?,
+            None,
+        ),
+    };
     // Bound here, before the work is handed to the blocking pool, so time spent waiting for a
     // pool thread cannot move the request into a later epoch.
     let epoch = {
         let state = app.state::<AppState>();
         state
             .consent
-            .begin()
+            .begin(source)
             .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?
     };
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let key = tiles::TileKey::new(z, x, y).map_err(|e| e.to_string())?;
-        let allowed = || state.consent.allows(epoch);
-        let client = {
-            let mut slot = state.tiles.lock().map_err(|_| "tile lock poisoned")?;
-            match &*slot {
-                Some(c) => c.clone(),
-                None => {
-                    let c = Arc::new(
-                        tiles::TileClient::new(&state.tiles_dir).map_err(|e| e.to_string())?,
-                    );
-                    *slot = Some(c.clone());
-                    c
-                }
-            }
-        };
+        let key = tiles::TileKey::new(source, z, x, y).map_err(|e| e.to_string())?;
+        let allowed = || state.consent.allows(source, epoch);
+        let client = match custom_id.as_deref() {
+            Some(id) => state.tiles.get_custom(id),
+            None => state.tiles.get(source),
+        }
+        .map_err(|e| e.to_string())?;
         client
             .tile_if(key, &allowed)
             .map(tauri::ipc::Response::new)
@@ -588,17 +791,107 @@ async fn online_tile(
 async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        // Through the client when one exists, so tiles still downloading are not saved afterwards.
-        let client = state
-            .tiles
-            .lock()
-            .map_err(|_| "tile lock poisoned")?
-            .clone();
-        match client {
-            Some(c) => c.clear(),
-            None => tiles::clear_cache(&state.tiles_dir),
-        }
-        .map_err(|e| e.to_string())
+        // Through every source's client, so tiles still downloading are not saved afterwards.
+        state.tiles.clear_all().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The host, credit and id of the person's own imagery source, or `None`. The address itself,
+/// which may hold a key, is never sent back to the window.
+#[tauri::command]
+fn custom_imagery(state: tauri::State<'_, AppState>) -> CmdResult<Option<tiles::CustomInfo>> {
+    Ok(state.tiles.custom_info())
+}
+
+/// Saves the person's own imagery source after the checks in `tiles::CustomSource::new`. Saving
+/// is a deliberate act naming the host, so it needs no separate consent; requests to it still
+/// need the library's online-maps consent for every service (see `tiles::Scope`).
+#[tauri::command]
+fn set_custom_imagery(
+    state: tauri::State<'_, AppState>,
+    template: String,
+    credit: String,
+) -> CmdResult<Option<tiles::CustomInfo>> {
+    let source = tiles::CustomSource::new(&template, &credit)?;
+    state.tiles.set_custom(Some(source))
+}
+
+#[tauri::command]
+fn remove_custom_imagery(
+    state: tauri::State<'_, AppState>,
+) -> CmdResult<Option<tiles::CustomInfo>> {
+    state.tiles.set_custom(None)
+}
+
+/// A keyed map service named by the window (`esri` or `maptiler`); anything else is refused.
+fn keyed_service(service: &str) -> CmdResult<tiles::Source> {
+    tiles::Source::parse(service)
+        .filter(|s| tiles::Source::KEY_OWNERS.contains(s))
+        .ok_or_else(|| "Unknown map service.".to_string())
+}
+
+/// Which keyed map services have a key saved. The keys themselves never go to the window.
+#[tauri::command]
+fn map_keys(state: tauri::State<'_, AppState>) -> CmdResult<tiles::KeysInfo> {
+    Ok(state.tiles.keys_info())
+}
+
+/// Saves the person's own key for a keyed map service (see `tiles::MapKeys::check`). Saving is a
+/// deliberate act naming the service; requests to it still need the library's online-maps consent
+/// for every service.
+#[tauri::command]
+fn set_map_key(
+    state: tauri::State<'_, AppState>,
+    service: String,
+    key: String,
+) -> CmdResult<tiles::KeysInfo> {
+    let source = keyed_service(&service)?;
+    state.tiles.set_key(source, Some(key))
+}
+
+/// Removes the saved key for a keyed map service, and that service's cached tiles.
+#[tauri::command]
+fn remove_map_key(
+    state: tauri::State<'_, AppState>,
+    service: String,
+) -> CmdResult<tiles::KeysInfo> {
+    let source = keyed_service(&service)?;
+    state.tiles.set_key(source, None)
+}
+
+/// After removing a key left some of its cached tiles behind: deletes them again. Refused while
+/// a key is saved for the service, so this can never remove a key.
+#[tauri::command]
+fn clear_map_key_tiles(
+    state: tauri::State<'_, AppState>,
+    service: String,
+) -> CmdResult<tiles::KeysInfo> {
+    let source = keyed_service(&service)?;
+    state.tiles.clear_leftover(source)
+}
+
+/// MapTiler's logo (SVG bytes), which its Free plan asks to show on the map. Same consent rules
+/// as a MapTiler tile, and refused when no MapTiler key is saved.
+#[tauri::command]
+async fn maptiler_logo(app: tauri::AppHandle) -> CmdResult<tauri::ipc::Response> {
+    let source = tiles::Source::MapTiler;
+    let epoch = {
+        let state = app.state::<AppState>();
+        state
+            .consent
+            .begin(source)
+            .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let allowed = || state.consent.allows(source, epoch);
+        let client = state.tiles.get(source).map_err(|e| e.to_string())?;
+        client
+            .logo_if(&allowed)
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -609,7 +902,7 @@ async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
 #[tauri::command]
 async fn backup_library(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
 ) -> CmdResult<Option<backup::BackupInfo>> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
@@ -650,7 +943,7 @@ fn restore_state(state: tauri::State<'_, AppState>) -> restore::RestoreState {
 #[tauri::command]
 async fn stage_restore(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
 ) -> CmdResult<Option<restore::Staged>> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(picked) = app
@@ -683,70 +976,686 @@ struct PrintPreview {
     summary: print::Summary,
     suggested_name: String,
     bytes: usize,
+    /// Pages in the file; the preview shows the first.
+    pages: usize,
+}
+
+/// Keeps a composed file for saving and returns the preview of its first page.
+fn keep_print(state: &AppState, prepared: print::job::Prepared) -> CmdResult<PrintPreview> {
+    let view = print::preview::preview(&prepared.pdf)?;
+    let summary = prepared
+        .summaries
+        .first()
+        .cloned()
+        .ok_or_else(|| "The file has no pages.".to_string())?;
+    let suggested_name = prepared.suggested_name.clone();
+    let bytes = prepared.pdf.len();
+    let pages = prepared.summaries.len();
+    let token = state
+        .print_page
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .keep(prepared);
+    Ok(PrintPreview {
+        token,
+        svg: view.svg,
+        width_pt: view.width_pt,
+        height_pt: view.height_pt,
+        summary,
+        suggested_name,
+        bytes,
+        pages,
+    })
+}
+
+/// The map's own tile client as the printer uses it: every tile under the consent the request
+/// began with, so switching online maps off stops a print that is still downloading.
+struct PrintTiles<'a> {
+    client: std::sync::Arc<tiles::TileClient>,
+    source: tiles::Source,
+    consent: &'a tiles::Consent,
+    epoch: u64,
+}
+
+impl print::imagery::TileSource for PrintTiles<'_> {
+    fn max_zoom(&self) -> u32 {
+        self.source.max_zoom()
+    }
+    fn floor_zoom(&self) -> Option<u32> {
+        self.source.world_zoom()
+    }
+    fn fetch(&self, z: u32, x: u32, y: u32) -> Result<print::imagery::Fetched, String> {
+        let key = tiles::TileKey::new(self.source, z, x, y).map_err(|e| e.to_string())?;
+        let allowed = || self.consent.allows(self.source, self.epoch);
+        match self.client.tile_if(key, &allowed) {
+            Ok(bytes) => Ok(print::imagery::Fetched::Image(bytes)),
+            Err(tiles::TileError::Missing) => Ok(print::imagery::Fetched::Missing),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    fn forget(&self, z: u32, x: u32, y: u32) {
+        if let Ok(key) = tiles::TileKey::new(self.source, z, x, y) {
+            self.client.forget(key);
+        }
+    }
+}
+
+/// The map a print asked for and the online-maps consent it was asked under. Taken when the
+/// command arrives, before it waits for the library or another print, so turning online maps off
+/// (even if they are turned on again) while it waits stops it: every tile checks this grant.
+enum PrintGrant {
+    Tiles {
+        source: tiles::Source,
+        /// Labels drawn over the imagery (Esri's hybrid map).
+        labels: Option<tiles::Source>,
+        custom_id: Option<String>,
+        epoch: u64,
+    },
+    /// Google's embedded map, which needs every online map allowed.
+    Google { epoch: u64 },
+}
+
+/// Whether a print names one of Google's embedded maps, which are captured from the window.
+fn is_google(source: &str) -> bool {
+    matches!(source, "google" | "google-map" | "google-terrain")
+}
+
+fn print_grant(
+    consent: &tiles::Consent,
+    choice: &print::imagery::ImageryChoice,
+) -> CmdResult<PrintGrant> {
+    if is_google(&choice.source) {
+        let epoch = consent
+            .begin_all()
+            .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
+        return Ok(PrintGrant::Google { epoch });
+    }
+    let (source, labels, custom_id) = match tiles::parse_custom_name(&choice.source) {
+        Some(id) => (tiles::Source::Custom, None, Some(id.to_string())),
+        None => {
+            let (source, labels) =
+                print::imagery::print_layers(&choice.source).ok_or("Unknown map source.")?;
+            (source, labels, None)
+        }
+    };
+    let epoch = consent
+        .begin(source)
+        .filter(|_| labels.is_none_or(|l| consent.begin(l).is_some()))
+        .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
+    Ok(PrintGrant::Tiles {
+        source,
+        labels,
+        custom_id,
+        epoch,
+    })
+}
+
+/// Puts the chosen online map's imagery under every page, with its credit. The window names the
+/// map the way its map layer does; the address, any key and the credit come from native state.
+fn add_imagery(
+    state: &AppState,
+    draft: &mut print::job::Draft,
+    choice: &print::imagery::ImageryChoice,
+    grant: PrintGrant,
+    meter: &Meter,
+) -> CmdResult<()> {
+    use print::imagery;
+    let (source, labels, custom_id, epoch) = match grant {
+        PrintGrant::Google { epoch } => return add_google(state, draft, choice, epoch),
+        PrintGrant::Tiles {
+            source,
+            labels,
+            custom_id,
+            epoch,
+        } => (source, labels, custom_id, epoch),
+    };
+    let dpi = imagery::PRINT_DPI;
+    if source.key_owner() == Some(tiles::Source::MapTiler) {
+        imagery::maptiler_allows(&draft.scenes, choice.plan_prints, dpi)?;
+    }
+    if !state.consent.allows(source, epoch) {
+        return Err(tiles::TileError::NotPermitted.to_string());
+    }
+    let (client, credit) = match custom_id.as_deref() {
+        Some(id) => {
+            let info = state
+                .tiles
+                .custom_info()
+                .filter(|c| c.id == id)
+                .ok_or_else(|| tiles::TileError::StaleSource.to_string())?;
+            (state.tiles.get_custom(id), info.credit)
+        }
+        None => (
+            state.tiles.get(source),
+            imagery::credit(labels.unwrap_or(source)).to_string(),
+        ),
+    };
+    let tiles = PrintTiles {
+        client: client.map_err(|e| e.to_string())?,
+        source,
+        consent: &state.consent,
+        epoch,
+    };
+    let labels = match labels {
+        Some(l) => Some(PrintTiles {
+            client: state.tiles.get(l).map_err(|e| e.to_string())?,
+            source: l,
+            consent: &state.consent,
+            epoch,
+        }),
+        None => None,
+    };
+    imagery::underlay(
+        &mut draft.scenes,
+        &tiles,
+        labels
+            .as_ref()
+            .map(|l| l as &dyn print::imagery::TileSource),
+        dpi,
+        imagery::service_name(source),
+        &credit,
+        imagery::file_tiles(source),
+        meter,
+    )?;
+    Ok(())
+}
+
+/// Google's map under the pages, from the window pictures taken for exactly this print: the
+/// session the window captured for (`choice.capture`), for the same Google map, under the same
+/// consent as when it started, with nothing turned off since.
+fn add_google(
+    state: &AppState,
+    draft: &mut print::job::Draft,
+    choice: &print::imagery::ImageryChoice,
+    epoch: u64,
+) -> CmdResult<()> {
+    let mut slot = state
+        .google_print
+        .lock()
+        .map_err(|_| "Google's map could not be used.".to_string())?;
+    let session = slot
+        .as_mut()
+        .ok_or("Google's map was not captured for these pages. Make the pages again.")?;
+    google_session_fits(&state.consent, session, choice, epoch)?;
+    session.finish(
+        &mut draft.scenes,
+        print::imagery::PRINT_DPI,
+        print::imagery::MAX_SIDE_PX,
+    )
+}
+
+/// The pages a print over Google's map needs captured. The window asks for the same print it
+/// will prepare (one page, or a print set) and says where Google's map sits in the window now.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GooglePrintFor {
+    print: Option<print::job::PrintRequest>,
+    publish: Option<print::publish::PublishRequest>,
+    frame: print::google::Frame,
+    /// Whether the pictures are for the live preview, which may be drawn from them again after the
+    /// map moves a little. A file to save is only ever drawn from pictures of exactly its pages.
+    #[serde(default)]
+    preview: bool,
+}
+
+/// A print over Google's map, started: its number, which the pictures and the print name, the
+/// area and size of each page, and the part of the map pictures keep (left, top, width, height,
+/// in CSS pixels from the map's top left).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GooglePrintStarted {
+    session: u64,
+    pages: Vec<print::google::PagePlan>,
+    usable: [f64; 4],
+}
+
+/// Starts a print over Google's map: says which area each page shows and at what size, and
+/// forgets any pictures taken for an earlier print. Refused unless the print is over Google's map
+/// and every online map is allowed; turning online maps off later ends it.
+#[tauri::command]
+async fn plan_google_print(
+    app: tauri::AppHandle,
+    request: GooglePrintFor,
+) -> CmdResult<GooglePrintStarted> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        request.frame.check()?;
+        let (choice, draft) = match (&request.print, &request.publish) {
+            (Some(r), None) => (&r.imagery, print::job::draft(&*lock(&state)?, r)?),
+            (None, Some(r)) => (
+                &r.imagery,
+                print::publish::draft_publish(&*lock(&state)?, r)?,
+            ),
+            _ => return Err("Name one PDF.".to_string()),
+        };
+        let source = choice
+            .as_ref()
+            .map(|c| c.source.as_str())
+            .filter(|s| is_google(s))
+            .ok_or("This PDF is not over Google's map.")?;
+        let epoch = state
+            .consent
+            .begin_all()
+            .ok_or_else(|| tiles::TileError::NotPermitted.to_string())?;
+        let plans = print::google::plans(
+            &draft.scenes,
+            print::imagery::PRINT_DPI,
+            print::imagery::MAX_SIDE_PX,
+        );
+        let session = state
+            .google_sessions
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        google_view::open(
+            &app,
+            request.frame.viewport,
+            state.isolated_profile.then_some(state.dir.as_path()),
+        )?;
+        let [ux, uy, uw, uh] = request.frame.usable();
+        let [mx, my, _, _] = request.frame.map;
+        let mut pictures =
+            print::google::Session::new(session, source, epoch, request.frame, plans.clone());
+        if request.preview {
+            pictures = pictures.for_preview();
+        }
+        *state
+            .google_print
+            .lock()
+            .map_err(|_| "Google's map could not be used.".to_string())? = Some(pictures);
+        Ok(GooglePrintStarted {
+            session,
+            pages: plans,
+            usable: [ux - mx, uy - my, uw, uh],
+        })
+    })
+    .await
+    .map_err(|e| format!("Preparing the pages stopped unexpectedly: {e}"))?
+}
+
+/// One picture for a print over Google's map: the print it is for, the page, where Google's map
+/// sits in the window now, and the area the map's usable part shows. Which parts of the window
+/// are kept is native code's choice, made when the print started.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GoogleCapture {
+    session: u64,
+    page: usize,
+    frame: print::google::Frame,
+    bounds: print::google::Bounds,
+}
+
+/// Whether the captured `session` is for the print that asks for it (`choice`, whose grant is
+/// `epoch`): the same capture and Google map, under the consent it started with, unchanged since.
+fn google_session_fits(
+    consent: &tiles::Consent,
+    session: &print::google::Session,
+    choice: &print::imagery::ImageryChoice,
+    epoch: u64,
+) -> CmdResult<()> {
+    if Some(session.id()) != choice.capture || session.source() != choice.source {
+        return Err("Google's map was captured for another PDF. Make the pages again.".to_string());
+    }
+    if session.epoch() != epoch || !consent.allows_all(epoch) {
+        return Err(tiles::TileError::NotPermitted.to_string());
+    }
+    Ok(())
+}
+
+/// Whether `session` is the print over Google's map that `capture` is for, still allowed and with
+/// the map where it was when it started.
+fn google_session_current(
+    consent: &tiles::Consent,
+    session: Option<&print::google::Session>,
+    capture: &GoogleCapture,
+) -> CmdResult<()> {
+    let session = session
+        .filter(|s| s.id() == capture.session)
+        .ok_or("This picture is not for the PDF being made. Make the pages again.")?;
+    if !consent.allows_all(session.epoch()) {
+        return Err(tiles::TileError::NotPermitted.to_string());
+    }
+    if !session.frame().same(&capture.frame) {
+        return Err(print::google::FRAME_CHANGED.to_string());
+    }
+    Ok(())
+}
+
+/// One place for the view to show: the centre and whole zoom step of the app's map.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GoogleShot {
+    lng: f64,
+    lat: f64,
+    zoom: f64,
+}
+
+/// What the view for Google's map is to show: the picture to take next, then the ones after it,
+/// which load meanwhile. Addresses are made by the view's own page.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GoogleShow {
+    session: u64,
+    shots: Vec<GoogleShot>,
+}
+
+/// Longest wait for Google's page for one view to load and draw.
+const GOOGLE_PAGE_WAIT: Duration = Duration::from_secs(22);
+
+/// Has the view show the next picture of a print over Google's map. Answers `Waiting` when
+/// Google's page did not load in time, and `Hidden` at once while the window is covered or
+/// minimized, for the window to ask again. Checked while waiting, so a print ended or turned off
+/// meanwhile stops.
+#[tauri::command]
+async fn show_google_view(
+    app: tauri::AppHandle,
+    request: GoogleShow,
+) -> CmdResult<google_view::Shown> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let shots = serde_json::to_string(&request.shots).map_err(|e| e.to_string())?;
+        let end = Instant::now() + GOOGLE_PAGE_WAIT;
+        while Instant::now() < end {
+            let source = {
+                let slot = state
+                    .google_print
+                    .lock()
+                    .map_err(|_| "Google's map could not be used.".to_string())?;
+                let session = slot
+                    .as_ref()
+                    .filter(|s| s.id() == request.session)
+                    .ok_or("This picture is not for the PDF being made. Make the pages again.")?;
+                if !state.consent.allows_all(session.epoch()) {
+                    return Err(tiles::TileError::NotPermitted.to_string());
+                }
+                session.source().to_string()
+            };
+            match google_view::show(&google_view::get(&app)?, &source, &shots)? {
+                google_view::Shown::Ready => return Ok(google_view::Shown::Ready),
+                google_view::Shown::Hidden => {
+                    std::thread::sleep(Duration::from_millis(250));
+                    return Ok(google_view::Shown::Hidden);
+                }
+                google_view::Shown::Waiting => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+        Ok(google_view::Shown::Waiting)
+    })
+    .await
+    .map_err(|e| format!("Showing Google's map stopped unexpectedly: {e}"))?
+}
+
+/// Closes the view for Google's map once its pictures are taken, or the capture has failed. The
+/// pictures stay for the print that asks for them.
+#[tauri::command]
+async fn end_google_print(app: tauri::AppHandle) {
+    google_view::close(&app);
+}
+
+/// Takes a picture of the view and keeps the map's part of it, and Google's credit line, for one
+/// page of the print that `plan_google_print` started. Says false, keeping nothing, while Google's
+/// map is still drawing: the window then asks again. The picture itself never leaves native code. Checked again once the picture is taken, so a print started, ended or turned off
+/// meanwhile never gets it.
+#[tauri::command]
+async fn capture_google_view(app: tauri::AppHandle, capture: GoogleCapture) -> CmdResult<bool> {
+    {
+        let state = app.state::<AppState>();
+        let slot = state
+            .google_print
+            .lock()
+            .map_err(|_| "Google's map could not be used.".to_string())?;
+        google_session_current(&state.consent, slot.as_ref(), &capture)?;
+    }
+    let shot = snapshot::take(&google_view::get(&app)?).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        // Covered or minimized while the picture was taken: it may be blank, so it is not counted.
+        if !google_view::steady(&google_view::get(&app)?)? {
+            return Ok(false);
+        }
+        let state = app.state::<AppState>();
+        let mut slot = state
+            .google_print
+            .lock()
+            .map_err(|_| "Google's map could not be used.".to_string())?;
+        google_session_current(&state.consent, slot.as_ref(), &capture)?;
+        let session = slot
+            .as_mut()
+            .ok_or("No PDF over Google's map is being made.")?;
+        let frame = *session.frame();
+        let (part, credit) = frame.parts(&shot, cfg!(target_os = "macos"))?;
+        if !session.settled(capture.page, &part, capture.bounds, &credit)? {
+            return Ok(false);
+        }
+        session.add(capture.page, &part, capture.bounds, credit)?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| format!("Capturing the map stopped unexpectedly: {e}"))?
+}
+
+/// Puts the kept logo on every page that asks for it.
+fn set_logo(
+    state: &AppState,
+    draft: &mut print::job::Draft,
+    asked: &print::PageItems,
+) -> CmdResult<()> {
+    let Some(asked) = asked.logo else {
+        return Ok(());
+    };
+    let logo = print::logo::load(&state.dir)?.ok_or("Choose a logo file first.")?;
+    for scene in &mut draft.scenes {
+        scene.items.logo = Some((asked.side, logo.clone()));
+    }
+    Ok(())
+}
+
+/// Puts each photo's name, and its picture where the page can carry pictures, on every page. A
+/// picture that cannot be read leaves an empty box; a page is never refused for one.
+fn set_pictures(
+    state: &AppState,
+    draft: &mut print::job::Draft,
+    asked: &print::PageItems,
+) -> CmdResult<()> {
+    if !asked.pictures {
+        return Ok(());
+    }
+    let names = lock(state)?
+        .photo_names(&draft.photo_ids())
+        .map_err(|e| e.to_string())?;
+    draft.set_pictures(names, |id| {
+        thumbs::get(&state.store, &state.thumbs_dir, id)
+            .ok()
+            .and_then(print::Jpeg::from_bytes)
+    });
+    Ok(())
+}
+
+/// Asks for a picture file and keeps a copy of it as the logo. `None` when the picker is closed.
+#[tauri::command]
+async fn choose_print_logo(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+) -> CmdResult<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choose a logo")
+            .add_filter(
+                "PNG or JPEG picture",
+                &["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"],
+            )
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        let logo = print::logo::choose(&app.state::<AppState>().dir, &path)?;
+        Ok(Some(print::preview::jpeg_address(&logo)))
+    })
+    .await
+    .map_err(|e| format!("Choosing the logo stopped unexpectedly: {e}"))?
+}
+
+/// The kept logo as the window shows it, or `None`.
+#[tauri::command]
+async fn print_logo(app: tauri::AppHandle) -> CmdResult<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let logo = print::logo::load(&app.state::<AppState>().dir)?;
+        Ok(logo.map(|l| print::preview::jpeg_address(&l)))
+    })
+    .await
+    .map_err(|e| format!("Reading the logo stopped unexpectedly: {e}"))?
+}
+
+#[tauri::command]
+async fn remove_print_logo(app: tauri::AppHandle) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || print::logo::remove(&app.state::<AppState>().dir))
+        .await
+        .map_err(|e| format!("Removing the logo stopped unexpectedly: {e}"))?
 }
 
 /// Composes the page from the library as it is now (refusing it if anything differs from what
 /// the window showed) and keeps the PDF for saving. A newer page replaces an older one. Refused
-/// while another page is being made or saved.
+/// while another page is being made or saved. `progress` hears how much of the work is done, as
+/// for `prepare_publish`.
 #[tauri::command]
 async fn prepare_print(
     app: tauri::AppHandle,
     request: print::job::PrintRequest,
+    progress: Channel<print::progress::Progress>,
 ) -> CmdResult<PrintPreview> {
+    let grant = {
+        let state = app.state::<AppState>();
+        let consent = &state.consent;
+        request
+            .imagery
+            .as_ref()
+            .map(|c| print_grant(consent, c))
+            .transpose()?
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
-        // The library lock covers reading and composing only.
-        let prepared = print::job::prepare(&*lock(&state)?, &request)?;
-        let view = print::preview::preview(&prepared.pdf)?;
-        let summary = prepared.summary.clone();
-        let suggested_name = prepared.suggested_name.clone();
-        let bytes = prepared.pdf.len();
-        let token = state
+        // The library lock covers reading only; map imagery downloads without it.
+        let mut draft = print::job::draft(&*lock(&state)?, &request)?;
+        set_logo(&state, &mut draft, &request.items)?;
+        set_pictures(&state, &mut draft, &request.items)?;
+        let meter = Meter::new(move |p| {
+            let _ = progress.send(p);
+        });
+        meter.expect(draft.scenes.len() * print::progress::PAGE + print::progress::LAST);
+        if let (Some(choice), Some(grant)) = (&request.imagery, grant) {
+            add_imagery(&state, &mut draft, choice, grant, &meter)?;
+        }
+        keep_print(&state, draft.render_with(&meter)?)
+    })
+    .await
+    .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
+}
+
+/// Composes every included area of a print set into one file, as `prepare_print` does for one
+/// page, and keeps it for saving. Saving uses `save_print`. `progress` hears how much of the work
+/// is done; it never says all of it, since only the answer means the pages are ready.
+#[tauri::command]
+async fn prepare_publish(
+    app: tauri::AppHandle,
+    request: print::publish::PublishRequest,
+    progress: Channel<print::progress::Progress>,
+) -> CmdResult<PrintPreview> {
+    let grant = {
+        let state = app.state::<AppState>();
+        let consent = &state.consent;
+        request
+            .imagery
+            .as_ref()
+            .map(|c| print_grant(consent, c))
+            .transpose()?
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _admitted = print_admit(&state.print_busy)?;
+        let mut draft = print::publish::draft_publish(&*lock(&state)?, &request)?;
+        set_logo(&state, &mut draft, &request.items)?;
+        set_pictures(&state, &mut draft, &request.items)?;
+        let meter = Meter::new(move |p| {
+            let _ = progress.send(p);
+        });
+        meter.expect(draft.scenes.len() * print::progress::PAGE + print::progress::LAST);
+        if let (Some(choice), Some(grant)) = (&request.imagery, grant) {
+            add_imagery(&state, &mut draft, choice, grant, &meter)?;
+        }
+        keep_print(&state, draft.render_with(&meter)?)
+    })
+    .await
+    .map_err(|e| format!("Preparing the pages stopped unexpectedly: {e}"))?
+}
+
+/// One page of the file being previewed, drawn from the bytes that saving writes.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrintPagePreview {
+    svg: String,
+    width_pt: f64,
+    height_pt: f64,
+    summary: print::Summary,
+}
+
+#[tauri::command]
+async fn print_page_preview(
+    app: tauri::AppHandle,
+    token: u64,
+    page: usize,
+) -> CmdResult<PrintPagePreview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _admitted = print_admit(&state.print_busy)?;
+        let (view, summary) = state
             .print_page
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .keep(prepared);
-        Ok(PrintPreview {
-            token,
+            .page(token, page)?;
+        Ok(PrintPagePreview {
             svg: view.svg,
             width_pt: view.width_pt,
             height_pt: view.height_pt,
             summary,
-            suggested_name,
-            bytes,
         })
     })
     .await
-    .map_err(|e| format!("Preparing the page stopped unexpectedly: {e}"))?
+    .map_err(|e| format!("Drawing the page stopped unexpectedly: {e}"))?
 }
 
 /// Saves the previewed page named by `token`. Opens the native save dialog; if a file is at the
 /// chosen name, asks in a dialog of the app's own whether to replace that file, and replaces it
 /// only if it is still the file that was found. The window never sends a path. Returns `None`
 /// when the person closes the save dialog or chooses not to replace. While it runs, no page can
-/// be made or saved, so the bytes copied at the start are the ones written; the library lock is
-/// not held at any point, including while a dialog is open.
+/// be made or saved, so the bytes copied at the start are the ones written. A single page never
+/// takes the library lock. A published set takes it briefly to check the set before the dialog,
+/// and again for the last check and the write; it is never held while a dialog is open.
 #[tauri::command]
 async fn save_print(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     token: u64,
 ) -> CmdResult<Option<print::job::Saved>> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
-        let (pdf, suggested) = state
+        let saving = state
             .print_page
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .copy(token)?;
+        // Checked now so a stale set is refused before the person picks a file; the lock is
+        // dropped at the end of this statement.
+        drop(saving.hold_if_bound(&state.store)?);
         let Some(picked) = app
             .dialog()
             .file()
             .set_parent(&window)
             .set_title("Save the map as PDF")
-            .set_file_name(&suggested)
+            .set_file_name(&saving.suggested_name)
             .add_filter("PDF", &["pdf"])
             .blocking_save_file()
         else {
@@ -779,13 +1688,15 @@ async fn save_print(
                 existing.confirmed()
             }
         };
-        print::job::publish(&pdf, &dest).map(Some)
+        // For a published set, held through the write; for a single page, no lock at all.
+        let _held = saving.hold_if_bound(&state.store)?;
+        print::job::publish(&saving.pdf, &dest).map(Some)
     })
     .await
     .map_err(|e| format!("Saving the page stopped unexpectedly: {e}"))?
 }
 
-/// The library's source folders with how many photos each holds and how many are missing.
+/// The library's source folders with how many photos and drawings each holds and how many are missing.
 #[tauri::command]
 fn list_roots(state: tauri::State<'_, AppState>) -> CmdResult<Vec<catalog::RootInfo>> {
     lock(&state)?.roots().map_err(|e| e.to_string())
@@ -797,7 +1708,7 @@ fn list_roots(state: tauri::State<'_, AppState>) -> CmdResult<Vec<catalog::RootI
 #[tauri::command]
 async fn relink_root(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     root_id: i64,
 ) -> CmdResult<Option<relink::Relinked>> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -805,7 +1716,7 @@ async fn relink_root(
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("Choose the folder these photos moved to")
+            .set_title("Choose the folder these files moved to")
             .blocking_pick_folder()
         else {
             return Ok(None);
@@ -819,12 +1730,12 @@ async fn relink_root(
     .map_err(|e| format!("The relink stopped unexpectedly: {e}"))?
 }
 
-/// Opens the native file picker for an ASCII DXF or LandXML drawing and adds it to the library, or refreshes
+/// Opens the native file picker for a DWG, ASCII DXF or LandXML drawing and adds it to the library, or refreshes
 /// it if it is already there. The file is only read. Returns `None` when the picker is closed.
 #[tauri::command]
 async fn import_drawing(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
 ) -> CmdResult<Option<drawing_import::Imported>> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(picked) = app
@@ -832,7 +1743,7 @@ async fn import_drawing(
             .file()
             .set_parent(&window)
             .set_title("Choose a drawing")
-            .add_filter("Drawing (ASCII DXF or LandXML)", drawing_import::EXTENSIONS)
+            .add_filter("Drawing (DWG, DXF or LandXML)", drawing_import::EXTENSIONS)
             .blocking_pick_file()
         else {
             return Ok(None);
@@ -840,7 +1751,8 @@ async fn import_drawing(
         let file = picked.into_path().map_err(|e| e.to_string())?;
         let state = app.state::<AppState>();
         let _ops = state.file_ops.lock().unwrap_or_else(|e| e.into_inner());
-        drawing_import::import(&state.store, &file).map(Some)
+        let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+        drawing_import::import(&state.store, &file, &dwg::converter_in(&resources)).map(Some)
     })
     .await
     .map_err(|e| format!("The drawing import stopped unexpectedly: {e}"))?
@@ -1087,6 +1999,111 @@ fn delete_group(
         .map_err(|e| e.to_string())
 }
 
+/// Every print set with its areas in sheet order.
+#[tauri::command]
+fn list_print_sets(state: tauri::State<'_, AppState>) -> CmdResult<Vec<print::areas::PrintSet>> {
+    lock(&state)?.print_sets().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_print_set(
+    state: tauri::State<'_, AppState>,
+    name: String,
+) -> CmdResult<print::areas::PrintSet> {
+    lock(&state)?
+        .create_print_set(&name)
+        .map_err(|e| e.to_string())
+}
+
+/// Returns the name as stored.
+#[tauri::command]
+fn rename_print_set(state: tauri::State<'_, AppState>, id: i64, name: String) -> CmdResult<String> {
+    lock(&state)?
+        .rename_print_set(id, &name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_print_set_project(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    project: Option<i64>,
+) -> CmdResult<()> {
+    lock(&state)?
+        .set_print_set_project(id, project)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_print_set_view(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    view: print::setview::SetView,
+) -> CmdResult<()> {
+    lock(&state)?
+        .save_print_set_view(id, &view)
+        .map_err(|e| e.to_string())
+}
+
+/// Removes the set and its areas; nothing else changes.
+#[tauri::command]
+fn delete_print_set(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
+    lock(&state)?
+        .delete_print_set(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_print_area(
+    state: tauri::State<'_, AppState>,
+    set_id: i64,
+    area: print::areas::AreaInput,
+) -> CmdResult<print::areas::PrintArea> {
+    lock(&state)?
+        .add_print_area(set_id, &area)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_print_area(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    area: print::areas::AreaInput,
+) -> CmdResult<print::areas::PrintArea> {
+    lock(&state)?
+        .update_print_area(id, &area)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_print_area(state: tauri::State<'_, AppState>, id: i64) -> CmdResult<()> {
+    lock(&state)?
+        .delete_print_area(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn duplicate_print_area(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+) -> CmdResult<print::areas::PrintArea> {
+    lock(&state)?
+        .duplicate_print_area(id)
+        .map_err(|e| e.to_string())
+}
+
+/// Puts a set's areas in the given order, which must list each of them once.
+#[tauri::command]
+fn reorder_print_areas(
+    state: tauri::State<'_, AppState>,
+    set_id: i64,
+    ids: Vec<i64>,
+) -> CmdResult<()> {
+    lock(&state)?
+        .reorder_print_areas(set_id, &ids)
+        .map_err(|e| e.to_string())
+}
+
 /// Adds or removes the listed photos, all or nothing. Returns how many links changed.
 #[tauri::command]
 fn set_group_members(
@@ -1111,6 +2128,12 @@ fn discard_restore(state: tauri::State<'_, AppState>) -> CmdResult<()> {
 #[tauri::command]
 fn open_osm_copyright() -> CmdResult<()> {
     link::open_osm_copyright()
+}
+
+/// Opens MapTiler's home page, which its credit links to. Takes no input: the address is fixed.
+#[tauri::command]
+fn open_maptiler() -> CmdResult<()> {
+    link::open_maptiler()
 }
 
 /// Re-checks that each original still exists with its recorded size.
@@ -1164,6 +2187,7 @@ fn open_library(dir: &Path, seed_fixture: bool) -> Result<Store, Box<dyn std::er
 
 pub fn run() {
     let started = Instant::now();
+    let started_at = std::time::SystemTime::now();
     // Resolve an isolated profile before Tauri starts, so a rejected one exits cleanly with a
     // message instead of a setup panic, and before the WebView creates any data folder.
     let requested = std::env::var_os("PHOTO_MAPPER_PROFILE");
@@ -1201,24 +2225,28 @@ pub fn run() {
                 // Before the library opens: a staged restore replaces it, keeping the old one aside.
                 let restored = restore::apply_pending(&dir, &restore::now_stamp())?;
                 let store = open_library(&dir, isolated).map_err(|e| e.to_string())?;
-                Ok::<_, String>((dir, isolated, library_lock, restored, store))
+                // Only once the library has opened, so a start that fails keeps the marker. The
+                // lock proves that the app that left it has stopped.
+                let interrupted = export::recover_interrupted(&dir, started_at);
+                Ok::<_, String>((dir, isolated, library_lock, restored, interrupted, store))
             })();
-            let (dir, isolated, library_lock, restored, store) = match started_up {
-                Ok(parts) => parts,
-                Err(message) => {
-                    // Without a window the person would see nothing at all. Say why, then quit.
-                    eprintln!("{message}");
-                    let handle = app.handle().clone();
-                    app.dialog()
-                        .message(message)
-                        .title("Photo Mapper cannot open the library")
-                        .kind(tauri_plugin_dialog::MessageDialogKind::Error)
-                        .show(move |_| handle.exit(1));
-                    return Ok(());
-                }
-            };
+            let (dir, isolated, library_lock, restored, interrupted_export, store) =
+                match started_up {
+                    Ok(parts) => parts,
+                    Err(message) => {
+                        // Without a window the person would see nothing at all. Say why, then quit.
+                        eprintln!("{message}");
+                        let handle = app.handle().clone();
+                        app.dialog()
+                            .message(message)
+                            .title("Photo Mapper cannot open the library")
+                            .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                            .show(move |_| handle.exit(1));
+                        return Ok(());
+                    }
+                };
             // An unreadable setting counts as off.
-            let consent = tiles::Consent::new(store.online_maps().unwrap_or(false));
+            let consent = tiles::Consent::new(store.online_scope().unwrap_or(tiles::Scope::Off));
             app.manage(AppState {
                 store: Mutex::new(store),
                 started,
@@ -1229,15 +2257,17 @@ pub fn run() {
                 export_pending: Mutex::new(None),
                 print_page: Mutex::new(PrintSlot::default()),
                 print_busy: AtomicBool::new(false),
+                google_print: Mutex::new(None),
+                google_sessions: std::sync::atomic::AtomicU64::new(0),
                 _lock: library_lock,
                 dir: dir.clone(),
                 restored,
+                interrupted_export,
                 backup: AtomicBool::new(false),
                 thumbs_dir: dir.join("thumbs"),
                 file_ops: Mutex::new(()),
-                tiles: Mutex::new(None),
+                tiles: tiles::Clients::new(&dir),
                 consent,
-                tiles_dir: dir.join("tiles-osm"),
             });
             // The window is built here rather than from config so that an isolated profile also
             // holds the WebView's own data (WebView2 and WebKitGTK caches, storage).
@@ -1248,7 +2278,9 @@ pub fn run() {
                 .first()
                 .ok_or("no window configured")?
                 .clone();
-            let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .initialization_script(include_str!("../freeze-main-frame.js"))
+                .initialization_script_for_all_frames(include_str!("../google-frame.js"));
             if isolated {
                 window = window.data_directory(dir.join("webview"));
                 // WKWebView has no data directory: a per-profile data store keeps an isolated run's
@@ -1258,7 +2290,9 @@ pub fn run() {
                     window = window.profile_identifier(profile::webview_store_id(&dir));
                 }
             }
-            window.build()?;
+            let _window = window.build()?;
+            #[cfg(windows)]
+            window_icon::keep_sized(&_window)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1273,10 +2307,20 @@ pub fn run() {
             cancel_export,
             check_files,
             thumbnail,
+            photo_view,
             online_maps,
             set_online_maps,
             online_tile,
             clear_tile_cache,
+            custom_imagery,
+            set_custom_imagery,
+            remove_custom_imagery,
+            map_keys,
+            set_map_key,
+            remove_map_key,
+            clear_map_key_tiles,
+            maptiler_logo,
+            open_maptiler,
             backup_library,
             restore_state,
             stage_restore,
@@ -1307,7 +2351,27 @@ pub fn run() {
             clear_drawing_registration,
             drawing_map_geometry,
             prepare_print,
-            save_print
+            save_print,
+            choose_print_logo,
+            print_logo,
+            remove_print_logo,
+            list_print_sets,
+            create_print_set,
+            rename_print_set,
+            delete_print_set,
+            set_print_set_project,
+            save_print_set_view,
+            add_print_area,
+            update_print_area,
+            delete_print_area,
+            duplicate_print_area,
+            reorder_print_areas,
+            prepare_publish,
+            print_page_preview,
+            plan_google_print,
+            show_google_view,
+            end_google_print,
+            capture_google_view,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Photo Mapper");
@@ -1318,6 +2382,175 @@ mod tests {
     use super::*;
     use crate::catalog::{Gps, NewPhoto};
     use crate::test_support::Scratch;
+
+    #[test]
+    fn a_print_waiting_while_maps_go_off_and_on_again_sends_nothing() {
+        use print::imagery::TileSource;
+        let dir = Scratch::new("print-grant");
+        let consent = tiles::Consent::new(tiles::Scope::All);
+        let choice = print::imagery::ImageryChoice {
+            source: "osm".into(),
+            plan_prints: false,
+            capture: None,
+        };
+        // Taken when the command arrives, before it waits for the library or another print.
+        let grant = print_grant(&consent, &choice).unwrap();
+        // While it waits, the person turns online maps off and on again.
+        consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
+        consent.set(tiles::Scope::All, || Ok::<(), ()>(())).unwrap();
+        assert!(
+            consent.begin(tiles::Source::Osm).is_some(),
+            "a new print may start"
+        );
+        let PrintGrant::Tiles { source, epoch, .. } = grant else {
+            panic!("a tile grant");
+        };
+        let clients = tiles::Clients::new(dir.path());
+        let old = PrintTiles {
+            client: clients.get(source).unwrap(),
+            source,
+            consent: &consent,
+            epoch,
+        };
+        // Refused before any request: tile_if checks the grant before the cache and the network.
+        for (z, x, y) in [(3, 1, 2), (10, 163, 395), (16, 10_485, 25_340)] {
+            assert_eq!(
+                old.fetch(z, x, y),
+                Err(tiles::TileError::NotPermitted.to_string())
+            );
+        }
+        // With maps off, the print is refused when it arrives.
+        consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
+        assert!(print_grant(&consent, &choice).is_err());
+    }
+
+    #[test]
+    fn a_print_over_esri_hybrid_takes_the_imagery_and_its_labels_and_terrain_is_googles() {
+        let consent = tiles::Consent::new(tiles::Scope::All);
+        let choice = |source: &str| print::imagery::ImageryChoice {
+            source: source.into(),
+            plan_prints: false,
+            capture: None,
+        };
+        match print_grant(&consent, &choice("esri-hybrid")).unwrap() {
+            PrintGrant::Tiles { source, labels, .. } => {
+                assert_eq!(source, tiles::Source::Esri);
+                assert_eq!(labels, Some(tiles::Source::EsriLabels));
+            }
+            PrintGrant::Google { .. } => panic!("a tile grant"),
+        }
+        match print_grant(&consent, &choice("maptiler-topo")).unwrap() {
+            PrintGrant::Tiles { source, labels, .. } => {
+                assert_eq!(source, tiles::Source::MapTilerTopo);
+                assert_eq!(labels, None);
+            }
+            PrintGrant::Google { .. } => panic!("a tile grant"),
+        }
+        assert!(matches!(
+            print_grant(&consent, &choice("google-terrain")).unwrap(),
+            PrintGrant::Google { .. }
+        ));
+        assert!(print_grant(&consent, &choice("esri-labels")).is_err());
+        // Only the two services take a key; their other maps do not.
+        assert_eq!(keyed_service("esri"), Ok(tiles::Source::Esri));
+        assert!(keyed_service("maptiler-topo").is_err());
+        assert!(keyed_service("esri-outdoor").is_err());
+        consent
+            .set(tiles::Scope::Street, || Ok::<(), ()>(()))
+            .unwrap();
+        assert!(print_grant(&consent, &choice("esri-hybrid")).is_err());
+    }
+
+    fn google_session(id: u64, epoch: u64) -> print::google::Session {
+        let frame = print::google::Frame {
+            map: [0.0, 0.0, 476.0, 348.0],
+            viewport: [800.0, 600.0],
+        };
+        print::google::Session::new(id, "google", epoch, frame, Vec::new())
+    }
+
+    fn google_capture(session: u64, map: [f64; 4]) -> GoogleCapture {
+        GoogleCapture {
+            session,
+            page: 0,
+            frame: print::google::Frame {
+                map,
+                viewport: [800.0, 600.0],
+            },
+            bounds: print::google::Bounds {
+                west: 0.0,
+                south: 0.0,
+                east: 1.0,
+                north: 0.5,
+            },
+        }
+    }
+
+    #[test]
+    fn a_google_picture_reaches_only_the_print_it_was_taken_for() {
+        // #186 G3: a picture taken while another print started, while maps were turned off and
+        // on, or after the window changed never reaches the print being made.
+        let consent = tiles::Consent::new(tiles::Scope::All);
+        let epoch = consent.begin_all().unwrap();
+        let map = [0.0, 0.0, 476.0, 348.0];
+        let current = google_session(2, epoch);
+        assert!(google_session_current(&consent, Some(&current), &google_capture(2, map)).is_ok());
+        // Print 1's picture arrives after print 2 replaced it.
+        let err =
+            google_session_current(&consent, Some(&current), &google_capture(1, map)).unwrap_err();
+        assert!(err.contains("not for the PDF being made"), "{err}");
+        assert!(google_session_current(&consent, None, &google_capture(2, map)).is_err());
+        // The window was made wider.
+        let wider = [0.0, 0.0, 676.0, 348.0];
+        let err = google_session_current(&consent, Some(&current), &google_capture(2, wider))
+            .unwrap_err();
+        assert!(err.contains("changed size"), "{err}");
+        // Maps turned off and on again.
+        consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
+        consent.set(tiles::Scope::All, || Ok::<(), ()>(())).unwrap();
+        assert!(google_session_current(&consent, Some(&current), &google_capture(2, map)).is_err());
+        // Street maps only: Google's map is not allowed at all.
+        consent
+            .set(tiles::Scope::Street, || Ok::<(), ()>(()))
+            .unwrap();
+        assert!(consent.begin_all().is_none());
+    }
+
+    #[test]
+    fn a_print_uses_only_its_own_google_capture_under_unchanged_consent() {
+        let consent = tiles::Consent::new(tiles::Scope::All);
+        let epoch = consent.begin_all().unwrap();
+        let session = google_session(5, epoch);
+        let choice = |source: &str, capture| print::imagery::ImageryChoice {
+            source: source.into(),
+            plan_prints: false,
+            capture,
+        };
+        let grant = match print_grant(&consent, &choice("google", Some(5))).unwrap() {
+            PrintGrant::Google { epoch } => epoch,
+            PrintGrant::Tiles { .. } => panic!("a Google grant"),
+        };
+        assert!(google_session_fits(&consent, &session, &choice("google", Some(5)), grant).is_ok());
+        // Another capture, none at all, or the street map captured for the satellite one.
+        for wrong in [
+            choice("google", Some(4)),
+            choice("google", None),
+            choice("google-map", Some(5)),
+        ] {
+            let err = google_session_fits(&consent, &session, &wrong, grant).unwrap_err();
+            assert!(err.contains("another PDF"), "{err}");
+        }
+        // Maps turned off and on between the capture and the print.
+        consent.set(tiles::Scope::Off, || Ok::<(), ()>(())).unwrap();
+        consent.set(tiles::Scope::All, || Ok::<(), ()>(())).unwrap();
+        let later = consent.begin_all().unwrap();
+        assert!(
+            google_session_fits(&consent, &session, &choice("google", Some(5)), later).is_err()
+        );
+        assert!(
+            google_session_fits(&consent, &session, &choice("google", Some(5)), grant).is_err()
+        );
+    }
 
     fn photo(rel: &str, hash: &str, gps: Gps) -> NewPhoto {
         NewPhoto {
@@ -1338,14 +2571,53 @@ mod tests {
     fn prepared(text: &str) -> print::job::Prepared {
         print::job::Prepared {
             pdf: text.as_bytes().to_vec(),
-            summary: print::Summary {
+            summaries: vec![print::Summary {
                 photos: 0,
                 paths: 0,
                 map_box: [0.0; 4],
                 scale_bar_m: 1.0,
-            },
+            }],
             suggested_name: "map.pdf".into(),
+            binding: None,
         }
+    }
+
+    #[test]
+    fn each_page_of_the_newest_file_can_be_previewed() {
+        let page = print::Scene {
+            title: "T".into(),
+            subtitle: String::new(),
+            attribution: vec![],
+            page: print::Page {
+                paper: print::Paper::Letter,
+                landscape: false,
+                margin_pt: 36.0,
+            },
+            bearing: 0.0,
+            extent: print::Extent {
+                west: 0.0,
+                south: 0.0,
+                east: 1.0,
+                north: 1.0,
+            },
+            photos: vec![],
+            drawings: vec![],
+            backdrop: None,
+            map_credit: None,
+            outlines: vec![],
+            items: Default::default(),
+        };
+        let (pdf, summaries) = print::render_pages([&page, &page]).unwrap();
+        let mut slot = PrintSlot::default();
+        let token = slot.keep(print::job::Prepared {
+            pdf,
+            summaries,
+            suggested_name: "map.pdf".into(),
+            binding: None,
+        });
+        assert_eq!(slot.page(token, 1).unwrap().0.width_pt, 612.0);
+        assert!(slot.page(token, 2).is_err());
+        assert!(slot.page(token + 1, 0).is_err());
     }
 
     #[test]
@@ -1355,11 +2627,120 @@ mod tests {
         let first = slot.keep(prepared("page 1"));
         let second = slot.keep(prepared("page 2"));
         assert!(second > first);
+        let kept = slot.copy(second).unwrap();
         assert_eq!(
-            slot.copy(second).unwrap(),
+            (kept.pdf, kept.suggested_name),
             (b"page 2".to_vec(), "map.pdf".to_string())
         );
         assert!(slot.copy(first).is_err());
+    }
+
+    #[test]
+    fn saving_a_single_page_never_takes_the_library_lock() {
+        let dir = Scratch::new("lib-save-lock");
+        let (s, r) = print::publish::tests::set_up(&dir);
+        let bound = print::publish::prepare_publish(&s, &r).unwrap();
+        let store = Mutex::new(s);
+        // A poisoned lock fails whoever takes it, so it shows whether a save tried to.
+        let _ = std::thread::scope(|t| {
+            t.spawn(|| {
+                let _g = store.lock().unwrap();
+                panic!("poison the library lock");
+            })
+            .join()
+        });
+        assert!(store.is_poisoned());
+        let mut slot = PrintSlot::default();
+        let token = slot.keep(prepared("one page"));
+        assert!(slot
+            .copy(token)
+            .unwrap()
+            .hold_if_bound(&store)
+            .unwrap()
+            .is_none());
+        let token = slot.keep(bound);
+        assert!(slot.copy(token).unwrap().hold_if_bound(&store).is_err());
+    }
+
+    #[test]
+    fn a_published_set_that_changed_after_its_preview_cannot_be_saved() {
+        use print::areas::AreaInput;
+        let dir = Scratch::new("lib-publish-stale");
+        let (mut s, r) = print::publish::tests::set_up(&dir);
+        let other = s.create_print_set("Other job").unwrap().id;
+        let mut slot = PrintSlot::default();
+        let token = slot.keep(print::publish::prepare_publish(&s, &r).unwrap());
+        assert!(slot.copy(token).unwrap().still_current(&s).is_ok());
+
+        // Another set, or a left-out area that stays left out, changes nothing.
+        let input = |name: &str, included: bool| AreaInput {
+            bearing: 0.0,
+            name: name.into(),
+            extent: print::Extent {
+                west: 10.0,
+                south: 10.0,
+                east: 10.1,
+                north: 10.1,
+            },
+            paper: print::Paper::A4,
+            margin: print::areas::DEFAULT_MARGIN,
+            landscape: false,
+            scale: None,
+            included,
+        };
+        s.add_print_area(other, &input("Elsewhere", true)).unwrap();
+        let areas = s.print_set(r.set_id).unwrap().areas;
+        let skipped = areas.iter().find(|a| !a.included).unwrap().id;
+        s.update_print_area(skipped, &input("Still skipped", false))
+            .unwrap();
+        assert!(slot.copy(token).unwrap().still_current(&s).is_ok());
+
+        // An included area edited after the preview: refused, and again on retry.
+        s.update_print_area(areas[0].id, &input("North", true))
+            .unwrap();
+        for _ in 0..2 {
+            let err = slot.copy(token).unwrap().still_current(&s).unwrap_err();
+            assert!(err.contains("Prepare the pages again"), "{err}");
+        }
+        // Prepared again: the new preview saves, the old one is gone.
+        let mut fresh = r.clone();
+        fresh.areas[0].revision += 1;
+        let again = slot.keep(print::publish::prepare_publish(&s, &fresh).unwrap());
+        assert!(slot.copy(again).unwrap().still_current(&s).is_ok());
+        assert!(slot.copy(token).is_err());
+
+        // A left-out area put back in, a new order or the set deleted: refused.
+        let mut put_back = input("Still skipped", true);
+        put_back.name = "Back in".into();
+        s.update_print_area(skipped, &put_back).unwrap();
+        assert!(slot.copy(again).unwrap().still_current(&s).is_err());
+        s.update_print_area(skipped, &input("Out again", false))
+            .unwrap();
+        assert!(slot.copy(again).unwrap().still_current(&s).is_ok());
+        let ids: Vec<i64> = s
+            .print_set(r.set_id)
+            .unwrap()
+            .areas
+            .iter()
+            .rev()
+            .map(|a| a.id)
+            .collect();
+        s.reorder_print_areas(r.set_id, &ids).unwrap();
+        assert!(slot.copy(again).unwrap().still_current(&s).is_err());
+
+        // A single page saves the bytes it previewed, whatever the sets do.
+        let page = print::job::tests::request(&s, &[], r.drawings[0].id);
+        let single = slot.keep(print::job::prepare(&s, &page).unwrap());
+        s.delete_print_set(r.set_id).unwrap();
+        assert!(slot.copy(single).unwrap().still_current(&s).is_ok());
+        assert!(print::publish::still_current(
+            &s,
+            &print::publish::Binding {
+                set_id: r.set_id,
+                areas: fresh.areas.clone(),
+            }
+        )
+        .is_err());
     }
 
     #[test]

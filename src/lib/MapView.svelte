@@ -2,28 +2,35 @@
   import {
     Map as MapLibreMap,
     Marker,
-    NavigationControl,
     addProtocol,
     setWorkerUrl,
     type GeoJSONSource,
-    type MapLayerMouseEvent,
-    type MapMouseEvent,
   } from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
-  import type { Located } from './geo';
-  import { coLocated, percentile, shareOneSpot, toFeatureCollection, type Bounds } from './geo';
+  import { EMBED_TOP_CUT, TERMS_HINT, leftCut, pageAtRest, termsLink, termsPlace, type TermsPlace } from './embedCover';
+  import { tooltip } from './tooltip';
+  import MapControls from './MapControls.svelte';
+  import { wrapBearing } from './turn';
+  import { percentile, pointBounds, type Bounds, type Located } from './geo';
   import StackPopover from './StackPopover.svelte';
+  import MapCredit from './MapCredit.svelte';
   import { api } from './api';
-  import HoverPreview from './HoverPreview.svelte';
   import { ThumbCache } from './thumbCache';
-  import { HoverTracker, worldShift } from './hover';
+  import type { PictureRun, PictureTimingOutcome } from './pictureBench';
+  import { startPictureTiming } from './pictureTiming';
+  import { loadForMarker, MarkerLoader, nearestCopy } from './thumbMarkers';
+  import { newLayout, pinOrder, pinStep, restack, splitZoom, type Layout, type Pin } from './pins';
+  import { buildPinElement, fillPinElement, PinLayer, type PinEntry } from './pinLayer';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { ATTRIBUTION, parseTileUrl, TILE_SCHEME, TILE_URL } from './online';
+  import { basemapChoices, basemapInfo, embedLat, embedNudge, embedSettle, embedView, embedViewAt, googleMaxZoom, keyedService, labelsUrl, layerIsCurrent, parseTileUrl, permits, shownBasemap as shownFor,
+    tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type GoogleMap, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
+  import { frameFor, uprightBounds } from './printJob';
+  import type { AreaHost } from './printAreas';
 
   // The default worker lookup only works on http(s) pages; Tauri serves from its own scheme.
   setWorkerUrl(workerUrl);
@@ -34,7 +41,7 @@
     if (abort.signal.aborted) throw new DOMException('Tile no longer wanted.', 'AbortError');
     const t = parseTileUrl(params.url);
     if (!t) throw new Error('Unsupported tile address.');
-    return { data: await api.onlineTile(t.z, t.x, t.y) };
+    return { data: await api.onlineTile(t.source, t.z, t.x, t.y) };
   });
 
   type Props = {
@@ -44,16 +51,45 @@
     selectedId: number | null;
     onselect: (id: number) => void;
     onbounds: (b: Bounds) => void;
+    /** The camera has started to move; `onbounds` follows when it stops. */
+    onmoving?: () => void;
     /** `rendered` counts drawn points and clusters; it is zero if the worker never built tiles. */
-    onready: (ms: number, rendered: number) => void;
-    /** Show the OpenStreetMap layer under the photos. Off unless the person turned it on. */
-    online: boolean;
+    /** When the map was first idle and when it was made, both in ms from page start. */
+    onready: (ms: number, rendered: number, startedMs: number) => void;
+    /** The map was made, at `startedMs` from page start; it is not ready until `onready`. */
+    onstart?: (startedMs: number) => void;
+    /**
+     * Which online maps this library may use; all unless the person turned them off. With
+     * `street` (consent from before the aerial and satellite maps) only the street map shows.
+     */
+    scope: OnlineScope;
+    /** The online map the person picked; shown when `scope` allows it. */
+    basemap: Basemap;
+    /** The person picked another online map. */
+    onbasemap: (b: Basemap) => void;
+    /** How large the photo pins are; CSS takes it from `--pin-scale`. */
+    pinScale?: number;
+    /** False while another screen covers the map; pin pictures wait. */
+    active?: boolean;
+    /** False while the map must stay north up (Publish draws its page that way). */
+    turnable?: boolean;
+    /** The person's own imagery source, if they added one. */
+    custom: CustomImagery | null;
+    /** Which map services with the person's own key have one saved; the others are not offered. */
+    keys: MapKeys;
+    /** Changes each time a key is saved, so a service shown under a replaced key loads again. */
+    keyVersion?: number;
     /** Registered CAD drawings, drawn as lines under the photos. */
     drawings: MapDrawing[];
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, frame, selectedId, onselect, onbounds, onready, online, drawings, label }: Props = $props();
+  let { points, frame, selectedId, onselect, onbounds, onmoving, onready, onstart, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label, pinScale = 1, active = true, turnable = true }: Props =
+    $props();
+  const online = $derived(scope !== 'off');
+  /** The map on screen: the pick, or the street map while only that is agreed to. */
+  const shown = $derived(shownFor(scope, basemap) ?? basemap);
+  const credit = $derived(basemapInfo(shown, custom));
 
   /** Share of a drawing's opacity used for its filled areas. */
   const FILL_OPACITY = 0.25;
@@ -65,6 +101,304 @@
   let failure = $state<string | null>(null);
   /** The online layer could not load tiles; the blank map stays usable underneath. */
   let onlineProblem = $state<string | null>(null);
+  /** The service turned down the key; cleared only when the key or the map changes. */
+  let keyProblem = $state<string | null>(null);
+  /** A partial-coverage map sent no imagery for some tile of the current view. */
+  let noImagery = $state<string | null>(null);
+
+  /**
+   * Google's embedded map page, shown under the app's transparent map while a Google map is
+   * picked. Each page is built for one centre and whole zoom step; while the map moves, the shown
+   * page is shifted and scaled to follow, and after the move a new page is loaded for the new view
+   * and swapped in once it has loaded. Google's own logo and copyright, along the bottom of the
+   * page, are never covered or cropped at rest: the page ends exactly at the map's bottom and right
+   * edges. A strip along the top is cut off, which hides the page's "Open in Maps" card, and one
+   * along the left, which hides its layers button (only on a map wide enough, see `leftCut`); the
+   * map panel itself keeps its size. Each page keeps the left cut it was made for. The page's centre
+   * is a grid corner (`snapEmbedCentre`): after a move the map is nudged onto one, so Google is never
+   * sent the exact place and the page's size never depends on where in the cell the view was.
+   * Every page here is named "pm-live", which hides the dead controls in Google's links row
+   * (`src-tauri/google-frame.js`); a print pictures pages of its own (`src/googleView.ts`).
+   */
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; size: string; ready: boolean; terms?: TermsPlace | null };
+  let embedPages = $state<EmbedPage[]>([]);
+  let embedKey = 0;
+  /** Bumped on every camera change, so each page's position is worked out again. */
+  let cameraTick = $state(0);
+  /** Waits for a window resize to settle before Google's page is reloaded for the new size. */
+  let embedResizeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Google's view has a new size and has not settled on its grid yet, though the camera is still. */
+  let embedSettling = false;
+  /** The map's width, for the hint over Google's Terms link. */
+  let mapWidth = $state(0);
+  let embedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The whole zoom step last asked for after a move, so an unreachable one is asked for once. */
+  let embedEase: number | null = null;
+  /** True while the map moves for a nudge onto the grid (see `embedAfterMove`). */
+  let embedNudged = false;
+  /** The deepest zoom MapLibre allows by default; restored when Google is no longer shown. */
+  const DEFAULT_MAX_ZOOM = 22;
+
+  /**
+   * The map pixel under the centre of a page with left cut `cut`: the page is taller and wider than
+   * the map by the cut strips, so it sits half a strip high and half a strip to the left.
+   */
+  function embedCentrePx(cut: number): [number, number] {
+    return [container.clientWidth / 2 - cut / 2, container.clientHeight / 2 - EMBED_TOP_CUT / 2];
+  }
+
+  /** How far a page is shifted and scaled to keep its centre under the same place on the moving map. */
+  function pageShift(page: EmbedPage): { dx: number; dy: number; scale: number } {
+    // The copy of the page's centre nearest the camera, so panning across the 180° meridian
+    // does not throw the page a whole world away.
+    const lng = page.lng + 360 * Math.round((map!.getCenter().lng - page.lng) / 360);
+    const p = map!.project([lng, page.lat]);
+    const [cx, cy] = embedCentrePx(page.cut);
+    return { dx: p.x - cx, dy: p.y - cy, scale: 2 ** (map!.getZoom() - page.zoom) };
+  }
+
+  function pageStyle(page: EmbedPage, _tick: number): string {
+    if (!map) return '';
+    const { dx, dy, scale } = pageShift(page);
+    return `transform: translate(${dx}px, ${dy}px) scale(${scale});`;
+  }
+
+  /**
+   * True only while the page on screen sits exactly where it was loaded. The hint over Google's Terms
+   * link is fixed, so it is there only while the link is under it, not while the page is moved or
+   * scaled (a pan, a zoom, or an old page waiting for its replacement).
+   */
+  function embedAtRest(_tick: number): boolean {
+    if (!map) return false;
+    const page = embedPages.find((p) => p.ready);
+    if (!page) return false;
+    const { dx, dy, scale } = pageShift(page);
+    return pageAtRest(dx, dy, scale);
+  }
+
+  /** The frames of Google's pages, in the order of `embedPages`. */
+  let embedBox = $state<HTMLDivElement | null>(null);
+
+  /** Google's page says where its Terms link sits; anything from another window is ignored. */
+  function embedMessage(e: MessageEvent) {
+    if (e.origin !== 'https://www.google.com' || !embedBox) return;
+    const i = [...embedBox.querySelectorAll('iframe')].findIndex((f) => f.contentWindow === e.source);
+    if (i < 0 || i >= embedPages.length) return;
+    embedPages[i].terms = termsPlace(e.data);
+  }
+
+  /** Where the hint over Google's Terms link goes, or null while the page is moved or has not said. */
+  function termsHint(tick: number) {
+    const at = embedAtRest(tick) ? embedPages.find((p) => p.ready)?.terms : null;
+    return at ? termsLink(mapWidth, at) : null;
+  }
+
+  /** The box of the hint above Google's Terms link, and the hint the pointer is over now. */
+  let hintsBox = $state<HTMLDivElement | null>(null);
+  let hintShown: Element | null = null;
+
+  /**
+   * Opens the hint under the pointer. The hints let pointer events through to the map, so they are
+   * found by position here and opened the way their tooltip opens on hover; a pressed button (a
+   * drag) closes them.
+   */
+  function hintPointer(e: PointerEvent) {
+    const over =
+      e.buttons === 0 && hintsBox
+        ? ([...hintsBox.children].find((el) => {
+            const r = el.getBoundingClientRect();
+            return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
+          }) ?? null)
+        : null;
+    if (over === hintShown) return;
+    hintShown?.dispatchEvent(new Event('pointerleave'));
+    hintShown = over;
+    over?.dispatchEvent(new Event('pointerenter'));
+  }
+
+  /** After a move while Google is shown: settle on a whole zoom step, then load the page for this view. */
+  function embedAfterMove() {
+    // A resize's delayed call can land while the camera is still travelling (Zoom to drawing shows
+    // the map, then flies): any jump or ease below would cancel that move. Its end calls this again.
+    if (!map || !embedShown || map.isMoving()) return;
+    // Google's page is centred no nearer the poles than GOOGLE_MAX_LAT; the map follows it there,
+    // so the page and everything drawn over it share one centre.
+    const centre = map.getCenter();
+    if (Math.abs(centre.lat - embedLat(centre.lat)) > 1e-6) {
+      map.jumpTo({ center: [centre.lng, embedLat(centre.lat)] });
+      return;
+    }
+    const z = map.getZoom();
+    // MapLibre keeps the world at least as tall as the view, so a tall window has a floor above 0.
+    const floor = Math.max(map.getMinZoom(), Math.log2(Math.max(1, container.clientHeight) / 512));
+    const next = embedSettle(z, floor, embedEase);
+    if ('ease' in next) {
+      embedEase = next.ease;
+      map.easeTo({ zoom: next.ease, duration: 150 });
+      return;
+    }
+    embedEase = null;
+    // Put the page's centre on its grid corner, at most half a cell away, so the page Google is sent
+    // is the same for every view in the cell. A nudge that leaves the map short of the corner (it
+    // cannot go that far) is not tried again until the map is moved, and the page then loads as is.
+    const c = map.unproject(embedCentrePx(leftCut(container.clientWidth))).wrap();
+    const { dx, dy } = embedNudge(c.lat, c.lng, Math.round(z));
+    if (Math.hypot(dx, dy) > 0.5 && !embedNudged) {
+      embedNudged = true;
+      map.panBy([dx, dy], { duration: 150 });
+      return;
+    }
+    embedNudged = false;
+    if (embedSettling) {
+      embedSettling = false;
+      // A page asked for while the view settled was refused as moving; let it ask again.
+      emitBounds();
+    }
+    clearTimeout(embedTimer);
+    embedTimer = setTimeout(loadEmbedPage, 250);
+  }
+
+  /**
+   * Google's page for the view the map shows now, and the centre and zoom it was made for. Loading
+   * the page and printing both use this, so a print waits for the very page the map loads.
+   */
+  function embedFor(which: GoogleMap, m: MapLibreMap) {
+    // The page is centred on the place under its own centre (`embedCentrePx`), not the map's
+    // centre, so its clipped top strip leaves Google's logo and copyright on the panel's bottom
+    // edge. The map has already been nudged so that place is a grid corner (`embedAfterMove`);
+    // `embedView` rounds to the corner anyway and returns the centre it really asked for, so the
+    // page stays aligned (the Terms hint is off while it is shifted).
+    const cut = leftCut(container.clientWidth);
+    const c = m.unproject(embedCentrePx(cut)).wrap();
+    return { ...embedView(which, c.lat, c.lng, Math.round(m.getZoom())), cut, size: mapSize() };
+  }
+
+  function mapSize(): string {
+    return `${container.clientWidth}x${container.clientHeight}`;
+  }
+
+  /**
+   * Whether a page was made for this view. A resize can leave the address unchanged, so the page
+   * also has to match the strip cut off it and the map it is drawn for.
+   */
+  function samePage(p: EmbedPage, want: Pick<EmbedPage, 'src' | 'cut' | 'size'>): boolean {
+    return p.src === want.src && p.cut === want.cut && p.size === want.size;
+  }
+
+  function loadEmbedPage() {
+    if (!map || !embedShown) return;
+    const want = embedFor(embedShown, map);
+    const same = (p: EmbedPage) => samePage(p, want);
+    const current = embedPages.find((p) => p.ready);
+    if (current && same(current)) {
+      embedPages = [current];
+      return;
+    }
+    if (embedPages.some((p) => !p.ready && same(p))) return;
+    // Keep the page on screen and at most one loading; a newer view replaces a page still loading.
+    embedPages = [...(current ? [current] : []), { key: ++embedKey, ...want, ready: false }];
+  }
+
+  /** A loaded page waits a moment for its imagery to draw, then replaces the one on screen. */
+  function embedLoaded(key: number) {
+    setTimeout(() => {
+      const page = embedPages.find((p) => p.key === key);
+      if (page) embedPages = [{ ...page, ready: true }];
+    }, 400);
+  }
+
+  /** Which Google map is shown under the app's map, or null. */
+  let embedShown: GoogleMap | null = null;
+  /** Degrees the map is turned, for the compass. */
+  let bearing = $state(0);
+  const GOOGLE_NO_TURN = "Nonfunctional: Google's map can't be turned.";
+  const PUBLISH_NO_TURN = 'Nonfunctional: sheet areas are placed north up; turn each area instead.';
+  /** Why the map can't be turned now, or null. Google's page under the map only moves and scales. */
+  const turnLocked = $derived(online && credit.embed ? GOOGLE_NO_TURN : turnable ? null : PUBLISH_NO_TURN);
+
+  /** Switches MapLibre's own turning gestures: right or Ctrl drag, two fingers, Shift and arrows. */
+  function applyTurning(m: MapLibreMap, locked: boolean) {
+    if (locked) {
+      m.dragRotate.disable();
+      m.touchZoomRotate.disableRotation();
+      m.keyboard.disableRotation();
+      return;
+    }
+    m.dragRotate.enable();
+    m.touchZoomRotate.enableRotation();
+    m.keyboard.enableRotation();
+  }
+
+  function turnTo(to: number, ease: boolean) {
+    if (!map || turnLocked) return;
+    personMoves();
+    if (ease) map.easeTo({ bearing: wrapBearing(to), duration: 250 });
+    else map.setBearing(wrapBearing(to));
+  }
+
+  /**
+   * A two-finger twist on a Mac trackpad, which WebKit reports as gesture events that MapLibre
+   * does not read. Other engines never send them.
+   */
+  function twist(node: HTMLElement) {
+    let from: number | null = null;
+    const start = (e: Event) => {
+      e.preventDefault();
+      from = map && !turnLocked ? map.getBearing() : null;
+    };
+    const change = (e: Event) => {
+      e.preventDefault();
+      const turned = (e as Event & { rotation?: number }).rotation;
+      // A pinch carries a little twist with it; only a clear one turns the map.
+      if (map && from !== null && typeof turned === 'number' && Math.abs(turned) > 8) map.setBearing(wrapBearing(from - turned));
+    };
+    node.addEventListener('gesturestart', start);
+    node.addEventListener('gesturechange', change);
+    return {
+      destroy() {
+        node.removeEventListener('gesturestart', start);
+        node.removeEventListener('gesturechange', change);
+      },
+    };
+  }
+
+  function applyEmbed(which: GoogleMap | null) {
+    if (!map || which === embedShown) return;
+    embedShown = which;
+    embedEase = null;
+    if (which && map.getBearing() !== 0) map.jumpTo({ bearing: 0 });
+    clearTimeout(embedTimer);
+    embedPages = [];
+    // The app's own background would hide the page underneath; the map's camera keeps whole
+    // zoom steps so the page lines up with the photos and drawings drawn over it.
+    map.setPaintProperty('background', 'background-opacity', which ? 0 : 1);
+    map.setMaxZoom(which ? googleMaxZoom(which) : DEFAULT_MAX_ZOOM);
+    if (which) embedAfterMove();
+  }
+
+  /** MapTiler's logo, which its Free plan asks to show on the map, as an image address. */
+  let maptilerLogo = $state<string | null>(null);
+  let maptilerLogoAsked = false;
+  async function showMaptilerLogo() {
+    if (maptilerLogoAsked) return;
+    maptilerLogoAsked = true;
+    try {
+      const bytes = await api.maptilerLogo();
+      if (!map) return; // The map closed while the logo was on its way.
+      maptilerLogo = URL.createObjectURL(new Blob([bytes], { type: 'image/svg+xml' }));
+    } catch {
+      // Shown as text instead; asked again the next time MapTiler is picked.
+      maptilerLogoAsked = false;
+    }
+  }
+  async function openMaptiler() {
+    linkProblem = null;
+    try {
+      await api.openMaptiler();
+    } catch {
+      linkProblem = 'Could not open the web browser.';
+    }
+  }
   let linkProblem = $state<string | null>(null);
 
   $effect(() => {
@@ -80,37 +414,148 @@
     }
   }
   /** Photos drawn on top of each other, listed so each stays reachable. */
-  let stack = $state<{ items: Located[]; x: number; y: number; below: boolean } | null>(null);
-  const CLUSTER_MAX_ZOOM = 14;
-  const HOVER_HALF = 76;
-  const HOVER_HEIGHT = 170;
-  const thumbs = new ThumbCache((id) => api.thumbnail(id));
-  let hover = $state<{ p: Located; shared: number; x: number; y: number; below: boolean } | null>(null);
-
-  function hideHover() {
-    hover = null;
-  }
-
-  /** Shows the card for the photo under the pointer, on the world copy under the pointer. */
-  function showHover({ id, shift }: { id: number; shift: number }) {
-    const p = points.find((x) => x.id === id);
-    if (!map || !p || stack) return;
-    const { x, y } = map.project([p.lon + shift, p.lat]);
-    const w = container.clientWidth;
-    hover = {
-      p,
-      shared: coLocated(points, p.lon, p.lat).length,
-      x: Math.min(Math.max(x, HOVER_HALF), w - HOVER_HALF),
-      y,
-      below: y < HOVER_HEIGHT,
-    };
-  }
-
-  const tracker = new HoverTracker(showHover, hideHover);
-
+  let stack = $state<{ items: Located[]; x: number; y: number; below: boolean; aim: number } | null>(null);
+  /** How long a move to a photo or a group takes. */
+  const MOVE_MS = 500;
+  // Room for a picture on every pin in sight.
+  const thumbs = new ThumbCache((id) => api.thumbnail(id), 600);
   const POPOVER_HALF = 150;
-  const POPOVER_HEIGHT = 240;
-  const countMarkers = new Map<number, Marker>();
+  /** A pin's picture with its frame, in rem at size 1, and the pointer under it in px. */
+  const PIN_REM = 3.5;
+  /** How long a pin takes to fade away, as its CSS transition does; timed from Photos on a Mac. */
+  const PIN_FADE_OUT_MS = 250;
+  /** The pointer under a pin, as `--pin-tail` sizes it. */
+  const pinTail = (size: number) => Math.max(9, size * 0.18);
+  const pinSize = () => {
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return (Number.isFinite(root) && root > 0 ? root : 16) * PIN_REM * pinScale;
+  };
+  const pinHeight = () => pinSize() + pinTail(pinSize());
+
+  /** Where the pointer went down, to tell a click on a pin from a drag that starts on one. */
+  let pressedAt: { x: number; y: number } | null = null;
+
+  /** A single photo is selected; several are zoomed apart, or listed when no zoom would part them. */
+  function openPin(id: number) {
+    const pin = pinLayer.pin(id);
+    if (!map || !pin) return;
+    if (pin.members.length === 1) {
+      onselect(id);
+      return;
+    }
+    const zoom = splitZoom(pin.members, { zoom: map.getZoom(), bearing: map.getBearing(), size: pinSize() }, map.getMaxZoom());
+    if (zoom === null) {
+      openStack(pin);
+      return;
+    }
+    const lons = pin.members.map((p) => nearestCopy(p.lon, pin.lon));
+    const lats = pin.members.map((p) => p.lat);
+    personMoves();
+    map.easeTo({
+      center: [(Math.min(...lons) + Math.max(...lons)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2],
+      zoom,
+      duration: MOVE_MS,
+    });
+  }
+
+  type MapPin = PinEntry & { marker: Marker };
+  const pinLayer = new PinLayer<MapPin>({
+    create(pin) {
+      const entry = buildPinElement() as MapPin;
+      const id = pin.id;
+      entry.el.addEventListener('pointerdown', (e) => (pressedAt = { x: e.clientX, y: e.clientY }));
+      entry.el.addEventListener('click', (e) => {
+        // The map's own click handling must not also run for this click.
+        e.stopPropagation();
+        if (pressedAt && Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) > 4) return;
+        openPin(id);
+      });
+      entry.marker = new Marker({ element: entry.el, anchor: 'bottom' }).setLngLat([pin.lon, pin.lat]).addTo(map!);
+      fill(entry, pin);
+      return entry;
+    },
+    update(e, pin) {
+      e.marker.setLngLat([pin.lon, pin.lat]);
+      fill(e, pin);
+    },
+    remove(e) {
+      // Fades where it stands, under the pins that stay; it takes no pointer meanwhile.
+      e.el.classList.add('leaving');
+      e.el.style.zIndex = '0';
+      const marker = e.marker;
+      setTimeout(() => marker.remove(), PIN_FADE_OUT_MS);
+    },
+  });
+
+  function fill(e: MapPin, pin: Pin) {
+    const p = pin.members[0];
+    fillPinElement(e, pin, thumbs.peek(p.id, p.rev), selectedId);
+    e.el.style.zIndex = String(pin.front);
+  }
+
+  /** Every pin for the view's zoom and turn; only those in sight get an element. */
+  let laid: (Layout & { key: string }) | null = null;
+  let ordered: Located[] = [];
+  let orderedFor: { points: Located[]; selectedId: number | null } | null = null;
+
+  /** Lays the pins out again if the data or the view's step changed, and shows those in sight. */
+  function updatePins() {
+    if (!map) return;
+    // Hidden behind another screen: its picture reads would only hold up that screen's.
+    if (container.clientWidth === 0 || container.clientHeight === 0) return markerLoader.stop();
+    if (orderedFor?.points !== points || orderedFor.selectedId !== selectedId) {
+      orderedFor = { points, selectedId };
+      ordered = pinOrder(points, selectedId);
+      laid = null;
+    }
+    const step = pinStep(map.getZoom(), map.getBearing());
+    const size = pinSize();
+    const key = `${step.zoom} ${step.bearing} ${size}`;
+    const relaid = laid?.key !== key;
+    if (!laid || relaid) laid = { key, ...newLayout(ordered, { ...step, size }) };
+    const margin = size * 2;
+    const centreLon = map.getCenter().lng;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    const inSight = laid.pins.filter((pin) => {
+      const at = map!.project([nearestCopy(pin.lon, centreLon), pin.lat]);
+      return at.x > -margin && at.x < w + margin && at.y > -margin && at.y < h + margin;
+    });
+    // On a turned map, which pin is lower depends on which copy of the world each is drawn on.
+    const restacked = restack(laid, inSight, centreLon);
+    // Panning within the same pins changes nothing: MapLibre moves the markers itself.
+    const before = pinLayer.shown;
+    const same = !relaid && before.length === inSight.length && inSight.every((p) => pinLayer.pin(p.id) === p);
+    if (same) {
+      if (restacked) renderPins();
+      return;
+    }
+    pinLayer.show(inSight);
+    loadPinPictures();
+  }
+
+  /** Asks for the pictures of the pins in sight, nearest the middle first. */
+  function loadPinPictures() {
+    if (!map || !active || container.clientWidth === 0) return;
+    const centre = map.getCenter();
+    const far = (p: Pin) => Math.hypot(nearestCopy(p.lon, centre.lng) - centre.lng, p.lat - centre.lat);
+    markerLoader.want(
+      pinLayer.shown
+        .sort((a, b) => far(a) - far(b))
+        .map((p) => ({ id: p.id, rev: p.members[0].rev })),
+    );
+  }
+
+  /** Shows the pictures that have arrived. */
+  function renderPins() {
+    for (const pin of pinLayer.shown) fill(pinLayer.entry(pin.id)!, pin);
+  }
+
+  /** When the map last reported that the camera stopped, before it put any picture back. */
+  let lastStopAt = 0;
+  /** The picture timing run in progress, if any; it is stopped by data changes and unmounting. */
+  let pictureRun: PictureRun | null = null;
+  const markerLoader = new MarkerLoader(thumbs, loadForMarker(thumbs), () => renderPins());
 
   const cssVar = (name: string) =>
     getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -129,26 +574,10 @@
     };
   }
 
-  function dataBounds(list: Located[]): [[number, number], [number, number]] {
-    const lons = list.map((a) => a.lon);
-    const lats = list.map((a) => a.lat);
-    return [
-      [Math.min(...lons), Math.min(...lats)],
-      [Math.max(...lons), Math.max(...lats)],
-    ];
-  }
-
   function applyPalette() {
     if (!map) return;
-    const accent = cssVar('--color-accent');
-    const ring = cssVar('--color-card');
     map.setPaintProperty('background', 'background-color', cssVar('--color-card-inset'));
     map.setPaintProperty('graticule', 'line-color', cssVar('--color-border'));
-    for (const id of ['clusters', 'points']) {
-      map.setPaintProperty(id, 'circle-color', accent);
-      map.setPaintProperty(id, 'circle-stroke-color', ring);
-    }
-    map.setPaintProperty('selected', 'circle-stroke-color', cssVar('--color-text'));
     for (const l of map.getStyle().layers) {
       if (l.id.startsWith('drawing-')) map.setPaintProperty(l.id, 'line-color', cssVar('--color-drawing'));
       if (l.id.startsWith('drawingfill-')) map.setPaintProperty(l.id, 'fill-color', cssVar('--color-drawing'));
@@ -156,8 +585,8 @@
   }
 
   /**
-   * Adds, updates and removes one line layer and one fill layer per drawing, below the photo
-   * clusters and points. Each layer has its own source of the same id.
+   * Adds, updates and removes one line layer and one fill layer per drawing; the photo pins are
+   * elements above the map. Each layer has its own source of the same id.
    */
   function syncDrawings(list: MapDrawing[]) {
     if (!map) return;
@@ -178,15 +607,12 @@
         map.setPaintProperty(fillId, 'fill-opacity', fillOpacity);
       } else {
         map.addSource(fillId, { type: 'geojson', data: d.lines.areas as GeoJSON.FeatureCollection });
-        map.addLayer(
-          {
-            id: fillId,
-            type: 'fill',
-            source: fillId,
-            paint: { 'fill-color': cssVar('--color-drawing'), 'fill-opacity': fillOpacity },
-          },
-          'clusters',
-        );
+        map.addLayer({
+          id: fillId,
+          type: 'fill',
+          source: fillId,
+          paint: { 'fill-color': cssVar('--color-drawing'), 'fill-opacity': fillOpacity },
+        });
       }
     }
     for (const d of list) {
@@ -197,81 +623,99 @@
         map.setPaintProperty(id, 'line-opacity', d.opacity);
       } else {
         map.addSource(id, { type: 'geojson', data: d.lines as GeoJSON.FeatureCollection });
-        map.addLayer(
-          {
-            id,
-            type: 'line',
-            source: id,
-            layout: { 'line-join': 'round', 'line-cap': 'round' },
-            paint: { 'line-width': 1.5, 'line-color': cssVar('--color-drawing'), 'line-opacity': d.opacity },
-          },
-          'clusters',
-        );
+        map.addLayer({
+          id,
+          type: 'line',
+          source: id,
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: { 'line-width': 1.5, 'line-color': cssVar('--color-drawing'), 'line-opacity': d.opacity },
+        });
       }
     }
   }
 
-  function applyOnline(on: boolean) {
+  /** The online map now on the map, or null. */
+  let shownBasemap: Basemap | null = null;
+  /** The own-source value the current layer was built from; a replaced source reloads the layer. */
+  let shownOwn: CustomImagery | null = null;
+  /** The key version the current layer was loaded under. */
+  let shownVersion = 0;
+
+  function applyOnline(on: boolean, which: Basemap, own: CustomImagery | null, version: number) {
     if (!map) return;
-    const present = map.getSource('osm') !== undefined;
-    if (on && !present) {
-      map.addSource('osm', {
+    const embed = on && basemapInfo(which, own).embed ? (which as GoogleMap) : null;
+    applyEmbed(embed);
+    if (on && keyedService(which) === 'maptiler') void showMaptilerLogo();
+    const want = on && !embed ? which : null;
+    const built = { id: shownBasemap, own: shownOwn, keyVersion: shownVersion };
+    if (layerIsCurrent(built, { id: want, own, keyVersion: version })) return;
+    if (shownBasemap !== null) {
+      if (map.getLayer('online-labels')) {
+        map.removeLayer('online-labels');
+        map.removeSource('online-labels');
+      }
+      if (map.getLayer('online-base')) {
+        map.removeLayer('online-base');
+        map.removeSource('online-base');
+      }
+      map.removeLayer('online');
+      map.removeSource('online');
+    }
+    onlineProblem = null;
+    keyProblem = null;
+    noImagery = null;
+    shownBasemap = null;
+    if (want !== null) {
+      const info = basemapInfo(want, own);
+      if (info.floor !== undefined) {
+        // The same service's coarse world picture, showing wherever its deeper tiles have nothing:
+        // without it the sea off a coast is a square of the app's background.
+        map.addSource('online-base', { type: 'raster', tiles: [tileUrl(want, own)], tileSize: 256, maxzoom: info.floor });
+        // A 256 px tile is one zoom past the map's, rounded: deeper tiles start half a step early.
+        map.addLayer({ id: 'online-base', type: 'raster', source: 'online-base', minzoom: info.floor - 0.5 }, 'graticule');
+      }
+      map.addSource('online', {
         type: 'raster',
-        tiles: [TILE_URL],
-        tileSize: 256,
-        maxzoom: 19,
-        attribution: ATTRIBUTION,
+        tiles: [tileUrl(want, own)],
+        tileSize: info.tileSize ?? 256,
+        maxzoom: info.maxzoom,
+        attribution: info.credit,
       });
-      map.addLayer({ id: 'osm', type: 'raster', source: 'osm' }, 'graticule');
-    } else if (!on && present) {
-      map.removeLayer('osm');
-      map.removeSource('osm');
-      onlineProblem = null;
+      map.addLayer({ id: 'online', type: 'raster', source: 'online' }, 'graticule');
+      // Esri's imagery labels: 512-pixel tiles drawn over the imagery, under everything else.
+      const labels = labelsUrl(want);
+      if (labels) {
+        map.addSource('online-labels', { type: 'raster', tiles: [labels], tileSize: 512, maxzoom: info.maxzoom });
+        map.addLayer({ id: 'online-labels', type: 'raster', source: 'online-labels' }, 'graticule');
+      }
+      shownBasemap = want;
+      shownOwn = own;
+      shownVersion = version;
     }
   }
 
   function emitBounds() {
     if (!map) return;
     const b = map.getBounds();
-    onbounds({ west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
+    const box = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
+    if (map.getBearing() === 0) return onbounds(box);
+    const [w, h] = [container.clientWidth, container.clientHeight];
+    const quad = ([[0, 0], [w, 0], [w, h], [0, h]] as [number, number][]).map((c) => {
+      const at = map!.unproject(c);
+      return [at.lng, at.lat] as [number, number];
+    });
+    onbounds({ ...box, quad });
   }
 
-  // Cluster counts as DOM labels, because the blank basemap ships no glyph server.
-  function updateCounts() {
-    // Before the style loads there is no 'items' source, and asking MapLibre about it reports an
-    // error that would surface as a failed start.
-    if (!map || !loaded || !map.getSource('items') || !map.isSourceLoaded('items')) return;
-    const seen = new Set<number>();
-    // Rendered features only: source queries also return clusters from tiles kept for fading.
-    for (const f of map.queryRenderedFeatures({ layers: ['clusters'] })) {
-      const id = f.properties.cluster_id as number;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      if (!countMarkers.has(id)) {
-        const el = document.createElement('div');
-        el.className = 'pm-cluster-count';
-        el.textContent = String(f.properties.point_count_abbreviated);
-        const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
-        countMarkers.set(id, new Marker({ element: el }).setLngLat([lon, lat]).addTo(map));
-      }
-    }
-    for (const [id, marker] of countMarkers) {
-      if (!seen.has(id)) {
-        marker.remove();
-        countMarkers.delete(id);
-      }
-    }
-  }
-
-  /** Opens the stack for a spot holding several photos; false when it holds only one. */
-  function openStack(lon: number, lat: number): boolean {
-    const items = coLocated(points, lon, lat);
-    if (!map || items.length < 2) return false;
-    const { x, y } = map.project([lon, lat]);
+  /** Lists a pin's photos, when zooming cannot part them. */
+  function openStack(pin: Pin) {
+    if (!map) return;
+    const { x, y: tipY } = map.project([nearestCopy(pin.lon, map.getCenter().lng), pin.lat]);
     const w = container.clientWidth;
-    // Keep the popover inside the map: nudge it sideways, and open below a marker near the top.
-    stack = { items, x: Math.min(Math.max(x, POPOVER_HALF), w - POPOVER_HALF), y, below: y < POPOVER_HEIGHT };
-    return true;
+    // Keep the popover inside the map: nudge it sideways, and open below a pin near the top.
+    const cardX = Math.min(Math.max(x, POPOVER_HALF), w - POPOVER_HALF);
+    const below = tipY - pinHeight() < Math.min(pin.members.length * 64 + 40, 320) + 20;
+    stack = { items: pin.members, x: cardX, y: below ? tipY : tipY - pinHeight(), below, aim: x - cardX };
   }
 
   /** Closes the stack and returns focus to the map, so keyboard users are not left behind. */
@@ -282,56 +726,31 @@
   }
 
   onMount(() => {
+    // The map is made again when the library changes (the sample points give way to imported
+    // photos), so its readiness is also timed from here, not only from page start.
+    const startedMs = performance.now();
+    onstart?.(startedMs);
     try {
       map = new MapLibreMap({
         container,
-        bounds: frame.length > 0 ? dataBounds(frame) : (drawingBounds(drawings) ?? undefined),
+        // With nothing to frame, the whole world; bounds, when there are some, win over these.
+        center: [0, 20],
+        zoom: 1,
+        bounds: frame.length > 0 ? pointBounds(frame) : (drawingBounds(drawings) ?? undefined),
         fitBoundsOptions: { padding: 48, maxZoom: 15 },
         attributionControl: false,
-        // North-up and flat, so the list's bounding-box In view check matches what is visible.
+        // Flat: it turns, but never tilts.
         maxPitch: 0,
-        dragRotate: false,
         pitchWithRotate: false,
         touchPitch: false,
         style: {
           version: 8,
           sources: {
             graticule: { type: 'geojson', data: graticule() },
-            items: {
-              type: 'geojson',
-              data: toFeatureCollection(points),
-              cluster: true,
-              clusterRadius: 48,
-              clusterMaxZoom: CLUSTER_MAX_ZOOM,
-            },
           },
           layers: [
             { id: 'background', type: 'background' },
             { id: 'graticule', type: 'line', source: 'graticule', paint: { 'line-width': 1 } },
-            {
-              id: 'clusters',
-              type: 'circle',
-              source: 'items',
-              filter: ['has', 'point_count'],
-              paint: {
-                'circle-radius': ['step', ['get', 'point_count'], 14, 25, 18, 100, 24],
-                'circle-stroke-width': 2,
-              },
-            },
-            {
-              id: 'points',
-              type: 'circle',
-              source: 'items',
-              filter: ['!', ['has', 'point_count']],
-              paint: { 'circle-radius': 6, 'circle-stroke-width': 2 },
-            },
-            {
-              id: 'selected',
-              type: 'circle',
-              source: 'items',
-              filter: ['==', ['get', 'id'], -1],
-              paint: { 'circle-radius': 10, 'circle-opacity': 0, 'circle-stroke-width': 3 },
-            },
           ],
         },
       });
@@ -340,95 +759,85 @@
       return;
     }
     const m = map;
-    m.touchZoomRotate.disableRotation();
-    m.keyboard.disableRotation();
-    m.addControl(new NavigationControl({ showCompass: false }), 'top-left');
+    applyTurning(m, turnLocked !== null);
+    m.on('rotate', () => (bearing = m.getBearing()));
     m.on('error', (e: { error?: { message?: string }; sourceId?: string }) => {
-      if (e.sourceId === 'osm') onlineProblem = e.error?.message ?? 'Online map tiles are unavailable.';
+      if (e.sourceId === 'online') {
+        // Only for the map on screen now: switching maps removes the old layer and its notes.
+        const trouble = shownBasemap && tileTrouble(shownBasemap, e.error?.message ?? 'Online map tiles are unavailable.');
+        if (trouble?.kind === 'missing') noImagery = trouble.note;
+        // A refused key is kept until the key or the map changes: a later pause, or a tile from
+        // the cache, says nothing about whether the key works.
+        else if (trouble?.kind === 'key') keyProblem = trouble.note;
+        else if (trouble) onlineProblem = 'Online map tiles unavailable right now. Photos still show.';
+      }
       else if (!loaded) startGuard.error(e.error?.message ?? 'The map failed to load.');
     });
     m.on('sourcedata', (e: { sourceId?: string; isSourceLoaded?: boolean; tile?: unknown }) => {
-      if (e.sourceId === 'osm' && e.tile) onlineProblem = null;
+      if (e.sourceId === 'online' && e.tile) onlineProblem = null;
     });
+    m.on('move', () => {
+      if (embedShown) cameraTick++;
+      if (loaded) updatePins();
+    });
+    // A note about missing tiles describes the view it came from; a new view starts without one.
+    m.on('movestart', () => (noImagery = null));
     m.on('load', () => {
       applyPalette();
-      applyOnline(online);
+      applyOnline(online, shown, custom, keyVersion);
       syncDrawings(drawings);
       loaded = true;
       startGuard.loaded();
+      updatePins();
       emitBounds();
-      m.once('idle', () =>
-        onready(performance.now(), m.queryRenderedFeatures({ layers: ['clusters', 'points'] }).length),
-      );
+      m.once('idle', () => onready(performance.now(), pinLayer.shown.length, startedMs));
     });
     m.on('movestart', () => {
+      onmoving?.();
       stack = null;
-      tracker.leave();
     });
     m.on('moveend', () => {
+      // First, before any picture is put back: the picture timing test measures from here.
+      lastStopAt = performance.now();
+      embedAfterMove();
       emitBounds();
-      updateCounts();
+      updatePins();
+      loadPinPictures();
     });
-    m.on('idle', updateCounts);
-    m.on('click', 'clusters', async (e: MapLayerMouseEvent) => {
-      const f = e.features?.[0];
-      if (!f) return;
-      const source = m.getSource('items') as GeoJSONSource;
-      const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
-      const zoom = await source.getClusterExpansionZoom(f.properties.cluster_id);
-      // Only a cluster that outlives clustering can hold photos at one spot; reading its
-      // members costs time in proportion to its size, so ordinary clusters just zoom.
-      if (zoom > CLUSTER_MAX_ZOOM) {
-        const leaves = await source.getClusterLeaves(f.properties.cluster_id, f.properties.point_count, 0);
-        const coords = leaves.map((l) => (l.geometry as GeoJSON.Point).coordinates);
-        if (shareOneSpot(coords)) {
-          openStack(coords[0][0], coords[0][1]);
-          return;
-        }
-      }
-      m.easeTo({ center: [lon, lat], zoom });
-    });
-    m.on('click', 'points', (e: MapLayerMouseEvent) => {
-      const id = e.features?.[0]?.properties.id;
-      if (typeof id !== 'number') return;
-      // Rendered features are rebuilt from tiles and their coordinates are rounded, so find the
-      // photo's stored position by id before looking for others at the same spot.
-      const p = points.find((x) => x.id === id);
-      if (!p || !openStack(p.lon, p.lat)) onselect(id);
-    });
-    m.on('click', (e: MapMouseEvent) => {
-      if (!loaded) return;
-      if (m.queryRenderedFeatures(e.point, { layers: ['clusters', 'points'] }).length === 0) {
-        closeStack();
-      }
-    });
+    // A pin's own click stops before it gets here.
+    m.on('click', () => closeStack());
     m.on('resize', () => {
       closeStack();
-      tracker.leave();
+      if (loaded) {
+        updatePins();
+        loadPinPictures();
+      }
+      // Google's page was made for the old size: it no longer sits at rest, so its hint
+      // hides, and a wider map can show a strip it never drew. Once the size settles, load the page
+      // for the new size (Mac V1 run, PR 245), as after a move.
+      if (embedShown) {
+        cameraTick++;
+        clearTimeout(embedResizeTimer);
+        embedSettling = true;
+        // A nudge cut short by the new size says nothing about the new size's grid.
+        embedNudged = false;
+        embedResizeTimer = setTimeout(embedAfterMove, 200);
+      }
     });
-    for (const layer of ['clusters', 'points']) {
-      m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
-      m.on('mouseleave', layer, () => {
-        m.getCanvas().style.cursor = '';
-        tracker.leave();
-      });
-    }
-    m.on('mousemove', 'points', (e: MapLayerMouseEvent) => {
-      const f = e.features?.[0];
-      const id = f?.properties.id;
-      if (!f || typeof id !== 'number') return;
-      const p = points.find((x) => x.id === id);
-      if (p) tracker.move(id, worldShift(e.lngLat.lng, p.lon));
-    });
-    m.on('mousedown', () => tracker.leave());
     const themeWatch = new MutationObserver(applyPalette);
     themeWatch.observe(document.documentElement, { attributeFilter: ['data-theme'] });
     return () => {
       startGuard.dispose();
       themeWatch.disconnect();
-      tracker.leave();
+      pictureRun?.stop('The map was closed while the test was running.');
+      markerLoader.stop();
+      pinLayer.clear();
       thumbs.clear();
+      clearTimeout(embedTimer);
+      clearTimeout(embedResizeTimer);
+      if (maptilerLogo) URL.revokeObjectURL(maptilerLogo);
       m.remove();
+      map = undefined;
     };
   });
 
@@ -437,18 +846,23 @@
   $effect(() => {
     if (!loaded) return;
     stack = null;
-    tracker.leave();
-    (map?.getSource('items') as GeoJSONSource | undefined)?.setData(toFeatureCollection(points));
+    pictureRun?.stop('The photos changed while the test was running.');
+    markerLoader.forgetMissing();
+    void points;
+    untrack(updatePins);
   });
   $effect(() => {
     const list = frame;
     if (!loaded || !map || list === initialFrame) return;
-    if (list.length > 0) map.fitBounds(dataBounds(list), { padding: 48, maxZoom: 15 });
+    if (list.length > 0) fitBox(pointBounds(list));
   });
 
   $effect(() => {
     const on = online;
-    if (loaded) applyOnline(on);
+    const which = shown;
+    const own = custom;
+    const version = keyVersion;
+    if (loaded) applyOnline(on, which, own, version);
   });
 
   // With no located photo there is nothing else to frame, so the drawings are framed when they
@@ -463,7 +877,28 @@
     const prev = frameState;
     frameState = nextFrameState(prev, now);
     const box = shouldFrameDrawings(prev, now) ? drawingBounds(list) : null;
-    if (box && map) map.fitBounds(box, { padding: 48, maxZoom: 15 });
+    if (box && map) fitBox(box);
+  });
+
+  // A new size closes the open cards, which were placed for the old one, and lays the pins out again.
+  $effect(() => {
+    void pinScale;
+    untrack(() => {
+      stack = null;
+      // The page's own size for a pin is set before the layout reads it.
+      container?.style.setProperty('--pin-scale', String(pinScale));
+      if (loaded) updatePins();
+    });
+  });
+
+  $effect(() => {
+    const locked = turnLocked !== null;
+    if (loaded && map) applyTurning(map, locked);
+  });
+
+  $effect(() => {
+    if (!active) markerLoader.stop();
+    else if (loaded) untrack(loadPinPictures);
   });
 
   // A selection made elsewhere (the list) leaves the popover describing stale content.
@@ -472,9 +907,14 @@
     untrack(() => (stack = null));
   });
 
+  // The selected photo leads the layout, so it has a pin of its own at its own place.
   $effect(() => {
-    const id = selectedId ?? -1;
-    if (loaded) map?.setFilter('selected', ['==', ['get', 'id'], id]);
+    void selectedId;
+    if (loaded) untrack(() => {
+      laid = null;
+      updatePins();
+      renderPins();
+    });
   });
 
   /** Only located points are here, so an unlocated photo's id leaves the camera where it is. */
@@ -485,24 +925,118 @@
   export function camera(): CameraState | null {
     if (!map || !loaded) return null;
     const b = map.getBounds();
+    const turned = Math.abs(map.getBearing()) > 1e-9;
+    const box = map.getContainer();
+    const c = map.getCenter();
     return {
-      moving: map.isMoving(),
+      // A still map that has yet to settle would be published, then moved, then published again.
+      moving: map.isMoving() || (embedShown !== null && embedSettling),
       bearing: map.getBearing(),
       pitch: map.getPitch(),
-      bounds: { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() },
+      bounds: turned
+        ? uprightBounds({ lng: c.lng, lat: c.lat, zoom: map.getZoom(), width: box.clientWidth, height: box.clientHeight })
+        : { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() },
     };
   }
 
+  /** A camera move the person asked for ends a picture timing run first, which then leaves the camera alone. */
+  const personMoves = () => pictureRun?.stop('You moved the map while the test was running.', true);
+
   export function flyTo(id: number) {
+    personMoves();
     const a = points.find((x) => x.id === id);
-    if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15) });
+    // A set time, however far: MapLibre's own pace takes seconds across a state.
+    if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15), duration: MOVE_MS });
+  }
+
+  /** Frames a box without turning the map back to north. */
+  function fitBox(box: [[number, number], [number, number]], padding = 48) {
+    map?.fitBounds(box, { padding, maxZoom: 15, bearing: map.getBearing() });
   }
 
   /** Frames the camera on a box; resizes first because the map may have been hidden behind another screen. */
   export function frameBox(box: [[number, number], [number, number]]) {
+    personMoves();
     if (!map) return;
     map.resize();
-    map.fitBounds(box, { padding: 48, maxZoom: 15 });
+    fitBox(box);
+  }
+
+  /** One zoom step in or out, for the Publish view's own buttons. */
+  export function zoomBy(step: 1 | -1) {
+    personMoves();
+    if (step > 0) map?.zoomIn();
+    else map?.zoomOut();
+  }
+
+  /** Frames every photo on the map now. */
+  export function fitPoints() {
+    personMoves();
+    if (points.length > 0) fitBox(pointBounds(points), 24);
+  }
+
+  /** Why the map can't be turned now, or null when it can. */
+  export function turnWhyNot(): string | null {
+    return turnLocked;
+  }
+
+  /** Turns the map by `step` degrees, or back to north up when `step` is null. */
+  export function turnBy(step: number | null) {
+    if (map) turnTo(step === null ? 0 : map.getBearing() + step, true);
+  }
+
+  /** Takes the map's new size now, then shows a box in the whole of it at once, turned to `to`. */
+  export function fitView(b: Bounds, to = 0) {
+    if (!map) return;
+    map.resize();
+    embedNudged = false;
+    if (Math.abs(to) < 1e-9) {
+      map.fitBounds([[b.west, b.south], [b.east, b.north]], { padding: 0, duration: 0 });
+      return;
+    }
+    // MapLibre would zoom out to hold the box's corners; the turned page wants the box's own size.
+    const box = map.getContainer();
+    const f = frameFor(b, box.clientWidth, box.clientHeight);
+    map.jumpTo({ center: [f.lng, f.lat], zoom: f.zoom, bearing: to });
+  }
+
+  /** Keeps the view as it is now; the returned function puts it back. */
+  export function keepView(): () => void {
+    if (!map) return () => {};
+    const m = map;
+    const view = { center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing() };
+    return () => {
+      m.resize();
+      m.jumpTo(view);
+    };
+  }
+
+  /** What the print areas overlay needs from this map; null until the map exists. */
+  export function areaHost(): AreaHost | null {
+    if (!map) return null;
+    const m = map;
+    return {
+      project: (lon, lat) => {
+        const p = m.project([lon, lat]);
+        return { x: p.x, y: p.y };
+      },
+      unproject: (x, y) => {
+        const l = m.unproject([x, y]);
+        return { lon: l.lng, lat: l.lat };
+      },
+      centerLon: () => m.getCenter().lng,
+      moving: () => m.isMoving(),
+      level: () => Math.abs(m.getBearing()) < 1e-9 && Math.abs(m.getPitch()) < 1e-9,
+      makeLevel: () => m.easeTo({ bearing: 0, pitch: 0 }),
+      onview: (cb) => {
+        m.on('move', cb);
+        m.on('resize', cb);
+        return () => {
+          m.off('move', cb);
+          m.off('resize', cb);
+        };
+      },
+    };
   }
 
   /** True once the map has stayed settled for two frames (no motion, nothing loading); false on timeout. */
@@ -534,6 +1068,84 @@
       };
       m.once('idle', done);
     });
+  }
+
+  /** Images decoded for the picture timing run, by the address they were decoded from. */
+  const decoded = new WeakMap<HTMLImageElement, { src: string; state: 'pending' | 'done' | 'failed' }>();
+
+  /** 'done' once the picture's current image has loaded and decoded; starts the decode if needed. */
+  function imageState(img: HTMLImageElement): 'pending' | 'done' | 'failed' {
+    const known = decoded.get(img);
+    if (known && known.src === img.src) return known.state;
+    if (!img.complete) return 'pending';
+    if (img.naturalWidth === 0) return 'failed';
+    const entry = { src: img.src, state: 'pending' as 'pending' | 'done' | 'failed' };
+    decoded.set(img, entry);
+    img.decode().then(
+      () => (entry.state = 'done'),
+      () => (entry.state = 'failed'),
+    );
+    return 'pending';
+  }
+
+  /**
+   * A diagnostic: short moves around the current view, timing from each stop the map reports to
+   * the first animation frame where every chosen picture is drawn with its image decoded. See
+   * pictureTiming.ts for what stops it and what it puts back.
+   */
+  export async function timePictures(): Promise<PictureTimingOutcome> {
+    if (!map) return { ok: false, reason: 'The map is not ready.', byPerson: false };
+    if (pictureRun) return { ok: false, reason: 'A timing test is already running.', byPerson: false };
+    const m = map;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    const home = { center: m.getCenter(), zoom: m.getZoom() };
+    const at = (dx: number, dy: number, dz: number) => ({ center: m.unproject([w / 2 + dx, h / 2 + dy]), zoom: home.zoom + dz });
+    // A pan right, a pan down and in, a pan up-left and out, and home: every move changes the camera.
+    const places = [at(w * 0.25, 0, 0), at(w * 0.25, h * 0.2, 0.5), at(-w * 0.2, -h * 0.15, -0.5), home];
+    const timing = startPictureTiming({
+      map: m,
+      home,
+      places,
+      now: () => performance.now(),
+      lastStopAt: () => lastStopAt,
+      pictures: () => {
+        let ready = 0;
+        let missing = 0;
+        const shownPins = pinLayer.shown;
+        for (const pin of shownPins) {
+          const img = pinLayer.entry(pin.id)!.img;
+          const state = img.hidden ? null : imageState(img);
+          if (state === 'done') ready++;
+          else if (state === 'failed' || markerLoader.isMissing({ id: pin.id, rev: pin.members[0].rev })) missing++;
+        }
+        return { chosen: shownPins.length, ready, missing };
+      },
+      reads: () => markerLoader.reads,
+      hidden: () => document.hidden || container.clientWidth === 0 || container.clientHeight === 0,
+      onInput: (fn) => {
+        const types = ['pointerdown', 'wheel', 'keydown', 'touchstart'] as const;
+        for (const t of types) container.addEventListener(t, fn, { capture: true });
+        return () => {
+          for (const t of types) container.removeEventListener(t, fn, { capture: true });
+        };
+      },
+      live: () => map === m,
+      requestFrame: (fn) => {
+        const id = requestAnimationFrame(fn);
+        return () => cancelAnimationFrame(id);
+      },
+      setTimer: (fn, ms) => {
+        const id = setTimeout(fn, ms);
+        return () => clearTimeout(id);
+      },
+    });
+    pictureRun = timing.run;
+    try {
+      return await timing.done;
+    } finally {
+      if (pictureRun === timing.run) pictureRun = null;
+    }
   }
 
   /** Scripted pan/zoom for a fixed time; returns render-to-render frame intervals in ms. */
@@ -573,35 +1185,91 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && tracker.dismiss()} />
-<div class="map" bind:this={container} role="region" aria-label={label}></div>
+<svelte:window onmessage={embedMessage} />
+{#if embedPages.length > 0}
+  <div class="embed" aria-hidden="true" bind:this={embedBox}>
+    {#each embedPages as page (page.key)}
+      <iframe
+        title="Google map under the photos"
+        name="pm-live"
+        src={page.src}
+        class:loading={!page.ready}
+        style="left: -{page.cut}px; top: -{EMBED_TOP_CUT}px; width: calc(100% + {page.cut}px); height: calc(100% + {EMBED_TOP_CUT}px); {pageStyle(page, cameraTick)}"
+        sandbox="allow-scripts allow-same-origin"
+        referrerpolicy="no-referrer"
+        tabindex="-1"
+        onload={() => embedLoaded(page.key)}
+      ></iframe>
+    {/each}
+  </div>
+{/if}
+<div
+  class="map"
+  bind:this={container}
+  bind:clientWidth={mapWidth}
+  role="region"
+  aria-label={label}
+  onpointermove={hintPointer}
+  onpointerdown={hintPointer}
+  onpointerleave={hintPointer}
+  use:twist
+></div>
+<MapControls {bearing} locked={turnLocked} onzoom={zoomBy} onturn={turnTo} />
+{#if termsHint(cameraTick)}
+  {@const terms = termsHint(cameraTick)!}
+  <!-- Above the app's map, so pointing at Google's Terms link shows why it does nothing. -->
+  <div class="dead-hints" aria-hidden="true" bind:this={hintsBox}>
+    <div
+      use:tooltip={TERMS_HINT}
+      style="left: {terms.left}px; bottom: {terms.bottom}px; width: {terms.width}px; height: {terms.height}px;"
+    ></div>
+  </div>
+{/if}
 {#if online}
-  <div class="credit">
-    {#if onlineProblem}
-      <p role="status">Online map tiles unavailable right now. Photos still show.</p>
+  <select
+    class="basemap"
+    aria-label="Online map"
+    value={shown}
+    onchange={(e) => onbasemap(e.currentTarget.value as Basemap)}
+  >
+    {#each basemapChoices(custom, keys) as b (b.id)}
+      {@const allowed = permits(scope, b.id)}
+      <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
+    {/each}
+  </select>
+  <!-- Google's own credit is on its map, so the app adds none of its own over it. -->
+  {#if !credit.embed || keyProblem || onlineProblem || noImagery || linkProblem}
+  <div class="credit" class:top={credit.embed}>
+    {#if keyProblem ?? onlineProblem}
+      <p role="status">{keyProblem ?? onlineProblem}</p>
+    {:else if noImagery}
+      <p role="status">{noImagery}</p>
     {/if}
     {#if linkProblem}
       <p role="status">{linkProblem}</p>
     {/if}
-    <p>
-      ©
-      <button type="button" class="credit-link" onclick={openCredit}
-        >OpenStreetMap contributors</button
-      >
-    </p>
+    {#if shown === 'osm'}
+      <p class="links">
+        ©
+        <button type="button" class="credit-link" onclick={openCredit}
+          >OpenStreetMap contributors</button
+        >
+      </p>
+    {:else if keyedService(shown) === 'maptiler'}
+      <p class="links maptiler">
+        <button type="button" class="credit-link" onclick={openMaptiler} aria-label="MapTiler (opens maptiler.com)">
+          {#if maptilerLogo}<img src={maptilerLogo} alt="MapTiler" height="18" />{:else}MapTiler{/if}
+        </button>
+        ©
+        <button type="button" class="credit-link" onclick={openMaptiler}>MapTiler</button>
+        ©
+        <button type="button" class="credit-link" onclick={openCredit}>OpenStreetMap contributors</button>
+      </p>
+    {:else if !credit.embed}
+      {#key shown}<MapCredit full={credit.credit} short={credit.short} />{/key}
+    {/if}
   </div>
-{/if}
-{#if hover && !stack}
-  <HoverPreview
-    cache={thumbs}
-    id={hover.p.id}
-    rev={hover.p.rev}
-    label={hover.p.label}
-    shared={hover.shared}
-    x={hover.x}
-    y={hover.y}
-    below={hover.below}
-  />
+  {/if}
 {/if}
 {#if stack}
   <StackPopover
@@ -610,6 +1278,7 @@
     y={stack.y}
     {selectedId}
     below={stack.below}
+    aim={stack.aim}
     onpick={(id) => {
       onselect(id);
       closeStack();
@@ -635,14 +1304,77 @@
     bottom: var(--space-2);
     padding: 0 var(--space-2);
     border-radius: var(--radius-control);
-    background: var(--color-card);
+    background: var(--color-credit-bg);
     color: var(--color-text);
     font-size: var(--text-xs);
     text-align: right;
+    /* A small corner label of one line: it never comes nearer a side than it is to the bottom. */
+    max-width: min(60%, 26rem);
     z-index: 1;
+  }
+  .credit:has(:global(.open)) {
+    max-width: calc(100% - var(--space-2) * 2);
   }
   .credit p {
     margin: 0;
+  }
+  /* The link credits. MapCredit's line scrolls inside itself, so its button's target is not clipped. */
+  .credit p.links {
+    font-size: var(--text-credit);
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow-x: auto;
+  }
+  /* Over the Google page, the app's credit stays clear of Google's own credit along the bottom. */
+  .credit.top {
+    top: calc(var(--space-2) * 2 + 1.75rem);
+    bottom: auto;
+  }
+  .maptiler img {
+    vertical-align: middle;
+  }
+  .embed {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
+  .embed iframe {
+    position: absolute;
+    /* Taller and wider than the map, shifted up and left (sizes set on the element from
+       embedCover): the top and left strips are clipped by .embed, and the bottom and right edges
+       (with Google's logo and copyright) stay exactly on the map's. */
+    border: 0;
+    transform-origin: center;
+    /* The app's map on top takes every click and gesture; Google's page only shows the imagery. */
+    pointer-events: none;
+  }
+  .dead-hints {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  /* The hints take no pointer events, so a drag that starts on one still pans the map; the map's
+     own pointer moves open them (see `hintPointer`). */
+  .dead-hints > div {
+    position: absolute;
+    pointer-events: none;
+  }
+  .embed iframe.loading {
+    visibility: hidden;
+  }
+  .basemap {
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-2);
+    z-index: 1;
+    font-size: var(--text-xs);
+    height: var(--control-height);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background-color: var(--color-card);
+    color: var(--color-text);
   }
   .credit-link {
     padding: 0;
@@ -661,10 +1393,109 @@
     text-align: center;
     color: var(--color-danger);
   }
-  :global(.pm-cluster-count) {
+  /* The pins stack among themselves here, under the map's cards and controls. */
+  :global(.maplibregl-canvas-container) {
+    isolation: isolate;
+  }
+  /* A photo pin: the picture in a frame, with a pointer down to the place. MapLibre owns the
+     element's transform and position, so the look is all on its children. */
+  /* Pointing at a pin brings it in front of the pins over it and deepens its shadow, so the person
+     sees what a click will pick. MapView sets each pin's order inline, hence `!important`. Only the
+     frame and its pointer take the mouse: the empty corners beside the pointer belong to whatever
+     is under. */
+  :global(.pm-pin:not(.leaving):hover) {
+    z-index: 100000 !important;
+    filter: var(--shadow-pin-hover);
+  }
+  :global(.pm-pin) {
+    --pin: calc(3.5rem * var(--pin-scale, 1));
+    --pin-tail: max(9px, calc(var(--pin) * 0.18));
+    cursor: pointer;
+    width: var(--pin);
+    height: calc(var(--pin) + var(--pin-tail));
+    filter: var(--shadow-pin);
+    transition: filter 120ms ease-out;
     pointer-events: none;
-    font-size: var(--text-xs);
-    font-weight: 600;
-    color: var(--color-on-accent);
+  }
+  :global(.pm-pin-frame) {
+    pointer-events: auto;
+    position: relative;
+    width: var(--pin);
+    height: var(--pin);
+    padding: 3px;
+    border-radius: calc(var(--pin) * 0.13);
+    background: var(--color-pin-frame);
+    animation: pm-pin-in 200ms ease-out;
+  }
+  :global(.pm-pin-frame::after) {
+    content: '';
+    position: absolute;
+    left: 50%;
+    /* A pixel under the frame, so no seam shows between the two. */
+    top: calc(100% - 1px);
+    transform: translateX(-50%);
+    border: calc(var(--pin-tail) + 1px) solid transparent;
+    border-bottom: 0;
+    border-top-color: var(--color-pin-frame);
+  }
+  :global(.pm-pin img) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: calc(var(--pin) * 0.13 - 3px);
+    animation: pm-pin-in 200ms ease-out;
+  }
+  :global(.pm-pin.selected .pm-pin-frame) {
+    background: var(--color-accent);
+  }
+  :global(.pm-pin.selected .pm-pin-frame::after) {
+    border-top-color: var(--color-accent);
+  }
+  /* The number of photos, in the picture's lower left corner, as in Photos on a Mac. */
+  :global(.pm-pin-count),
+  :global(.pm-pin-count-going) {
+    position: absolute;
+    left: 7px;
+    bottom: 5px;
+    color: var(--color-pin-count);
+    font-size: var(--text-sm);
+    font-weight: 700;
+    line-height: 1;
+    text-shadow: var(--shadow-pin-count);
+    animation: pm-pin-in 250ms ease-in-out;
+  }
+  :global(.pm-pin-count-going) {
+    opacity: 0;
+    animation: pm-pin-out 250ms ease-in-out;
+  }
+  /* The fade is on the child: MapLibre sets the marker element's own opacity inline. */
+  :global(.pm-pin.leaving .pm-pin-frame) {
+    pointer-events: none;
+  }
+  :global(.pm-pin.leaving .pm-pin-frame) {
+    opacity: 0;
+    transition: opacity 250ms ease-in-out;
+  }
+  @keyframes -global-pm-pin-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes -global-pm-pin-out {
+    from {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(.pm-pin),
+    :global(.pm-pin-frame),
+    :global(.pm-pin.leaving .pm-pin-frame),
+    :global(.pm-pin img),
+    :global(.pm-pin-count),
+    :global(.pm-pin-count-going) {
+      animation: none;
+      transition: none;
+    }
   }
 </style>

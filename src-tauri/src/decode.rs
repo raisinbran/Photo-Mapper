@@ -18,6 +18,60 @@ pub enum DecodeError {
     Corrupt,
 }
 
+/// True when a JPEG's marker structure reaches its end-of-image marker. The decoder fills in
+/// missing pixels of a cut-off file instead of failing, so completeness is checked separately,
+/// by walking the segments and the scan data (no pixel decoding). Other formats pass.
+pub fn jpeg_is_complete(bytes: &[u8]) -> bool {
+    if !bytes.starts_with(&[0xFF, 0xD8]) {
+        return true;
+    }
+    let n = bytes.len();
+    let mut pos = 2;
+    loop {
+        // Next marker: 0xFF (optionally repeated as fill) then a code byte.
+        if pos + 1 >= n || bytes[pos] != 0xFF {
+            return false;
+        }
+        while pos + 1 < n && bytes[pos + 1] == 0xFF {
+            pos += 1;
+        }
+        if pos + 1 >= n {
+            return false;
+        }
+        let code = bytes[pos + 1];
+        pos += 2;
+        match code {
+            0xD9 => return true,
+            0x01 | 0xD0..=0xD8 => continue,
+            _ => {}
+        }
+        if pos + 2 > n {
+            return false;
+        }
+        let len = usize::from(u16::from_be_bytes([bytes[pos], bytes[pos + 1]]));
+        if len < 2 || pos + len > n {
+            return false;
+        }
+        pos += len;
+        if code == 0xDA {
+            // Entropy-coded data runs to the next real marker (not a stuffed 0xFF00 or restart).
+            loop {
+                match bytes[pos..].iter().position(|&b| b == 0xFF) {
+                    None => return false,
+                    Some(i) => {
+                        pos += i;
+                        match bytes.get(pos + 1) {
+                            None => return false,
+                            Some(0x00 | 0xD0..=0xD7) => pos += 2,
+                            Some(_) => break,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn decode(bytes: &[u8]) -> Result<DynamicImage, DecodeError> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -30,6 +84,9 @@ pub fn decode(bytes: &[u8]) -> Result<DynamicImage, DecodeError> {
     limits.max_image_height = Some(MAX_EDGE);
     limits.max_alloc = Some(MAX_DECODE_BYTES);
     reader.limits(limits);
+    if !jpeg_is_complete(bytes) {
+        return Err(DecodeError::Corrupt);
+    }
     reader.decode().map_err(|e| match e {
         image::ImageError::Limits(_) => DecodeError::TooLarge,
         _ => DecodeError::Corrupt,
@@ -96,5 +153,25 @@ mod tests {
         let crc = crc32(&huge[12..29]);
         huge[29..33].copy_from_slice(&crc.to_be_bytes());
         assert_eq!(decode(&huge).unwrap_err(), DecodeError::TooLarge);
+    }
+
+    #[test]
+    fn a_jpeg_cut_anywhere_is_corrupt_but_trailing_bytes_after_the_end_are_fine() {
+        let jpg = encoded(ImageFormat::Jpeg);
+        assert!(jpeg_is_complete(&jpg));
+        assert!(decode(&jpg).is_ok());
+        for cut in [
+            4,
+            jpg.len() / 2,
+            jpg.len() - 3,
+            jpg.len() - 2,
+            jpg.len() - 1,
+        ] {
+            assert!(!jpeg_is_complete(&jpg[..cut]), "cut {cut}");
+            assert_eq!(decode(&jpg[..cut]), Err(DecodeError::Corrupt), "cut {cut}");
+        }
+        let mut padded = jpg.clone();
+        padded.extend_from_slice(&[0; 64]);
+        assert!(decode(&padded).is_ok());
     }
 }

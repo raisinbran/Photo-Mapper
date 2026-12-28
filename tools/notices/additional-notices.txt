@@ -206,3 +206,17 @@ The PROJ software and its database layout are available under this licence:
  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
  DEALINGS IN THE SOFTWARE.
+
+6. Packages that carry a standard licence text because their authors published no notice (checked 2026-12-18)
+No licence file with a copyright line exists in the published package, in older npm releases, or in the upstream
+repository for any of these. Authors below are those the package manifest names; they are shown for attribution and
+are not an upstream copyright notice. No copyright year or holder was invented.
+  selectors 0.41.0 (MPL-2.0): manifest authors "The Servo Project Developers". Every source file carries the MPL-2.0
+    header ("This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0"); the MPL-2.0 text
+    appears above. MPL-2.0 does not require a copyright line, so nothing more is needed.
+  proj4rs 0.3.1 and proj4rs-geodesic 0.2.0 (declared MIT OR Apache-2.0, used under MIT): manifest author David Marteau
+    (3liz), https://github.com/3liz/proj4rs/. No licence file or copyright line found.
+  is-reference 3.0.3 and locate-character 3.0.0 (declared MIT): manifest author Rich Harris. No licence file or copyright
+    line found.
+  libappindicator-sys 0.10.0 (declared Apache-2.0 OR MIT, used under MIT; Linux tray bindings, not in the Windows or macOS
+    builds): the manifest names no author or repository. Nothing found.

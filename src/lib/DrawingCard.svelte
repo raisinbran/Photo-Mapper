@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tooltip } from './tooltip';
   import { untrack } from 'svelte';
   import type { Control, CrsConfirmation, DrawingInfo, KnownPlacement, Registration, UnitChoice } from './api';
   import KnownCrsPicker, { type CrsApi } from './KnownCrsPicker.svelte';
@@ -149,7 +150,7 @@
       {#if placed}
         Placed on the map.
       {:else}
-        Not on the map yet. Add control points or choose a coordinate system below to place it.
+        Not on the map yet. Place it below.
       {/if}
       {#if !drawing.filePresent}
         The file is missing, so it cannot be reloaded.
@@ -158,8 +159,7 @@
         The last reload failed. This shows the last good read.
       {/if}
       {#if reconfirm}
-        The file or unit changed since you placed it, so it is off the map. Check the control points and
-        save the placement again.
+        The file or unit changed, so it is off the map. Check the control points and save again.
       {/if}
       {#if broken}
         It could not be loaded onto the map.{reason ? ` ${reason}` : ''}
@@ -190,18 +190,17 @@
       />
       {Math.round(drawing.opacity * 100)}%
     </label>
-    <button
-      class="button"
-      onclick={onzoom}
-      disabled={!zoomable}
-      title={zoomable ? 'Show this drawing on the map' : 'Needs a placed, visible drawing with at least one layer shown'}
-      >Zoom to drawing</button
+    <!-- On a wrapper: WebKit does not reliably send pointer events to a disabled button. -->
+    <span
+      class="zoom-tip"
+      use:tooltip={zoomable ? 'Show this drawing on the map' : 'Place the drawing and show at least one layer first'}
     >
+      <button class="button" onclick={onzoom} disabled={!zoomable}>Zoom to drawing</button>
+    </span>
   </div>
 
   <p class="muted">
-    {drawing.featureCount} lines, in {unitName(drawing.units)}. The file is only read; it is never
-    changed.
+    {drawing.featureCount} lines, in {unitName(drawing.units)}.
   </p>
   {#if drawing.canOverrideUnits}
     <div class="line">
@@ -256,9 +255,8 @@
     <KnownCrsPicker {drawing} {crs} locked={mutating} />
     <h3>Control points</h3>
     <p class="muted">
-      Give at least two points that are in the drawing and on the map, with a third to check them.
-      Use decimal degrees: west and south are negative. Controls are only as good as where you
-      found them; this does not claim survey accuracy.
+      Enter two points you can find both in the drawing and on the map, and a third to check them. Use
+      decimal degrees; west and south are negative. This is not survey-grade.
     </p>
     <div class="grid" role="group" aria-label="Control points">
       <span class="head">Drawing X</span><span class="head">Drawing Y</span>
@@ -291,12 +289,12 @@
     {/if}
     {#if view.reloaded}
       <p class="muted" role="status">
-        The drawing file was reloaded with different content. Check the fit again before saving.
+        The drawing file changed. Check the fit again before saving.
       </p>
     {/if}
     {#if view.edited}
       <p class="muted" role="status">
-        The control points changed since the last check. Check the fit again before saving.
+        The control points changed. Check the fit again before saving.
       </p>
     {/if}
     {#if shownFit && summary}
@@ -322,7 +320,7 @@
 
   <div class="line">
     {#if confirmRemove}
-      <span>Remove this drawing from the library? The file on disk is not changed.</span>
+      <span>Remove this drawing? Your file stays on disk.</span>
       <button class="button" onclick={onremove}>Remove</button>
       <button class="button" onclick={() => (confirmRemove = false)}>Keep it</button>
     {:else}
@@ -358,6 +356,13 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-3);
+  }
+  .zoom-tip {
+    display: inline-flex;
+  }
+  /* The pointer goes straight to the wrapper, which shows why the button is off. */
+  .zoom-tip button:disabled {
+    pointer-events: none;
   }
   .check {
     display: flex;

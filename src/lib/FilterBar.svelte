@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import type { PhotoGroup } from './api';
   import type { Bounds } from './geo';
   import { isActive, noFilters, type Filters } from './filters';
@@ -16,8 +16,12 @@
     takearea?: () => Bounds | string;
     /** Moves the map to show the area that is set. */
     onshowarea?: (area: Bounds) => void;
+    /** Controls that share the search row, at its end. */
+    trailing?: Snippet;
+    /** Leaves the match count to the page, which shows its own. */
+    countShown?: boolean;
   };
-  let { filters = $bindable(), cameras, matched, total, groups = [], takearea, onshowarea }: Props = $props();
+  let { filters = $bindable(), cameras, matched, total, groups = [], takearea, onshowarea, trailing, countShown = false }: Props = $props();
 
   let areaNote = $state<string | null>(null);
   let areaBox = $state<HTMLElement>();
@@ -41,7 +45,36 @@
     filters = { ...filters, area: null };
     void focusArea('Use map view as area');
   }
+  let searchBox = $state<HTMLInputElement>();
+  /** Clear takes itself away, so focus moves to the first filter instead of falling to the page. */
+  async function clearAll() {
+    filters = { ...noFilters };
+    await tick();
+    searchBox?.focus();
+  }
 
+  /** Every filter but the name search sits behind this, so the list stays in reach in a small window (issue 185). */
+  const uid = $props.id();
+  const moreId = `${uid}-more`;
+  let open = $state(hiddenOn(filters) > 0);
+  const hiddenCount = $derived(hiddenOn(filters));
+  function hiddenOn(f: Filters) {
+    // "Only these" ignores From and To (see applyFilters), so kept dates are not counted then.
+    const dates = f.undated !== 'only';
+    return [f.camera !== '', f.project !== null, dates && f.from !== '', dates && f.to !== '', f.undated !== 'hide', f.area !== null, f.tags.length > 0].filter(Boolean).length;
+  }
+
+  const notes = $derived(
+    [
+      filters.undated === 'only'
+        ? 'From and To are ignored.'
+        : filters.undated === 'hide' && (filters.from !== '' || filters.to !== '')
+          ? 'Photos without a date are hidden.'
+          : null,
+      filters.tags.length > 1 ? 'Photos need every chosen tag.' : null,
+      filters.area ? 'Photos without a location are hidden.' : null,
+    ].filter((n) => n !== null),
+  );
   const projects = $derived(groups.filter((g) => g.kind === 'project'));
   const tags = $derived(groups.filter((g) => g.kind === 'tag'));
   const projectValue = $derived(filters.project === null ? '' : String(filters.project));
@@ -57,103 +90,107 @@
 
 <div class="filters" role="group" aria-label="Photo filters">
   <label class="search">
-    File name contains
-    <input type="search" bind:value={filters.search} placeholder="Any" />
+    <span class="name">File name contains</span>
+    <input type="search" bind:value={filters.search} bind:this={searchBox} placeholder="Search file names" />
   </label>
-  <label>
-    Camera
-    <select bind:value={filters.camera}>
-      <option value="">Any</option>
-      {#each cameras as c (c)}
-        <option value={c}>{c}</option>
-      {/each}
-    </select>
-  </label>
-  {#if projects.length > 0}
-    <label>
-      Project
-      <select value={projectValue} onchange={(e) => pickProject(e.currentTarget.value)}>
-        <option value="">Any</option>
-        <option value="none">In no project</option>
-        {#each projects as p (p.id)}
-          <option value={String(p.id)}>{p.name}</option>
-        {/each}
-      </select>
-    </label>
+  <button class="more" aria-expanded={open} aria-controls={moreId} onclick={() => (open = !open)}>
+    {hiddenCount > 0 ? `More filters (${hiddenCount} on)` : 'More filters'}
+  </button>
+  {#if isActive(filters)}
+    <button onclick={clearAll}>Clear</button>
   {/if}
-  <label>
-    From
-    <input
-      type="date"
-      bind:value={filters.from}
-      max={filters.to || undefined}
-      disabled={filters.undated === 'only'}
-    />
-  </label>
-  <label>
-    To
-    <input
-      type="date"
-      bind:value={filters.to}
-      min={filters.from || undefined}
-      disabled={filters.undated === 'only'}
-    />
-  </label>
-  <label>
-    No date
-    <select bind:value={filters.undated}>
-      <option value="hide">Hide when dated</option>
-      <option value="include">Include</option>
-      <option value="only">Only these</option>
-    </select>
-  </label>
-  <div class="area" role="group" aria-label="Map area" bind:this={areaBox}>
-    {#if filters.area}
-      <span class="area-state">Map area set</span>
-      {#if onshowarea}
-        <button onclick={() => filters.area && onshowarea(filters.area)}>Show area</button>
+  {#if trailing}
+    <div class="trailing">{@render trailing()}</div>
+  {/if}
+  {#if open}
+    <div class="more-filters" id={moreId}>
+      <label>
+        Camera
+        <select bind:value={filters.camera}>
+          <option value="">Any</option>
+          {#each cameras as c (c)}
+            <option value={c}>{c}</option>
+          {/each}
+        </select>
+      </label>
+      {#if projects.length > 0}
+        <label>
+          Project
+          <select value={projectValue} onchange={(e) => pickProject(e.currentTarget.value)}>
+            <option value="">Any</option>
+            <option value="none">In no project</option>
+            {#each projects as p (p.id)}
+              <option value={String(p.id)}>{p.name}</option>
+            {/each}
+          </select>
+        </label>
       {/if}
-      <button onclick={removeArea}>Remove area</button>
-    {:else}
-      <button
-        disabled={!takearea}
-        use:tooltip={!takearea
-          ? 'There is no map to take an area from.'
-          : 'Keep only photos inside the map as it is shown now. Moving the map later does not change it.'}
-        onclick={useView}>Use map view as area</button
-      >
-    {/if}
-  </div>
-  {#if areaNote && !filters.area}
-    <p class="area-note" role="alert">{areaNote}</p>
-  {/if}
-  {#if tags.length > 0}
-    <div class="tags" role="group" aria-label="Tags (a photo needs every one chosen)">
-      {#each tags as t (t.id)}
-        <button class="tag" use:tooltip={t.name} aria-pressed={filters.tags.includes(t.id)} onclick={() => toggleTag(t.id)}>
-          {t.name}
-        </button>
-      {/each}
+      <div class="dates">
+        <label>
+          From
+          <input
+            type="date"
+            class:unset={!filters.from}
+            bind:value={filters.from}
+            max={filters.to || undefined}
+            disabled={filters.undated === 'only'}
+          />
+        </label>
+        <label>
+          To
+          <input
+            type="date"
+            class:unset={!filters.to}
+            bind:value={filters.to}
+            min={filters.from || undefined}
+            disabled={filters.undated === 'only'}
+          />
+        </label>
+      </div>
+      <label>
+        No date
+        <select bind:value={filters.undated}>
+          <option value="hide">Hide when dated</option>
+          <option value="include">Include</option>
+          <option value="only">Only these</option>
+        </select>
+      </label>
+      <div class="area" role="group" aria-label="Map area" bind:this={areaBox}>
+        {#if filters.area}
+          <span class="area-state">Map area set</span>
+          {#if onshowarea}
+            <button onclick={() => filters.area && onshowarea(filters.area)}>Show area</button>
+          {/if}
+          <button onclick={removeArea}>Remove area</button>
+        {:else}
+          <button
+            disabled={!takearea}
+            use:tooltip={!takearea
+              ? 'No map to use yet.'
+              : 'Show only photos inside the current map view.'}
+            onclick={useView}>Use map view as area</button
+          >
+        {/if}
+      </div>
+      {#if areaNote && !filters.area}
+        <p class="area-note" role="alert">{areaNote}</p>
+      {/if}
+      {#if tags.length > 0}
+        <div class="tags" role="group" aria-label="Tags (a photo needs every one chosen)">
+          {#each tags as t (t.id)}
+            <button class="tag" use:tooltip={t.name} aria-pressed={filters.tags.includes(t.id)} onclick={() => toggleTag(t.id)}>
+              {t.name}
+            </button>
+          {/each}
+        </div>
+      {/if}
     </div>
   {/if}
-  <button disabled={!isActive(filters)} onclick={() => (filters = { ...noFilters })}>Clear</button>
 </div>
-<p class="hint" role="status">
+<p class="hint" class:empty={!isActive(filters) || (countShown && notes.length === 0)} role="status">
   {#if isActive(filters)}
-    {matched} of {total} match. Dates are the camera's own calendar date, no time zone applied.
-    {#if filters.undated === 'only'}
-      Showing only photos without a date; From and To are not used.
-    {:else}
-      Photos without a date are hidden while a date is set, unless "No date" says otherwise.
-    {/if}
-    {#if filters.tags.length > 1}
-      A photo needs every chosen tag.
-    {/if}
-    {#if filters.area}
-      Photos without a location are left out while a map area is set.
-    {/if}
-  {:else}
-    Dates are the camera's own calendar date, no time zone applied.
+    {#if !countShown}{matched} of {total} match.{/if}
+    {notes.join(' ')}
   {/if}
 </p>
 
@@ -183,6 +220,8 @@
     color: var(--color-text);
     font: inherit;
     max-width: 100%;
+    /* A select or date box may shrink below its widest option instead of widening the list panel. */
+    min-width: 0;
   }
   button {
     cursor: pointer;
@@ -191,15 +230,76 @@
     cursor: default;
     opacity: 0.6;
   }
-  /* Many tags scroll inside about two rows, so the photo list and Clear stay in reach. */
   .search {
-    flex: 1 1 100%;
+    /* Small enough to share its row with More filters in the narrowest column. */
+    flex: 1 1 5rem;
+    max-width: 28rem;
   }
+  .trailing {
+    display: flex;
+    min-width: 0;
+    margin-left: auto;
+  }
+  /* Fields as wide as what they hold, not as wide as the panel. */
+  .more-filters select {
+    width: 11rem;
+  }
+  .dates input {
+    width: 9.5rem;
+  }
+  /* The box's placeholder says it on screen; this keeps the label for screen readers. */
+  .name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* Takes no room while there is nothing to say, and stays in the page so changes are announced. */
+  .hint.empty {
+    position: absolute;
+  }
+  .more[aria-expanded='true'] {
+    border-color: var(--color-accent);
+  }
+  .more-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--space-2);
+    flex: 1 1 100%;
+    min-width: 0;
+    /* Open filters scroll rather than push the list off the column. */
+    max-height: 30vh;
+    overflow-y: auto;
+    /* Room for the focus ring, which a scrolling box would otherwise cut off. */
+    margin: calc(-1 * var(--focus-room));
+    padding: var(--focus-room);
+  }
+  /* From and To share one row, so the open filters stay short, and each take a row of their own
+     where the panel is too narrow to show a whole date in both (seen cut to "mm/dd/y" at 1000 px). */
+  .dates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  /* macOS shows today as an empty box's hint, and after a screen switch draws it in the full text
+     colour, so it looked like a set date. Keep the hint faint until the box is being filled in. */
+  .dates input.unset:not(:focus-within)::-webkit-datetime-edit-year-field,
+  .dates input.unset:not(:focus-within)::-webkit-datetime-edit-month-field,
+  .dates input.unset:not(:focus-within)::-webkit-datetime-edit-day-field {
+    color: color-mix(in srgb, var(--color-text) 45%, transparent);
+  }
+  /* Many tags scroll inside about two rows, so the photo list stays in reach. */
   .area {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
   }
   .area-note {
     flex: 1 1 100%;
@@ -215,8 +315,10 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-1);
-    max-height: calc(2 * var(--control-height) + var(--space-1));
+    max-height: calc(2 * var(--control-height) + var(--space-1) + 2 * var(--focus-room));
     overflow-y: auto;
+    margin: calc(-1 * var(--focus-room));
+    padding: var(--focus-room);
     min-width: 0;
     max-width: 100%;
   }
@@ -228,7 +330,7 @@
   }
   .tag[aria-pressed='true'] {
     border-color: var(--color-accent);
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
   .hint {
     margin: 0;

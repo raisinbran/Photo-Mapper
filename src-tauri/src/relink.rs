@@ -415,6 +415,19 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_counts_its_photos_and_drawings_apart_and_its_missing_files_together() {
+        let old = Scratch::new("rl-old");
+        let (_dir, store) = library(old.path(), &["a.jpg", "b.jpg"]);
+        add_drawing(&store, old.path(), "keep.dxf", DXF);
+        add_drawing(&store, old.path(), "gone.dxf", DXF);
+        let new = Scratch::new("rl-new");
+        copy_all(old.path(), new.path(), &["b.jpg", "gone.dxf"]);
+        assert!(relink(&store, 1, new.path()).unwrap().applied);
+        let root = &store.lock().unwrap().roots().unwrap()[0];
+        assert_eq!((root.photos, root.drawings, root.missing), (2, 2, 2));
+    }
+
+    #[test]
     fn landxml_drawings_are_relinked_by_content_like_dxf() {
         let xml = r#"<LandXML version="1.2"><Alignments><Alignment><CoordGeom><Line><Start>0 0</Start><End>1 1</End></Line></CoordGeom></Alignment></Alignments></LandXML>"#;
         let old = Scratch::new("rl-old");

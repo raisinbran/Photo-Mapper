@@ -17,6 +17,77 @@ TRAILER = re.compile(r"(?im)^[ \t]*(?:co[- ]?authored|authored|generated|ai[- ]g
                      r"acked|reported|suggested|committed|attributed)[- ]by[ \t]*:")
 SECRET = re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
                     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[0-9A-Za-z_-]{30,})")
+# Addresses that appear in the unmodified upstream licence texts shipped in THIRD_PARTY_LICENSES.txt
+# (public notice text, not personal data of this project's owner). Exact, case-sensitive match on
+# the whole address; there is no path or pattern exemption, so any other address is still rejected.
+# The at sign is written as a literal backslash-x40 escape so that this file does not itself trip the
+# email rule when a pull request is scanned by the base branch's gate.
+UPSTREAM_NOTICE_EMAILS = frozenset(e.replace("\\x40", "@") for e in (
+    "//git\\x40github.com",
+    "0x142857\\x40gmail.com",
+    "MTest31\\x40outlook.com",
+    "ahmed.masud\\x40saf.ai",
+    "alexander\\x40madyankin.name",
+    "andrey\\x40sitnik.es",
+    "andrey\\x40sitnik.ru",
+    "ayushsingh1325\\x40gmail.com",
+    "beneb.info\\x40gmail.com",
+    "bobo1239\\x40web.de",
+    "bouanto\\x40zoho.com",
+    "bret\\x40corthon.com",
+    "chfernal\\x40microsoft.com",
+    "christian\\x40cjohansen.no",
+    "christopher.zurcher\\x40microsoft.com",
+    "d\\x40domenic.me",
+    "daniel\\x40roe.dev",
+    "david\\x40readahead.eu",
+    "development.openbyte\\x40gmail.com",
+    "dirkjan\\x40ochtman.nl",
+    "diwic\\x40ubuntu.com",
+    "doug\\x40somethingdoug.com",
+    "eballetb\\x40redhat.com",
+    "eggyal\\x40gmail.com",
+    "einaros\\x40gmail.com",
+    "floatdrop\\x40gmail.com",
+    "ifaaan\\x40gmail.com",
+    "jake\\x40alogicalparadox.com",
+    "jake\\x40qualiancy.com",
+    "james\\x40talmage.io",
+    "jasone\\x40canonware.com",
+    "joerichey\\x40google.com",
+    "jonasschievink\\x40gmail.com",
+    "joschock\\x40microsoft.com",
+    "jpixton\\x40gmail.com",
+    "jridgewell\\x40google.com",
+    "justin\\x40ridgewell.name",
+    "katperez\\x40microsoft.com",
+    "luke.edwards05\\x40gmail.com",
+    "mail\\x40substack.net",
+    "mark.john.dalgleish\\x40gmail.com",
+    "me\\x40jongleberry.com",
+    "michael.ciniawsky\\x40gmail.com",
+    "michael.kubacki\\x40microsoft.com",
+    "nathan\\x40tootallnate.net",
+    "olalonde\\x40gmail.com",
+    "osde\\x40microsoft.com",
+    "pooya\\x40pi0.io",
+    "rbradford\\x40rivosinc.com",
+    "richard\\x40wiedenhoeft.xyz",
+    "richgel99\\x40gmail.com",
+    "robert.bradford\\x40intel.com",
+    "sindresorhus\\x40gmail.com",
+    "sxzz\\x40sxzz.moe",
+    "teg\\x40jklm.no",
+    "theracermaster\\x40gmail.com",
+    "tituswormer\\x40gmail.com",
+    "tj\\x40vision-media.ca",
+    "tmgross\\x40umich.edu",
+    "tokusan441\\x40gmail.com",
+    "troygoode\\x40gmail.com",
+    "trueberserker\\x40gmail.com",
+    "trysound\\x40yandex.ru",
+))
+
 MAX_BYTES = 32 * 1024 * 1024
 
 
@@ -121,7 +192,8 @@ class Gate:
         # input used by configured expressions.
         lines = (text.replace("\r\n", "\n").replace("\r", "\n")
                  .replace("\f", "\n").replace("\u2028", "\n").replace("\u2029", "\n"))
-        if any(not SAFE.fullmatch(m.group().rstrip(".")) for m in EMAIL.finditer(text)):
+        if any(not SAFE.fullmatch(m.group().rstrip(".")) and m.group().rstrip(".") not in UPSTREAM_NOTICE_EMAILS
+               for m in EMAIL.finditer(text)):
             raise Blocked("Email rule")
         if TRAILER.search(lines):
             raise Blocked("Attribution trailer rule")

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { emptyLine, idleRelink, refreshRoots, relinkLine, relinkRoot, rootLine } from './relinkJob';
 
-const root = { id: 1, label: 'src', path: '/old', photos: 3, missing: 2 };
+const root = { id: 1, label: 'src', path: '/old', photos: 3, drawings: 0, missing: 2 };
 const done = {
   applied: true,
   redirected: true,
@@ -137,6 +137,10 @@ describe('relinking a source folder', () => {
   it('words the lines', () => {
     expect(rootLine(root)).toBe('/old (3 photos, 2 missing)');
     expect(rootLine({ ...root, photos: 1, missing: 0 })).toBe('/old (1 photo)');
+    expect(rootLine({ ...root, photos: 0, drawings: 2, missing: 1 })).toBe('/old (2 drawings, 1 missing)');
+    expect(rootLine({ ...root, photos: 1, drawings: 1, missing: 0 })).toBe('/old (1 photo and 1 drawing)');
+    // Every photo of the folder was removed from the library.
+    expect(rootLine({ ...root, photos: 0, missing: 0 })).toBe('/old (0 photos)');
     expect(relinkLine({ ...done, absent: 0, matched: 1 })).toBe('Relinked. 1 photo found with identical content.');
     expect(relinkLine({ ...done, redirected: false, absent: 0, matched: 2 })).toBe(
       'Rechecked. 2 photos found with identical content.',

@@ -2,8 +2,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::path::Path;
 
+use crate::tiles::Scope;
+
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 16;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -276,6 +278,76 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
      INSERT INTO photo_group_member (group_id, photo_id)
          SELECT group_id, photo_id FROM photo_group_member_keep;
      DROP TABLE photo_group_member_keep;",
+    // v12: #103. Named sets of print areas, each set independent of the others. An area is a
+    // rectangle in degrees (east may pass 180 when it crosses the antimeridian) with its own page
+    // settings; `scale` is a fixed scale denominator, or NULL to fit the area to its page.
+    // `revision` grows on every change, so a prepared publish can tell its areas changed.
+    "CREATE TABLE print_set (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+         name_key TEXT NOT NULL UNIQUE CHECK (name_key <> '')
+     );
+     CREATE TABLE print_area (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         set_id INTEGER NOT NULL REFERENCES print_set(id) ON DELETE CASCADE,
+         position INTEGER NOT NULL CHECK (position >= 0),
+         name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+         name_key TEXT NOT NULL CHECK (name_key <> ''),
+         west REAL NOT NULL CHECK (west >= -180 AND west < 180),
+         south REAL NOT NULL CHECK (south >= -90),
+         east REAL NOT NULL CHECK (east > west AND east - west <= 360),
+         north REAL NOT NULL CHECK (north > south AND north <= 90),
+         paper TEXT NOT NULL CHECK (paper IN ('letter', 'legal', 'tabloid', 'a4', 'a3')),
+         landscape INTEGER NOT NULL CHECK (landscape IN (0, 1)),
+         scale INTEGER CHECK (scale IS NULL OR scale IN (240, 480, 600, 1200, 500, 1000)),
+         included INTEGER NOT NULL DEFAULT 1 CHECK (included IN (0, 1)),
+         revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+         UNIQUE (set_id, name_key)
+     );
+     CREATE INDEX print_area_set ON print_area (set_id, position);",
+    // v13: each print area keeps its own page margin, from the inch and millimetre steps the app
+    // offers; existing areas get half an inch, the margin they had. Pages also got thinner title
+    // and footer bands, so the map's box on a page grew. A fixed-scale area's stored box is the
+    // page's map box at its scale, so each one is resized around its centre in code
+    // (`print::areas::resize_fixed_boxes`, run by `migrate` in this step's transaction).
+    "ALTER TABLE print_area ADD COLUMN margin TEXT NOT NULL DEFAULT '0.5in' CHECK (margin IN
+         ('0.25in', '0.5in', '0.75in', '1in', '1.25in', '6mm', '13mm', '19mm', '25mm', '32mm'));",
+    // v14: every standard paper size and custom sizes. SQLite cannot change a CHECK in place, so
+    // the table is rebuilt with the same ids; nothing references it. The app checks the paper
+    // name (`print::Paper::parse`) on every write and read.
+    "CREATE TABLE print_area_v14 (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         set_id INTEGER NOT NULL REFERENCES print_set(id) ON DELETE CASCADE,
+         position INTEGER NOT NULL CHECK (position >= 0),
+         name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+         name_key TEXT NOT NULL CHECK (name_key <> ''),
+         west REAL NOT NULL CHECK (west >= -180 AND west < 180),
+         south REAL NOT NULL CHECK (south >= -90),
+         east REAL NOT NULL CHECK (east > west AND east - west <= 360),
+         north REAL NOT NULL CHECK (north > south AND north <= 90),
+         paper TEXT NOT NULL CHECK (length(paper) BETWEEN 2 AND 40),
+         landscape INTEGER NOT NULL CHECK (landscape IN (0, 1)),
+         scale INTEGER CHECK (scale IS NULL OR scale IN (240, 480, 600, 1200, 500, 1000)),
+         included INTEGER NOT NULL DEFAULT 1 CHECK (included IN (0, 1)),
+         revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+         margin TEXT NOT NULL DEFAULT '0.5in' CHECK (margin IN
+             ('0.25in', '0.5in', '0.75in', '1in', '1.25in', '6mm', '13mm', '19mm', '25mm', '32mm')),
+         UNIQUE (set_id, name_key)
+     );
+     INSERT INTO print_area_v14 (id, set_id, position, name, name_key, west, south, east, north,
+         paper, landscape, scale, included, revision, margin)
+     SELECT id, set_id, position, name, name_key, west, south, east, north, paper, landscape,
+         scale, included, revision, margin
+     FROM print_area;
+     DROP TABLE print_area;
+     ALTER TABLE print_area_v14 RENAME TO print_area;
+     CREATE INDEX print_area_set ON print_area (set_id, position);",
+    // v15: a sheet set belongs to a project and remembers its filters, map and page text. A
+    // deleted project leaves its sets, without one.
+    "ALTER TABLE print_set ADD COLUMN project_id INTEGER REFERENCES photo_group(id) ON DELETE SET NULL;
+     ALTER TABLE print_set ADD COLUMN view TEXT;",
+    // v16: a sheet's area can be turned.
+    "ALTER TABLE print_area ADD COLUMN bearing REAL NOT NULL DEFAULT 0;",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.
@@ -306,14 +378,21 @@ impl Store {
         for (target, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
             let tx = self.conn.transaction()?;
             tx.execute_batch(sql)?;
+            if target == 12 {
+                crate::print::areas::resize_fixed_boxes(&tx)?;
+            }
             tx.pragma_update(None, "user_version", target as i64 + 1)?;
             tx.commit()?;
         }
         Ok(())
     }
 
-    /// Whether this library may contact the online map service. Off until the person turns it on.
-    pub fn online_maps(&self) -> Result<bool> {
+    /// Which online maps this library may use. All of them until the person says otherwise: no
+    /// row means the setting was never changed. The stored value "on" was written before the
+    /// aerial and satellite services existed, when Settings asked about OpenStreetMap alone, so it
+    /// allows that service only. "all" is written when the person turns maps on. A saved "off"
+    /// stays off, and so does anything unknown.
+    pub fn online_scope(&self) -> Result<Scope> {
         let value: Option<String> = self
             .conn
             .query_row(
@@ -322,14 +401,28 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
-        Ok(value.as_deref() == Some("on"))
+        Ok(match value.as_deref() {
+            Some("on") => Scope::Street,
+            Some("all") | None => Scope::All,
+            _ => Scope::Off,
+        })
     }
 
-    pub fn set_online_maps(&self, on: bool) -> Result<()> {
+    /// Whether any online map is allowed.
+    pub fn online_maps(&self) -> Result<bool> {
+        Ok(self.online_scope()? != Scope::Off)
+    }
+
+    pub fn set_online_scope(&self, scope: Scope) -> Result<()> {
+        let value = match scope {
+            Scope::Off => "off",
+            Scope::Street => "on",
+            Scope::All => "all",
+        };
         self.conn.execute(
             "INSERT INTO setting (key, value) VALUES ('online_maps', ?1)
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            [if on { "on" } else { "off" }],
+            [value],
         )?;
         Ok(())
     }
@@ -724,23 +817,86 @@ mod tests {
     }
 
     #[test]
-    fn online_maps_is_off_by_default_and_remembered() {
+    fn online_maps_is_on_by_default_and_a_choice_is_remembered() {
         let dir = Scratch::new("online-maps");
         let path = dir.path().join("library.sqlite3");
         {
             let store = Store::open(&path).unwrap();
-            assert!(!store.online_maps().unwrap());
-            store.set_online_maps(true).unwrap();
             assert!(store.online_maps().unwrap());
+            store.set_online_scope(Scope::Off).unwrap();
+            assert!(!store.online_maps().unwrap());
+            store.set_online_scope(Scope::All).unwrap();
+            assert!(store.online_maps().unwrap());
+            assert_eq!(store.online_scope().unwrap(), Scope::All);
         }
         let store = Store::open(&path).unwrap();
         assert!(store.online_maps().unwrap());
-        store.set_online_maps(false).unwrap();
+        store.set_online_scope(Scope::Off).unwrap();
         assert!(!store.online_maps().unwrap());
         assert!(store
             .conn()
             .execute("INSERT INTO setting (key, value) VALUES ('other', 'x')", [])
             .is_err());
+    }
+
+    /// Libraries opted in before the aerial and satellite services existed agreed to OpenStreetMap
+    /// alone. That agreement survives the upgrade and a restart, and covers nothing else.
+    #[test]
+    fn consent_from_before_the_imagery_services_stays_street_only() {
+        let dir = Scratch::new("online-legacy");
+        let path = dir.path().join("library.sqlite3");
+        {
+            // A library from the version that added the setting (v4), opted in then.
+            let conn = Connection::open(&path).unwrap();
+            for step in &MIGRATIONS[..4] {
+                conn.execute_batch(step).unwrap();
+            }
+            conn.execute(
+                "INSERT INTO setting (key, value) VALUES ('online_maps', 'on')",
+                [],
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 4).unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        assert_eq!(store.online_scope().unwrap(), Scope::Street);
+        assert!(store.online_maps().unwrap());
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            store.online_scope().unwrap(),
+            Scope::Street,
+            "after a restart"
+        );
+        assert!(Scope::Street.permits(crate::tiles::Source::Osm));
+        assert!(!Scope::Street.permits(crate::tiles::Source::UsgsImagery));
+        assert!(!Scope::Street.permits(crate::tiles::Source::Eox2016));
+
+        // A library where maps were turned off stays off, and a new one starts with them on.
+        store.set_online_scope(Scope::Off).unwrap();
+        assert_eq!(store.online_scope().unwrap(), Scope::Off);
+        let fresh = Scratch::new("online-new");
+        let new = Store::open(&fresh.path().join("library.sqlite3")).unwrap();
+        assert_eq!(new.online_scope().unwrap(), Scope::All);
+
+        // Agreeing now covers every service and is what a later start reads.
+        store.set_online_scope(Scope::All).unwrap();
+        drop(store);
+        assert_eq!(
+            Store::open(&path).unwrap().online_scope().unwrap(),
+            Scope::All
+        );
+
+        // An unknown stored value is off, never a guess.
+        let conn = Connection::open(&path).unwrap();
+        conn.execute("UPDATE setting SET value = 'yes'", [])
+            .unwrap();
+        drop(conn);
+        assert_eq!(
+            Store::open(&path).unwrap().online_scope().unwrap(),
+            Scope::Off
+        );
     }
 
     #[test]

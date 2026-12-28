@@ -186,22 +186,20 @@
   {/if}
   {#if hint}
     <p role="note">
-      The file says it uses <strong>{hint}</strong>. That is only what the file says: it is not
-      checked or applied until you choose and confirm a system here.
+      The file says it uses <strong>{hint}</strong>. This is not checked: choose and confirm a
+      system below.
     </p>
   {/if}
   <p class="muted">
-    Use this when the drawing says which system it is in. The same numbers are valid in every UTM
-    zone, so a wrong zone looks fine until it lands in the wrong place. To guard against that you
-    must also say where the drawing is: a small region, or places you know.
+    Use this if you know the drawing's coordinate system. You also say roughly where the drawing is,
+    to help catch a wrong zone.
   </p>
   {#if !usable}
     <p class="problem" role="status">
       {#if drawing.canOverrideUnits}
-        Choose a DXF unit override above to use a coordinate system, or place with control points.
+        Choose a DXF unit override above first, or use control points.
       {:else}
-        This drawing's unit is unknown, so a coordinate system cannot be applied. Place it with
-        control points instead.
+        This drawing's unit is unknown. Use control points instead.
       {/if}
     </p>
   {:else}
@@ -214,8 +212,7 @@
         Suggest from my photos
       </button>
       <span class="muted">
-        Tries each system on this drawing's numbers and keeps those that land near a photo with a
-        location. It is a guess to check, not proof.
+        Finds systems that put the drawing near your photos. A guess to check, not proof.
       </span>
     </div>
     {#if fromPhotos}
@@ -238,8 +235,7 @@
           </div>
           {#if s.also.length > 0}
             <span class="muted">
-              Same grid, same numbers here. Real surveys in different datums differ by a small amount
-              (it depends on the realization and epoch, and can be a metre or more) that this app cannot correct.
+              The wrong choice can be off by a metre or more, and the app can't correct it.
             </span>
           {/if}
         </div>
@@ -258,10 +254,8 @@
 
     {#if how === 'region'}
       <p class="muted">
-        A box the drawing lies in, in decimal degrees (west and south are negative), at most
-        {MAX_REGION_DEG} degrees on each side. Only the middle of the drawing is checked against
-        it, and a box on the edge of a zone can fit two zones, so make it small and near the
-        drawing.
+        Enter a small box around the drawing, up to {MAX_REGION_DEG} degrees a side. Use decimal degrees;
+        west and south are negative. Only the drawing's middle is checked.
       </p>
       <div class="grid4" role="group" aria-label="Region">
         <span class="head">West</span><span class="head">South</span>
@@ -280,8 +274,8 @@
       </div>
     {:else}
       <p class="muted">
-        Places that are in the drawing and that you can find on a map, such as a corner of a
-        building. One is enough to catch a wrong zone; every one must land within 50 m.
+        Enter at least one point you can find both in the drawing and on a map, such as a building
+        corner. Each must land within 50 m.
       </p>
       <div class="grid4" role="group" aria-label="Places I know">
         <span class="head">Drawing X</span><span class="head">Drawing Y</span>
@@ -317,7 +311,7 @@
       {/each}
     </select>
     {#if matches.length === 0 && !loadFailed}
-      <p class="muted">Nothing matches. This list is short on purpose; other systems are not available yet.</p>
+      <p class="muted">Nothing matches. Not every system is supported.</p>
     {/if}
     {#if picked?.datumNote}
       <p class="warn" role="note">Datum shift not applied. {picked.datumNote}</p>

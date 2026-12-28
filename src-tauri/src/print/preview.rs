@@ -4,6 +4,7 @@
 //! file does not hold. Only the operations the composer writes are understood; any other content
 //! is refused rather than guessed at.
 
+use super::pdf::{SEE_THROUGH_ALPHA, SEE_THROUGH_OP};
 use std::fmt::Write as _;
 
 /// A page preview: an SVG document with the page's size in PDF points.
@@ -20,6 +21,7 @@ struct Style {
     fill: String,
     stroke: String,
     width: f64,
+    see_through: bool,
 }
 
 struct Level {
@@ -32,10 +34,25 @@ fn refuse(what: &str) -> String {
     format!("The page preview could not be drawn ({what}).")
 }
 
-/// Draws the preview of `pdf`, which must be a page the composer wrote.
+/// Draws the preview of the first page of `pdf`, which must be a file the composer wrote.
 pub fn preview(pdf: &[u8]) -> Result<Preview, String> {
-    let (width_pt, height_pt) = media_box(pdf)?;
-    let content = content_stream(pdf)?;
+    preview_page(pdf, 0)
+}
+
+/// Draws the preview of page `index` (from 0) of a file the composer wrote. The composer writes
+/// each page's object just before its content, so the pages are read in order.
+pub fn preview_page(pdf: &[u8], index: usize) -> Result<Preview, String> {
+    let mut from = 0;
+    let mut page = None;
+    for _ in 0..=index {
+        let (size, at) = media_box(pdf, from)?;
+        let (content, next) = content_stream(pdf, at)?;
+        page = Some((size, at, content));
+        from = next;
+    }
+    let ((width_pt, height_pt), at, content) = page.ok_or_else(|| refuse("no page"))?;
+    let images = page_images(pdf, at)?;
+    let mut placed: Option<[f64; 6]> = None;
     let mut body = String::new();
     let mut defs = 0usize;
     let mut path = String::new();
@@ -44,13 +61,40 @@ pub fn preview(pdf: &[u8]) -> Result<Preview, String> {
             fill: "rgb(0,0,0)".into(),
             stroke: "rgb(0,0,0)".into(),
             width: 1.0,
+            see_through: false,
         },
         clips: 0,
     };
     let mut saved: Vec<Level> = Vec::new();
     for line in content.lines() {
         if let Some(text) = line.strip_prefix("BT ") {
-            draw_text(&mut body, text, &level.style.fill)?;
+            draw_text(&mut body, text, &level.style)?;
+            continue;
+        }
+        if let Some(name) = line.strip_suffix(" Do") {
+            // The composer writes an image as "q", its box as "cm", the image, then "Q".
+            let m = placed
+                .take()
+                .ok_or_else(|| refuse("an image with no box"))?;
+            let data = images
+                .get(name)
+                .ok_or_else(|| refuse("an image the page does not hold"))?;
+            let _ = write!(
+                body,
+                r#"<image transform="matrix({} {} {} {} {} {})" width="1" height="1" preserveAspectRatio="none" href="data:image/jpeg;base64,{}"/>"#,
+                // The picture's first row is at the top: SVG runs down it, the PDF box up.
+                fmt(m[0]),
+                fmt(m[1]),
+                fmt(-m[2]),
+                fmt(-m[3]),
+                fmt(m[4] + m[2]),
+                fmt(m[5] + m[3]),
+                base64(data)
+            );
+            continue;
+        }
+        if line == SEE_THROUGH_OP {
+            level.style.see_through = true;
             continue;
         }
         let words: Vec<&str> = line.split(' ').collect();
@@ -72,6 +116,12 @@ pub fn preview(pdf: &[u8]) -> Result<Preview, String> {
             ("RG", 3) => level.style.stroke = colour(&n),
             ("rg", 3) => level.style.fill = colour(&n),
             ("w", 1) => level.style.width = n[0],
+            // Round joins, written only around outlined text, which is drawn with them.
+            ("j", 1) if n[0] == 1.0 => {}
+            // An image's box: scaled, moved and perhaps turned, never mirrored or flattened.
+            ("cm", 6) if n[0] * n[3] - n[1] * n[2] > 0.0 => {
+                placed = Some([n[0], n[1], n[2], n[3], n[4], n[5]]);
+            }
             ("m", 2) => {
                 let _ = write!(path, "M{} {}", fmt(n[0]), fmt(n[1]));
             }
@@ -118,6 +168,9 @@ pub fn preview(pdf: &[u8]) -> Result<Preview, String> {
                     r#"<path d="{path}" fill="{}" fill-rule="{rule}""#,
                     level.style.fill
                 );
+                if level.style.see_through {
+                    let _ = write!(body, r#" fill-opacity="{}""#, fmt(SEE_THROUGH_ALPHA));
+                }
                 if *op == "B" {
                     let _ = write!(
                         body,
@@ -190,21 +243,36 @@ fn colour(n: &[f64]) -> String {
     format!("rgb({},{},{})", c(n[0]), c(n[1]), c(n[2]))
 }
 
-/// One text line, written by the composer as `BT /F1 <size> Tf <x> <y> Td (<text>) Tj ET`.
-fn draw_text(body: &mut String, rest: &str, fill: &str) -> Result<(), String> {
+/// One text line, written by the composer as `BT /F1 <size> Tf <x> <y> Td (<text>) Tj ET`, or
+/// as its outline alone with `1 Tr` before the place and `0 Tr` after the text.
+fn draw_text(body: &mut String, rest: &str, style: &Style) -> Result<(), String> {
     let bad = || refuse("text that cannot be read");
     let rest = rest.strip_prefix("/F1 ").ok_or_else(bad)?;
-    let rest = rest.strip_suffix(") Tj ET").ok_or_else(bad)?;
+    let (rest, outline) = match rest.strip_suffix(") Tj 0 Tr ET") {
+        Some(rest) => (rest, true),
+        None => (rest.strip_suffix(") Tj ET").ok_or_else(bad)?, false),
+    };
     let (head, literal) = rest.split_once(" Td (").ok_or_else(bad)?;
     let words: Vec<&str> = head.split(' ').collect();
-    let [size, "Tf", x, y] = words[..] else {
-        return Err(bad());
+    let (size, x, y) = match words[..] {
+        [size, "Tf", x, y] if !outline => (size, x, y),
+        [size, "Tf", "1", "Tr", x, y] if outline => (size, x, y),
+        _ => return Err(bad()),
+    };
+    let paint = if outline {
+        format!(
+            r#"fill="none" stroke="{}" stroke-width="{}" stroke-linejoin="round""#,
+            style.stroke,
+            fmt(style.width)
+        )
+    } else {
+        format!(r#"fill="{}""#, style.fill)
     };
     let n = numbers(&[size, x, y])?;
     let text = unescape(literal).ok_or_else(bad)?;
     let _ = write!(
         body,
-        r#"<text transform="matrix(1 0 0 -1 {} {})" font-family="Helvetica, Arial, sans-serif" font-size="{}" fill="{fill}" xml:space="preserve">{}</text>"#,
+        r#"<text transform="matrix(1 0 0 -1 {} {})" font-family="Helvetica, Arial, sans-serif" font-size="{}" {paint} xml:space="preserve">{}</text>"#,
         fmt(n[1]),
         fmt(n[2]),
         fmt(n[0]),
@@ -256,6 +324,71 @@ fn xml_escape(s: &str) -> String {
     out
 }
 
+/// A JPEG as a data address, for the window to show.
+pub fn jpeg_address(jpeg: &super::Jpeg) -> String {
+    format!("data:image/jpeg;base64,{}", base64(&jpeg.bytes))
+}
+
+/// Standard base64, for an image written into the SVG as a data address.
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(ABC[((n >> (18 - 6 * i)) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The JPEG images a page names in its resources (`/XObject << /Im0 6 0 R ... >>`), read from
+/// their objects by their stated length. `at` is inside the page's own dictionary.
+fn page_images(pdf: &[u8], at: usize) -> Result<std::collections::HashMap<String, &[u8]>, String> {
+    let bad = || refuse("an image that cannot be read");
+    let mut out = std::collections::HashMap::new();
+    let dict_end = find(pdf, b"<< /Length ", at).ok_or_else(bad)?;
+    let dict = std::str::from_utf8(&pdf[at..dict_end]).map_err(|_| bad())?;
+    let Some(list) = dict.split_once("/XObject << ").map(|(_, rest)| rest) else {
+        return Ok(out);
+    };
+    let list = list.split_once(" >>").ok_or_else(bad)?.0;
+    let words: Vec<&str> = list.split(' ').collect();
+    for entry in words.chunks(4) {
+        let [name, id, "0", "R"] = entry else {
+            return Err(bad());
+        };
+        if !name.starts_with("/Im") {
+            return Err(bad());
+        }
+        let id: usize = id.parse().map_err(|_| bad())?;
+        let head = format!("\n{id} 0 obj\n<< /Type /XObject /Subtype /Image ");
+        let start = find(pdf, head.as_bytes(), 0).ok_or_else(bad)? + head.len();
+        let len_at = find(pdf, b"/Length ", start).ok_or_else(bad)? + 8;
+        let len_end = find(pdf, b" >>\nstream\n", len_at).ok_or_else(bad)?;
+        let len: usize = std::str::from_utf8(&pdf[len_at..len_end])
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(bad)?;
+        let data_at = len_end + 11;
+        let data = pdf.get(data_at..data_at + len).ok_or_else(bad)?;
+        if !data.starts_with(&[0xff, 0xd8]) {
+            return Err(bad());
+        }
+        out.insert((*name).to_string(), data);
+    }
+    Ok(out)
+}
+
 fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     hay.get(from..)?
         .windows(needle.len())
@@ -263,22 +396,23 @@ fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|i| i + from)
 }
 
-fn media_box(pdf: &[u8]) -> Result<(f64, f64), String> {
+/// The size of the next page from `from`, and where its box ends.
+fn media_box(pdf: &[u8], from: usize) -> Result<((f64, f64), usize), String> {
     let bad = || refuse("no page size");
-    let start = find(pdf, b"/MediaBox [0 0 ", 0).ok_or_else(bad)? + 15;
+    let start = find(pdf, b"/MediaBox [0 0 ", from).ok_or_else(bad)? + 15;
     let end = find(pdf, b"]", start).ok_or_else(bad)?;
     let text = std::str::from_utf8(&pdf[start..end]).map_err(|_| bad())?;
     let n = numbers(&text.split(' ').collect::<Vec<_>>())?;
     match n[..] {
-        [w, h] if w > 0.0 && h > 0.0 => Ok((w, h)),
+        [w, h] if w > 0.0 && h > 0.0 => Ok(((w, h), end)),
         _ => Err(bad()),
     }
 }
 
-/// The page's content stream, found by its stated length.
-fn content_stream(pdf: &[u8]) -> Result<&str, String> {
+/// The next content stream from `from`, found by its stated length, and where it ends.
+fn content_stream(pdf: &[u8], from: usize) -> Result<(&str, usize), String> {
     let bad = || refuse("no page content");
-    let at = find(pdf, b"<< /Length ", 0).ok_or_else(bad)? + 11;
+    let at = find(pdf, b"<< /Length ", from).ok_or_else(bad)? + 11;
     let end = find(pdf, b" >>\nstream\n", at).ok_or_else(bad)?;
     let len: usize = std::str::from_utf8(&pdf[at..end])
         .ok()
@@ -289,7 +423,8 @@ fn content_stream(pdf: &[u8]) -> Result<&str, String> {
     if pdf.get(start + len..start + len + 9) != Some(b"endstream") {
         return Err(bad());
     }
-    std::str::from_utf8(body).map_err(|_| bad())
+    let text = std::str::from_utf8(body).map_err(|_| bad())?;
+    Ok((text, start + len + 9))
 }
 
 #[cfg(test)]
@@ -385,6 +520,7 @@ mod tests {
                 landscape: true,
                 margin_pt: 36.0,
             },
+            bearing: 0.0,
             extent: Extent {
                 west: -73.91,
                 south: 40.69,
@@ -402,6 +538,10 @@ mod tests {
                 fill: Fill::Outer,
                 colour: [0xd9, 0x48, 0x0f],
             }],
+            backdrop: None,
+            map_credit: None,
+            outlines: vec![],
+            items: Default::default(),
         };
         let (pdf, _) = render(&scene).unwrap();
         let p = preview(&pdf).unwrap();
@@ -411,6 +551,34 @@ mod tests {
         // The drawing orange as the file stores it: each channel to two decimals.
         assert!(p.svg.contains("rgb(217,71,15)"));
         assert_eq!(p.svg.matches("<g").count(), p.svg.matches("</g>").count());
+    }
+
+    #[test]
+    fn an_image_is_shown_in_its_box_from_the_bytes_the_file_holds() {
+        let jpeg = crate::print::Jpeg {
+            bytes: vec![0xff, 0xd8, 1, 2, 0xff, 0xd9],
+            width: 2,
+            height: 1,
+        };
+        let pdf = page(|c| {
+            c.save();
+            c.rect(10.0, 20.0, 300.0, 200.0);
+            c.clip();
+            c.image(jpeg.clone(), 10.0, 20.0, 300.0, 200.0);
+            c.restore();
+        });
+        let svg = preview(&pdf).unwrap().svg;
+        assert!(
+            svg.contains(r#"<image transform="matrix(300 0 0 -200 10 220)" width="1" height="1" preserveAspectRatio="none" href="data:image/jpeg;base64,/9gBAv/Z"/>"#),
+            "{svg}"
+        );
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"M"), "TQ==");
+        assert_eq!(base64(b""), "");
+        // An image with no box, or one the page does not name, is refused.
+        let mut c = Canvas::default();
+        c.op_for_test("/Im0 Do");
+        assert!(preview(&document(612.0, 792.0, &c)).is_err());
     }
 
     #[test]
@@ -436,5 +604,21 @@ mod tests {
         assert_eq!(unescape(r"caf\351").unwrap(), "café");
         assert!(unescape("unbalanced (").is_none());
         assert!(unescape(r"\x").is_none());
+    }
+
+    #[test]
+    fn a_see_through_box_shows_so_and_what_follows_is_solid() {
+        let mut c = crate::print::pdf::Canvas::default();
+        c.save();
+        c.see_through();
+        c.rect(1.0, 1.0, 5.0, 5.0);
+        c.fill_nonzero(false);
+        c.restore();
+        c.rect(9.0, 9.0, 5.0, 5.0);
+        c.fill_nonzero(false);
+        let pdf = crate::print::pdf::document(100.0, 100.0, &c);
+        assert!(String::from_utf8_lossy(&pdf).contains("/See << /Type /ExtGState /ca 0.65 >>"));
+        let svg = preview(&pdf).unwrap().svg;
+        assert_eq!(svg.matches(r#"fill-opacity="0.65""#).count(), 1);
     }
 }

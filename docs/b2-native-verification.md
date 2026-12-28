@@ -19,7 +19,7 @@ unchanged (isolated profiles with an empty catalog still show the 1,000 fixture 
 
 ```sh
 cd src-tauri
-cargo run --example b2_fixtures -- <temp>/pm-b2-photos      # 13 files, folder must be empty
+cargo run --example b2_fixtures -- <temp>/pm-b2-photos      # 13 files, folder must be empty (see docs/test-photos.md)
 ```
 
 Create an empty profile folder inside the OS temp directory (`mktemp -d` on macOS;

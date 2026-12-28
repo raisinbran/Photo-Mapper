@@ -22,6 +22,8 @@ it('filters by project and tags, and Clear removes them too', async () => {
   } as never);
   const button = (t: string) => [...m.target.querySelectorAll('button')].find((b) => b.textContent?.trim() === t)!;
   try {
+    button('More filters').click();
+    await m.settle();
     const project = m.target.querySelector('option[value="none"]')!.parentElement as HTMLSelectElement;
     project.value = 'none';
     project.dispatchEvent(new Event('change', { bubbles: true }));
@@ -33,11 +35,15 @@ it('filters by project and tags, and Clear removes them too', async () => {
     await m.settle();
     expect(filters.value).toMatchObject({ project: 1, tags: [2, 3] });
     expect(button('Roof').getAttribute('aria-pressed')).toBe('true');
-    expect(m.target.textContent).toContain('A photo needs every chosen tag.');
+    expect(m.target.textContent).toContain('Photos need every chosen tag.');
+    button('Clear').focus();
     button('Clear').click();
     await m.settle();
     expect(filters.value).toEqual(noFilters);
     expect(button('Roof').getAttribute('aria-pressed')).toBe('false');
+    // Clear takes itself away, so focus goes to the first filter instead of the page.
+    expect(button('Clear')).toBeUndefined();
+    expect(document.activeElement).toBe(m.target.querySelector('input[type="search"]'));
   } finally {
     m.destroy();
   }
@@ -65,6 +71,8 @@ it('searches file names and sets a map area from the camera as it is now', async
   } as never);
   const button = (t: string) => [...m.target.querySelectorAll('button')].find((b) => b.textContent?.trim() === t);
   try {
+    button('More filters')!.click();
+    await m.settle();
     const search = m.target.querySelector<HTMLInputElement>('input[type="search"]')!;
     search.value = 'IMG_00';
     search.dispatchEvent(new Event('input', { bubbles: true }));
@@ -81,7 +89,7 @@ it('searches file names and sets a map area from the camera as it is now', async
     expect(filters.value.area).toEqual({ west: 170, south: 0, east: 190, north: 20 });
     expect(m.target.querySelector('[role="alert"]')).toBeNull();
     expect(document.activeElement).toBe(button('Remove area'));
-    expect(m.target.textContent).toContain('Photos without a location are left out');
+    expect(m.target.textContent).toContain('Photos without a location are hidden.');
     button('Show area')!.click();
     expect(onshowarea).toHaveBeenCalledWith({ west: 170, south: 0, east: 190, north: 20 });
     button('Remove area')!.click();
@@ -96,11 +104,71 @@ it('searches file names and sets a map area from the camera as it is now', async
   }
 });
 
-it('offers no area without a map', () => {
+it('offers no area without a map', async () => {
   const m = render(FilterBar, { filters: { ...noFilters }, cameras: [], matched: 0, total: 0 } as never);
   try {
+    [...m.target.querySelectorAll('button')].find((x) => x.textContent?.trim() === 'More filters')!.click();
+    await m.settle();
     const b = [...m.target.querySelectorAll('button')].find((x) => x.textContent?.trim() === 'Use map view as area')!;
     expect(b.disabled).toBe(true);
+  } finally {
+    m.destroy();
+  }
+});
+
+it('keeps all but the name search folded away, and says how many folded filters are on', async () => {
+  const filters = box<Filters>({ ...noFilters });
+  const m = render(FilterBar, {
+    get filters() { return filters.value; },
+    set filters(f: Filters) { filters.value = f; },
+    cameras: ['Cam'], matched: 0, total: 3, groups,
+  } as never);
+  const more = () => m.target.querySelector<HTMLButtonElement>('button[aria-controls$="-more"]')!;
+  try {
+    // Folded at first, so a small window still shows the photo list (issue 185).
+    expect(more().getAttribute('aria-expanded')).toBe('false');
+    expect(m.target.querySelector('input[type="search"]')).not.toBeNull();
+    expect(m.target.querySelector('input[type="date"]')).toBeNull();
+    expect(m.target.querySelector('[aria-label^="Tags"]')).toBeNull();
+    more().click();
+    await m.settle();
+    expect(more().getAttribute('aria-expanded')).toBe('true');
+    expect(m.target.querySelectorAll('.dates input[type="date"]')).toHaveLength(2);
+    // An empty date box is drawn as a hint, not as a set date.
+    expect(m.target.querySelectorAll('.dates input.unset')).toHaveLength(2);
+    filters.value = { ...filters.value, camera: 'Cam', from: '2024-01-01', tags: [2, 3], search: 'IMG' };
+    await m.settle();
+    expect(m.target.querySelectorAll('.dates input.unset')).toHaveLength(1);
+    more().click();
+    await m.settle();
+    // The name search is always in view, so only the folded filters count.
+    expect(more().textContent?.trim()).toBe('More filters (3 on)');
+    expect(m.target.querySelector('input[type="date"]')).toBeNull();
+  } finally {
+    m.destroy();
+  }
+});
+
+it('starts unfolded when a folded filter is already on', () => {
+  const m = render(FilterBar, {
+    filters: { ...noFilters, undated: 'only' }, cameras: [], matched: 0, total: 0,
+  } as never);
+  try {
+    const more = m.target.querySelector('button[aria-controls$="-more"]')!;
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(more.textContent?.trim()).toBe('More filters (1 on)');
+  } finally {
+    m.destroy();
+  }
+});
+
+it('does not count kept From and To dates while "No date" shows only undated photos', () => {
+  const m = render(FilterBar, {
+    filters: { ...noFilters, undated: 'only', from: '2024-01-01', to: '2024-02-01' }, cameras: [], matched: 0, total: 0,
+  } as never);
+  try {
+    // applyFilters ignores the dates in this mode, so only "No date" itself is on.
+    expect(m.target.querySelector('button[aria-controls$="-more"]')!.textContent?.trim()).toBe('More filters (1 on)');
   } finally {
     m.destroy();
   }

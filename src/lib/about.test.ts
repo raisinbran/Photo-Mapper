@@ -8,7 +8,7 @@ const pkg = JSON.parse(read('package.json')).version as string;
 const lock = JSON.parse(read('package-lock.json'));
 const tauri = JSON.parse(read('src-tauri/tauri.conf.json')).version as string;
 const cargo = /^\[package\][^[]*?^version = "([^"]+)"/m.exec(read('src-tauri/Cargo.toml'))?.[1];
-const cargoLock = /name = "photo-mapper"\nversion = "([^"]+)"/.exec(read('src-tauri/Cargo.lock'))?.[1];
+const cargoLock = /name = "photo-mapper"\r?\nversion = "([^"]+)"/.exec(read('src-tauri/Cargo.lock'))?.[1];
 
 /** Two lines, LF or CRLF, one optional final line ending; the change ends with its (#N ...) reference. */
 const isNote = (text: string) => /^Kind: (minor|patch)\r?\nChange: \S[^\r\n]*\(#\d+[^)\r\n]*\)\.?(\r?\n)?$/.test(text);
@@ -62,5 +62,17 @@ describe('about text', () => {
     );
     expect(versionLine('0.8.1', '2026-12-13', 1, '')).toBe('Photo Mapper 0.8.1 + 1 change, last updated 2026-12-13');
     expect(versionLine('0.8.1', '2026-12-13', 0, 'abc1234')).toBe('Photo Mapper 0.8.1 (abc1234), last updated 2026-12-13');
+  });
+});
+
+describe('licence files', () => {
+  it('installs every licence file that Settings > About names', () => {
+    const named = [...read('src/lib/Settings.svelte').matchAll(/THIRD_PARTY_\w+\.\w+/g)].map((m) => m[0]);
+    expect(named.length).toBeGreaterThan(0);
+    const resources = JSON.parse(read('src-tauri/tauri.conf.json')).bundle.resources as Record<string, string>;
+    for (const name of new Set(named)) {
+      expect(resources[`../${name}`], name).toBe(name);
+      expect(read(name).length, name).toBeGreaterThan(0);
+    }
   });
 });

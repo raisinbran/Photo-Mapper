@@ -10,6 +10,8 @@
   --space-6: 32px;
 
   --text-xs: 12px;
+  /* The map credit only: under the 10px of Google's own. */
+  --text-credit: 9px;
   --text-sm: 13px;
   --text-md: 14px;
   --text-lg: 18px;
@@ -21,7 +23,16 @@
   --radius-control: 6px;
   --space-card-gap: var(--space-2);
   --space-card-pad: var(--space-4);
+  /* Room for the zoom buttons and compass at the map's top left: a 10 px margin and 30 px of buttons. Panels over the top of the map keep this far in from each side, so they never cover the buttons and stay centred. */
+  --map-controls-inset: 40px;
   --control-height: 30px;
+  /* The focus ring's width and offset: scrolling boxes keep this much room around their controls. */
+  --focus-room: 4px;
+  --caret-size: 6px;
+  --caret-image:
+    linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%),
+    linear-gradient(135deg, var(--color-text-muted) 50%, transparent 50%);
+  --caret-position: right calc(var(--space-2) + var(--caret-size)) center, right var(--space-2) center;
   --sidebar-width: 160px;
   --list-width: clamp(240px, 24vw, 320px);
   --list-row-height: 44px;
@@ -43,16 +54,32 @@
   --color-control-hover: #e2e5ea;
   --color-text: #1f2328;
   --color-text-muted: #4e5560;
-  --color-accent: #4149b8;
+  /* The Dark theme's bright blue (#20b8f0) is too light for text and lines on a light surface. */
+  --color-accent: #0077b6;
+  /* Links and pressed tags: a shade darker, to reach AA as text on the grey surfaces too. */
+  --color-accent-text: #0070ad;
   --color-on-accent: #ffffff;
   /* A printed page is white in either theme, so its preview is too. */
   --color-paper: #ffffff;
+  --color-paper-text: #16181d;
+  /* A progress bar's empty part, the text on it, and the light that crosses the filled part. */
+  --color-progress-track: #8a909a;
+  --color-on-track: #1f2328;
+  --color-sheen: #ffffff33;
   --color-drawing: #d9480f;
-  --color-focus: #4149b8;
+  /* A photo pin's frame: white on any map, in either theme. */
+  --color-pin-frame: #ffffff;
+  /* Its count lies on the picture itself, so it carries its own shadow. */
+  --color-pin-count: #ffffff;
+  --shadow-pin-count: 0 0 2px #000000, 0 1px 3px #000000cc;
+  --shadow-pin: drop-shadow(0 0 1px #00000059) drop-shadow(0 3px 7px #00000059);
+  --shadow-pin-hover: drop-shadow(0 0 3px #000000b3) drop-shadow(0 6px 14px #000000b3);
+  --color-focus: #0077b6;
   --color-ok: #16703b;
   --color-warning: #8a5a00;
   --color-danger: #b42020;
   --shadow-overlay: 0 4px 16px #0000002e;
+  --shadow-bubble: drop-shadow(0 2px 6px #0000002e);
 }
 
 :root[data-theme='dark'] {
@@ -71,15 +98,29 @@
   --color-control-hover: #27292d;
   --color-text: #f2f3f5;
   --color-text-muted: #b5bac1;
-  --color-accent: #9aa1f7;
+  --color-accent: #20b8f0;
+  --color-accent-text: #20b8f0;
   --color-on-accent: #16171a;
   --color-paper: #ffffff;
+  --color-paper-text: #16181d;
+  /* A progress bar's empty part, the text on it, and the light that crosses the filled part. */
+  --color-progress-track: #80858f;
+  --color-on-track: #16171a;
+  --color-sheen: #ffffff33;
   --color-drawing: #d9480f;
-  --color-focus: #a5abf8;
+  /* A photo pin's frame: white on any map, in either theme. */
+  --color-pin-frame: #ffffff;
+  /* Its count lies on the picture itself, so it carries its own shadow. */
+  --color-pin-count: #ffffff;
+  --shadow-pin-count: 0 0 2px #000000, 0 1px 3px #000000cc;
+  --shadow-pin: drop-shadow(0 0 1px #00000059) drop-shadow(0 3px 7px #00000059);
+  --shadow-pin-hover: drop-shadow(0 0 3px #000000b3) drop-shadow(0 6px 14px #000000b3);
+  --color-focus: #20b8f0;
   --color-ok: #57c98a;
   --color-warning: #f0b232;
   --color-danger: #f58585;
   --shadow-overlay: 0 4px 16px #00000080;
+  --shadow-bubble: drop-shadow(0 2px 6px #00000080);
 }
 
 * {
@@ -95,6 +136,8 @@ body,
 
 :root {
   accent-color: var(--color-accent);
+  /* Behind the map credit: see-through, so the map shows, and dense enough to read its text. */
+  --color-credit-bg: color-mix(in srgb, var(--color-card) 75%, transparent);
 }
 
 body {
@@ -120,4 +163,35 @@ select {
 
 h1[tabindex='-1']:focus-visible {
   outline: none;
+}
+
+/* Main (accent-filled) buttons are semibold, as in Scribe; other buttons keep the normal weight. The
+   extra :root keeps this above each component's own `font: inherit`. */
+:root button.primary {
+  font-weight: 600;
+}
+
+/* The closed dropdown's box, so none is left with the engine's own. A component's rule still wins.
+   A list with a `size` is not a dropdown and keeps its height. */
+select:where(:not([size])) {
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background-color: var(--color-card-inset);
+}
+
+/* The one dropdown look: no native arrow, the shared caret on the right, and the text cut with an
+   ellipsis before it can run under the caret. The doubled :root keeps this above each component's
+   own select padding. */
+:root:root select {
+  padding-right: calc(var(--space-2) * 2 + 12px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  appearance: none;
+  background-repeat: no-repeat;
+  background-size: var(--caret-size) var(--caret-size);
+  background-position: var(--caret-position);
+  background-image: var(--caret-image);
 }

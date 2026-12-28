@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ExportReport } from './api';
-import { exportLines, leftoverNotice, tempLeftNotice } from './exportText';
+import type { ExportReport, InterruptedExport } from './api';
+import { exportLines, interruptedNotice, leftoverNotice, tempLeftNotice } from './exportText';
 
 const r = (over: Partial<ExportReport>, outcomes: ExportReport['results'][number]['outcome'][]): ExportReport => ({
   copied: 0,
@@ -92,5 +92,44 @@ describe('temporary files this export could not remove', () => {
 
   it('uses the singular for one file', () => {
     expect(tempLeftNotice(withLeft('.pm-export-1-2-3.part'))?.text).toContain('It can hold');
+  });
+});
+
+describe('an export the app was stopped in the middle of', () => {
+  const x = (over: Partial<InterruptedExport>): InterruptedExport => ({
+    folder: '/out',
+    checked: 'done',
+    possibleLeftovers: [],
+    ...over,
+  });
+
+  it('names the folder and never claims which photos were copied', () => {
+    const n = interruptedNotice(x({ folder: '/Volumes/Card/Out' }));
+    expect(n.text).toBe(
+      'The last export, to /Volumes/Card/Out, did not finish because the app stopped. ' +
+        'Export again, then check the name conflicts and the skipped and failed photos in the result.',
+    );
+    // Short enough for the side panel at 960x600 (the long explanation is in Help).
+    expect(n.text.split(' ').length).toBeLessThanOrEqual(30);
+    expect(n.text).not.toContain('copied whole');
+    expect(n.names).toEqual([]);
+  });
+
+  it('lists look-alike files without claiming the app made them or deleting them', () => {
+    const one = interruptedNotice(x({ possibleLeftovers: ['.pm-export-9-1-0.part'] }));
+    expect(one.names).toEqual(['.pm-export-9-1-0.part']);
+    expect(one.text).toContain('1 file in that folder is named like unfinished copies.');
+    expect(one.text).toContain('The app has not touched it, as a name does not prove the app made a file.');
+    expect(one.text).toContain('It may hold private photo data');
+    expect(one.text).toContain('no export, backup, publish or restore is running, check and delete it yourself');
+    expect(interruptedNotice(x({ possibleLeftovers: ['a', 'b'] })).text).toContain('2 files in that folder are named');
+  });
+
+  it('never implies a folder it could not check is clean', () => {
+    expect(interruptedNotice(x({ checked: 'partly' })).text).toContain('this list may be incomplete');
+    expect(interruptedNotice(x({ checked: 'folderUnavailable' })).text).toContain('could not be opened');
+    const unread = interruptedNotice(x({ folder: null, checked: 'markerUnreadable' }));
+    expect(unread.text.startsWith('The last export did not finish')).toBe(true);
+    expect(unread.text).toContain('could not read which folder');
   });
 });

@@ -1,0 +1,14 @@
+# Settings that make a rebuild of the same commit byte for byte the same (docs/build/reproducibility.md).
+# They change no code and no behaviour, only values the linker would otherwise make up per build.
+
+# Windows: link.exe stamps the build time into the exe and gives its debug record a random GUID
+# (the 2026-12-21 Windows rebuild comparison differed there). /Brepro makes both a hash of the
+# output instead, as Chromium and others do.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/Brepro"]
+
+# macOS: ld64 hashes the object-file paths of its debug map into the app's LC_UUID, so two clones
+# in different folders got different UUIDs (2026-12-21 Mac rebuild comparison). -oso_prefix with "."
+# writes those paths relative to the build folder. The app is stripped either way.
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-arg=-Wl,-oso_prefix,."]

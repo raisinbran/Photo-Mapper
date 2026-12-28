@@ -65,8 +65,8 @@
 <style>
   .panel {
     position: absolute;
-    left: var(--space-card-pad);
-    right: var(--space-card-pad);
+    left: calc(var(--space-card-pad) + var(--map-controls-inset));
+    right: calc(var(--space-card-pad) + var(--map-controls-inset));
     top: var(--space-card-pad);
     max-width: 560px;
     margin: 0 auto;
