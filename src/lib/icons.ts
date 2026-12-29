@@ -9,6 +9,8 @@ export const ICONS = {
   warning: 'M12 4 2.5 20h19L12 4Zm0 6v4m0 3h.01',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z',
   publish: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Zm0 0v5h5M12 18v-6m0 0-3 3m3-3 3 3',
+  turnLeft: 'M4 4v6h6M4.5 10a8 8 0 1 1-.4 4',
+  turnRight: 'M20 4v6h-6M19.5 10a8 8 0 1 0 .4 4',
 } as const;
 
 export type IconName = keyof typeof ICONS;

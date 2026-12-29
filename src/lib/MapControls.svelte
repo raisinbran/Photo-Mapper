@@ -104,9 +104,6 @@
     cursor: pointer;
     touch-action: none;
   }
-  button:hover:enabled {
-    background: var(--color-control-hover);
-  }
   button:disabled {
     color: var(--color-text-muted);
     opacity: 0.5;

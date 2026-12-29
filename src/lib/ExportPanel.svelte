@@ -11,6 +11,7 @@
     type ExportSnapshot,
   } from './exportJob';
   import { exportLines, leftoverNotice, tempLeftNotice } from './exportText';
+  import ProgressBar from './ProgressBar.svelte';
 
   let {
     snapshot,
@@ -101,7 +102,7 @@
         <span class="grow">Exporting {progress.done} of {progress.total} files</span>
         <button class="btn" onclick={oncancel} disabled={cancelling || !view.canCancel}>{cancelling ? 'Cancelling' : 'Cancel'}</button>
       </div>
-      <progress max={progress.total} value={progress.done} aria-label="Export progress"></progress>
+      <div><ProgressBar label="Export progress" text="" fraction={progress.total > 0 ? progress.done / progress.total : null} /></div>
     {:else}
       <span>Choose a folder in the window that opened.</span>
     {/if}
@@ -202,10 +203,6 @@
   }
   .name {
     overflow-wrap: anywhere;
-  }
-  progress {
-    width: 100%;
-    accent-color: var(--color-accent);
   }
   .btn {
     flex: none;

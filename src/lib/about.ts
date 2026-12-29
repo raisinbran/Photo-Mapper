@@ -1,3 +1,5 @@
+import { DEFAULT_DATE_FORMAT, formatDate } from './dates.svelte';
+
 /** Text for the About card. The version comes from the native side (Cargo.toml). */
 export const APP_NAME = 'Photo Mapper';
 export const AUTHOR = 'BJC';
@@ -20,5 +22,5 @@ export function versionLine(
 ): string {
   const since = pending > 0 ? ` + ${pending} ${pending === 1 ? 'change' : 'changes'}` : '';
   const id = commit ? ` (${commit})` : '';
-  return `${APP_NAME} ${version ?? '-'}${since}${id}, last updated ${updated}`;
+  return `${APP_NAME} ${version ?? '-'}${since}${id}, last updated ${formatDate(updated, DEFAULT_DATE_FORMAT)}`;
 }
