@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ImportProgress, ImportReport } from './api';
   import { libraryLine, reasonText, summaryLines } from './importText';
+  import ProgressBar from './ProgressBar.svelte';
 
   let {
     running,
@@ -30,7 +31,7 @@
           {cancelling ? 'Cancelling' : 'Cancel'}
         </button>
       </div>
-      <progress max={progress.total} value={progress.done} aria-label="Import progress"></progress>
+      <div><ProgressBar label="Import progress" text="" fraction={progress.total > 0 ? progress.done / progress.total : null} /></div>
     {:else}
       <span>Choose photos in the window that opened.</span>
     {/if}
@@ -94,10 +95,6 @@
   .muted {
     color: var(--color-text-muted);
     font-size: var(--text-sm);
-  }
-  progress {
-    width: 100%;
-    accent-color: var(--color-accent);
   }
   .btn {
     flex: none;
