@@ -137,6 +137,35 @@ impl Canvas {
     pub(crate) fn rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
         self.op(&format!("{} {} {} {} re", num(x), num(y), num(w), num(h)));
     }
+    /// A rectangle with its corners rounded to radius `r`.
+    pub(crate) fn rounded(&mut self, x: f64, y: f64, w: f64, h: f64, r: f64) {
+        let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+        // How far a curve's handles stop short of the corner.
+        let i = r * (1.0 - 0.552_284_75);
+        let (right, top) = (x + w, y + h);
+        self.subpath(&[[x + r, y], [right - r, y]], false);
+        for (curve, line) in [
+            (
+                [[right - i, y], [right, y + i], [right, y + r]],
+                [right, top - r],
+            ),
+            (
+                [[right, top - i], [right - i, top], [right - r, top]],
+                [x + r, top],
+            ),
+            ([[x + i, top], [x, top - i], [x, top - r]], [x, y + r]),
+        ] {
+            self.curve(curve);
+            self.op(&format!("{} {} l", num(line[0]), num(line[1])));
+        }
+        self.curve([[x, y + i], [x + i, y], [x + r, y]]);
+        self.op("h");
+    }
+    /// A Bézier arc from here: two handles and the end.
+    fn curve(&mut self, [a, b, end]: [[f64; 2]; 3]) {
+        let n = [a[0], a[1], b[0], b[1], end[0], end[1]].map(num);
+        self.op(&format!("{} c", n.join(" ")));
+    }
     /// A circle as four Bézier arcs.
     pub(crate) fn circle(&mut self, c: [f64; 2], r: f64) {
         let k = r * 0.552_284_75;

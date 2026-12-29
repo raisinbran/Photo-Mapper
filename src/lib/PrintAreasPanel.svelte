@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Counted from './Counted.svelte';
   import { onMount, type Snippet, untrack } from 'svelte';
   import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type SetView, type PublishRequest } from './api';
   import AreaOverlay from './AreaOverlay.svelte';
@@ -51,12 +52,15 @@
     onrestore,
     before,
     captureNote = null,
+    paused = false,
     onshow,
     ondismiss,
     onsingle,
     picker,
     tools,
     extra,
+    pinSize = 1,
+    onpinsize,
   }: {
     host: AreaHost | null;
     /** The map's camera now, for "Add current view". */
@@ -85,6 +89,8 @@
     before?: (r: PublishRequest, onpicture: (done: number, total: number) => void) => Promise<void>;
     /** What is being captured of Google's map, which leaving Publish stops; null when nothing is. */
     captureNote?: string | null;
+    /** Another page is showing: what changes there is not kept in the set. */
+    paused?: boolean;
     /** Frames the map on an area. */
     onshow: (e: Extent) => void;
     ondismiss: () => void;
@@ -96,6 +102,9 @@
     tools?: Snippet;
     /** More controls for the bar over the view. */
     extra?: Snippet;
+    /** The pins' size, shared with the Map page. */
+    pinSize?: number;
+    onpinsize?: (size: number) => void;
   } = $props();
 
   /** Whether the view can be left now; a save or a change under way keeps it open. */
@@ -136,7 +145,7 @@
   let keyLandscape = $state(true);
   let keyMargin = $state<Margin>(DEFAULT_MARGIN);
 
-  let stage = $state<'edit' | 'preparing' | 'preview' | 'saving' | 'done'>('edit');
+  let stage = $state<'edit' | 'preparing' | 'preview' | 'saving'>('edit');
   /** How far the pages being made are, and when their work began. */
   let progress = $state.raw<JobProgress | null>(null);
   let startedAt = $state<number | null>(null);
@@ -190,7 +199,7 @@
   $effect(() => {
     const view = captureView(title, filters, basemap, imagery, items);
     const id = titleFor;
-    if (id === null || id !== setId) return;
+    if (paused || id === null || id !== setId) return;
     const text = JSON.stringify(view);
     untrack(() => {
       if (text === (pending ? JSON.stringify(pending.view) : lastView)) return;
@@ -408,7 +417,7 @@
     startedAt = null;
     stage = 'preparing';
     const key = keyPage ? { paper: keyPaper, landscape: keyLandscape, margin: keyMargin } : null;
-    const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery, pageItems(items));
+    const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery, { ...pageItems(items), pinSize });
     try {
       const p = await inTurn(async () => {
         startedAt = Date.now();
@@ -457,16 +466,13 @@
   async function save() {
     if (!preview || !canSavePreview(image) || busy) return;
     error = null;
+    saved = null;
     busy = true;
     stage = 'saving';
     try {
       const result = await api.savePrint(preview.token);
-      if (result) {
-        saved = result;
-        stage = 'done';
-      } else {
-        stage = 'preview';
-      }
+      saved = result;
+      stage = 'preview';
     } catch (e) {
       error = `${e}`;
       stage = 'preview';
@@ -522,12 +528,10 @@
       <button aria-pressed="false" onclick={onsingle} disabled={working}>One page</button>
       <button aria-pressed="true">Several areas</button>
     </div>
-    <p class="pub-summary">{preview && stage !== 'edit' ? `${preview.pages} pages. ${formatBytes(preview.bytes)} PDF.` : ''}</p>
+    <p class="pub-summary" role="status">{done ? done.text : preview && stage !== 'edit' ? `${preview.pages} pages. ${formatBytes(preview.bytes)} PDF.` : ''}</p>
     {@render extra?.()}
-    <button class="btn" onclick={ondismiss} disabled={working && !capturing}>{stage === 'done' ? 'Close' : 'Cancel'}</button>
-    {#if stage !== 'done'}
-      <button class="btn primary" onclick={save} disabled={stage !== 'preview' || working || !canSavePreview(image)}>Save PDF…</button>
-    {/if}
+    <button class="btn" onclick={ondismiss} disabled={working && !capturing}>{saved ? 'Close' : 'Cancel'}</button>
+    <button class="btn primary" onclick={save} disabled={stage !== 'preview' || working || !canSavePreview(image)}>Save PDF…</button>
   </header>
 
   <div class="pub-settings">
@@ -690,10 +694,7 @@
     {#if set && set.areas.length > 0}
       <fieldset class="settings" disabled={locked}>
         <legend>Every page</legend>
-        <label class="field">
-          <span>Title on every page</span>
-          <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={title} />
-        </label>
+        <Counted label="Title on every page" max={PRINT_TEXT_MAX} bind:value={title} />
         <label class="opt"><input type="checkbox" role="switch" bind:checked={keyPage} /> Key page</label>
         {#if keyPage}
           <PaperPicker label="Key page paper" value={keyPaper} onchange={(paper) => (keyPaper = paper)} />
@@ -715,9 +716,8 @@
             </label>
           </div>
         {/if}
-        <PageItemsFields bind:items />
-        {@render picker?.()}
-        <ImageryOption {map} bind:use={imagery} bind:planPrints />
+        <ImageryOption {picker} {map} bind:use={imagery} bind:planPrints />
+        <PageItemsFields bind:items {pinSize} {onpinsize} />
         {#if why}<p class="muted">{why}</p>{/if}
       </fieldset>
     {/if}
@@ -726,6 +726,9 @@
     {/if}
     {#if error}
       <p class="error" role="alert">{error}</p>
+    {/if}
+    {#if done?.left}
+      <p role="alert">{done.left}</p>
     {/if}
   </div>
 
@@ -801,14 +804,6 @@
             </button>
           {/each}
         </div>
-      </div>
-    {:else if stage === 'done' && done}
-      <div class="sheets">
-        <p role="status">{done.text}</p>
-        {#if done.left}
-          <p role="alert">{done.left}</p>
-        {/if}
-        <button class="btn" onclick={backToAreas}>Back to areas</button>
       </div>
     {:else}
       <div class="pub-tools">{@render tools?.()}</div>

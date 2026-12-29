@@ -12,10 +12,10 @@
 use super::imagery::ImageryChoice;
 use super::progress::{self, Meter, Stage};
 use super::{
-    filled_extent, ids_on_page, render_pages, turned_extent, Extent, Margin, Marker, Page, Paper,
-    Path as ScenePath, Scene, Summary,
+    filled_extent, ids_on_page, pin_ids, render_pages, turned_extent, Extent, Margin, Marker, Page,
+    Paper, Path as ScenePath, Scene, Summary,
 };
-use super::{Day, Items, Jpeg, PageItems, Picture, MAX_PICTURES};
+use super::{Day, Items, Jpeg, PageItems, Picture, MAX_PINS};
 use crate::cad::{Feature, Fill};
 use crate::db::Store;
 use crate::export::{
@@ -115,30 +115,48 @@ impl Draft {
         ids
     }
 
-    /// Gives every page the photos' `names`, and their pictures from `picture` for the pages that
-    /// can carry them: a page with more photos is numbered, so its pictures are never read.
+    /// Gives every page pins: `taken` says when each photo was, and `picture` reads the picture of
+    /// each photo that leads a pin on some page. Refused, with no picture read, when the pages
+    /// would carry more than [`MAX_PINS`] pins.
     pub fn set_pictures(
         &mut self,
-        names: Vec<(i64, String)>,
+        taken: Vec<(i64, String)>,
         picture: impl Fn(i64) -> Option<Jpeg>,
-    ) {
-        let shown: HashSet<i64> = self
-            .page_photos()
+    ) -> Result<(), String> {
+        let mut pictures: HashMap<i64, Picture> = taken
             .into_iter()
-            .filter(|p| p.len() <= MAX_PICTURES)
-            .flatten()
-            .collect();
-        let pictures: HashMap<i64, Picture> = names
-            .into_iter()
-            .map(|(id, name)| {
-                let jpeg = shown.contains(&id).then(|| picture(id)).flatten();
-                (id, Picture { jpeg, name })
+            .map(|(id, taken)| {
+                let taken = Some(taken);
+                (id, Picture { jpeg: None, taken })
             })
             .collect();
+        let leading: Vec<i64> = self
+            .scenes
+            .iter()
+            .filter(|scene| !scene.items.plain_dots)
+            .flat_map(|scene| match &self.content {
+                Some(c) => {
+                    let near = c.near(&turned_extent(scene.extent, scene.bearing));
+                    pin_ids(scene, &near, &pictures)
+                }
+                None => pin_ids(scene, &scene.photos, &pictures),
+            })
+            .collect();
+        // Counted page by page: a photo on several sheets is drawn on each.
+        if leading.len() > MAX_PINS {
+            return Err(format!(
+                "These pages would carry more than {MAX_PINS} photo pins. Show fewer photos, make \
+                 the pins larger or switch Photo pins off."
+            ));
+        }
+        for id in leading.into_iter().collect::<HashSet<i64>>() {
+            pictures.entry(id).or_default().jpeg = picture(id);
+        }
         let pictures = std::sync::Arc::new(pictures);
         for scene in &mut self.scenes {
             scene.items.pictures = Some(pictures.clone());
         }
+        Ok(())
     }
 
     /// Draws every page into one file.
@@ -235,15 +253,7 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         landscape: request.landscape,
         margin_pt: request.margin.pt(),
     };
-    // Google's map is a page of its own that only moves and scales.
-    let google = request
-        .imagery
-        .as_ref()
-        .is_some_and(|c| c.source.starts_with("google"));
-    if google && request.bearing != 0.0 {
-        return Err("Google's map can't be turned. Turn north up, or pick another map.".into());
-    }
-    Ok(Scene {
+    let scene = Scene {
         title: request.title.clone(),
         subtitle: request.subtitle.clone(),
         attribution: Vec::new(),
@@ -257,7 +267,15 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         map_credit: None,
         outlines: Vec::new(),
         items,
-    })
+    };
+    let google = request
+        .imagery
+        .as_ref()
+        .is_some_and(|c| c.source.starts_with("google"));
+    if google {
+        super::google::turn_fits(&scene)?;
+    }
+    Ok(scene)
 }
 
 /// The page's extras, with the day each photo was taken where the date range is asked for.
@@ -863,14 +881,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn pictures_and_names_are_put_on_the_page_and_a_crowded_page_reads_none() {
+    fn pins_are_put_on_the_page_and_a_shared_one_reads_one_picture() {
         let dir = Scratch::new("job-pictures");
         let (s, ids, drawing) = library(&dir);
         let mut draft = draft(&s, &request(&s, &ids[..2], drawing)).unwrap();
         let wanted = draft.photo_ids();
         assert_eq!(wanted.len(), 2);
-        let names = s.photo_names(&wanted).unwrap();
-        assert!(names.iter().all(|(_, n)| !n.contains('/') && !n.is_empty()));
+        let taken = s.photo_walls(&wanted).unwrap();
         let jpeg = Jpeg::from_bytes(
             super::super::imagery::encode(&image::RgbImage::new(32, 24))
                 .unwrap()
@@ -879,16 +896,18 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!((jpeg.width, jpeg.height), (32, 24));
         let asked = std::cell::Cell::new(0);
-        draft.set_pictures(names.clone(), |_| {
-            asked.set(asked.get() + 1);
-            Some(jpeg.clone())
-        });
-        assert_eq!(asked.get(), 2);
+        draft
+            .set_pictures(taken.clone(), |_| {
+                asked.set(asked.get() + 1);
+                Some(jpeg.clone())
+            })
+            .unwrap();
+        let pins = asked.get();
         let pdf = draft.clone().render().unwrap().pdf;
         let svg = crate::print::preview::preview(&pdf).unwrap().svg;
-        assert_eq!(svg.matches("<image ").count(), 2);
+        assert_eq!(svg.matches("<image ").count(), pins);
 
-        let crowded: Vec<Marker> = (0..=MAX_PICTURES as i64)
+        let crowded: Vec<Marker> = (0..200)
             .map(|i| Marker {
                 id: 1000 + i,
                 lon: -73.9,
@@ -896,9 +915,38 @@ pub(crate) mod tests {
             })
             .collect();
         draft.scenes[0].photos = crowded;
-        draft.set_pictures(names, |_| panic!("a numbered page reads no pictures"));
-        let made = draft.render().unwrap();
-        assert!(made.summaries.len() > 1, "a photo key follows the map");
+        asked.set(0);
+        draft
+            .set_pictures(taken.clone(), |_| {
+                asked.set(asked.get() + 1);
+                None
+            })
+            .unwrap();
+        assert_eq!(asked.get(), 1, "one pin for one spot");
+        assert_eq!(
+            draft.clone().render().unwrap().summaries.len(),
+            1,
+            "no key page"
+        );
+
+        // Photos spread so far apart over the largest sheet that each keeps its own pin.
+        let page = &mut draft.scenes[0].page;
+        page.paper = super::super::Paper::parse("custom:200x200in").unwrap();
+        draft.scenes[0].extent = Extent {
+            west: 0.0,
+            south: 0.0,
+            east: 10.0,
+            north: 10.0,
+        };
+        draft.scenes[0].photos = (0..=MAX_PINS as i64)
+            .map(|i| Marker {
+                id: 1000 + i,
+                lon: 1.0 + (i % 80) as f64 * 0.1,
+                lat: 1.0 + (i / 80) as f64 * 0.1,
+            })
+            .collect();
+        let refused = draft.set_pictures(taken, |_| panic!("no picture is read"));
+        assert!(refused.unwrap_err().contains("Photo pins off"));
     }
 
     #[test]
@@ -907,7 +955,7 @@ pub(crate) mod tests {
         let (s, ids, drawing) = library(&dir);
         let mut d = draft(&s, &request(&s, &ids[..1], drawing)).unwrap();
         // The one-page print is sent every filtered photo, far more than the page shows.
-        let away = (0..=MAX_PICTURES as i64).map(|i| Marker {
+        let away = (0..=60).map(|i| Marker {
             id: 1000 + i,
             lon: 10.0,
             lat: 10.0,

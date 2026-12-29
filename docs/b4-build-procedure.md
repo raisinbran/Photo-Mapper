@@ -139,7 +139,7 @@ setup was not extracted. The bundled file is not the per-platform candidate, whi
 ### Bundled notice file
 
 What ships is the repository's `THIRD_PARTY_LICENSES.txt` and `THIRD_PARTY_NOTICES.md` (resources in
-`src-tauri/tauri.conf.json`; Settings > About names both), not the candidate. To verify a built package, compare the installed copy with the repository file and check that it
+`src-tauri/tauri.conf.json`; Help > About names both), not the candidate. To verify a built package, compare the installed copy with the repository file and check that it
 carries the appended section:
 
 ```sh

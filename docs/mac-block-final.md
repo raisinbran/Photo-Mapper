@@ -53,11 +53,13 @@ Online maps on, in the test library only. Write the `places` set and import it i
 At 1000×720 and at 960×600, Light, then Dark:
 
 - Map page, More filters open: the From and To boxes each show a whole date (type one in each), side by side or one above the other.
+- Click the calendar button beside From: the system calendar opens, and the day picked appears in the box in the chosen date format (#322).
+- Help > About > Details for bug reports > Copy details, then paste (Cmd+V) into a text editor: the version and every row of the details are there (#323).
 - Start an import of the `import-60` set: the progress and the result banner do not cover the map's + and − buttons. Then open Export originals and Publish: neither covers them.
 
 ## 4. Map readiness after an import (#228, #219)
 
-- Fresh test library. Settings > Diagnostics: record "Map usable after".
+- Fresh test library. Help > About > Details for bug reports: record "Map usable after".
 - Import the `town-1000` set, online maps off. While it runs, try to pan the map and switch to Settings and back: record whether the window responds.
 - After the import, read "Map usable after" again, word for word. Both numbers should show; the "after the map started" number should be about a second, not about a minute.
 - Quit, relaunch on the same library, read it again.
@@ -138,6 +140,15 @@ After a small move of the map the app draws the preview from the pictures of Goo
 5. **The saved PDF:** after a small drag, press **Save PDF**. The app takes new pictures before the save dialog opens. Leave Publish, open it again at the same view, and save again. At 400% both PDFs are equally sharp, and show the same map.
 6. **No network:** turn the network off and make a small drag: the preview still updates. Then drag by a whole window: the app says why it cannot, and **Save PDF** stays off. Turn the network back on and press **Try again**: the page is made.
 7. **Memory:** record the memory of the app and its web content processes in Activity Monitor before opening Publish, with the preview showing, and a minute after leaving Publish. About 8 to 37 MB more while the pictures are held is expected.
+
+### Turned pages and areas over Google's map (#324)
+
+This needs #324 in the build; without it, record NOT RUN with that reason. To run only this check, do section 0, this check, then sections 10 and 11.
+
+Use the `places` set (section 2's, or a new library), online maps on. Do every step over Google satellite, then Google street, and record any message word for word.
+
+1. **One page:** in **Publish**, turn the page three times with **⟳** (45°). The preview turns and fills the map box with no blank corner or join; the map behind stays north up. **Save PDF** writes the same view. The photo dots sit on the same spots, the north arrow shows the turn, and Google's credit and the scale bar are upright and readable.
+2. **A sheet:** in **Several areas**, turn one area by 30° and publish with **Key page** ticked. Its sheet is turned the same way and the key page stays north up.
 
 ## 8. Packaged app and notices (R18)
 

@@ -66,8 +66,8 @@ describe('about text', () => {
 });
 
 describe('licence files', () => {
-  it('installs every licence file that Settings > About names', () => {
-    const named = [...read('src/lib/Settings.svelte').matchAll(/THIRD_PARTY_\w+\.\w+/g)].map((m) => m[0]);
+  it('installs every licence file that Help > About names', () => {
+    const named = [...read('src/lib/HelpScreen.svelte').matchAll(/THIRD_PARTY_\w+\.\w+/g)].map((m) => m[0]);
     expect(named.length).toBeGreaterThan(0);
     const resources = JSON.parse(read('src-tauri/tauri.conf.json')).bundle.resources as Record<string, string>;
     for (const name of new Set(named)) {

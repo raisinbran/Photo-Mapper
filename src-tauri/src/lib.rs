@@ -151,6 +151,8 @@ struct AppState {
     /// The page last composed for printing and its number. Saving writes exactly these bytes,
     /// and only while they are still the page the window last previewed.
     print_page: Mutex<PrintSlot>,
+    /// The downloaded map under the last pages made, reused while their maps stay the same.
+    kept_map: Mutex<print::imagery::KeptMap>,
     /// True while a page is being made or saved. Only one of either runs at a time (see
     /// `print_admit`).
     print_busy: AtomicBool,
@@ -792,7 +794,14 @@ async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         // Through every source's client, so tiles still downloading are not saved afterwards.
-        state.tiles.clear_all().map_err(|e| e.to_string())
+        let cleared = state.tiles.clear_all().map_err(|e| e.to_string());
+        // Forgotten after the tiles, so a print that started during the clear keeps nothing.
+        state
+            .kept_map
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        cleared
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1130,6 +1139,17 @@ fn add_imagery(
             imagery::credit(labels.unwrap_or(source)).to_string(),
         ),
     };
+    let key = imagery::KeptMap::key(
+        &format!("{source:?} {labels:?} {custom_id:?}"),
+        epoch,
+        dpi,
+        &draft.scenes,
+    );
+    let kept = || state.kept_map.lock().unwrap_or_else(|e| e.into_inner());
+    let clears = kept().clears();
+    if kept().put_back(&key, &mut draft.scenes, &credit) {
+        return Ok(());
+    }
     let tiles = PrintTiles {
         client: client.map_err(|e| e.to_string())?,
         source,
@@ -1157,6 +1177,7 @@ fn add_imagery(
         imagery::file_tiles(source),
         meter,
     )?;
+    kept().keep(clears, key, &draft.scenes);
     Ok(())
 }
 
@@ -1432,23 +1453,24 @@ async fn capture_google_view(app: tauri::AppHandle, capture: GoogleCapture) -> C
     .map_err(|e| format!("Capturing the map stopped unexpectedly: {e}"))?
 }
 
-/// Puts the kept logo on every page that asks for it.
-fn set_logo(
+/// Puts the kept logos on every page that asks for them.
+fn set_logos(
     state: &AppState,
     draft: &mut print::job::Draft,
     asked: &print::PageItems,
 ) -> CmdResult<()> {
-    let Some(asked) = asked.logo else {
-        return Ok(());
-    };
-    let logo = print::logo::load(&state.dir)?.ok_or("Choose a logo file first.")?;
+    let mut logos = Vec::new();
+    for asked in &asked.logos {
+        let logo = print::logo::load(&state.dir, asked.slot)?.ok_or("Choose a logo file first.")?;
+        logos.push((asked.side, logo));
+    }
     for scene in &mut draft.scenes {
-        scene.items.logo = Some((asked.side, logo.clone()));
+        scene.items.logos = logos.clone();
     }
     Ok(())
 }
 
-/// Puts each photo's name, and its picture where the page can carry pictures, on every page. A
+/// Gives every page its photo pins, reading the picture of each photo that leads one. A
 /// picture that cannot be read leaves an empty box; a page is never refused for one.
 fn set_pictures(
     state: &AppState,
@@ -1458,22 +1480,22 @@ fn set_pictures(
     if !asked.pictures {
         return Ok(());
     }
-    let names = lock(state)?
-        .photo_names(&draft.photo_ids())
+    let taken = lock(state)?
+        .photo_walls(&draft.photo_ids())
         .map_err(|e| e.to_string())?;
-    draft.set_pictures(names, |id| {
+    draft.set_pictures(taken, |id| {
         thumbs::get(&state.store, &state.thumbs_dir, id)
             .ok()
             .and_then(print::Jpeg::from_bytes)
-    });
-    Ok(())
+    })
 }
 
-/// Asks for a picture file and keeps a copy of it as the logo. `None` when the picker is closed.
+/// Asks for a picture file and keeps a copy of it as the logo in `slot`. `None` when the picker is closed.
 #[tauri::command]
 async fn choose_print_logo(
     app: tauri::AppHandle,
     window: tauri::Window,
+    slot: usize,
 ) -> CmdResult<Option<String>> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(picked) = app
@@ -1490,29 +1512,33 @@ async fn choose_print_logo(
             return Ok(None);
         };
         let path = picked.into_path().map_err(|e| e.to_string())?;
-        let logo = print::logo::choose(&app.state::<AppState>().dir, &path)?;
+        let logo = print::logo::choose(&app.state::<AppState>().dir, slot, &path)?;
         Ok(Some(print::preview::jpeg_address(&logo)))
     })
     .await
     .map_err(|e| format!("Choosing the logo stopped unexpectedly: {e}"))?
 }
 
-/// The kept logo as the window shows it, or `None`.
+/// The kept logos as the window shows them, in their slots.
 #[tauri::command]
-async fn print_logo(app: tauri::AppHandle) -> CmdResult<Option<String>> {
+async fn print_logo(app: tauri::AppHandle) -> CmdResult<Vec<Option<String>>> {
     tauri::async_runtime::spawn_blocking(move || {
-        let logo = print::logo::load(&app.state::<AppState>().dir)?;
-        Ok(logo.map(|l| print::preview::jpeg_address(&l)))
+        let dir = &app.state::<AppState>().dir;
+        (0..print::logo::MAX_LOGOS)
+            .map(|slot| Ok(print::logo::load(dir, slot)?.map(|l| print::preview::jpeg_address(&l))))
+            .collect::<Result<Vec<_>, String>>()
     })
     .await
-    .map_err(|e| format!("Reading the logo stopped unexpectedly: {e}"))?
+    .map_err(|e| format!("Reading the logos stopped unexpectedly: {e}"))?
 }
 
 #[tauri::command]
-async fn remove_print_logo(app: tauri::AppHandle) -> CmdResult<()> {
-    tauri::async_runtime::spawn_blocking(move || print::logo::remove(&app.state::<AppState>().dir))
-        .await
-        .map_err(|e| format!("Removing the logo stopped unexpectedly: {e}"))?
+async fn remove_print_logo(app: tauri::AppHandle, slot: usize) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        print::logo::remove(&app.state::<AppState>().dir, slot)
+    })
+    .await
+    .map_err(|e| format!("Removing the logo stopped unexpectedly: {e}"))?
 }
 
 /// Composes the page from the library as it is now (refusing it if anything differs from what
@@ -1539,7 +1565,7 @@ async fn prepare_print(
         let _admitted = print_admit(&state.print_busy)?;
         // The library lock covers reading only; map imagery downloads without it.
         let mut draft = print::job::draft(&*lock(&state)?, &request)?;
-        set_logo(&state, &mut draft, &request.items)?;
+        set_logos(&state, &mut draft, &request.items)?;
         set_pictures(&state, &mut draft, &request.items)?;
         let meter = Meter::new(move |p| {
             let _ = progress.send(p);
@@ -1576,7 +1602,7 @@ async fn prepare_publish(
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
         let mut draft = print::publish::draft_publish(&*lock(&state)?, &request)?;
-        set_logo(&state, &mut draft, &request.items)?;
+        set_logos(&state, &mut draft, &request.items)?;
         set_pictures(&state, &mut draft, &request.items)?;
         let meter = Meter::new(move |p| {
             let _ = progress.send(p);
@@ -2256,6 +2282,7 @@ pub fn run() {
                 export: Mutex::new(None),
                 export_pending: Mutex::new(None),
                 print_page: Mutex::new(PrintSlot::default()),
+                kept_map: Mutex::new(Default::default()),
                 print_busy: AtomicBool::new(false),
                 google_print: Mutex::new(None),
                 google_sessions: std::sync::atomic::AtomicU64::new(0),

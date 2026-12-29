@@ -4,7 +4,7 @@ import { metricPaper, paperPoints } from './paper';
 
 /** The composer's title and footer heights, in points. */
 const TITLE_PT = 30;
-const FOOTER_PT = 26;
+const FOOTER_PT = 44;
 /** Room kept around the page, and under it for the map buttons, in CSS pixels. */
 const GAP = 24;
 const TOOLS = 48;
