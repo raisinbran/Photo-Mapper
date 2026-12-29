@@ -134,11 +134,12 @@ it('keeps all but the name search folded away, and says how many folded filters 
     await m.settle();
     expect(more().getAttribute('aria-expanded')).toBe('true');
     expect(m.target.querySelectorAll('.dates input[type="date"]')).toHaveLength(2);
-    // An empty date box is drawn as a hint, not as a set date.
-    expect(m.target.querySelectorAll('.dates input.unset')).toHaveLength(2);
+    // An empty date box shows the chosen format as its hint.
+    const boxes = () => [...m.target.querySelectorAll<HTMLInputElement>('.dates input[type="text"]')];
+    expect(boxes().map((b) => [b.value, b.placeholder])).toEqual([['', 'YYYY/MM/DD'], ['', 'YYYY/MM/DD']]);
     filters.value = { ...filters.value, camera: 'Cam', from: '2024-01-01', tags: [2, 3], search: 'IMG' };
     await m.settle();
-    expect(m.target.querySelectorAll('.dates input.unset')).toHaveLength(1);
+    expect(boxes().map((b) => b.value)).toEqual(['2024/01/01', '']);
     more().click();
     await m.settle();
     // The name search is always in view, so only the folded filters count.

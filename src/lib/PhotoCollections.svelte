@@ -162,9 +162,6 @@
     background: none;
     text-align: left;
   }
-  .item:hover {
-    background: var(--color-surface-hover);
-  }
   .item[aria-current='true'] {
     background: var(--color-surface-selected);
     font-weight: 600;

@@ -4,6 +4,7 @@
   import Icon from './Icon.svelte';
   import PhotoPreview from './PhotoPreview.svelte';
   import { tooltip } from './tooltip';
+  import { dateFormats, formatDate } from './dates.svelte';
 
   type Props = {
     /** The photo pictured: the one the keyboard is on, if it is selected. */
@@ -40,7 +41,7 @@
     {#if one}
       <div>
         <strong>{one.label}</strong>
-        <p class="muted">{one.taken ?? 'No date'}</p>
+        <p class="muted">{one.taken ? formatDate(one.taken, dateFormats.library) : 'No date'}</p>
         <p class="muted">{one.camera ?? 'No camera recorded'}</p>
         <p class="muted">
           {one.lat === null || one.lon === null ? 'No location' : `${one.lat.toFixed(4)}, ${one.lon.toFixed(4)}`}
@@ -126,6 +127,11 @@
     border-radius: var(--radius-control);
     background: var(--color-control);
     cursor: pointer;
+  }
+  .row > button[aria-pressed='true'] {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+    font-weight: 600;
   }
   button:disabled {
     opacity: 0.6;

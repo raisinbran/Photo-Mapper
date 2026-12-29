@@ -694,7 +694,7 @@
           <span>Title on every page</span>
           <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={title} />
         </label>
-        <label class="opt"><input type="checkbox" bind:checked={keyPage} /> Key page</label>
+        <label class="opt"><input type="checkbox" role="switch" bind:checked={keyPage} /> Key page</label>
         {#if keyPage}
           <PaperPicker label="Key page paper" value={keyPaper} onchange={(paper) => (keyPaper = paper)} />
           <div class="row">

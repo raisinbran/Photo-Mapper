@@ -39,5 +39,5 @@ test("over Google's map the compass is greyed out and says why", async ({ page }
   await expect(compass).toBeDisabled();
   const b = (await compass.boundingBox())!;
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-  await expect(page.getByRole('tooltip')).toHaveText("Nonfunctional: Google's map can't be turned.");
+  await expect(page.getByRole('tooltip')).toHaveText("Nonfunctional: to turn the map, pick one that isn't Google's.");
 });
