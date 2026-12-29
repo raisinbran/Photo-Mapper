@@ -63,6 +63,7 @@
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
   import { applyTheme, loadThemeSetting } from './lib/theme';
+  import { dateFormats } from './lib/dates.svelte';
   import { applyPhotoSize, loadPhotoSize, PHOTO_SIZE_MAX, PHOTO_SIZE_MIN, PHOTO_SIZE_STEP } from './lib/photoSize';
   import { tooltip } from './lib/tooltip';
   import {
@@ -1159,6 +1160,7 @@
           {#if !fixtures && points.length > 0}
             <FilterBar
               bind:filters
+              dateFormat={printOpen ? dateFormats.publish : dateFormats.library}
               cameras={cameraList}
               matched={shown.length}
               total={unfiltered.length}
