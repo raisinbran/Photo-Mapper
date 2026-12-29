@@ -86,6 +86,7 @@ Checked against main [5ca7098][base23] on 2026-12-23. No pull request was open. 
 - [ ] **Publish preview progress card, both systems** ([#304](https://github.com/raisinbran/Photo-Mapper/pull/304)): one-page Google preview, the full capture on Save, minimize and return during a capture, Esri or MapTiler tile progress, page numbers over several areas, and switching to Photos during a save's capture. Deferred from the pull request to the final app check (owner, 2026-12-27, chose "Defer to final app check" when asked "Defer PR 304's Windows and Mac app checks until after merge?").
 - [ ] **Google preview after a small move of the map, both systems** ([#309][p309]): moved to the final runs by the owner ([D24][decisions]), section 7 of the [Windows][winblock] and [macOS][macblock] steps. Not run against Google's real map before the merge, its speed included.
 - [ ] **Candidate packages:** freeze one commit, build it on both systems, and record SHA-256 and the rebuild comparison in the [reproducibility record][repro] (section 9c). First open and notices on those packages.
+- [ ] **Owner's review of print areas** ([D22][decisions]): the owner checks placing, resizing and page shape before V1 (2026-12-27: "Before V1, it is required that i have the opportunity to review the print area feature to make sure it is implemented properly.")
 - [ ] **Owner's manual UI lookover** of the installed candidate, before the release PR ([#236][p236]); no screenshots.
 
 ### Owner decisions
