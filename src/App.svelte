@@ -62,6 +62,8 @@
   import PhotoPreview from './lib/PhotoPreview.svelte';
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
+  import Sidebar, { type Page } from './lib/Sidebar.svelte';
+  import HelpScreen from './lib/HelpScreen.svelte';
   import { applyTheme, loadThemeSetting } from './lib/theme';
   import { dateFormats } from './lib/dates.svelte';
   import { applyPhotoSize, loadPhotoSize, PHOTO_SIZE_MAX, PHOTO_SIZE_MIN, PHOTO_SIZE_STEP } from './lib/photoSize';
@@ -86,7 +88,7 @@
 
   type Scope = 'all' | 'view';
 
-  let screen = $state<'map' | 'settings' | 'drawings' | 'photos'>('map');
+  let screen = $state<'map' | 'settings' | 'drawings' | 'photos' | 'help'>('map');
   let theme = $state(loadThemeSetting());
   let photoSize = $state(applyPhotoSize(loadPhotoSize()));
   let info = $state<AppInfo | null>(null);
@@ -876,10 +878,28 @@
     }
   }
 
-  /** The result lives here, not in Settings, because the test shows the map and so unmounts Settings. */
-  async function runBench(returnTo: 'map' | 'settings'): Promise<BenchResult | null> {
+  /** A menu pick during a speed test: the finished test then leaves the person where they went. */
+  let leftTest = false;
+  function pickPage(page: Page) {
+    leftTest = benchRunning;
+    if (page === 'map') showMap();
+    else if (page === 'photos') showPhotos();
+    else if (page === 'publish') {
+      if (printOpen) void returnToPublish();
+      else void openPrint();
+    } else {
+      // Every other page puts Publish aside rather than ending it.
+      screen = page;
+      void leavePublish();
+      if (page === 'settings') void refreshRoots(relink, relinkCalls);
+    }
+  }
+
+  /** The result lives here, not in Help, because the test shows the map and so unmounts Help. */
+  async function runBench(returnTo: 'map' | 'help'): Promise<BenchResult | null> {
     if (benchRunning || !mapView) return null;
     benchRunning = true;
+    leftTest = false;
     try {
       screen = 'map';
       await tick();
@@ -887,17 +907,18 @@
       return bench;
     } finally {
       benchRunning = false;
-      screen = returnTo;
+      if (screen === 'map' && !leftTest) screen = returnTo;
     }
   }
 
   /**
-   * Times the map pictures around the map's current view. Comes back to Settings afterwards only
+   * Times the map pictures around the map's current view. Comes back to Help afterwards only
    * if the map is still showing and the person did not stop the test by using the map.
    */
   async function timePictures() {
     if (benchRunning || !mapView) return;
     benchRunning = true;
+    leftTest = false;
     let outcome: PictureTimingOutcome | null = null;
     try {
       screen = 'map';
@@ -908,7 +929,7 @@
     } finally {
       pictureTiming = outcome;
       benchRunning = false;
-      if (screen === 'map' && !(outcome && !outcome.ok && outcome.byPerson)) screen = 'settings';
+      if (screen === 'map' && !leftTest && !(outcome && !outcome.ok && outcome.byPerson)) screen = 'help';
     }
   }
 
@@ -1011,43 +1032,13 @@
   <p class="capture-note" role="status">{captureNote}</p>
 {/if}
 <div class="shell" class:publishing={publishing && screen === 'map'}>
-  <nav class="sidebar" aria-label="Main">
-    <div class="brand">Photo Mapper</div>
-    <button class="nav" use:tooltipRight={'See your photos on the map.'} aria-current={screen === 'map' && !publishing ? 'page' : undefined} onclick={showMap}>
-      <Icon name="map" /> Map
-    </button>
-    <button class="nav" use:tooltipRight={'Add, sort and export your photos.'} aria-current={screen === 'photos' ? 'page' : undefined} onclick={showPhotos}>
-      <Icon name="photos" /> Photos
-    </button>
-    <button class="nav" use:tooltipRight={'Add CAD drawings and place them.'} aria-current={screen === 'drawings' ? 'page' : undefined} onclick={() => {
-      screen = 'drawings';
-      void leavePublish();
-    }}>
-      <Icon name="drawing" /> Drawings
-    </button>
-    <button
-      class="nav"
-      aria-current={screen === 'map' && publishing ? 'page' : undefined}
-      disabled={printWhyNot !== null || exportStage !== null}
-      use:tooltipRight={printWhyNot ?? 'Make a PDF of this map.'}
-      onclick={() => (printOpen ? void returnToPublish() : void openPrint())}
-    >
-      <Icon name="publish" /> Publish
-    </button>
-    <div class="grow"></div>
-    <button
-      class="nav"
-      use:tooltipRight={'Change the theme, online map and library.'}
-      aria-current={screen === 'settings' ? 'page' : undefined}
-      onclick={() => {
-        screen = 'settings';
-        void leavePublish();
-        void refreshRoots(relink, relinkCalls);
-      }}
-    >
-      <Icon name="settings" /> Settings
-    </button>
-  </nav>
+  <Sidebar
+    current={screen === 'map' && publishing ? 'publish' : screen}
+    publishWhyNot={printWhyNot}
+    publishDisabled={printWhyNot !== null || exportStage !== null}
+    publishing={publishing && screen === 'map'}
+    onpick={pickPage}
+  />
 
   <main class="workspace">
     <div class="map-screen" class:hidden={screen !== 'map'} class:publishing class:side-open={sideOpen}>
@@ -1430,11 +1421,17 @@
         contents={fixtures
           ? `${points.length} synthetic fixture points. Nothing imported yet.`
           : libraryLine(counts ?? { total: 0, located: 0, absent: 0, invalid: 0, missing: 0 })}
+      />
+    {/if}
+
+    {#if screen === 'help'}
+      <HelpScreen
+        {info}
         {readyMs}
         readyStartMs={readiness.startedMs}
         {bench}
         {benchRunning}
-        onrunbench={() => runBench('settings')}
+        onrunbench={() => runBench('help')}
         {pictureTiming}
         ontimepictures={timePictures}
       />
@@ -1445,45 +1442,9 @@
 <style>
   .shell {
     display: grid;
-    grid-template-columns: var(--sidebar-width) 1fr;
+    grid-template-columns: auto minmax(0, 1fr);
     height: 100%;
     background: var(--color-page);
-  }
-  .sidebar {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    padding: var(--space-3) var(--space-2);
-    background: var(--color-surface-sidebar);
-  }
-  .brand {
-    font-weight: 600;
-    padding: var(--space-1) var(--space-2) var(--space-3);
-  }
-  .grow {
-    flex: 1;
-  }
-  .nav {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    height: var(--control-height);
-    padding: 0 var(--space-2);
-    border: none;
-    border-radius: var(--radius-control);
-    background: none;
-    color: var(--color-text-muted);
-    text-align: left;
-    cursor: pointer;
-  }
-  .nav[aria-current='page'] {
-    background: var(--color-surface-selected);
-    color: var(--color-text);
-    font-weight: 600;
-  }
-  .nav:disabled {
-    opacity: 0.6;
-    cursor: default;
   }
   .workspace {
     min-width: 0;
@@ -1591,18 +1552,6 @@
   }
   /* A narrow window gives the page the room: icons alone at the left, and the photos on a button. */
   @media (max-width: 1099px) {
-    .shell.publishing {
-      grid-template-columns: 3.5rem 1fr;
-    }
-    .publishing .sidebar .brand {
-      display: none;
-    }
-    /* The names stay for screen readers. */
-    .publishing .nav {
-      justify-content: center;
-      font-size: 0;
-      gap: 0;
-    }
     .map-screen.publishing {
       grid-template-columns: 220px minmax(0, 1fr);
       grid-template-areas:

@@ -1,7 +1,7 @@
 # Version numbering
 
 Photo Mapper uses [semantic versioning](https://semver.org): `MAJOR.MINOR.PATCH`. The app shows
-its version and the date of the commit it was built from in **Settings > About**.
+its version and the date of the commit it was built from in **Help > About**.
 
 ## Rules
 
@@ -32,7 +32,7 @@ its version and the date of the commit it was built from in **Settings > About**
 - The release head that is reviewed and merged must contain the latest `main`. If `main` moves
   before the merge, update and redo the release as above, then wait for green checks and a new
   review at the new head.
-- **Settings > About** shows the version of the last release, then how many change notes the build
+- **Help > About** shows the version of the last release, then how many change notes the build
   has beyond it and the short id of the commit it was built from, then that commit's date, for
   example `Photo Mapper 0.8.1 + 3 changes (abc1234), last updated 2026-12-13`. The count and the
   id are read at build time by `vite.config.ts`; a build from a folder without Git history leaves
@@ -44,7 +44,7 @@ its version and the date of the commit it was built from in **Settings > About**
 - The date in the history below is the day the release PR merged into `main`: the committer date
   of the commit that the merge put on `main` (`git log -1 --format=%cs` on that commit), whether
   the PR was squashed or merged with a merge commit. That date is in the time
-  zone recorded with the commit, not converted to UTC, and it is the date **Settings > About** shows
+  zone recorded with the commit, not converted to UTC, and it is the date **Help > About** shows
   for a build of that commit. A release PR writes the day it expects to merge; if it merges on
   another day, the next release corrects it.
 - The "last updated" date is the date of the commit being built (`git log -1 --format=%cs`, read by

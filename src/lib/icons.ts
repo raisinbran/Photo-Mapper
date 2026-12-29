@@ -9,6 +9,9 @@ export const ICONS = {
   warning: 'M12 4 2.5 20h19L12 4Zm0 6v4m0 3h.01',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z',
   publish: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Zm0 0v5h5M12 18v-6m0 0-3 3m3-3 3 3',
+  help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-2.5-11.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.6v.3M12 17h.01',
+  chevronLeft: 'M15 6l-6 6 6 6',
+  chevronRight: 'M9 6l6 6-6 6',
   turnLeft: 'M4 4v6h6M4.5 10a8 8 0 1 1-.4 4',
   turnRight: 'M20 4v6h-6M19.5 10a8 8 0 1 0 .4 4',
 } as const;
