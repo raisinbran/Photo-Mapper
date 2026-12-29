@@ -5,7 +5,7 @@ test('Settings opens, shows online maps on by default, and the theme choice appl
   await expect.poll(async () => (await calls(page, 'online_tile')).length).toBeGreaterThan(0);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
-  await expect(page.getByLabel('Show an online map under my photos')).toBeChecked();
+  await expect(page.getByLabel('Enable online maps')).toBeChecked();
   await page.getByLabel('Theme').selectOption('dark');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
@@ -14,7 +14,7 @@ test('with online maps turned off, nothing asks a map service and Settings shows
   await openApp(page, { onlineMaps: 'off' });
   await expect(page.getByText('Online map is off')).toBeVisible();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await expect(page.getByLabel('Show an online map under my photos')).not.toBeChecked();
+  await expect(page.getByLabel('Enable online maps')).not.toBeChecked();
   expect(await calls(page, 'online_tile')).toEqual([]);
 });
 

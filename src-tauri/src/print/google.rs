@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 
 /// Most pictures one file may take, so a print cannot keep the window busy for hours.
 pub const MAX_CAPTURES: usize = 600;
-/// The name printed beside the captured credit line, which may name only the providers.
+/// The name printed beside the captured credit line where that line may name only the providers:
+/// seen over open water (owner, 2026-12-29: over a map, the line's own "Google" is the credit).
 pub const NAME: &str = "Google";
 /// Points per CSS pixel, which gives the captured credit line's size on screen.
 const PT_PER_CSS: f64 = 72.0 / 96.0;
@@ -410,14 +411,24 @@ fn text_mask(strip: &RgbImage) -> Vec<bool> {
 /// The data credit ("Map data © … Imagery © …") out of Google's credit bar, without the links
 /// beside it, and whether it was cut out. The bar's items are told apart by their text, as the
 /// gaps between their boxes vanish over pale imagery. The bar reads: keyboard shortcuts, data
-/// credit, terms, report. The credit is taken only when the widest item is also third from the
-/// right; otherwise the whole bar is kept, so that a link is never printed in its place.
+/// credit, terms, and, except with the map zoomed far out, report a map error. "Terms" is the
+/// shortest of these, so whether the bar ends in it says where the credit is. The credit is taken
+/// only when it is the widest item, or is short and follows the keyboard shortcuts link alone;
+/// otherwise the whole bar is kept, so that a link is never printed in its place.
 fn data_credit(bar: &RgbImage) -> (RgbImage, bool) {
     let (w, h) = bar.dimensions();
     let items = bar_items(bar);
-    let widest = (0..items.len()).max_by_key(|&i| items[i].1 - items[i].0);
-    match widest {
-        Some(i) if i + 3 == items.len() => {
+    let width = |i: usize| items[i].1 - items[i].0;
+    let n = items.len();
+    let widest = (0..n).max_by_key(|&i| width(i));
+    // How many items follow the credit: terms, or terms and the report link.
+    let after = if n >= 2 && width(n - 1) < width(n - 2) {
+        1
+    } else {
+        2
+    };
+    match n.checked_sub(after + 1) {
+        Some(i) if widest == Some(i) || (after == 1 && i == 1 && widest == Some(0)) => {
             let pad = h * 5 / 14;
             let left = items[i].0.saturating_sub(pad);
             let right = (items[i].1 + pad + 1).min(w);
@@ -654,7 +665,7 @@ impl Ink {
 /// one row no taller than a single line, at one scale, so the credit never grows downward over the
 /// map; the row is made smaller to fit the map's width (see `draw_map_credit`) and no line is left
 /// off, however small that makes the text. The page is never refused for how many lines there are.
-fn combine(lines: &[Line]) -> Result<Option<MapCredit>, String> {
+fn combine(lines: &[Line], bare: bool) -> Result<Option<MapCredit>, String> {
     let any_cut = lines.iter().any(|l| l.cut);
     let kept: Vec<&Line> = lines.iter().filter(|l| l.cut == any_cut).collect();
     let Some(per_css) = kept.iter().map(|l| l.per_css).reduce(f64::max) else {
@@ -696,7 +707,11 @@ fn combine(lines: &[Line]) -> Result<Option<MapCredit>, String> {
         x += img.width();
     }
     Ok(Some(MapCredit {
-        name: NAME.to_string(),
+        name: if bare {
+            NAME.to_string()
+        } else {
+            String::new()
+        },
         strip: super::imagery::encode(&row)?,
         size: [
             f64::from(width) / per_css * scale,
@@ -735,6 +750,10 @@ struct Look {
     shot: RgbImage,
     looks: u32,
 }
+
+/// A finished page: its imagery, the credit lines seen for it, and whether every picture of it was
+/// one colour (open water or empty land).
+type PageImagery = (Jpeg, Vec<Line>, bool);
 
 /// Most that the preview's page may be zoomed in from the one its pictures were taken for before new
 /// ones are taken.
@@ -777,7 +796,7 @@ impl Current {
     }
 
     /// The page's imagery and credit lines, once its pictures cover it all and hold a map.
-    fn finish(self) -> Result<(Jpeg, Vec<Line>), String> {
+    fn finish(self) -> Result<PageImagery, String> {
         let Current {
             page,
             canvas,
@@ -804,7 +823,8 @@ impl Current {
                 page + 1
             ));
         }
-        Ok((super::imagery::encode(&canvas)?, lines))
+        let bare = flat.iter().all(Option::is_some);
+        Ok((super::imagery::encode(&canvas)?, lines, bare))
     }
 }
 
@@ -825,7 +845,7 @@ pub struct Session {
     epoch: u64,
     frame: Frame,
     plans: Vec<PagePlan>,
-    done: Vec<Option<(Jpeg, Vec<Line>)>>,
+    done: Vec<Option<PageImagery>>,
     current: Option<Current>,
     captures: usize,
     seen: Vec<Seen>,
@@ -1019,7 +1039,7 @@ impl Session {
     /// Page `k` drawn again from the pictures kept, now that it shows `plan`: its imagery, and the
     /// credit lines of the pictures that reach it. Refused when they do not cover it all, or it is
     /// zoomed in past `MOST_ENLARGED`.
-    fn moved(&self, k: usize, plan: &PagePlan) -> Result<(Jpeg, Vec<Line>), String> {
+    fn moved(&self, k: usize, plan: &PagePlan) -> Result<PageImagery, String> {
         let detail = |p: &PagePlan| f64::from(p.width) / (p.east - p.west);
         if detail(plan) > detail(&self.plans[k]) * MOST_ENLARGED {
             return Err(
@@ -1079,12 +1099,12 @@ impl Session {
                 "Google's map was not captured for every page. Make the pages again, and keep the \
                  map on screen until it is done.",
             )?;
-            let (jpeg, lines) = if pages[k] == self.plans[k] {
+            let (jpeg, lines, bare) = if pages[k] == self.plans[k] {
                 done.clone()
             } else {
                 self.moved(k, &pages[k])?
             };
-            scene.map_credit = combine(&lines)?;
+            scene.map_credit = combine(&lines, bare)?;
             scene.backdrop = Some(jpeg);
         }
         Ok(())
@@ -1338,6 +1358,17 @@ mod tests {
     }
 
     #[test]
+    fn open_water_keeps_the_typed_google_name() {
+        let mut scenes = vec![scene(strip_area())];
+        let mut s = session(plans(&scenes, 50.0, 4000));
+        let [west, east] = halves();
+        s.add(0, &solid([20, 60, 120]), west, plain()).unwrap();
+        s.add(0, &solid([20, 60, 120]), east, plain()).unwrap();
+        s.finish(&mut scenes, 50.0, 4000).unwrap();
+        assert_eq!(scenes[0].map_credit.as_ref().unwrap().name, "Google");
+    }
+
+    #[test]
     fn two_pictures_fill_their_halves_and_the_credit_goes_over_the_map_only() {
         let mut scenes = vec![scene(strip_area())];
         let mut s = session(plans(&scenes, 50.0, 4000));
@@ -1368,7 +1399,8 @@ mod tests {
         let corner = img.get_pixel(w - 1, h - 1).0;
         assert!(corner[2] > 150 && corner[0] < 60, "{corner:?}");
         let credit = scenes[0].map_credit.as_ref().unwrap();
-        assert_eq!(credit.name, "Google");
+        // Over a drawn map the line's own "Google" is the credit; nothing is typed beside it.
+        assert_eq!(credit.name, "");
         // The data credit cut out of the 14 pixel bar, at two thirds of its screen size.
         let wide = f64::from(data_credit(&plain().0).0.width());
         assert_eq!(credit.size, [wide * 0.5, 7.0]);
@@ -1858,13 +1890,13 @@ mod tests {
                 cut: true,
             })
             .collect();
-        let credit = combine(&lines).unwrap().unwrap();
+        let credit = combine(&lines, false).unwrap().unwrap();
         let printed = image::load_from_memory(&credit.strip.bytes).unwrap();
         // All eight, side by side with seven separators, still one line tall.
         let widths: u32 = (0..8).map(|k| 300 + 20 * k).sum();
         assert_eq!(printed.width(), widths + 7 * LINE_SEPARATOR);
         assert_eq!(printed.height(), 12);
-        assert!(combine(&[]).unwrap().is_none());
+        assert!(combine(&[], false).unwrap().is_none());
     }
 
     #[test]
@@ -2020,10 +2052,26 @@ mod tests {
     }
 
     #[test]
+    fn the_data_credit_is_kept_from_a_bar_with_no_report_link() {
+        // Zoomed far out, the bar ends in "Terms". The credit may be shorter than the link
+        // before it.
+        for credit in [(301, 8), (71, 3)] {
+            let whole = bar(&[(90, 2), credit, (41, 1)], [50, 60, 40]);
+            let (kept, cut) = data_credit(&whole);
+            assert!(cut, "{credit:?}");
+            assert_eq!(
+                kept,
+                image::imageops::crop_imm(&whole, 91, 0, kept.width(), 14).to_image()
+            );
+            assert!((credit.0 - 11..=credit.0).contains(&kept.width()));
+        }
+    }
+
+    #[test]
     fn a_bar_not_laid_out_as_expected_is_kept_whole() {
         // A link missing, or a link wider than the credit: never print a link in its place.
         for items in [
-            &[(90, 2), (301, 8), (41, 1)][..],
+            &[(301, 8), (41, 1), (90, 2), (101, 4)][..],
             &[(90, 2), (101, 8), (41, 1), (151, 4)][..],
             &[(301, 8)][..],
         ] {
