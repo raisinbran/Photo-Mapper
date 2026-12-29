@@ -1,5 +1,6 @@
 /** What a person can add to every page, each optional, as the Publish view holds it. */
 import type { CaptionCorner, LogoSize, PageItems, Slot } from './api';
+import { dateFormats } from './dates.svelte';
 
 /** Where a kept logo goes, or empty to leave it off. */
 export type LogoSide = '' | 'left' | 'right';
@@ -81,5 +82,6 @@ export function pageItems(s: ItemSettings, now = new Date()): PageItems {
     logoSize: s.logoSize,
     places: { ...s.places },
     pictures: s.pictures,
+    dateFormat: dateFormats.publish,
   };
 }

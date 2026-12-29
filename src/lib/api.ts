@@ -1,5 +1,6 @@
 // The renderer's only route to the native side. Each name here needs a matching permission in
 // src-tauri/capabilities/default.json.
+import type { DateFormat } from './dates.svelte';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { PagesProgress } from './jobProgress';
 
@@ -294,6 +295,8 @@ export type PageItems = {
   places: Record<'count' | 'dateRange' | 'printed' | 'revised', Slot>;
   /** Each photo's picture by its dot; numbers and a key page when they cannot fit. */
   pictures: boolean;
+  /** How the dates under the map are written. */
+  dateFormat: DateFormat;
 };
 /** What the window asks to print: typed settings, and what it showed. Never a path. */
 export type PrintRequest = {

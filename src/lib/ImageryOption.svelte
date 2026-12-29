@@ -40,7 +40,7 @@
     {/if}
     {#if map && use && map.maptiler}
       <label class="opt">
-        <input type="checkbox" bind:checked={planPrints} {disabled} />
+        <input type="checkbox" role="switch" bind:checked={planPrints} {disabled} />
         My MapTiler plan includes printing
       </label>
     {/if}
