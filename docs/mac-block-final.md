@@ -144,6 +144,12 @@ After a small move of the map the app draws the preview from the pictures of Goo
 - In `Photo Mapper.app/Contents/Resources`: `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY_LICENSES.txt` are both there; their SHA-256 match the same files in the checkout.
 - Open the `.dmg` (do not copy the app out of it into Applications): the same two files inside the app on the disk image match too. Eject it.
 
+### The new app icon (#300)
+
+This needs #300 in the build; without it, record NOT RUN with that reason.
+
+With the packaged app open, look at its icon in the Dock and in Finder. PASS if both show the framed picture in the pin, sharp, and at the same size as neighbouring icons.
+
 ## 9. CAD drawings (#102, synthetic Civil 3D-style)
 
 Real Civil 3D exports are not used (owner decision). In `src-tauri`, write the synthetic set into a new empty folder under `$TMPDIR`: `cargo run --example cad_fixtures -- <that folder>`. It must end with "0 mismatches".
