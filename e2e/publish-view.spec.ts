@@ -95,3 +95,30 @@ test('picking a photo in the list does not zoom the page', async ({ page }) => {
   await page.waitForTimeout(1500);
   expect((await calls(page, 'prepare_print')).length).toBe(before);
 });
+
+test('another page leaves Publish as it was', async ({ page }) => {
+  await openApp(page);
+  await mapSettled(page);
+  await open(page);
+  const save = page.getByRole('button', { name: 'Save PDF…' });
+  await expect(save).toBeEnabled();
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Site visit');
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(async () => ((await calls(page, 'prepare_print')).at(-1) as { request: { title: string } }).request.title).toBe('Site visit');
+  await mapSettled(page);
+  await expect(save).toBeEnabled();
+  const made = (await calls(page, 'prepare_print')).length;
+  const framed = await page.locator('.maplibregl-canvas').screenshot();
+
+  for (const other of ['Photos', 'Map', 'Settings']) {
+    await page.getByRole('button', { name: other, exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Publish map to PDF' })).toBeHidden();
+    await open(page);
+    await expect(page.getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Site visit');
+    await mapSettled(page);
+    await expect(save).toBeEnabled();
+    expect((await page.locator('.maplibregl-canvas').screenshot()).equals(framed)).toBe(true);
+  }
+  // The same page is shown again, not made again.
+  expect((await calls(page, 'prepare_print')).length).toBe(made);
+});
