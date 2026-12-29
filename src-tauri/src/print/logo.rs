@@ -5,8 +5,10 @@
 use super::imagery::encode;
 use super::Jpeg;
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits, Rgb, RgbImage};
-use std::io::Cursor;
+use std::fs::OpenOptions;
+use std::io::{Cursor, Write};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Each logo's file. The first keeps the name the single logo had, so it stays chosen.
 const FILES: [&str; 3] = ["print-logo.jpg", "print-logo-2.jpg", "print-logo-3.jpg"];
@@ -65,10 +67,28 @@ pub fn choose(dir: &Path, slot: usize, source: &Path) -> Result<Jpeg, String> {
     let logo = flatten(&std::fs::read(source).map_err(|_| refused())?)?;
     let failed = |e: std::io::Error| format!("The logo could not be kept: {e}");
     let name = file(slot)?;
-    let temp = dir.join(format!("{name}.new"));
-    std::fs::write(&temp, &logo.bytes).map_err(failed)?;
-    std::fs::rename(&temp, dir.join(name)).map_err(failed)?;
+    write_through_new_file(dir, name, &logo.bytes).map_err(failed)?;
     Ok(logo)
+}
+
+/// Replaces `name` by way of a file this call creates, so nothing already there under a temporary
+/// name is written over or removed.
+fn write_through_new_file(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let temp = dir.join(format!("{name}.{}-{stamp}.new", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let kept = written.and_then(|()| std::fs::rename(&temp, dir.join(name)));
+    if kept.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    kept
 }
 
 /// The logo kept in `slot`, or `None` when none was chosen.
@@ -121,6 +141,9 @@ mod tests {
         std::fs::write(&source, b"not a picture").unwrap();
         assert!(choose(folder, 0, &source).is_err());
         assert_eq!(load(folder, 0), Ok(Some(kept)));
+        // A file under the old temporary name is not the app's to write over.
+        let other = folder.join("print-logo-2.jpg.new");
+        std::fs::write(&other, b"someone else's").unwrap();
         // A second logo stands apart from the first.
         std::fs::write(
             &source,
@@ -128,6 +151,7 @@ mod tests {
         )
         .unwrap();
         choose(folder, 1, &source).unwrap();
+        assert_eq!(std::fs::read(&other).unwrap(), b"someone else's");
         assert!(choose(folder, MAX_LOGOS, &source).is_err());
         remove(folder, 0).unwrap();
         remove(folder, 0).unwrap();
