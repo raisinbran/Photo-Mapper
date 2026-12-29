@@ -246,6 +246,39 @@ describe('PrintPanel', () => {
     expect(mounted!.target.textContent).toContain('Saved map.pdf.');
   });
 
+  it('stays open after saving, with Close to end it', async () => {
+    const { ondismiss } = mountPanel();
+    await mounted!.settle();
+    await imageLoads();
+    save.mockResolvedValue({ fileName: 'map.pdf', bytes: 2048, replaced: false, tempLeft: null });
+    button('Save PDF').click();
+    await mounted!.settle();
+    expect(ondismiss).not.toHaveBeenCalled();
+    expect(q('.page')).not.toBeNull();
+    expect(button('Cancel')).toBeUndefined();
+    button('Close').click();
+    expect(ondismiss).toHaveBeenCalledOnce();
+  });
+
+  it('makes and saves another page after a change that follows a save', async () => {
+    const now = mountLive(req);
+    await mounted!.settle();
+    await imageLoads();
+    save.mockResolvedValue({ fileName: 'map.pdf', bytes: 2048, replaced: false, tempLeft: null });
+    button('Save PDF').click();
+    await mounted!.settle();
+    prepare.mockResolvedValue({ ...page, token: 8 });
+    now.set({ ...req, title: 'Second' });
+    await changed();
+    await imageLoads();
+    // The message about the earlier file goes with the page it was about.
+    expect(mounted!.target.textContent).not.toContain('Saved map.pdf.');
+    expect(button('Close')).toBeUndefined();
+    button('Save PDF').click();
+    await mounted!.settle();
+    expect(save.mock.calls).toEqual([[7], [8]]);
+  });
+
   it('shows why a page failed and makes it again only when asked or when something changes', async () => {
     prepare.mockRejectedValue('compose failed');
     const now = mountLive(req);
