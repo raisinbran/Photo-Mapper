@@ -1280,7 +1280,7 @@ where
         if bytes > MAX_DOCUMENT_BYTES {
             return Err(invalid(
                 "the pages hold too much drawing detail to save in one file; print fewer areas \
-                 or hide some drawings or layers",
+                 hide some drawings or layers, or switch Photo pins off",
             ));
         }
         pages.push((size, canvas));
