@@ -88,6 +88,17 @@ toggled--BAD."
   items out of a list (the photos and areas to print) stays a checkbox. Scribe draws its settings as
   checkboxes; the switch is this app's difference, from the owner's words above.
 
+## Main menu tooltips and scroll bars
+
+Owner, 2026-12-29: "Each of the left main menu buttons needs a short 1-sentence or 1-phase tooltip, not
+just only for the Publish button." and "when user's mouse is anywhere inside a card that is scrollable
+(content is offscreen), then the scrollbar should show. Also, sometimes the scrollbar randomly appears
+extra thick".
+
+- Every main menu button has a one-sentence tooltip on its right.
+- One 8 px scroll bar (`tokens.css`, from Scribe). `src/lib/scrollBars.ts` shows it while the pointer is
+  anywhere in the card that scrolls. No component styles its own scroll bar.
+
 ## In-app text
 
 Owner rule, 2026-12-23. Text on a screen tells the person how to use it, in as few words as possible. A label says what the control does. A hint is one or two short sentences, and only where the control isn't clear without it; steps are a short numbered list. A tooltip is a few words, apart from the greyed-out control sentence above. Limits, background and file-format detail go in `docs/help.md`, not on the screen. What a person must know before they agree to something (what an online map service can see, that a key is saved as readable text, that a step can't be undone) stays on the screen, in one short sentence. `src/lib/Settings.test.ts` and `src/lib/GroupsScreen.test.ts` fail when a paragraph grows past 45 words.

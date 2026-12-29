@@ -1,4 +1,5 @@
 import { test, expect, openApp } from './app';
+import { POINTS } from './fixtures';
 import type { Locator } from '@playwright/test';
 
 const look = (l: Locator) =>
@@ -31,3 +32,26 @@ for (const theme of ['light', 'dark'] as const) {
     await page.screenshot({ path: `test-results/controls-settings-${theme}.png` });
   });
 }
+
+const many = Array.from({ length: 200 }, (_, i) => ({ ...POINTS[0], id: i + 1, label: `SYN_${i + 1}.jpg`, rev: `rev${i + 1}` }));
+
+test('every main menu button says what it does', async ({ page }) => {
+  await openApp(page);
+  for (const name of ['Map', 'Photos', 'Drawings', 'Publish', 'Settings']) {
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name, exact: true }).hover();
+    await expect(page.locator('.pm-tooltip.open')).toHaveText(/\S+ \S+.*\.$/);
+  }
+});
+
+test('a list shows its scroll bar while the pointer is anywhere in its card', async ({ page }) => {
+  await openApp(page, { points: many });
+  const list = page.getByRole('listbox', { name: 'Photos' });
+  await page.mouse.move(0, 0);
+  await expect(list).not.toHaveAttribute('data-scroll-bar');
+  // The card's title, well above the list.
+  await page.getByRole('heading', { name: 'Photos' }).hover();
+  await expect(list).toHaveAttribute('data-scroll-bar');
+  await page.screenshot({ path: 'test-results/controls-scroll-bar.png' });
+  await page.getByRole('button', { name: 'Map', exact: true }).hover();
+  await expect(list).not.toHaveAttribute('data-scroll-bar');
+});

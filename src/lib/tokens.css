@@ -26,6 +26,7 @@
   /* Room for the zoom buttons and compass at the map's top left: a 10 px margin and 30 px of buttons. Panels over the top of the map keep this far in from each side, so they never cover the buttons and stay centred. */
   --map-controls-inset: 40px;
   --control-height: 30px;
+  --scrollbar-size: var(--space-card-gap);
   /* The focus ring's width and offset: scrolling boxes keep this much room around their controls. */
   --focus-room: 4px;
   --caret-size: 6px;
@@ -204,4 +205,32 @@ select:where(:not([size])) {
   background-size: var(--caret-size) var(--caret-size);
   background-position: var(--caret-position);
   background-image: var(--caret-image);
+}
+
+/* The one scroll bar for every scrolling area, from Scribe: a slim rounded thumb in a strip that
+   is always kept, so showing it moves nothing. scrollBars.ts sets data-scroll-bar. High-contrast
+   themes keep the system's bars. */
+@media (forced-colors: none) {
+  ::-webkit-scrollbar {
+    width: var(--scrollbar-size);
+    height: var(--scrollbar-size);
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: transparent content-box;
+    border: 1px solid transparent;
+    border-radius: var(--scrollbar-size);
+  }
+  [data-scroll-bar]::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--color-text-muted) 70%, transparent);
+  }
+  [data-scroll-bar]::-webkit-scrollbar-thumb:active {
+    background-color: var(--color-text-muted);
+  }
+  ::-webkit-scrollbar-thumb:vertical {
+    min-height: var(--space-6);
+  }
 }

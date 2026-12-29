@@ -64,7 +64,7 @@
   import Settings from './lib/Settings.svelte';
   import { applyTheme, loadThemeSetting } from './lib/theme';
   import { applyPhotoSize, loadPhotoSize, PHOTO_SIZE_MAX, PHOTO_SIZE_MIN, PHOTO_SIZE_STEP } from './lib/photoSize';
-  import { tooltip } from './lib/tooltip';
+  import { tooltip, tooltipRight } from './lib/tooltip';
   import {
     NO_KEYS,
     keyedService,
@@ -973,20 +973,20 @@
 <div class="shell" class:publishing={printOpen && screen === 'map'}>
   <nav class="sidebar" aria-label="Main">
     <div class="brand">Photo Mapper</div>
-    <button class="nav" aria-current={screen === 'map' && !printOpen ? 'page' : undefined} onclick={showMap}>
+    <button class="nav" use:tooltipRight={'See your photos on the map.'} aria-current={screen === 'map' && !printOpen ? 'page' : undefined} onclick={showMap}>
       <Icon name="map" /> Map
     </button>
-    <button class="nav" aria-current={screen === 'photos' ? 'page' : undefined} onclick={showPhotos}>
+    <button class="nav" use:tooltipRight={'Add, sort and export your photos.'} aria-current={screen === 'photos' ? 'page' : undefined} onclick={showPhotos}>
       <Icon name="photos" /> Photos
     </button>
-    <button class="nav" aria-current={screen === 'drawings' ? 'page' : undefined} onclick={() => (screen = 'drawings')}>
+    <button class="nav" use:tooltipRight={'Add CAD drawings and place them.'} aria-current={screen === 'drawings' ? 'page' : undefined} onclick={() => (screen = 'drawings')}>
       <Icon name="drawing" /> Drawings
     </button>
     <button
       class="nav"
       aria-current={screen === 'map' && printOpen ? 'page' : undefined}
       disabled={printWhyNot !== null || exportStage !== null}
-      use:tooltip={printWhyNot ?? 'Make a PDF of this map.'}
+      use:tooltipRight={printWhyNot ?? 'Make a PDF of this map.'}
       onclick={() => (printOpen ? (screen = 'map') : void openPrint())}
     >
       <Icon name="publish" /> Publish
@@ -994,6 +994,7 @@
     <div class="grow"></div>
     <button
       class="nav"
+      use:tooltipRight={'Change the theme, online map and library.'}
       aria-current={screen === 'settings' ? 'page' : undefined}
       onclick={() => {
         screen = 'settings';
