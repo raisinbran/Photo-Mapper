@@ -29,6 +29,9 @@
   const gl = probeWebGl();
   const ms = (v: number) => `${v.toFixed(1)} ms`;
 
+  // Closed until asked for; open again when a speed test brings the person back here.
+  // svelte-ignore state_referenced_locally
+  let open = $state(benchRunning || bench !== null || pictureTiming !== null);
   let body = $state<HTMLElement>();
   let copied = $state<string | null>(null);
   async function copy() {
@@ -54,8 +57,7 @@
   {/if}
 {/snippet}
 
-<!-- Closed until asked for; open again when a speed test brings the person back here. -->
-<details open={benchRunning || bench !== null || pictureTiming !== null}>
+<details bind:open>
   <summary>Details for bug reports</summary>
   <div class="body" bind:this={body}>
     <dl>

@@ -37,3 +37,19 @@ test('Help shows the manual, with the bug report details under About', async ({ 
   await page.getByText('Details for bug reports', { exact: true }).click();
   await expect(page.getByRole('button', { name: 'Copy details' })).toBeVisible();
 });
+
+for (const name of ['Photos', 'Map']) {
+  test(`picking ${name} during a speed test is not undone when it ends`, async ({ page }) => {
+    await openApp(page);
+    await page.getByRole('button', { name: 'Help', exact: true }).click();
+    await page.getByText('Details for bug reports', { exact: true }).click();
+    await page.getByRole('button', { name: 'Run 5-second test' }).click();
+    const pick = page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: name, exact: true });
+    await pick.click();
+    // Longer than the test itself; the result being ready shows that it has ended.
+    await page.waitForTimeout(7000);
+    await expect(pick).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('button', { name: 'Help', exact: true }).click();
+    await expect(page.getByText(/frames: median/)).toBeVisible();
+  });
+}

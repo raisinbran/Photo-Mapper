@@ -839,7 +839,10 @@
     }
   }
 
+  /** A menu pick during a speed test: the finished test then leaves the person where they went. */
+  let leftTest = false;
   function pickPage(page: Page) {
+    leftTest = benchRunning;
     if (page === 'map') showMap();
     else if (page === 'photos') showPhotos();
     else if (page === 'publish') {
@@ -855,6 +858,7 @@
   async function runBench(returnTo: 'map' | 'help'): Promise<BenchResult | null> {
     if (benchRunning || !mapView) return null;
     benchRunning = true;
+    leftTest = false;
     try {
       screen = 'map';
       await tick();
@@ -862,7 +866,7 @@
       return bench;
     } finally {
       benchRunning = false;
-      screen = returnTo;
+      if (screen === 'map' && !leftTest) screen = returnTo;
     }
   }
 
@@ -873,6 +877,7 @@
   async function timePictures() {
     if (benchRunning || !mapView) return;
     benchRunning = true;
+    leftTest = false;
     let outcome: PictureTimingOutcome | null = null;
     try {
       screen = 'map';
@@ -883,7 +888,7 @@
     } finally {
       pictureTiming = outcome;
       benchRunning = false;
-      if (screen === 'map' && !(outcome && !outcome.ok && outcome.byPerson)) screen = 'help';
+      if (screen === 'map' && !leftTest && !(outcome && !outcome.ok && outcome.byPerson)) screen = 'help';
     }
   }
 
