@@ -999,6 +999,31 @@ fn feet(v: f64) -> String {
     figure(n, exp)
 }
 
+/// The scale written under the bar, which every scale bar carries (owner, 2026-12-29): the map's
+/// true value, so a round number where the map is at a round scale. The map is never resized to
+/// reach one (owner rule, 2026-12-27). Where the scale varies 1% or more over the map, it names the
+/// latitude it holds at.
+fn written_scale(v: &View, mpp: f64, metric: Option<u32>, unit: f64) -> String {
+    let feet_per_inch = mpp * 72.0 / FOOT_M;
+    let value = if metric.is_some() {
+        let ratio = mpp / (0.0254 / 72.0);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let n = ratio.round() as u32;
+        format!("1:{}", figure(n, 0))
+    } else if is_round_scale(feet_per_inch) {
+        format!("1\" = {}'", feet(feet_per_inch))
+    } else if unit == MILE_M {
+        format!("1\" = {} MI", feet(feet_per_inch * FOOT_M / MILE_M))
+    } else {
+        format!("1\" = {}'", feet(feet_per_inch))
+    };
+    if scale_holds(v) {
+        format!("SCALE: {value}")
+    } else {
+        format!("SCALE: {value} {}", latitude_note(v.mid_lat))
+    }
+}
+
 fn latitude_note(lat: f64) -> String {
     let rounded = (lat * 10.0).round() / 10.0;
     let hemisphere = match rounded {
@@ -1006,10 +1031,7 @@ fn latitude_note(lat: f64) -> String {
         r if r < 0.0 => " S",
         _ => "",
     };
-    format!(
-        "Scale true at latitude {:.1}\u{b0}{hemisphere}",
-        rounded.abs()
-    )
+    format!("AT LATITUDE {:.1}\u{b0}{hemisphere}", rounded.abs())
 }
 
 /// The size of the lines under the map.
@@ -1049,7 +1071,7 @@ impl Bar {
         let (unit, suffix) = match metric {
             Some(_) => (1.0, " m"),
             None if max >= MILE_M => (MILE_M, " MI"),
-            None => (FOOT_M, ""),
+            None => (FOOT_M, " FT"),
         };
         let (mult, exp) = nice_length(max / unit);
         let ticks = divisions(mult)
@@ -1063,18 +1085,7 @@ impl Bar {
             })
             .collect();
         let ground = metres((mult, exp)) * unit;
-        // A written scale is given only where one holds over the whole map and its true value is
-        // round; the map is never resized to reach one (owner rule, 2026-12-27).
-        let feet_per_inch = mpp * 72.0 / FOOT_M;
-        let exact = |n: u32| (mpp / (0.0254 / 72.0) / f64::from(n) - 1.0).abs() < 1e-4;
-        let caption = match metric {
-            _ if !scale_holds(v) => latitude_note(v.mid_lat),
-            Some(n) if exact(n) => format!("SCALE: 1:{}", figure(n, 0)),
-            None if is_round_scale(feet_per_inch) => {
-                format!("SCALE: 1\" = {}'", feet(feet_per_inch))
-            }
-            _ => String::new(),
-        };
+        let caption = written_scale(v, mpp, metric, unit);
         Bar {
             ground,
             points: ground / mpp,
@@ -2017,16 +2028,16 @@ mod tests {
         };
         let bar = Bar::new(&s, &View::new(map_frame(s.page), s.extent, 0.0));
         let figures: Vec<&str> = bar.ticks.iter().map(|t| t.1.as_str()).collect();
-        assert_eq!(figures, ["0", "20", "50", "100", "200"]);
+        assert_eq!(figures, ["0", "20", "50", "100", "200 FT"]);
         assert!((bar.ground - 200.0 * 0.3048).abs() < 1e-9);
-        // The map stays as asked, about 1" = 114', which is not round, so none is written.
-        assert_eq!(bar.caption, "");
+        // The map stays as asked; the line states its true scale.
+        assert_eq!(bar.caption, "SCALE: 1\" = 120'");
         // Each figure is outlined in white and then lettered; nothing is boxed behind them.
         let text = pdf_text(&s).0;
-        assert_eq!(text.matches("(200) Tj 0 Tr ET").count(), 1);
-        assert_eq!(text.matches("(200) Tj ET").count(), 1);
+        assert_eq!(text.matches("(200 FT) Tj 0 Tr ET").count(), 1);
+        assert_eq!(text.matches("(200 FT) Tj ET").count(), 1);
         assert!(!text.contains("latitude"));
-        assert!(!text.contains("SCALE"));
+        assert!(text.contains("SCALE: "));
         // A fixed scale is round, and written.
         s.extent = fixed_extent(0.0015, 0.0015, s.page, 240).unwrap();
         let fixed = Bar::new(&s, &View::new(map_frame(s.page), s.extent, 0.0));
@@ -2043,7 +2054,8 @@ mod tests {
             north: 45.0,
         };
         let bar = Bar::new(&s, &View::new(map_frame(s.page), s.extent, 0.0));
-        assert!(bar.caption.starts_with("Scale true at latitude"));
+        assert!(bar.caption.starts_with("SCALE: 1\" = "));
+        assert!(bar.caption.contains(" MI AT LATITUDE "));
         assert!(bar.ticks.last().unwrap().1.ends_with(" MI"));
     }
 
@@ -2144,8 +2156,8 @@ mod tests {
         assert!(![12.4, 20.04, 114.0, 12.5, 19_016.0]
             .into_iter()
             .any(is_round_scale));
-        assert_eq!(latitude_note(-0.01), "Scale true at latitude 0.0\u{b0}");
-        assert_eq!(latitude_note(37.76), "Scale true at latitude 37.8\u{b0} N");
+        assert_eq!(latitude_note(-0.01), "AT LATITUDE 0.0\u{b0}");
+        assert_eq!(latitude_note(37.76), "AT LATITUDE 37.8\u{b0} N");
         // A wide page further north gets a shorter bar for the same width of longitude.
         let mut s = scene();
         s.extent = Extent {
