@@ -454,6 +454,48 @@ pub fn underlay(
     Ok(())
 }
 
+/// The downloaded map under the last pages made, so that a change which leaves their maps alone (a
+/// title, a logo, a photo switched off) neither fetches nor stitches them again.
+#[derive(Default)]
+pub struct KeptMap(Option<(String, Vec<Jpeg>)>);
+
+impl KeptMap {
+    /// What the pages' map pictures depend on: the map, the consent it was allowed under, and
+    /// each page's area, paper and turn.
+    pub fn key(map: &str, epoch: u64, dpi: f64, scenes: &[Scene]) -> String {
+        let pages: Vec<_> = scenes
+            .iter()
+            .map(|s| (s.extent, s.page, s.bearing))
+            .collect();
+        format!("{map:?} {epoch} {dpi} {pages:?}")
+    }
+
+    /// Puts the pictures and their credit back under `scenes` when they are the ones kept.
+    pub fn put_back(&self, key: &str, scenes: &mut [Scene], credit: &str) -> bool {
+        let Some((kept, pictures)) = &self.0 else {
+            return false;
+        };
+        if kept != key || pictures.len() != scenes.len() {
+            return false;
+        }
+        for (scene, picture) in scenes.iter_mut().zip(pictures) {
+            scene.backdrop = Some(picture.clone());
+            scene.attribution.push(credit.to_string());
+        }
+        true
+    }
+
+    /// Keeps the pictures now under `scenes`, when each page has one.
+    pub fn keep(&mut self, key: String, scenes: &[Scene]) {
+        let pictures: Option<Vec<Jpeg>> = scenes.iter().map(|s| s.backdrop.clone()).collect();
+        self.0 = pictures.map(|p| (key, p));
+    }
+
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
+}
+
 /// The name a message uses for a service.
 pub fn service_name(source: Source) -> &'static str {
     match source {
@@ -791,6 +833,32 @@ mod tests {
         assert_eq!(print_layers("hybrid"), None);
         assert_eq!(credit(Source::MapTilerHybrid), credit(Source::MapTiler));
         assert_eq!(service_name(Source::EsriOutdoor), "Esri");
+    }
+
+    #[test]
+    fn kept_map_pictures_serve_the_same_maps_and_no_others() {
+        let mut first = vec![scene(town(), Paper::Letter)];
+        first[0].backdrop = Some(encode(&RgbImage::new(4, 4)).unwrap());
+        let mut kept = KeptMap::default();
+        let key = |s: &[Scene]| KeptMap::key("esri", 1, 200.0, s);
+        kept.keep(key(&first), &first);
+
+        // Another title is the same map.
+        let mut again = vec![scene(town(), Paper::Letter)];
+        again[0].title = "Another".into();
+        assert!(kept.put_back(&key(&again), &mut again, "Credit"));
+        assert_eq!(again[0].backdrop, first[0].backdrop);
+        assert_eq!(again[0].attribution, ["Credit"]);
+
+        // Another paper, another consent or another map is not.
+        let mut other = vec![scene(town(), Paper::A4)];
+        assert!(!kept.put_back(&key(&other), &mut other, "Credit"));
+        assert!(other[0].backdrop.is_none());
+        let mut later = vec![scene(town(), Paper::Letter)];
+        let other_key = KeptMap::key("esri", 2, 200.0, &later);
+        assert!(!kept.put_back(&other_key, &mut later, "Credit"));
+        kept.clear();
+        assert!(!kept.put_back(&key(&later), &mut later, "Credit"));
     }
 
     #[test]

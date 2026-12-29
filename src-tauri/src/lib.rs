@@ -151,6 +151,8 @@ struct AppState {
     /// The page last composed for printing and its number. Saving writes exactly these bytes,
     /// and only while they are still the page the window last previewed.
     print_page: Mutex<PrintSlot>,
+    /// The downloaded map under the last pages made, reused while their maps stay the same.
+    kept_map: Mutex<print::imagery::KeptMap>,
     /// True while a page is being made or saved. Only one of either runs at a time (see
     /// `print_admit`).
     print_busy: AtomicBool,
@@ -792,6 +794,11 @@ async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         // Through every source's client, so tiles still downloading are not saved afterwards.
+        state
+            .kept_map
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         state.tiles.clear_all().map_err(|e| e.to_string())
     })
     .await
@@ -1130,6 +1137,16 @@ fn add_imagery(
             imagery::credit(labels.unwrap_or(source)).to_string(),
         ),
     };
+    let key = imagery::KeptMap::key(
+        &format!("{source:?} {labels:?} {custom_id:?}"),
+        epoch,
+        dpi,
+        &draft.scenes,
+    );
+    let kept = || state.kept_map.lock().unwrap_or_else(|e| e.into_inner());
+    if kept().put_back(&key, &mut draft.scenes, &credit) {
+        return Ok(());
+    }
     let tiles = PrintTiles {
         client: client.map_err(|e| e.to_string())?,
         source,
@@ -1157,6 +1174,7 @@ fn add_imagery(
         imagery::file_tiles(source),
         meter,
     )?;
+    kept().keep(key, &draft.scenes);
     Ok(())
 }
 
@@ -2256,6 +2274,7 @@ pub fn run() {
                 export: Mutex::new(None),
                 export_pending: Mutex::new(None),
                 print_page: Mutex::new(PrintSlot::default()),
+                kept_map: Mutex::new(Default::default()),
                 print_busy: AtomicBool::new(false),
                 google_print: Mutex::new(None),
                 google_sessions: std::sync::atomic::AtomicU64::new(0),

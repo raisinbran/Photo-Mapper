@@ -50,6 +50,8 @@ Another planning agent (Claude Duet) summarised these from the project chat, and
 - A Google file takes at most 600 pictures, so large pages reach the limit sooner, and imagery gets less sharp on large sheets.
 - Google's embedded map is not known to support rotation on screen; how a rotated Google page is made is untested.
 
+- The preview does not remake the map for text and logo changes (owner, 2026-12-29): "why does changing anything in the print preview not actually involved with the map, such as changing the title or changing the logo, cause the entire map to have to re-render? don't like that. adds friction to the printing process."
+
 ## Workflow
 
 Print / Save as PDF on Map opens a Scribe-style local print preview. Choose Current view (snapshot of actual visible map extent, excluding application chrome/right-hand list) or Select area (draw or adjust a rectangular print frame). Do not change the live map simply to preview. Fit the entire selected geographic extent within the printable page while maintaining aspect ratio; use padding where necessary. If a scale/aspect-ratio change would crop or alter the extent, show the change and obtain explicit confirmation. Keep preview stable until deliberately refreshed.

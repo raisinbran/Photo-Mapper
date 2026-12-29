@@ -133,6 +133,9 @@ export const PREVIEW_FAILED = 'The preview could not be shown.';
 /** How long the settings and the map must stay unchanged before the live preview is made again. */
 export const PREVIEW_DELAY_MS = 500;
 
+/** A change that leaves the map alone says it is updating only after this long. */
+export const SLOW_MS = 1500;
+
 /** Longitudes and latitudes closer than this (about 0.1 mm) are the same view. */
 const SAME_DEG = 1e-9;
 

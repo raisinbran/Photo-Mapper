@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick, type Snippet } from 'svelte';
+  import { onDestroy, tick, untrack, type Snippet } from 'svelte';
   import { api, type PrintPreview, type PrintRequest, type PrintSaved } from './api';
   import {
     canSavePreview,
@@ -12,6 +12,7 @@
     PRINT_TEXT_MAX,
     previewLine,
     savedLines,
+    SLOW_MS,
     steady,
     type PreviewImage,
     type PrintSettings,
@@ -93,6 +94,12 @@
   /** The page being composed: how far it is, and since when. */
   let job = $state.raw<{ startedAt: number; progress: JobProgress | null } | null>(null);
   const capturing = $derived(captureNote !== null);
+  /**
+   * The change being made leaves the map as it is (a title, a logo, a photo switched off), so the
+   * page stays in view with no Updating card, unless it takes long.
+   */
+  let sameMap = $state(false);
+  let slow = $state(false);
   let saved = $state.raw<PrintSaved | null>(null);
   /** Why there is no page for the settings and the map as they are now. */
   let error = $state<string | null>(null);
@@ -128,21 +135,44 @@
     return r.extent !== page.extent || r.bearing !== page.bearing;
   }
 
-  // The preview is an SVG drawn from the PDF itself; an <img> shows it without running anything in it.
+  // The preview is an SVG drawn from the PDF itself; an <img> shows it without running anything in
+  // it. A new one is decoded before it takes the old one's place, so the page does not blink.
   $effect(() => {
     if (!preview) return;
     const url = URL.createObjectURL(new Blob([preview.svg], { type: 'image/svg+xml' }));
+    let current = true;
+    const show = () => {
+      if (!current || untrack(() => imageUrl) === url) return;
+      image = 'loading';
+      imageUrl = url;
+    };
     image = 'loading';
-    imageUrl = url;
+    const next = new Image();
+    next.src = url;
+    // A picture that cannot be decoded is shown all the same, so that its failure is said.
+    if (next.decode) next.decode().then(show, show);
+    else show();
     return () => {
+      current = false;
       URL.revokeObjectURL(url);
-      imageUrl = null;
+    };
+  });
+
+  $effect(() => {
+    if (!sameMap) return;
+    const timer = setTimeout(() => (slow = true), SLOW_MS);
+    return () => {
+      clearTimeout(timer);
+      slow = false;
     };
   });
 
   $effect(() => {
     const now = request();
-    offView = made !== null && typeof now !== 'string' && moved(now, made);
+    // Kept in a local: reading `offView` here would run this again when a finished page clears it.
+    const away = made !== null && typeof now !== 'string' && moved(now, made);
+    offView = away;
+    sameMap = made !== null && typeof now !== 'string' && !away && captureKey(steady(now, made)) === captureKey(made);
     stale = true;
     clearTimeout(timer);
     timer = setTimeout(update, opened ? PREVIEW_DELAY_MS : 0);
@@ -224,6 +254,7 @@
             return;
           }
         }
+        sameMap = false;
         error = null;
         const after = request();
         offView = typeof after !== 'string' && moved(after, r);
@@ -243,6 +274,8 @@
   function noPage(r: PrintRequest, e: unknown) {
     captured = null;
     preview = null;
+    imageUrl = null;
+    sameMap = false;
     made = null;
     failed = r;
     failedWhy = `${e}`;
@@ -254,6 +287,7 @@
     failed = null;
     error = null;
     preview = null;
+    imageUrl = null;
     made = null;
     void update();
   }
@@ -390,7 +424,7 @@
         onerror={() => (image = 'failed')}
       />
     {/if}
-    {#if stage !== 'done' && error === null && (stale || making || job)}
+    {#if stage !== 'done' && error === null && (stale || making || job) && (!sameMap || slow || captureNote !== null)}
       <div class="pub-updating">
         {#key job?.startedAt}
           <JobProgressRow
