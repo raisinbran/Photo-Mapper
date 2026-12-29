@@ -160,9 +160,6 @@
     color: var(--color-text-muted);
     text-align: start;
   }
-  .row:hover {
-    background: var(--color-card-inset);
-  }
   .row[aria-current='true'] {
     background: var(--color-page);
     color: var(--color-text);

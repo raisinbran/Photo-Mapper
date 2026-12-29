@@ -11,6 +11,8 @@ export const ICONS = {
   help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-2.5-11.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.6v.3M12 17h.01',
   chevronLeft: 'M15 6l-6 6 6 6',
   chevronRight: 'M9 6l6 6-6 6',
+  turnLeft: 'M4 4v6h6M4.5 10a8 8 0 1 1-.4 4',
+  turnRight: 'M20 4v6h-6M19.5 10a8 8 0 1 0 .4 4',
 } as const;
 
 export type IconName = keyof typeof ICONS;

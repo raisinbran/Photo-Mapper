@@ -128,6 +128,11 @@
     background: var(--color-control);
     cursor: pointer;
   }
+  .row > button[aria-pressed='true'] {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+    font-weight: 600;
+  }
   button:disabled {
     opacity: 0.6;
     cursor: default;

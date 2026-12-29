@@ -148,9 +148,6 @@
     background: var(--color-card-inset);
     color: var(--color-text);
   }
-  .button:hover:not(:disabled) {
-    background: var(--color-surface-hover);
-  }
   .button:disabled {
     opacity: 0.6;
   }

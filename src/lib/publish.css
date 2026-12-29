@@ -111,7 +111,14 @@
   font-size: var(--text-sm);
   color: var(--color-text-muted);
 }
+.pub-tools > span {
+  display: flex;
+  pointer-events: auto;
+}
 .pub-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: var(--control-height);
   min-width: var(--control-height);
   padding: 0 var(--space-3);

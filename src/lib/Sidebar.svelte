@@ -140,9 +140,6 @@
     white-space: nowrap;
     cursor: pointer;
   }
-  .nav:hover:not(:disabled) {
-    background: var(--color-surface-hover);
-  }
   .nav[aria-current='page'] {
     background: var(--color-surface-selected);
     color: var(--color-text);
