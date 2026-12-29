@@ -16,7 +16,6 @@
   import MapControls from './MapControls.svelte';
   import { wrapBearing } from './turn';
   import { percentile, pointBounds, type Bounds, type Located } from './geo';
-  import StackPopover from './StackPopover.svelte';
   import MapCredit from './MapCredit.svelte';
   import { api } from './api';
   import { ThumbCache } from './thumbCache';
@@ -52,6 +51,10 @@
     frame: Located[];
     selectedId: number | null;
     onselect: (id: number) => void;
+    /** A click on a pin: all the photos it stands for, and the one in front. */
+    onpin: (ids: number[], lead: number) => void;
+    /** A click on the map beside every pin. */
+    onbaremap: () => void;
     onbounds: (b: Bounds) => void;
     /** The camera has started to move; `onbounds` follows when it stops. */
     onmoving?: () => void;
@@ -86,7 +89,7 @@
     /** Accessible name, such as "Map of photos". */
     label: string;
   };
-  let { points, frame, selectedId, onselect, onbounds, onmoving, onready, onstart, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label, pinScale = 1, active = true, turnable = true }: Props =
+  let { points, frame, selectedId, onselect, onpin, onbaremap, onbounds, onmoving, onready, onstart, scope, basemap, onbasemap, custom, keys, keyVersion = 0, drawings, label, pinScale = 1, active = true, turnable = true }: Props =
     $props();
   const online = $derived(scope !== 'off');
   /** The map on screen: the pick, or the street map while only that is agreed to. */
@@ -396,13 +399,10 @@
       linkProblem = 'Could not open the web browser.';
     }
   }
-  /** Photos drawn on top of each other, listed so each stays reachable. */
-  let stack = $state<{ items: Located[]; x: number; y: number; below: boolean; aim: number } | null>(null);
   /** How long a move to a photo or a group takes. */
   const MOVE_MS = 500;
   // Room for a picture on every pin in sight.
   const thumbs = new ThumbCache((id) => api.thumbnail(id), 600);
-  const POPOVER_HALF = 150;
   /** A pin's picture with its frame, in rem at size 1, and the pointer under it in px. */
   const PIN_REM = 3.5;
   /** How long a pin takes to fade away, as its CSS transition does; timed from Photos on a Mac. */
@@ -418,26 +418,27 @@
   /** Where the pointer went down, to tell a click on a pin from a drag that starts on one. */
   let pressedAt: { x: number; y: number } | null = null;
 
-  /** A single photo is selected; several are zoomed apart, or listed when no zoom would part them. */
+  /** A click picks the pin and hands over its photos; the map stays where it is (owner, 2026-12-29). */
   function openPin(id: number) {
     const pin = pinLayer.pin(id);
     if (!map || !pin) return;
     spotDismissed = false;
-    if (pin.members.length === 1) {
-      onselect(id);
-      return;
-    }
-    const zoom = splitZoom(pin.members, { zoom: map.getZoom(), bearing: map.getBearing(), size: pinSize() }, map.getMaxZoom());
-    if (zoom === null) {
-      openStack(pin);
-      return;
-    }
+    onpin(pin.members.map((p) => p.id), id);
+  }
+
+  /** A double click zooms in: far enough to part a pin's photos, where zooming can. */
+  function zoomToPin(id: number) {
+    const pin = pinLayer.pin(id);
+    if (!map || !pin) return;
+    const split = pin.members.length > 1
+      ? splitZoom(pin.members, { zoom: map.getZoom(), bearing: map.getBearing(), size: pinSize() }, map.getMaxZoom())
+      : null;
     const lons = pin.members.map((p) => nearestCopy(p.lon, pin.lon));
     const lats = pin.members.map((p) => p.lat);
     personMoves();
     map.easeTo({
       center: [(Math.min(...lons) + Math.max(...lons)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2],
-      zoom,
+      zoom: split ?? Math.min(map.getMaxZoom(), Math.max(map.getZoom() + 2, 17)),
       duration: MOVE_MS,
     });
   }
@@ -460,8 +461,12 @@
         // The map's own click handling must not also run for this click.
         e.stopPropagation();
         if (pressedAt && Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) > 4) return;
-        openPin(id);
+        // The second click of a double click: the first has picked the pin already.
+        if (e.detail > 1) zoomToPin(id);
+        else openPin(id);
       });
+      // Kept from the map, whose own double click would zoom a second time.
+      entry.el.addEventListener('dblclick', (e) => e.stopPropagation());
       entry.marker = new Marker({ element: entry.el, anchor: 'bottom' }).setLngLat([pin.lon, pin.lat]).addTo(map!);
       fill(entry, pin);
       return entry;
@@ -729,24 +734,6 @@
     onbounds({ ...box, quad });
   }
 
-  /** Lists a pin's photos, when zooming cannot part them. */
-  function openStack(pin: Pin) {
-    if (!map) return;
-    const { x, y: tipY } = map.project([nearestCopy(pin.lon, map.getCenter().lng), pin.lat]);
-    const w = container.clientWidth;
-    // Keep the popover inside the map: nudge it sideways, and open below a pin near the top.
-    const cardX = Math.min(Math.max(x, POPOVER_HALF), w - POPOVER_HALF);
-    const below = tipY - pinHeight() < Math.min(pin.members.length * 64 + 40, 320) + 20;
-    stack = { items: pin.members, x: cardX, y: below ? tipY : tipY - pinHeight(), below, aim: x - cardX };
-  }
-
-  /** Closes the stack and returns focus to the map, so keyboard users are not left behind. */
-  function closeStack() {
-    if (!stack) return;
-    stack = null;
-    map?.getCanvas().focus();
-  }
-
   onMount(() => {
     // The map is made again when the library changes (the sample points give way to imported
     // photos), so its readiness is also timed from here, not only from page start.
@@ -814,10 +801,7 @@
       emitBounds();
       m.once('idle', () => onready(performance.now(), pinLayer.shown.length, startedMs));
     });
-    m.on('movestart', () => {
-      onmoving?.();
-      stack = null;
-    });
+    m.on('movestart', () => onmoving?.());
     m.on('moveend', () => {
       // First, before any picture is put back: the picture timing test measures from here.
       lastStopAt = performance.now();
@@ -828,12 +812,11 @@
     });
     // A pin's own click stops before it gets here.
     m.on('click', () => {
-      closeStack();
+      onbaremap();
       spotDismissed = true;
       clearSpot();
     });
     m.on('resize', () => {
-      closeStack();
       if (loaded) {
         updatePins();
         loadPinPictures();
@@ -867,7 +850,6 @@
   const initialFrame = untrack(() => frame);
   $effect(() => {
     if (!loaded) return;
-    stack = null;
     pictureRun?.stop('The photos changed while the test was running.');
     markerLoader.forgetMissing();
     void points;
@@ -902,11 +884,10 @@
     if (box && map) fitBox(box);
   });
 
-  // A new size closes the open cards, which were placed for the old one, and lays the pins out again.
+  // A new size lays the pins out again.
   $effect(() => {
     void pinScale;
     untrack(() => {
-      stack = null;
       // The page's own size for a pin is set before the layout reads it.
       container?.style.setProperty('--pin-scale', String(pinScale));
       if (loaded) updatePins();
@@ -921,12 +902,6 @@
   $effect(() => {
     if (!active) markerLoader.stop();
     else if (loaded) untrack(loadPinPictures);
-  });
-
-  // A selection made elsewhere (the list) leaves the popover describing stale content.
-  $effect(() => {
-    void selectedId;
-    untrack(() => (stack = null));
   });
 
   // The selected photo leads the layout, so it has a pin of its own at its own place.
@@ -1299,21 +1274,6 @@
     {/if}
   </div>
   {/if}
-{/if}
-{#if stack}
-  <StackPopover
-    items={stack.items}
-    x={stack.x}
-    y={stack.y}
-    {selectedId}
-    below={stack.below}
-    aim={stack.aim}
-    onpick={(id) => {
-      onselect(id);
-      closeStack();
-    }}
-    onclose={closeStack}
-  />
 {/if}
 {#if failure}
   <div class="failure" role="alert">

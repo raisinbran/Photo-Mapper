@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
+  import { scale } from 'svelte/transition';
   import type { SvelteSet } from 'svelte/reactivity';
   import { api, type Point } from './api';
   import { inBackground } from './background';
@@ -74,12 +75,35 @@
     }
   }
 
+  // Rows shrink away, grow back and slide up when the list's photos change (owner, 2026-12-29),
+  // and never merely because it scrolls.
+  const MOTION_MS = 250;
+  let moving = $state(false);
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  let listed: string | undefined;
+  const canMove = () =>
+    typeof Element.prototype.animate === 'function' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  $effect.pre(() => {
+    const ids = items.map((a) => a.id).join();
+    untrack(() => {
+      if (listed !== undefined && ids !== listed && canMove()) {
+        moving = true;
+        clearTimeout(settle);
+        settle = setTimeout(() => (moving = false), MOTION_MS + 50);
+      }
+      listed = ids;
+    });
+  });
+  onDestroy(() => clearTimeout(settle));
+  const motion = () => ({ start: 0.8, duration: moving ? MOTION_MS : 0 });
+
   const where = (a: Point) =>
     a.lat === null || a.lon === null ? 'No location' : `${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}`;
 </script>
 
 <div
   class="viewport"
+  class:moving
   bind:this={viewport}
   bind:clientHeight={height}
   onscroll={() => (scrollTop = viewport.scrollTop)}
@@ -96,6 +120,8 @@
       <div
         id="point-{a.id}"
         class="row"
+        in:scale={motion()}
+        out:scale={motion()}
         class:selected={a.id === selectedId}
         style:top="{(first + k) * ROW}px"
         style:height="{ROW}px"
@@ -167,6 +193,9 @@
     gap: var(--space-2);
     cursor: pointer;
     line-height: 1.25;
+  }
+  .moving .row {
+    transition: top 250ms ease;
   }
   .row input,
   .nobox {

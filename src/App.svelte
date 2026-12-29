@@ -60,6 +60,7 @@
   import MapView from './lib/MapView.svelte';
   import { captureGoogle, needsCapture } from './lib/googleCapture';
   import PhotoPreview from './lib/PhotoPreview.svelte';
+  import PhotoViewer from './lib/PhotoViewer.svelte';
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
   import { applyTheme, loadThemeSetting } from './lib/theme';
@@ -96,6 +97,10 @@
   const flagPending = new SvelteSet<number>();
   const flagger = createFlagger(flagged, flagPending, (id, on) => api.setFlag(source, id, on));
   let selectedId = $state<number | null>(null);
+  /** The photos of the pin clicked on the map, which narrow the list to them; null for all. */
+  let pinIds = $state<number[] | null>(null);
+  /** The selected photo is shown large over the map. */
+  let viewing = $state(false);
   let bounds = $state<Bounds | null>(null);
   let scope = $state<Scope>(localStorage.getItem('pm.scope') === 'view' ? 'view' : 'all');
   let filters = $state<Filters>({ ...noFilters });
@@ -229,6 +234,23 @@
   const visible = $derived(listed(sorted, scope, framed.length > 0 ? bounds : null));
   const visibleIds = $derived(visible.map((p) => p.id));
   const selected = $derived(points.find((a) => a.id === selectedId) ?? null);
+  const inList = $derived.by(() => {
+    if (printOpen || !pinIds) return visible;
+    const ids = new Set(pinIds);
+    return visible.filter((p) => ids.has(p.id));
+  });
+  // Putting the pin's photo down, or picking one from elsewhere, brings the whole list back.
+  $effect(() => {
+    if (pinIds && (selectedId === null || !pinIds.includes(selectedId))) pinIds = null;
+  });
+  $effect(() => {
+    if (!selected || screen !== 'map' || printOpen) viewing = false;
+  });
+  function stepViewer(delta: number) {
+    const at = inList.findIndex((p) => p.id === selectedId);
+    const next = inList[(at + delta + inList.length) % inList.length];
+    if (next) selectedId = next.id;
+  }
   const fixtures = $derived(source === 'fixtures');
   const listName = $derived(fixtures ? 'Fixture points' : 'Photos');
   const offMap = $derived(counts && !fixtures ? offMapLine(counts) : null);
@@ -1020,6 +1042,17 @@
             </div>
           </div>
         {/if}
+        {#if viewing && selected}
+          <PhotoViewer
+            photo={selected}
+            onstep={stepViewer}
+            onshow={(id) => {
+              viewing = false;
+              mapView?.flyTo(id);
+            }}
+            onclose={() => (viewing = false)}
+          />
+        {/if}
         <div
           class="map-holder"
           style={printLayout ? boxStyle(printLayout.map) : ''}
@@ -1040,6 +1073,11 @@
               label={`Map of ${listName.toLowerCase()}`}
             {selectedId}
               onselect={(id) => (selectedId = id)}
+              onpin={(ids, lead) => {
+                selectedId = lead;
+                pinIds = ids;
+              }}
+              onbaremap={() => (pinIds = null)}
               onbounds={(b) => {
                 bounds = b;
                 mapMoving = false;
@@ -1194,7 +1232,7 @@
             {/if}
           </div>
           <div class="count-row">
-            <p class="hint count">{visible.length} of {points.length} shown</p>
+            <p class="hint count">{inList.length} of {points.length} shown</p>
           </div>
           {#if printOpen && plottable.length > 0}
             <div class="page-tools">
@@ -1216,7 +1254,9 @@
         {#if !printOpen && selected}
           <div class="chosen">
             {#if !fixtures}
-              <PhotoPreview id={selected.id} rev={selected.rev} label={selected.label} />
+              <button class="enlarge" aria-label="View {selected.label} larger" use:tooltip={'View larger'} onclick={() => (viewing = true)}>
+                <PhotoPreview id={selected.id} rev={selected.rev} label={selected.label} />
+              </button>
             {/if}
             <div class="selection" aria-live="polite">
               <span class="sel-label">{selected.label}</span>
@@ -1235,9 +1275,15 @@
         {/if}
         <!-- Outside the header, which scrolls and gives up height to the list: the note keeps its whole height. -->
         <InterruptedExportNote found={info?.interruptedExport ?? null} />
-        {#if visible.length > 0}
+        {#if pinIds && !printOpen}
+          <div class="pin-head">
+            <span class="hint">{inList.length} {inList.length === 1 ? 'photo' : 'photos'} at this pin</span>
+            <button onclick={() => (pinIds = null)}>All photos</button>
+          </div>
+        {/if}
+        {#if inList.length > 0}
           <PointList
-            items={visible}
+            items={inList}
             {flagged}
             {selectedId}
             onselect={(id) => (selectedId = id)}
@@ -1586,7 +1632,8 @@
     align-items: center;
     gap: var(--space-2);
   }
-  .page-tools button {
+  .page-tools button,
+  .pin-head button {
     height: var(--control-height);
     padding: 0 var(--space-3);
     border: none;
@@ -1617,6 +1664,21 @@
   .map-card {
     position: relative;
     overflow: hidden;
+  }
+  .enlarge {
+    display: block;
+    width: 100%;
+    flex-shrink: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: zoom-in;
+  }
+  .pin-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
   }
   .photo-size {
     position: absolute;
