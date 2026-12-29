@@ -57,7 +57,7 @@ At 1000×720 and at 960×600, Light, then Dark:
 
 ## 4. Map readiness after an import (#228, #219)
 
-- Fresh test library. Settings > Diagnostics: record "Map usable after".
+- Fresh test library. Help > About > Details for bug reports: record "Map usable after".
 - Import the `town-1000` set, online maps off. While it runs, try to pan the map and switch to Settings and back: record whether the window responds.
 - After the import, read "Map usable after" again, word for word. Both numbers should show; the "after the map started" number should be about a second, not about a minute.
 - Quit, relaunch on the same library, read it again.

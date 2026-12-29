@@ -54,7 +54,7 @@ Set the window's client area to 1000×720, then 960×600 (use `SetWindowPos` and
 
 ## 4. Map readiness after an import (#228, #219)
 
-- Fresh test library. Settings > Diagnostics: record "Map usable after".
+- Fresh test library. Help > About > Details for bug reports: record "Map usable after".
 - Import the `town-1000` set. While it runs, try to pan the map and switch to Settings and back: record whether the window responds.
 - After the import, read "Map usable after" again, word for word. Both numbers should show; the "after the map started" number should be about a second, not about a minute.
 - Quit, relaunch on the same library, read it again.
@@ -142,7 +142,7 @@ After a small move of the map the app draws the preview from the pictures of Goo
 
 ## 8. Installed app and notices (R18)
 
-- Run the NSIS setup from step 1.4 for the current user. Record each screen's words. Launch the installed app once from the Start menu with `PHOTO_MAPPER_PROFILE` set to a new empty folder under `%TEMP%` (set it for that launch only), check Settings > About, then quit it.
+- Run the NSIS setup from step 1.4 for the current user. Record each screen's words. Launch the installed app once from the Start menu with `PHOTO_MAPPER_PROFILE` set to a new empty folder under `%TEMP%` (set it for that launch only), check Help > About, then quit it.
 - In the install folder: `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY_LICENSES.txt` are both there; record their SHA-256 and compare with the same files in the checkout. Both must match.
 - Extract the MSI (`msiexec /a <msi> /qn TARGETDIR=<new empty folder under %TEMP%>`) and compare the same two files.
 - Uninstall from Settings > Apps. Record what is left behind in the install folder.

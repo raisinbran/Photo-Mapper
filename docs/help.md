@@ -188,13 +188,17 @@ Like publishing several sheets at once from a CAD program, you can save named ar
 
 An area can be turned: drag the round handle above the chosen frame (hold Shift for 5° steps), type **Turn (degrees)** in its settings, or press **[** or **]** with its name focused. Its sheet is published turned the same way, with the north arrow showing where north is; the key page stays north up. Google's map can't be turned. Frames show only while the map itself faces north and is flat; **Turn north-up** puts it back. Each sheet shows the photos and drawings the map shows now (with the current filters) that fall inside its area, printed the same way as a single page. A set publishes at most 50 areas at once and holds at most 100. Photos and drawings are checked when the pages are made; if you change the filters, drawings or map while looking at the pages, the preview closes and you make them again. If an included area is edited, added, removed, left out or moved after the preview, the app refuses to save; make the pages again. See [Print to PDF: known limits](print-limits.md).
 
+## The left menu
+
+The button at the foot of the left menu shrinks it to icons and opens it again. No button moves when it does. In a narrow window the menu shrinks by itself.
+
 ## Check the version
 
-**Settings > About** shows the app's version, how many changes have been added since that version and the short id of the commit it was built from (for example `0.8.1 + 3 changes (abc1234)`), the date of the last update it was built from, the author and where the third-party licences are listed. Quote the whole version line when you report a problem.
+**Help > About** shows the app's version, how many changes have been added since that version and the short id of the commit it was built from (for example `0.8.1 + 3 changes (abc1234)`), the date of the last update it was built from, the author and where the third-party licences are listed. Quote the whole version line when you report a problem.
 
 ## Time the map
 
-**Settings > Diagnostics** has two timing tests for performance reports. **Run 5-second test** moves the map along a fixed path around the world and reports frame times.
+**Help > About > Details for bug reports** shows what a bug report needs, with a **Copy details** button, and has two timing tests for performance reports. **Run 5-second test** moves the map along a fixed path around the world and reports frame times.
 
 **Time pictures here** makes short moves around the map's current view. After each stop it reports how long it took from the moment the map said it had stopped until every small photo picture chosen for the new view was on the map with its image decoded, as seen on a later animation frame. It cannot see the exact moment the screen shows that frame, and if the map stops drawing frames the test stops with no result. Stops are split by whether the map pictures asked for any preview during the stop; a stop with no new request usually means its previews were in memory, but a request started earlier can still be finishing. Stops not ready within 3 seconds, stops with no photo to picture and stops where no chosen photo had a preview are counted separately, not timed. Frame times are taken during every move, the first round included. It is not the hover check (pointing at a photo until its larger preview shows), which is measured separately. Before running it, zoom to an area where pictures show above the photo dots, and leave the map alone while it runs: touching or moving the map (including from the photo list or an area), leaving the map screen, a change to the photos or a preview card opening stops it with no result. The first round of moves is not counted. Both tests put the map back where it was, except when you moved the map yourself.
 

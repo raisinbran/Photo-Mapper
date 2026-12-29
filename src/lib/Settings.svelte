@@ -1,17 +1,12 @@
 <script lang="ts">
-  import { getVersion as maplibreVersion } from 'maplibre-gl';
-  import { AUTHOR, COPYRIGHT, versionLine } from './about';
   import type { AppInfo } from './api';
   import type { CustomImagery, KeyedService, MapKeys } from './online';
   import type { BackupState } from './backupJob';
   import { restoreLines, type RestoreView } from './restoreJob';
   import { emptyLine, rootLine, type RelinkView } from './relinkJob';
   import type { ThemeSetting } from './theme';
-  import type { PictureTimingOutcome, Timings } from './pictureBench';
-  import { readyText } from './readyText';
   import { DATE_FORMATS, dateFormats, formatDate, setDateFormat, type DateFormat } from './dates.svelte';
 
-  type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
   type Props = {
     theme: ThemeSetting;
     info: AppInfo | null;
@@ -59,16 +54,8 @@
     ondiscardrestore: () => void;
     /** One sentence describing what the library holds. */
     contents: string;
-    readyMs: number | null;
-    /** When the map shown now was made, in ms from page start. */
-    readyStartMs?: number | null;
-    bench: BenchResult | null;
-    benchRunning: boolean;
-    onrunbench: () => void;
-    pictureTiming: PictureTimingOutcome | null;
-    ontimepictures: () => void;
   };
-  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, keys, keyError, keyLeftover = null, keyBusy, onsavekey, onremovekey, onclearleftover = () => {}, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents, readyMs, readyStartMs = null, bench, benchRunning, onrunbench, pictureTiming, ontimepictures }: Props =
+  let { theme = $bindable(), info, online, streetOnly, onsetonline, onlineError, custom, customError, customBusy, onsavecustom, onremovecustom, keys, keyError, keyLeftover = null, keyBusy, onsavekey, onremovekey, onclearleftover = () => {}, onclearcache, backup, onbackup, restore, relink, onrelink, canrelink, canbackup, canchooserestore, onchooserestore, ondiscardrestore, contents }: Props =
     $props();
 
   const EXAMPLE = 'https://tiles.example.com/{z}/{x}/{y}.jpg';
@@ -94,21 +81,10 @@
     if (await onsavekey(id, keyText[id])) keyText[id] = '';
   }
 
-  function probeWebGl() {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return { webgl2: false, renderer: 'not available' };
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const renderer = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-    return { webgl2: true, renderer: String(renderer) };
-  }
-  const gl = probeWebGl();
-
   const GROUPS = [
     { id: 'appearance', label: 'Appearance' },
     { id: 'online', label: 'Online map' },
     { id: 'library', label: 'Library' },
-    { id: 'diagnostics', label: 'Diagnostics' },
-    { id: 'about', label: 'About' },
   ];
   let active = $state(GROUPS[0].id);
   let scroller = $state<HTMLElement | null>(null);
@@ -173,8 +149,6 @@
       clearing = false;
     }
   }
-
-  const ms = (v: number) => `${v.toFixed(1)} ms`;
 </script>
 
 <div class="split">
@@ -402,78 +376,6 @@
     </div>
   </section>
 
-  {#snippet timed(label: string, t: Timings)}
-    {#if t.stops > 0}
-      {label}: median {ms(t.p50Ms)}, 95th percentile {ms(t.p95Ms)}, slowest {ms(t.maxMs)}, over
-      {t.stops} stops.
-    {:else}
-      {label}: no stops.
-    {/if}
-  {/snippet}
-
-  <section class="card" aria-labelledby="diagnostics">
-    <h2 id="diagnostics">Diagnostics</h2>
-    <dl>
-      <dt>Version</dt>
-      <dd>{info?.appVersion ?? '-'}, MapLibre {maplibreVersion()}</dd>
-      <dt>WebGL2</dt>
-      <dd>{gl.webgl2 ? 'Available' : 'Not available'} ({gl.renderer})</dd>
-      <dt>Web view</dt>
-      <dd class="mono">{navigator.userAgent}</dd>
-      <dt>Map usable after</dt>
-      <dd>{readyText(readyMs, readyStartMs)}</dd>
-      <dt>Pan and zoom test</dt>
-      <dd>
-        {#if bench}
-          {bench.frames} frames: median {ms(bench.p50Ms)}, 95th percentile {ms(bench.p95Ms)},
-          slowest {ms(bench.maxMs)}
-        {:else}
-          Not run
-        {/if}
-      </dd>
-      <dt>Map pictures test</dt>
-      <dd>
-        {#if !pictureTiming}
-          Not run
-        {:else if !pictureTiming.ok}
-          Stopped with no result. {pictureTiming.reason}
-        {:else}
-          {@render timed('No new preview requests', pictureTiming.fromMemory)}
-          {@render timed('Previews requested during the stop', pictureTiming.loaded)}
-          Over {pictureTiming.stops} stops (up to {pictureTiming.mostPictures} pictures):
-          {pictureTiming.timedOut} not ready within 3 seconds, {pictureTiming.noPictures} with no
-          photo to picture, {pictureTiming.allMissing} where no chosen photo had a preview{#if pictureTiming.withMissing > 0},
-            {pictureTiming.withMissing} timed without a picture that has no preview{/if}. Moving (every
-          round): {pictureTiming.frames} frames, median {ms(pictureTiming.frameP50Ms)}, 95th percentile
-          {ms(pictureTiming.frameP95Ms)}.
-        {/if}
-      </dd>
-    </dl>
-    <div class="actions">
-      <button class="button" onclick={onrunbench} disabled={benchRunning || readyMs === null}>
-        {benchRunning ? 'Running…' : 'Run 5-second test'}
-      </button>
-      <button class="button" onclick={ontimepictures} disabled={benchRunning || readyMs === null}>
-        Time pictures here
-      </button>
-    </div>
-  </section>
-
-  <section class="card" aria-labelledby="about">
-    <h2 id="about">About</h2>
-    <p>{versionLine(info?.appVersion)}</p>
-    <p class="note">{COPYRIGHT}.</p>
-    <p class="note">
-      Not for distribution or unauthorized use. Authorized only for its owner, {AUTHOR}.
-    </p>
-    <p class="note">
-      Your library stays on this computer. The app does not send your photos or their details.
-    </p>
-    <p class="note">
-      Open-source licences are in THIRD_PARTY_NOTICES.md and THIRD_PARTY_LICENSES.txt, installed
-      with the app.
-    </p>
-  </section>
   </div>
 </div>
 
@@ -636,11 +538,6 @@
   }
   dd {
     margin: 0;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
   }
   .mono {
     font-family: var(--font-mono);
