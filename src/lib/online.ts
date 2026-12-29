@@ -458,9 +458,9 @@ export type EmbedView = { src: string; lat: number; lng: number; zoom: number };
 /**
  * The grid, in the app's map pixels at the page's zoom, that the centre sent to Google is rounded
  * to (owner decision, 2026-12-19). At zoom 19 a cell is about 19 m at the equator, and twice that
- * for each step out. The app's map stays where the person put it; inside Google's page the map is
- * shifted to match (`src-tauri/google-frame.js`), and the page's size never depends on where in the
- * cell the view is.
+ * for each step out. The app's map stays where the person put it; the frame with Google's map is
+ * shifted to match, outside Google's page, and the page is told nothing of the shift and has a size
+ * that never depends on where in the cell the view is.
  */
 export const EMBED_GRID = 128;
 

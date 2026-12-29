@@ -108,18 +108,18 @@
 
   /**
    * Google's embedded map page, shown under the app's transparent map while a Google map is
-   * picked. Each page is built for one corner of a privacy grid (`embedCorner`) and one whole zoom
-   * step, at or below the map's. Inside the page, Google's map alone is shifted and magnified to lie
-   * under the app's map (`src-tauri/google-frame.js`), so the app's map never moves or zooms by
-   * itself (owner, 2026-12-29) and Google's logo and credit, along the bottom of the page, stay
-   * where and as large as Google drew them: the page's bottom and right edges are always the map's.
-   * The page is larger than the map at the top and left, by the strips that hide its "Open in Maps"
-   * card and layers button (see `leftCut`) and one grid cell for the shift; its size never depends
-   * on where the view is. A page that does not say it can be lined up is not shown.
-   * Every page here is named "pm-live", which hides the dead controls in Google's links row; a
-   * print pictures pages of its own (`src/googleView.ts`).
+   * picked. Each view is built for one corner of a privacy grid (`embedCorner`) and one whole zoom
+   * step, at or below the map's, and loaded twice (`src-tauri/google-frame.js`). The frame with
+   * Google's map alone is shifted and magnified here, to lie under the app's map, so the app's map
+   * never moves or zooms by itself (owner, 2026-12-29) and Google is told nothing about where
+   * inside the grid cell the view is. The frame with Google's logo and credit lies still on top,
+   * its bottom and right edges on the map's, so both stay where and as large as Google drew them.
+   * The pages are larger than the map at the top and left, by the strips that hide the "Open in
+   * Maps" card and layers button (see `leftCut`) and one grid cell for the shift; their size never
+   * depends on where the view is. A view whose two pages do not say they were split is not shown.
+   * A print pictures pages of its own (`src/googleView.ts`).
    */
-  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; top: number; size: string; ready: boolean; answered?: boolean; terms?: TermsPlace | null };
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; top: number; size: string; ready: boolean; answered?: ('map' | 'credit')[]; terms?: TermsPlace | null };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
   /** Waits for a window resize to settle before Google's page is reloaded for the new size. */
@@ -144,21 +144,19 @@
     return [container.clientWidth / 2 - cut / 2, container.clientHeight / 2 - top / 2];
   }
 
-  /** How Google's map is shifted and magnified inside a page to lie under the app's map. */
-  function pageView(page: EmbedPage): { x: number; y: number; scale: number; cut: number } {
-    // The copy of the page's centre nearest the camera, so panning across the 180° meridian
-    // does not throw the page a whole world away.
-    const lng = page.lng + 360 * Math.round((map!.getCenter().lng - page.lng) / 360);
-    const p = map!.project([lng, page.lat]);
-    const [cx, cy] = embedCentrePx(page.cut, page.top);
-    return { x: p.x - cx, y: p.y - cy, scale: 2 ** (map!.getZoom() - page.zoom), cut: page.cut };
-  }
-
-  /** Tells each of Google's pages where its map goes now. */
+  /** Shifts and magnifies each frame of Google's map to lie under the app's map. */
   function placePages() {
     if (!map || !embedBox) return;
-    const frames = embedBox.querySelectorAll('iframe');
-    embedPages.forEach((page, i) => frames[i]?.contentWindow?.postMessage({ pmView: pageView(page) }, 'https://www.google.com'));
+    for (const page of embedPages) {
+      const frame = embedBox.querySelector<HTMLIFrameElement>(`[data-page="${page.key}"].under`);
+      if (!frame) continue;
+      // The copy of the page's centre nearest the camera, so panning across the 180° meridian
+      // does not throw the page a whole world away.
+      const lng = page.lng + 360 * Math.round((map.getCenter().lng - page.lng) / 360);
+      const p = map.project([lng, page.lat]);
+      const [cx, cy] = embedCentrePx(page.cut, page.top);
+      frame.style.transform = `translate(${p.x - cx}px, ${p.y - cy}px) scale(${2 ** (map.getZoom() - page.zoom)})`;
+    }
   }
 
   $effect(() => {
@@ -166,16 +164,17 @@
     untrack(placePages);
   });
 
-  /** The frames of Google's pages, in the order of `embedPages`. */
+  /** The frames of Google's pages, two for each of `embedPages`. */
   let embedBox = $state<HTMLDivElement | null>(null);
 
-  /** Google's page says it can be lined up, and where its Terms link sits; other windows are ignored. */
+  /** Google's page says it was split, and where its Terms link sits; other windows are ignored. */
   function embedMessage(e: MessageEvent) {
     if (e.origin !== 'https://www.google.com' || !embedBox) return;
-    const i = [...embedBox.querySelectorAll('iframe')].findIndex((f) => f.contentWindow === e.source);
-    if (i < 0 || i >= embedPages.length) return;
-    if ((e.data as { pmReady?: unknown } | null)?.pmReady === true) pageAnswered(embedPages[i].key);
-    else embedPages[i].terms = termsPlace(e.data);
+    const frame = [...embedBox.querySelectorAll('iframe')].find((f) => f.contentWindow === e.source);
+    const page = embedPages.find((p) => String(p.key) === frame?.dataset.page);
+    if (!frame || !page) return;
+    if ((e.data as { pmReady?: unknown } | null)?.pmReady === true) pageAnswered(page.key, frame.classList.contains('under') ? 'map' : 'credit');
+    else if (!frame.classList.contains('under')) page.terms = termsPlace(e.data);
   }
 
   /** Where the hint over Google's Terms link goes, or null until a page has said. */
@@ -259,19 +258,28 @@
   }
 
   /** A loaded page that has not answered in time is dropped, and the person is told. */
-  function embedLoaded(key: number) {
-    placePages();
+  function embedLoaded(key: number, part: 'map' | 'credit', frame: HTMLIFrameElement) {
+    const cutLeft = embedPages.find((p) => p.key === key)?.cut;
+    // Where Google mirrors its links row, the strip cut off the left has to be kept clear of it.
+    if (part === 'credit') frame.contentWindow?.postMessage({ pmCut: cutLeft }, 'https://www.google.com');
     setTimeout(() => {
       const page = embedPages.find((p) => p.key === key);
-      if (!page || page.answered) return;
+      if (!page || page.answered?.includes(part)) return;
       embedPages = embedPages.filter((p) => p.key !== key);
       embedProblem = "Google's map can't be lined up with your photos right now. Pick another map.";
     }, EMBED_ANSWER_MS);
   }
 
-  /** A page that can be lined up waits a moment for its imagery to draw, then replaces the one on screen. */
-  function pageAnswered(key: number) {
-    embedPages = embedPages.map((p) => (p.key === key ? { ...p, answered: true } : p));
+  /** A view whose two pages answered waits a moment for its imagery to draw, then replaces the one on screen. */
+  function pageAnswered(key: number, part: 'map' | 'credit') {
+    let both = false;
+    embedPages = embedPages.map((p) => {
+      if (p.key !== key) return p;
+      const answered = [...new Set([...(p.answered ?? []), part])];
+      both = answered.length === 2;
+      return { ...p, answered };
+    });
+    if (!both) return;
     embedProblem = null;
     setTimeout(() => {
       const page = embedPages.find((p) => p.key === key);
@@ -1201,17 +1209,21 @@
 {#if embedPages.length > 0}
   <div class="embed" aria-hidden="true" bind:this={embedBox}>
     {#each embedPages as page (page.key)}
-      <iframe
-        title="Google map under the photos"
-        name="pm-live"
-        src={page.src}
-        class:loading={!page.ready}
-        style="left: -{page.cut}px; top: -{page.top}px; width: calc(100% + {page.cut}px); height: calc(100% + {page.top}px);"
-        sandbox="allow-scripts allow-same-origin"
-        referrerpolicy="no-referrer"
-        tabindex="-1"
-        onload={() => embedLoaded(page.key)}
-      ></iframe>
+      {#each ['map', 'credit'] as const as part (part)}
+        <iframe
+          title={part === 'map' ? 'Google map under the photos' : "Google's credit"}
+          name={part === 'map' ? 'pm-live-map' : 'pm-live'}
+          data-page={page.key}
+          src={page.src}
+          class:under={part === 'map'}
+          class:loading={!page.ready}
+          style="left: -{page.cut}px; top: -{page.top}px; width: calc(100% + {page.cut}px); height: calc(100% + {page.top}px);"
+          sandbox="allow-scripts allow-same-origin"
+          referrerpolicy="no-referrer"
+          tabindex="-1"
+          onload={(e) => embedLoaded(page.key, part, e.currentTarget as HTMLIFrameElement)}
+        ></iframe>
+      {/each}
     {/each}
   </div>
 {/if}
@@ -1355,9 +1367,9 @@
   }
   .embed iframe {
     position: absolute;
-    /* Taller and wider than the map, shifted up and left (sizes set on the element from
-       embedCover): the top and left strips are clipped by .embed, and the bottom and right edges
-       (with Google's logo and copyright) stay exactly on the map's. */
+    /* Taller and wider than the map (sizes set on the element from embedCover): the top and left
+       strips are clipped by .embed. The credit frame keeps the bottom and right edges exactly on
+       the map's; the frame under it is moved and magnified (`placePages`). */
     border: 0;
     /* The app's map on top takes every click and gesture; Google's page only shows the imagery. */
     pointer-events: none;
