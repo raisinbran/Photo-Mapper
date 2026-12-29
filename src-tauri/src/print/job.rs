@@ -15,7 +15,7 @@ use super::{
     filled_extent, ids_on_page, pin_ids, render_pages, turned_extent, Extent, Margin, Marker, Page,
     Paper, Path as ScenePath, Scene, Summary,
 };
-use super::{Day, Items, Jpeg, PageItems, Picture};
+use super::{Day, Items, Jpeg, PageItems, Picture, MAX_PINS};
 use crate::cad::{Feature, Fill};
 use crate::db::Store;
 use crate::export::{
@@ -116,12 +116,13 @@ impl Draft {
     }
 
     /// Gives every page pins: `taken` says when each photo was, and `picture` reads the picture of
-    /// each photo that leads a pin on some page.
+    /// each photo that leads a pin on some page. Refused, with no picture read, when the pages
+    /// would carry more than [`MAX_PINS`] pins.
     pub fn set_pictures(
         &mut self,
         taken: Vec<(i64, String)>,
         picture: impl Fn(i64) -> Option<Jpeg>,
-    ) {
+    ) -> Result<(), String> {
         let mut pictures: HashMap<i64, Picture> = taken
             .into_iter()
             .map(|(id, taken)| {
@@ -129,7 +130,7 @@ impl Draft {
                 (id, Picture { jpeg: None, taken })
             })
             .collect();
-        let shown: HashSet<i64> = self
+        let leading: Vec<i64> = self
             .scenes
             .iter()
             .filter(|scene| !scene.items.plain_dots)
@@ -141,13 +142,21 @@ impl Draft {
                 None => pin_ids(scene, &scene.photos, &pictures),
             })
             .collect();
-        for id in shown {
+        // Counted page by page: a photo on several sheets is drawn on each.
+        if leading.len() > MAX_PINS {
+            return Err(format!(
+                "These pages would carry more than {MAX_PINS} photo pins. Show fewer photos, make \
+                 the pins larger or switch Photo pins off."
+            ));
+        }
+        for id in leading.into_iter().collect::<HashSet<i64>>() {
             pictures.entry(id).or_default().jpeg = picture(id);
         }
         let pictures = std::sync::Arc::new(pictures);
         for scene in &mut self.scenes {
             scene.items.pictures = Some(pictures.clone());
         }
+        Ok(())
     }
 
     /// Draws every page into one file.
@@ -887,10 +896,12 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!((jpeg.width, jpeg.height), (32, 24));
         let asked = std::cell::Cell::new(0);
-        draft.set_pictures(taken.clone(), |_| {
-            asked.set(asked.get() + 1);
-            Some(jpeg.clone())
-        });
+        draft
+            .set_pictures(taken.clone(), |_| {
+                asked.set(asked.get() + 1);
+                Some(jpeg.clone())
+            })
+            .unwrap();
         let pins = asked.get();
         let pdf = draft.clone().render().unwrap().pdf;
         let svg = crate::print::preview::preview(&pdf).unwrap().svg;
@@ -905,12 +916,37 @@ pub(crate) mod tests {
             .collect();
         draft.scenes[0].photos = crowded;
         asked.set(0);
-        draft.set_pictures(taken, |_| {
-            asked.set(asked.get() + 1);
-            None
-        });
+        draft
+            .set_pictures(taken.clone(), |_| {
+                asked.set(asked.get() + 1);
+                None
+            })
+            .unwrap();
         assert_eq!(asked.get(), 1, "one pin for one spot");
-        assert_eq!(draft.render().unwrap().summaries.len(), 1, "no key page");
+        assert_eq!(
+            draft.clone().render().unwrap().summaries.len(),
+            1,
+            "no key page"
+        );
+
+        // Photos spread so far apart over the largest sheet that each keeps its own pin.
+        let page = &mut draft.scenes[0].page;
+        page.paper = super::super::Paper::parse("custom:200x200in").unwrap();
+        draft.scenes[0].extent = Extent {
+            west: 0.0,
+            south: 0.0,
+            east: 10.0,
+            north: 10.0,
+        };
+        draft.scenes[0].photos = (0..=MAX_PINS as i64)
+            .map(|i| Marker {
+                id: 1000 + i,
+                lon: 1.0 + (i % 80) as f64 * 0.1,
+                lat: 1.0 + (i / 80) as f64 * 0.1,
+            })
+            .collect();
+        let refused = draft.set_pictures(taken, |_| panic!("no picture is read"));
+        assert!(refused.unwrap_err().contains("Photo pins off"));
     }
 
     #[test]

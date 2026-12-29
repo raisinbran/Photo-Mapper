@@ -28,6 +28,7 @@ pub use paper::Paper;
 pub use pdf::Jpeg;
 use pdf::{encodable, fit_text, text_width, Canvas};
 pub use pins::Picture;
+use pins::MAX_PINS;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 

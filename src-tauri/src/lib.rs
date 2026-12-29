@@ -1465,8 +1465,7 @@ fn set_pictures(
         thumbs::get(&state.store, &state.thumbs_dir, id)
             .ok()
             .and_then(print::Jpeg::from_bytes)
-    });
-    Ok(())
+    })
 }
 
 /// Asks for a picture file and keeps a copy of it as the logo. `None` when the picker is closed.

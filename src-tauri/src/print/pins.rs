@@ -19,6 +19,9 @@ const SIDE: f64 = 40.0;
 const SIZES: (f64, f64) = (0.6, 1.8);
 /// No pin is more than this share hidden by the pins in front of it, as on the Map page.
 const MAX_HIDDEN: f64 = 0.5;
+/// Most pins one file takes. Each carries its own copy of a picture, and pictures are read one by
+/// one, so a file past this is refused before any is read.
+pub(super) const MAX_PINS: usize = 5_000;
 /// The Map page's proportions, as shares of the side.
 const TAIL: f64 = 0.18;
 const RADIUS: f64 = 0.13;
@@ -56,12 +59,23 @@ pub(super) fn lay(
     let mut ordered = dots.to_vec();
     ordered.sort_by(|a, b| taken(b.0).cmp(&taken(a.0)).then(a.0.cmp(&b.0)));
     let mut pins: Vec<(Pin, f64)> = Vec::new();
+    // Pins by the square of side `side` their tip is in: only those in the nine around a photo can
+    // overlap its pin, so a large library is not compared pin against pin.
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    #[allow(clippy::cast_possible_truncation)]
+    let cell = |p: [f64; 2]| ((p[0] / side).floor() as i64, (p[1] / side).floor() as i64);
     for (id, at) in ordered {
         let mut hidden = 0.0;
         let mut most = (0.0, None);
         let mut buries = false;
         let mut covered: Vec<(usize, f64)> = Vec::new();
-        for (i, (other, under)) in pins.iter().enumerate() {
+        let (x, y) = cell(at);
+        let near = (-1..=1)
+            .flat_map(|i| (-1..=1).map(move |j| (x + i, y + j)))
+            .filter_map(|k| grid.get(&k))
+            .flatten();
+        for &i in near {
+            let (other, under) = &pins[i];
             let across = (at[0] - other.tip[0]).abs();
             // Page points count upwards, so the lower pin, which is in front, has the smaller y.
             let lower = other.tip[1] - at[1];
@@ -90,6 +104,7 @@ pub(super) fn lay(
                     tip: at,
                     members: vec![id],
                 };
+                grid.entry((x, y)).or_default().push(pins.len());
                 pins.push((pin, hidden));
             }
         }
@@ -261,6 +276,20 @@ mod tests {
         all.sort_unstable();
         assert_eq!(all, (0..300).collect::<Vec<_>>());
         assert!(pins.len() < 100);
+    }
+
+    #[test]
+    fn a_full_library_is_laid_out_in_practical_time() {
+        // As many photos as a page takes, over the largest sheet, where most pins stand apart.
+        let dots: Vec<(i64, [f64; 2])> = (0..200_000)
+            .map(|i| (i, [(i % 500) as f64 * 9.0, (i / 500) as f64 * 9.0]))
+            .collect();
+        let started = std::time::Instant::now();
+        let pins = lay(&dots, &HashMap::new(), side(Some(0.6)));
+        let held: usize = pins.iter().map(|p| p.members.len()).sum();
+        assert_eq!(held, 200_000);
+        println!("{} pins in {:?}", pins.len(), started.elapsed());
+        assert!(started.elapsed().as_secs() < 20);
     }
 
     #[test]
