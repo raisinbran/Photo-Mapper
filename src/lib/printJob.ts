@@ -133,6 +133,9 @@ export const PREVIEW_FAILED = 'The preview could not be shown.';
 /** How long the settings and the map must stay unchanged before the live preview is made again. */
 export const PREVIEW_DELAY_MS = 500;
 
+/** A change that leaves the map alone says it is updating only after this long. */
+export const SLOW_MS = 1500;
+
 /** Longitudes and latitudes closer than this (about 0.1 mm) are the same view. */
 const SAME_DEG = 1e-9;
 
@@ -202,16 +205,12 @@ export function buildPrintRequest(
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/**
- * One line about what the previewed page holds. It is for the one-page publish only, where a
- * second page can only be the photo key.
- */
+/** One line about what the previewed page holds, for the one-page publish. */
 export function previewLine(p: PrintPreview): string {
   const { photos, paths } = p.summary;
   const parts = [plural(photos, 'photo', 'photos')];
   if (paths > 0) parts.push(plural(paths, 'drawing line or area', 'drawing lines and areas'));
-  const key = p.pages > 1 ? ' The photos are numbered; a key follows the map.' : '';
-  return `${parts.join(', ')}.${key}`;
+  return `${parts.join(', ')}.`;
 }
 
 /** What saving did, in a sentence, and a note when a temporary copy was left behind. */

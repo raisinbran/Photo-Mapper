@@ -313,6 +313,5 @@ export function pageName(index: number, areas: PrintArea[], key: boolean): strin
   if (key && index === 0) return 'Key page';
   const sheet = index - (key ? 1 : 0);
   const a = areas[sheet];
-  // Photo keys for numbered sheets come after every sheet.
-  return a ? `Sheet ${sheet + 1}: ${a.name}` : 'Photo key';
+  return a ? `Sheet ${sheet + 1}: ${a.name}` : `Page ${index + 1}`;
 }

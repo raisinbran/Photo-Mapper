@@ -1187,7 +1187,7 @@ mod tests {
         let view: SetView = serde_json::from_str(
             r#"{"title":"North","basemap":"usgs","imagery":true,
                 "filters":{"camera":"","from":"2026-01-01","to":"","undated":"hide","tags":[2],"search":"roof","area":null},
-                "items":{"count":true,"dateRange":false,"printDate":true,"revised":"2026-12-24","caption":"","corner":"topLeft","logo":"off",
+                "items":{"count":true,"dateRange":false,"printDate":true,"revised":"2026-12-24","caption":"","notes":"","corner":"topLeft","logos":["off"],"logoSize":"medium",
                          "places":{"count":"left","dateRange":"left","printed":"right","revised":"left"}}}"#,
         )
         .unwrap();

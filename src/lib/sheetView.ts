@@ -5,13 +5,25 @@ import type { ItemSettings } from './pageItems';
 
 export function captureView(title: string, filters: Filters, basemap: string, imagery: boolean, items: ItemSettings): SetView {
   const { camera, from, to, undated, tags, search, area } = filters;
-  const { count, dateRange, printDate, revised, caption, corner, logo, places, pictures } = items;
+  const { count, dateRange, printDate, revised, caption, notes, corner, logos, logoSize, places, pictures } = items;
   return {
     title,
     basemap,
     imagery,
     filters: { camera, from, to, undated, tags: [...tags], search, area: area && { ...area } },
-    items: { count, dateRange, printDate, revised, caption, corner, logo: logo || 'off', places: { ...places }, pictures },
+    items: {
+      count,
+      dateRange,
+      printDate,
+      revised,
+      caption,
+      notes,
+      corner,
+      logos: logos.map((l) => l || 'off'),
+      logoSize,
+      places: { ...places },
+      pictures,
+    },
   };
 }
 
@@ -22,6 +34,12 @@ export function viewFilters(view: SetView | null, project: number | null, now: F
 }
 
 export function viewItems(view: SetView, now: ItemSettings): ItemSettings {
-  const { logo, ...rest } = view.items;
-  return { ...now, ...rest, places: { ...rest.places }, logo: logo === 'off' ? '' : logo };
+  const { logos, ...rest } = view.items;
+  return {
+    ...now,
+    ...rest,
+    places: { ...rest.places },
+    // One for each kept logo, off where the set says nothing.
+    logos: now.logos.map((_, i) => (logos[i] === 'left' || logos[i] === 'right' ? logos[i] : '')),
+  };
 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick, type Snippet } from 'svelte';
+  import { onDestroy, tick, untrack, type Snippet } from 'svelte';
   import { api, type PrintPreview, type PrintRequest, type PrintSaved } from './api';
   import {
     canSavePreview,
@@ -12,12 +12,14 @@
     PRINT_TEXT_MAX,
     previewLine,
     savedLines,
+    SLOW_MS,
     steady,
     type PreviewImage,
     type PrintSettings,
   } from './printJob';
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
+  import Counted from './Counted.svelte';
   import PageItemsFields from './PageItemsFields.svelte';
   import { PAUSED } from './googleCapture';
   import JobProgressRow from './JobProgressRow.svelte';
@@ -37,11 +39,14 @@
     captureNote = null,
     onareas,
     ondismiss,
+    paused = false,
     layout = null,
     moving = false,
     picker,
     tools,
     extra,
+    pinSize = 1,
+    onpinsize,
   }: {
     settings: PrintSettings;
     /** Whether the person has picked the orientation; until then it follows the map's view. */
@@ -67,6 +72,8 @@
     /** Switches to printing several saved areas into one file. */
     onareas: () => void;
     ondismiss: () => void;
+    /** Another page is showing: nothing is made until the person is back. */
+    paused?: boolean;
     /** Where the page sits in the stage, over the live map; null before the stage has a size. */
     layout?: PageLayout | null;
     /** Whether the map under the page is moving, when the preview would not match it. */
@@ -77,6 +84,9 @@
     tools?: Snippet;
     /** More controls for the bar over the view. */
     extra?: Snippet;
+    /** The pins' size, shared with the Map page. */
+    pinSize?: number;
+    onpinsize?: (size: number) => void;
   } = $props();
 
   /** Whether the view can be left now; a save or a change under way keeps it open. */
@@ -85,7 +95,7 @@
   }
 
   let panel: HTMLElement;
-  let stage = $state<'edit' | 'saving' | 'done'>('edit');
+  let stage = $state<'edit' | 'saving'>('edit');
   let preview = $state.raw<PrintPreview | null>(null);
   /** The preview is not (yet) of the settings and the map as they are now. */
   let stale = $state(true);
@@ -93,6 +103,12 @@
   /** The page being composed: how far it is, and since when. */
   let job = $state.raw<{ startedAt: number; progress: JobProgress | null } | null>(null);
   const capturing = $derived(captureNote !== null);
+  /**
+   * The change being made leaves the map as it is (a title, a logo, a photo switched off), so the
+   * page stays in view with no Updating card, unless it takes long.
+   */
+  let sameMap = $state(false);
+  let slow = $state(false);
   let saved = $state.raw<PrintSaved | null>(null);
   /** Why there is no page for the settings and the map as they are now. */
   let error = $state<string | null>(null);
@@ -117,6 +133,8 @@
   let again = false;
   let opened = false;
   let closed = false;
+  /** The person left while a page was being made, so why it failed says nothing about the page. */
+  let interrupted = false;
   onDestroy(() => {
     closed = true;
     clearTimeout(timer);
@@ -128,21 +146,49 @@
     return r.extent !== page.extent || r.bearing !== page.bearing;
   }
 
-  // The preview is an SVG drawn from the PDF itself; an <img> shows it without running anything in it.
+  // The preview is an SVG drawn from the PDF itself; an <img> shows it without running anything in
+  // it. A new one is decoded before it takes the old one's place, so the page does not blink.
   $effect(() => {
     if (!preview) return;
     const url = URL.createObjectURL(new Blob([preview.svg], { type: 'image/svg+xml' }));
+    let current = true;
+    const show = () => {
+      if (!current || untrack(() => imageUrl) === url) return;
+      image = 'loading';
+      imageUrl = url;
+    };
     image = 'loading';
-    imageUrl = url;
+    const next = new Image();
+    next.src = url;
+    // A picture that cannot be decoded is shown all the same, so that its failure is said.
+    if (next.decode) next.decode().then(show, show);
+    else show();
     return () => {
+      current = false;
       URL.revokeObjectURL(url);
-      imageUrl = null;
     };
   });
 
   $effect(() => {
+    if (!sameMap) return;
+    const timer = setTimeout(() => (slow = true), SLOW_MS);
+    return () => {
+      clearTimeout(timer);
+      slow = false;
+    };
+  });
+
+  $effect(() => {
+    if (paused) {
+      interrupted = true;
+      clearTimeout(timer);
+      return;
+    }
     const now = request();
-    offView = made !== null && typeof now !== 'string' && moved(now, made);
+    // Kept in a local: reading `offView` here would run this again when a finished page clears it.
+    const away = made !== null && typeof now !== 'string' && moved(now, made);
+    offView = away;
+    sameMap = made !== null && typeof now !== 'string' && !away && captureKey(steady(now, made)) === captureKey(made);
     stale = true;
     clearTimeout(timer);
     timer = setTimeout(update, opened ? PREVIEW_DELAY_MS : 0);
@@ -192,11 +238,12 @@
   /** Makes the preview again if the page has changed; a change meanwhile is picked up after. */
   async function update() {
     if (making) again = true;
-    if (making || closed || stage !== 'edit') return;
+    if (making || closed || paused || stage !== 'edit') return;
     making = true;
     try {
       await inTurn(async () => {
-        if (closed) return;
+        if (closed || paused) return;
+        interrupted = false;
         const now = request();
         if (typeof now === 'string') {
           error = now;
@@ -217,13 +264,17 @@
             if (closed) return;
             preview = p;
             made = r;
+            saved = null;
             failed = null;
             saveError = null;
           } catch (e) {
-            noPage(r, e);
+            // Leaving stops a capture; back again, the page is simply made again.
+            if (interrupted) again = true;
+            else noPage(r, e);
             return;
           }
         }
+        sameMap = false;
         error = null;
         const after = request();
         offView = typeof after !== 'string' && moved(after, r);
@@ -243,6 +294,8 @@
   function noPage(r: PrintRequest, e: unknown) {
     captured = null;
     preview = null;
+    imageUrl = null;
+    sameMap = false;
     made = null;
     failed = r;
     failedWhy = `${e}`;
@@ -254,6 +307,7 @@
     failed = null;
     error = null;
     preview = null;
+    imageUrl = null;
     made = null;
     void update();
   }
@@ -268,6 +322,7 @@
   async function save() {
     if (!canSave || !preview || !made) return;
     saveError = null;
+    saved = null;
     stage = 'saving';
     try {
       // The live preview over Google's map uses few pictures; the file gets them all, and is
@@ -289,17 +344,15 @@
       }
       const token = preview.token;
       const result = await inTurn(() => api.savePrint(token));
-      if (result) saved = result;
-      stage = result ? 'done' : 'edit';
+      saved = result;
+      stage = 'edit';
     } catch (e) {
       saveError = `${e}`;
       stage = 'edit';
     }
     // The map may have changed while the save was under way.
-    if (stage === 'edit') {
-      clearTimeout(timer);
-      timer = setTimeout(update, 0);
-    }
+    clearTimeout(timer);
+    timer = setTimeout(update, 0);
   }
 
   const busy = $derived(stage === 'saving');
@@ -319,33 +372,22 @@
     <h2>Publish</h2>
     <div class="pub-seg" role="group" aria-label="What to publish">
       <button aria-pressed="true">One page</button>
-      <button aria-pressed="false" onclick={onareas} disabled={busy || stage === 'done'}>Several areas</button>
+      <button aria-pressed="false" onclick={onareas} disabled={busy}>Several areas</button>
     </div>
-    <p class="pub-summary">{preview && stage !== 'done' ? `${previewLine(preview)} ${formatBytes(preview.bytes)} PDF.` : ''}</p>
+    <p class="pub-summary" role="status">
+      {done ? done.text : preview ? `${previewLine(preview)} ${formatBytes(preview.bytes)} PDF.` : ''}
+    </p>
     {@render extra?.()}
-    {#if stage === 'done'}
-      <button class="btn primary" onclick={ondismiss}>Dismiss</button>
-    {:else}
-      <button class="btn" onclick={ondismiss} disabled={busy && !capturing}>Cancel</button>
-      <button class="btn primary" onclick={save} disabled={!canSave}>Save PDF…</button>
-    {/if}
+    <button class="btn" onclick={ondismiss} disabled={busy && !capturing}>{saved ? 'Close' : 'Cancel'}</button>
+    <button class="btn primary" onclick={save} disabled={!canSave}>Save PDF…</button>
   </header>
   <div class="pub-settings">
-    {#if stage === 'done' && done}
-      <p role="status">{done.text}</p>
-      {#if done.left}
-        <p role="alert">{done.left}</p>
-      {/if}
-    {:else}
+    {#if done?.left}
+      <p role="alert">{done.left}</p>
+    {/if}
       <h3>Page</h3>
-      <label class="field">
-        <span>Title</span>
-        <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={settings.title} disabled={busy} />
-      </label>
-      <label class="field">
-        <span>Subtitle</span>
-        <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={settings.subtitle} placeholder="Optional" disabled={busy} />
-      </label>
+      <Counted label="Title" max={PRINT_TEXT_MAX} bind:value={settings.title} disabled={busy} />
+      <Counted label="Subtitle" max={PRINT_TEXT_MAX} bind:value={settings.subtitle} placeholder="Optional" disabled={busy} />
       <PaperPicker value={settings.paper} onchange={(paper) => (settings.paper = paper)} disabled={busy} />
       <label class="field">
         <span>Margins</span>
@@ -366,9 +408,8 @@
           Portrait
         </label>
       </fieldset>
-      <PageItemsFields bind:items={settings.items} disabled={busy} />
-      {@render picker?.()}
-      <ImageryOption {map} bind:use={imagery} bind:planPrints disabled={busy} />
+      <ImageryOption {picker} {map} bind:use={imagery} bind:planPrints disabled={busy} />
+      <PageItemsFields bind:items={settings.items} disabled={busy} {pinSize} {onpinsize} />
       {#if error ?? (image === 'failed' && preview)}
         <p class="error" role="alert">{error ?? PREVIEW_FAILED}</p>
         <button class="btn" onclick={retry} disabled={busy || making}>Try again</button>
@@ -376,7 +417,6 @@
       {#if saveError}
         <p class="error" role="alert">{saveError}</p>
       {/if}
-    {/if}
   </div>
   <div class="pub-stage" aria-busy={error === null && (stale || making || job !== null)}>
     {#if imageUrl && preview}
@@ -390,7 +430,7 @@
         onerror={() => (image = 'failed')}
       />
     {/if}
-    {#if stage !== 'done' && error === null && (stale || making || job)}
+    {#if error === null && (stale || making || job) && (!sameMap || slow || captureNote !== null)}
       <div class="pub-updating">
         {#key job?.startedAt}
           <JobProgressRow
@@ -404,9 +444,7 @@
         {/key}
       </div>
     {/if}
-    {#if stage !== 'done'}
-      <div class="pub-tools">{@render tools?.()}</div>
-    {/if}
+    <div class="pub-tools">{@render tools?.()}</div>
   </div>
 </div>
 
@@ -431,7 +469,6 @@
     padding: 0;
     margin-bottom: var(--space-1);
   }
-  .field input[type='text'],
   .field select {
     height: var(--control-height);
     padding: 0 var(--space-2);

@@ -13,8 +13,8 @@ describe('pageLayout', () => {
     const l = pageLayout(840, 708, 'letter', true, '0.5in')!;
     // 792 x 612 points fitted into 792 x 612 pixels, so one point is one pixel.
     expect(l.sheet).toEqual({ left: 24, top: 24, width: 792, height: 612 });
-    // 6 5/8 in of the 6.72 in of room, centred.
-    expect(l.map).toEqual({ left: 60, top: 93.5, width: 720, height: 477 });
+    // 6 3/8 in of the 6.47 in of room, centred.
+    expect(l.map).toEqual({ left: 60, top: 93.5, width: 720, height: 459 });
   });
 
   it('turns the page for portrait and has none for a stage with no room', () => {

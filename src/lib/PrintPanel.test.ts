@@ -110,14 +110,17 @@ describe('PrintPanel', () => {
   it('offers the shown map under the page, and asks about MapTiler plans only for MapTiler', async () => {
     mountPanel(undefined, undefined, undefined, { source: 'esri', label: 'Esri World Imagery (your key)', maptiler: false, google: false });
     const text = () => mounted!.target.textContent ?? '';
-    expect(text()).toContain('Include the map imagery');
+    const printMap = () => mounted!.target.querySelector('input[role="switch"][aria-label="Include the map imagery"]');
+    expect(printMap()).not.toBeNull();
+    // No permanent description beside the switch (owner, 2026-12-29).
+    expect(text()).not.toContain('Include the map imagery');
     expect(text()).not.toContain('MapTiler plan');
     mounted!.destroy();
     mountPanel(undefined, undefined, undefined, { source: 'maptiler', label: 'MapTiler satellite (your key)', maptiler: true, google: false });
     expect(text()).toContain('My MapTiler plan includes printing');
     mounted!.destroy();
     mountPanel();
-    expect(text()).not.toContain('Include the map imagery');
+    expect(printMap()).toBeNull();
   });
 
   it('shows labels and controls only, with no explanation of how the page is made', async () => {
@@ -244,6 +247,39 @@ describe('PrintPanel', () => {
     button('Save PDF').click();
     await mounted!.settle();
     expect(mounted!.target.textContent).toContain('Saved map.pdf.');
+  });
+
+  it('stays open after saving, with Close to end it', async () => {
+    const { ondismiss } = mountPanel();
+    await mounted!.settle();
+    await imageLoads();
+    save.mockResolvedValue({ fileName: 'map.pdf', bytes: 2048, replaced: false, tempLeft: null });
+    button('Save PDF').click();
+    await mounted!.settle();
+    expect(ondismiss).not.toHaveBeenCalled();
+    expect(q('.page')).not.toBeNull();
+    expect(button('Cancel')).toBeUndefined();
+    button('Close').click();
+    expect(ondismiss).toHaveBeenCalledOnce();
+  });
+
+  it('makes and saves another page after a change that follows a save', async () => {
+    const now = mountLive(req);
+    await mounted!.settle();
+    await imageLoads();
+    save.mockResolvedValue({ fileName: 'map.pdf', bytes: 2048, replaced: false, tempLeft: null });
+    button('Save PDF').click();
+    await mounted!.settle();
+    prepare.mockResolvedValue({ ...page, token: 8 });
+    now.set({ ...req, title: 'Second' });
+    await changed();
+    await imageLoads();
+    // The message about the earlier file goes with the page it was about.
+    expect(mounted!.target.textContent).not.toContain('Saved map.pdf.');
+    expect(button('Close')).toBeUndefined();
+    button('Save PDF').click();
+    await mounted!.settle();
+    expect(save.mock.calls).toEqual([[7], [8]]);
   });
 
   it('shows why a page failed and makes it again only when asked or when something changes', async () => {

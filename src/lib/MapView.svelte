@@ -978,6 +978,11 @@
     return turnLocked;
   }
 
+  /** Whether only the published page can turn: Publish shows Google's map, which stays north up. */
+  export function turnsPageOnly(): boolean {
+    return turnLocked === GOOGLE_NO_TURN && turnable;
+  }
+
   /** Turns the map by `step` degrees, or back to north up when `step` is null. */
   export function turnBy(step: number | null) {
     if (map) turnTo(step === null ? 0 : map.getBearing() + step, true);

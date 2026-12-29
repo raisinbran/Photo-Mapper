@@ -64,7 +64,7 @@ Same steps in PowerShell with the Visual Studio Build Tools (C++ workload) and W
 on Windows 11). `tools/measure_b1.py` does not yet support Windows memory; until it does, use Task
 Manager's Details tab and add Memory (private working set) for `photo-mapper.exe` and every
 `msedgewebview2.exe` whose command line contains the app's identifier. Record the WebView2 version
-shown in Settings > Diagnostics > Web view (the `Edg/` part). Windows serves the app from
+shown in Help > About > Details for bug reports > Web view (the `Edg/` part). Windows serves the app from
 `http://tauri.localhost`, so the worker check (`rendered` > 0) matters there too.
 
 ## Report

@@ -1,5 +1,5 @@
 /**
- * The "Map usable after" line in Settings > Diagnostics. The map is made again when the library
+ * The "Map usable after" line in Help > About > Details for bug reports. The map is made again when the library
  * changes (the sample points give way to imported photos), so a reading from page start alone
  * also counts the time before that, such as a whole import. Both are shown.
  */
