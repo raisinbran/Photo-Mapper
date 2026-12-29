@@ -9,7 +9,13 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect(page.getByRole('button', { name: 'Save PDF…' })).toBeEnabled();
     await expect(bar).toHaveCount(0);
 
+    // A title leaves the map as it is, so the page stays in view while it is made again.
     await page.getByLabel('Title', { exact: true }).fill('North site');
+    await expect(page.getByRole('button', { name: 'Save PDF…' })).toBeDisabled();
+    await expect(bar).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Save PDF…' })).toBeEnabled();
+
+    await page.getByLabel('Paper').selectOption('tabloid');
     await expect(bar).toBeVisible();
     await expect(bar).toHaveText('Updating…');
     const sweep = await bar.locator('span').first().evaluate((el) => getComputedStyle(el).animationName);
