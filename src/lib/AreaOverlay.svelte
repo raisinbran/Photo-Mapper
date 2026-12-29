@@ -385,15 +385,17 @@
   .frame {
     position: absolute;
     box-sizing: border-box;
-    border: 2px solid var(--color-text-muted);
+    border: 3px solid var(--color-area-line);
+    box-shadow:
+      0 0 0 2px var(--color-area-casing),
+      inset 0 0 0 2px var(--color-area-casing);
   }
   .frame.chosen {
-    border-color: var(--color-accent);
-    border-width: 3px;
+    border-color: var(--color-area-chosen);
+    border-width: 4px;
   }
   .frame.left-out {
     border-style: dashed;
-    opacity: 0.7;
   }
   .edge {
     position: absolute;
@@ -447,18 +449,17 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     padding: 0 var(--space-1);
-    border: none;
+    border: 1px solid var(--color-area-casing);
     border-radius: var(--radius-control) var(--radius-control) 0 0;
-    background: var(--color-text-muted);
-    color: var(--color-surface);
+    background: var(--color-area-line);
+    color: var(--color-on-area);
     font: inherit;
     font-size: var(--text-sm);
     pointer-events: auto;
     cursor: move;
   }
   .chosen > .tag {
-    background: var(--color-accent);
-    color: var(--color-on-accent);
+    background: var(--color-area-chosen);
   }
   .tag:focus-visible {
     outline: 2px solid var(--color-focus);
@@ -471,23 +472,25 @@
     width: 14px;
     height: 14px;
     margin-left: -7px;
-    border: 2px solid var(--color-accent);
+    border: 2px solid var(--color-area-chosen);
     border-radius: 50%;
-    background: var(--color-surface-raised);
+    background: var(--color-area-line);
+    box-shadow: 0 0 0 2px var(--color-area-casing);
     pointer-events: auto;
-    cursor: grab;
+    cursor: var(--cursor-rotate);
   }
   .handle {
     position: absolute;
     width: 12px;
     height: 12px;
-    border: 2px solid var(--color-accent);
-    background: var(--color-surface-raised);
+    border: 2px solid var(--color-area-chosen);
+    background: var(--color-area-line);
+    box-shadow: 0 0 0 2px var(--color-area-casing);
     pointer-events: auto;
   }
   .handle.n,
   .handle.s {
-    left: calc(50% - 8px);
+    left: calc(50% - 6px);
     cursor: ns-resize;
   }
   .handle.n {
@@ -498,7 +501,7 @@
   }
   .handle.e,
   .handle.w {
-    top: calc(50% - 8px);
+    top: calc(50% - 6px);
     cursor: ew-resize;
   }
   .handle.e {

@@ -67,6 +67,12 @@
   --color-on-track: #1f2328;
   --color-sheen: #ffffff33;
   --color-drawing: #d9480f;
+  /* A print area's lines lie on the map, often satellite imagery, so they are the same in both
+     themes and each is edged in dark. */
+  --color-area-chosen: #20b8f0;
+  --color-area-line: #ffffff;
+  --color-area-casing: #000000;
+  --color-on-area: #16171a;
   /* A photo pin's frame: white on any map, in either theme. */
   --color-pin-frame: #ffffff;
   /* Its count lies on the picture itself, so it carries its own shadow. */
@@ -108,6 +114,12 @@
   --color-on-track: #16171a;
   --color-sheen: #ffffff33;
   --color-drawing: #d9480f;
+  /* A print area's lines lie on the map, often satellite imagery, so they are the same in both
+     themes and each is edged in dark. */
+  --color-area-chosen: #20b8f0;
+  --color-area-line: #ffffff;
+  --color-area-casing: #000000;
+  --color-on-area: #16171a;
   /* A photo pin's frame: white on any map, in either theme. */
   --color-pin-frame: #ffffff;
   /* Its count lies on the picture itself, so it carries its own shadow. */
@@ -121,6 +133,11 @@
   --color-danger: #f58585;
   --shadow-overlay: 0 4px 16px #00000080;
   --shadow-bubble: drop-shadow(0 2px 6px #00000080);
+}
+
+/* CSS has no cursor for turning something. */
+:root {
+  --cursor-rotate: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M5.5 14a7 7 0 1 1 6.5 4.5' fill='none' stroke='%23fff' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M2.5 11.5h6L5.5 17z' fill='%23fff' stroke='%23fff' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M5.5 14a7 7 0 1 1 6.5 4.5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M2.5 11.5h6L5.5 17z' fill='%23000' stroke='%23000' stroke-width='0' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, grab;
 }
 
 * {
