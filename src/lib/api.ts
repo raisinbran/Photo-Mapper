@@ -293,8 +293,10 @@ export type PageItems = {
   logoSize: LogoSize;
   /** Where each detail stands. */
   places: Record<'count' | 'dateRange' | 'printed' | 'revised', Slot>;
-  /** Each photo's picture by its dot; numbers and a key page when they cannot fit. */
+  /** A pin with each photo's picture, shared where pins would hide each other. */
   pictures: boolean;
+  /** The Pin size setting, the same one as the Map page's. */
+  pinSize?: number;
   /** How the dates under the map are written. */
   dateFormat: DateFormat;
 };

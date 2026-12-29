@@ -8,7 +8,6 @@
 //! outside the printed area.
 
 pub mod areas;
-mod callouts;
 mod furniture;
 pub mod google;
 pub mod imagery;
@@ -17,18 +16,21 @@ pub mod job;
 pub mod logo;
 mod paper;
 mod pdf;
+mod pins;
 pub mod preview;
 pub mod progress;
 pub mod publish;
 pub mod setview;
 
 use crate::cad::Fill;
-pub use callouts::{Picture, MAX_PICTURES};
 pub use items::{Corner, Day, Items, LogoSize, Notes, PageItems, Places, Side, Slot};
 pub use paper::Paper;
 pub use pdf::Jpeg;
 use pdf::{encodable, fit_text, text_width, Canvas};
+pub use pins::Picture;
+use pins::MAX_PINS;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// Most photo markers one page takes.
 pub const MAX_PHOTOS: usize = 200_000;
@@ -234,9 +236,6 @@ pub struct MapCredit {
 
 /// Most map pages one file takes: a full sheet set and its key page.
 pub const MAX_PAGES: usize = 51;
-/// Most photo-key pages that can follow them. They are bounded apart from the maps, so a full
-/// set whose photos are numbered still publishes.
-pub const MAX_KEY_PAGES: usize = 51;
 /// Largest file the composer writes, over all its pages.
 pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024 * 1024;
 /// The fixed scales an area can use, as denominators: 1" = 20', 40', 50' and 100' (1:240, 1:480,
@@ -1446,7 +1445,6 @@ where
 {
     let mut pages = Vec::new();
     let mut summaries = Vec::new();
-    let mut keys = Vec::new();
     let mut bytes = 0usize;
     for scene in scenes {
         if pages.len() == MAX_PAGES {
@@ -1455,49 +1453,19 @@ where
             )));
         }
         let scene = std::borrow::Borrow::borrow(&scene);
-        let (size, canvas, summary, names) = compose(scene)?;
+        let (size, canvas, summary) = compose(scene)?;
         bytes = bytes.saturating_add(canvas.byte_len());
         if bytes > MAX_DOCUMENT_BYTES {
             return Err(invalid(
                 "the pages hold too much drawing detail to save in one file; print fewer areas \
-                 or hide some drawings or layers",
+                 hide some drawings or layers, or switch Photo pins off",
             ));
         }
         pages.push((size, canvas));
         summaries.push(summary);
-        if !names.is_empty() {
-            let heading = [scene.title.as_str(), scene.subtitle.as_str()]
-                .into_iter()
-                .filter(|t| !t.is_empty())
-                .collect::<Vec<_>>()
-                .join(", ");
-            keys.extend(callouts::key_pages(
-                size,
-                scene.page.margin_pt,
-                &heading,
-                &names,
-            ));
-            if keys.len() > MAX_KEY_PAGES {
-                return Err(invalid(format!(
-                    "the photo key would run past {MAX_KEY_PAGES} pages; print fewer photos or \
-                     areas"
-                )));
-            }
-        }
     }
     if pages.is_empty() {
         return Err(invalid("there is no page to make"));
-    }
-    // After every map, so a map page keeps its place in the file.
-    for (size, canvas, summary) in keys {
-        bytes = bytes.saturating_add(canvas.byte_len());
-        pages.push((size, canvas));
-        summaries.push(summary);
-    }
-    if bytes > MAX_DOCUMENT_BYTES {
-        return Err(invalid(
-            "the pages hold too much to save in one file; print fewer areas",
-        ));
     }
     Ok((pdf::document_pages(&pages), summaries))
 }
@@ -1517,6 +1485,18 @@ pub fn check_layout(scene: &Scene) -> Result<(), PrintError> {
     place(scene, &v, &Bar::new(scene, &v)).map(|_| ())
 }
 
+/// The ids of the photos whose pictures the scene's pins show.
+pub(crate) fn pin_ids(
+    scene: &Scene,
+    photos: &[Marker],
+    pictures: &HashMap<i64, Picture>,
+) -> Vec<i64> {
+    let v = View::new(map_frame(scene.page), scene.extent, scene.bearing);
+    let side = pins::side(scene.items.pin_size);
+    let laid = pins::lay(&marker_points(&v, photos), pictures, side);
+    laid.into_iter().map(|p| p.id).collect()
+}
+
 /// The ids of those of `photos` that show on the scene's map, once each, by the test that draws
 /// their dots.
 pub(crate) fn ids_on_page(scene: &Scene, photos: &[Marker]) -> Vec<i64> {
@@ -1524,9 +1504,9 @@ pub(crate) fn ids_on_page(scene: &Scene, photos: &[Marker]) -> Vec<i64> {
     marker_points(&v, photos).into_iter().map(|p| p.0).collect()
 }
 
-type Composed = ((f64, f64), Canvas, Summary, Vec<String>);
+type Composed = ((f64, f64), Canvas, Summary);
 
-/// One page, and the names its key lists when its photos are numbered.
+/// One page.
 fn compose(scene: &Scene) -> Result<Composed, PrintError> {
     validate(scene)?;
     let (w, h) = scene.page.size();
@@ -1571,14 +1551,11 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
         .pictures
         .as_ref()
         .filter(|_| !scene.items.plain_dots);
-    let marks = pictures.map(|pictures| {
+    if let Some(pictures) = pictures {
         let dots: Vec<(i64, [f64; 2])> = shown.iter().copied().zip(points.clone()).collect();
-        let mut avoid = layout.taken();
-        avoid.push(furniture::north_box(north));
-        callouts::plan(v.map_box, &dots, pictures, &avoid)
-    });
-    if let Some(marks) = &marks {
-        callouts::draw(&mut c, marks);
+        let side = pins::side(scene.items.pin_size);
+        let laid = pins::lay(&dots, pictures, side);
+        pins::draw(&mut c, v.map_box, &laid, pictures, side);
     }
     draw_markers(&mut c, &points);
     draw_outlines(&mut c, &v, &scene.outlines);
@@ -1624,11 +1601,7 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
         map_box: v.map_box,
         scale_bar_m: bar.ground,
     };
-    let names = match marks {
-        Some(callouts::Marks::Numbers { names, .. }) => names,
-        _ => Vec::new(),
-    };
-    Ok(((w, h), c, summary, names))
+    Ok(((w, h), c, summary))
 }
 
 /// Adds an outline to the path: a rectangle when it is upright on the page.
@@ -2885,36 +2858,6 @@ mod tests {
             render(&letter).unwrap().0,
             render_pages([&letter]).unwrap().0
         );
-    }
-
-    #[test]
-    fn photo_key_pages_count_towards_their_own_limit_on_top_of_a_full_set() {
-        let numbered = |photos: i64| {
-            let mut s = scene();
-            s.page.paper = Paper::Letter;
-            s.photos = (0..photos)
-                .map(|id| Marker {
-                    id,
-                    lon: 0.0,
-                    lat: 0.0,
-                })
-                .collect();
-            let names = (0..photos).map(|id| {
-                let name = format!("{id}.jpg");
-                (id, Picture { jpeg: None, name })
-            });
-            s.items.pictures = Some(std::sync::Arc::new(names.collect()));
-            s
-        };
-        // One key page a map: every map page and as many key pages still make a file.
-        let one = numbered(61);
-        let (_, summaries) = render_pages(std::iter::repeat_n(&one, MAX_PAGES)).unwrap();
-        assert_eq!(summaries.len(), MAX_PAGES + MAX_KEY_PAGES);
-        // Two key pages a map run past the key's own limit.
-        let two = numbered(200);
-        assert_eq!(render_pages([&two]).unwrap().1.len(), 3);
-        let err = render_pages(std::iter::repeat_n(&two, MAX_PAGES)).unwrap_err();
-        assert!(err.to_string().contains("photo key"), "{err}");
     }
 
     #[test]

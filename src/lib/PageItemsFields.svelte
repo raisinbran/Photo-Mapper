@@ -2,11 +2,23 @@
   import DateField from './DateField.svelte';
   import { dateFormats } from './dates.svelte';
   import { onMount } from 'svelte';
+  import { PHOTO_SIZE_MAX, PHOTO_SIZE_MIN, PHOTO_SIZE_STEP } from './photoSize';
   import { CAPTION_MAX, CORNERS, LOGO_SIZES, NOTES_MAX, SLOTS, type ItemSettings, type LogoSide } from './pageItems';
   import { api, type CaptionCorner, type LogoSize, type PageItems, type Slot } from './api';
   import Counted from './Counted.svelte';
 
-  let { items = $bindable(), disabled = false }: { items: ItemSettings; disabled?: boolean } = $props();
+  let {
+    items = $bindable(),
+    disabled = false,
+    pinSize = 1,
+    onpinsize,
+  }: {
+    items: ItemSettings;
+    disabled?: boolean;
+    /** The pins' size, shared with the Map page. */
+    pinSize?: number;
+    onpinsize?: (size: number) => void;
+  } = $props();
 
   /** The kept logos as data addresses, or null, in their slots. */
   let logos = $state<(string | null)[]>([null, null, null]);
@@ -67,7 +79,22 @@
 <!-- Always shown (owner, 2026-12-29); the panel scrolls where the window is small. -->
 <h3>On the page</h3>
 <fieldset {disabled} aria-label="On the page">
-  <label class="opt"><input type="checkbox" role="switch" bind:checked={items.pictures} /> Photo pictures by the dots</label>
+  <label class="opt"><input type="checkbox" role="switch" bind:checked={items.pictures} /> Photo pins</label>
+  {#if items.pictures}
+    <!-- Takes effect when let go, so the page is not made again at every step of a drag. -->
+    <label class="field">
+      <span>Pin size</span>
+      <input
+        type="range"
+        min={PHOTO_SIZE_MIN}
+        max={PHOTO_SIZE_MAX}
+        step={PHOTO_SIZE_STEP}
+        value={pinSize}
+        aria-valuetext="{Math.round(pinSize * 100)}%"
+        onchange={(e) => onpinsize?.(Number(e.currentTarget.value))}
+      />
+    </label>
+  {/if}
   <div class="row">
     <label class="opt"><input type="checkbox" role="switch" bind:checked={items.count} /> Photo count</label>
     {#if items.count}{@render place('count', 'photo count')}{/if}

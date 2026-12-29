@@ -185,8 +185,10 @@ pub struct PageItems {
     pub logos: Vec<LogoRef>,
     pub logo_size: LogoSize,
     pub places: Places,
-    /// Whether each photo's picture stands by its dot.
+    /// Whether each photo has a pin with its picture.
     pub pictures: bool,
+    /// The window's Pin size setting; the composer keeps it within its limits.
+    pub pin_size: Option<f64>,
     /// How the dates under the map are written.
     pub date_format: DateFormat,
 }
@@ -204,6 +206,7 @@ impl Default for PageItems {
             logo_size: LogoSize::default(),
             places: Places::default(),
             pictures: true,
+            pin_size: None,
             date_format: DateFormat::default(),
         }
     }
@@ -223,9 +226,10 @@ pub struct Items {
     pub logos: Vec<(Side, Jpeg)>,
     pub logo_size: LogoSize,
     pub places: Places,
-    /// The photos' pictures and names, put here by the command that reads them. Without it the
+    /// The photos' pictures and times, put here by the command that reads them. Without it the
     /// page has plain dots.
     pub pictures: Option<Arc<HashMap<i64, super::Picture>>>,
+    pub pin_size: Option<f64>,
     /// The page that only shows where the sheets are, so its dots stay plain.
     pub plain_dots: bool,
     /// The day each photo was taken, for the photos that have one.
@@ -263,6 +267,7 @@ impl Items {
             return Err(format!("A page takes at most {MAX_LOGOS} logos."));
         }
         Ok(Items {
+            pin_size: asked.pin_size,
             hide_count: !asked.count,
             date_range: asked.date_range,
             printed: day(&asked.printed, "print")?,

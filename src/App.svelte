@@ -578,7 +578,8 @@
     const camera = mapView?.camera() ?? null;
     const area = printArea(camera);
     if (typeof area === 'string') return area;
-    return buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints), camera?.bearing);
+    const r = buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints), camera?.bearing);
+    return { ...r, items: { ...r.items!, pinSize: photoSize } };
   }
 
   /** What the map draws now, for publishing a sheet set; each sheet keeps what is inside its area. */
@@ -1146,6 +1147,8 @@
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
               request={printRequest}
+              pinSize={photoSize}
+              onpinsize={(v) => (photoSize = applyPhotoSize(v))}
               before={(r, draft, onpicture) => beforePrint({ print: r }, draft, onpicture)}
               {captureNote}
               onareas={() => {
@@ -1171,6 +1174,8 @@
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
               bind:items={printSettings.items}
+              pinSize={photoSize}
+              onpinsize={(v) => (photoSize = applyPhotoSize(v))}
               projects={groups.filter((g) => g.kind === 'project')}
               {filters}
               {basemap}
