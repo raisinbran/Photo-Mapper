@@ -1113,7 +1113,8 @@
               onselect={(id) => (selectedId = id)}
               onpin={(ids, lead) => {
                 selectedId = lead;
-                pinIds = ids;
+                // The Publish list is the page's own; a pin does not narrow it, then or afterwards.
+                pinIds = printOpen ? null : ids;
               }}
               onbaremap={() => (pinIds = null)}
               onbounds={(b) => {

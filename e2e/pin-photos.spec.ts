@@ -78,3 +78,23 @@ test('the preview opens the photo large over the map, and arrows and Escape work
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('2 photos at this pin')).toBeVisible();
 });
+
+test('the pins work from the keyboard', async ({ page }) => {
+  await openApp(page);
+  const rows = page.getByRole('listbox', { name: 'Photos' }).getByRole('option');
+  await mapSettled(page);
+  // One tab stop among the pins, moved by the arrows.
+  const stop = page.locator('.pm-pin[tabindex="0"]');
+  await expect(stop).toHaveCount(1);
+  await stop.focus();
+  const shared = page.getByRole('button', { name: /^2 photos at a pin/ });
+  for (let i = 0; i < 6 && !(await shared.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press('ArrowRight');
+  await expect(shared).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(rows).toHaveCount(2);
+  await expect(shared).toBeFocused();
+  const pins = () => page.locator('.pm-pin:not(.leaving)').count();
+  const before = await pins();
+  await page.keyboard.press('Shift+Enter');
+  await expect.poll(pins).toBeLessThan(before);
+});

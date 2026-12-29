@@ -456,6 +456,31 @@
         if (pointedPin === id) pointedPin = null;
         clearSpot();
       });
+      entry.el.addEventListener('focus', () => {
+        pointedPin = id;
+        holdTabStop(id);
+        clearSpot();
+      });
+      entry.el.addEventListener('blur', () => {
+        if (pointedPin === id) pointedPin = null;
+        clearSpot();
+      });
+      // Arrows move among the pins, Enter does what a click does and Shift+Enter a double click.
+      entry.el.addEventListener('keydown', (e) => {
+        const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+        if (step === 0 && e.key !== 'Enter' && e.key !== ' ') return;
+        // Kept from the map, whose arrows would pan it.
+        e.preventDefault();
+        e.stopPropagation();
+        if (step !== 0) {
+          const order = pinsInOrder();
+          const next = order[(order.findIndex((p) => p.id === id) + step + order.length) % order.length];
+          if (next) pinLayer.entry(next.id)!.el.focus({ preventScroll: true });
+          return;
+        }
+        openPin(id);
+        if (e.shiftKey && e.key === 'Enter') zoomToPin(id);
+      });
       entry.el.addEventListener('pointerdown', (e) => (pressedAt = { x: e.clientX, y: e.clientY }));
       entry.el.addEventListener('click', (e) => {
         // The map's own click handling must not also run for this click.
@@ -478,11 +503,50 @@
     remove(e) {
       // Fades where it stands, under the pins that stay; it takes no pointer meanwhile.
       e.el.classList.add('leaving');
+      // A pin that goes takes no focus; the one that replaces it gets it (`settleTabStop`).
+      if (document.activeElement === e.el) refocus = true;
+      e.el.tabIndex = -1;
+      e.el.setAttribute('aria-hidden', 'true');
       e.el.style.zIndex = '0';
       const marker = e.marker;
       setTimeout(() => marker.remove(), PIN_FADE_OUT_MS);
     },
   });
+
+  /** The pin Tab reaches, and whether the focused one has just gone. */
+  let tabStop: number | null = null;
+  let refocus = false;
+
+  /** The pins in sight, top to bottom and then left to right. */
+  function pinsInOrder(): Pin[] {
+    if (!map) return [];
+    const centreLon = map.getCenter().lng;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    return pinLayer.shown
+      .map((pin) => ({ pin, at: map!.project([nearestCopy(pin.lon, centreLon), pin.lat]) }))
+      .filter(({ at }) => at.x >= 0 && at.x <= w && at.y >= 0 && at.y <= h)
+      .sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x)
+      .map(({ pin }) => pin);
+  }
+
+  function holdTabStop(id: number) {
+    tabStop = id;
+    for (const pin of pinLayer.shown) pinLayer.entry(pin.id)!.el.tabIndex = pin.id === id ? 0 : -1;
+  }
+
+  /** Leaves exactly one pin in sight for Tab: the last one focused, else the selected photo's. */
+  function settleTabStop() {
+    const order = pinsInOrder();
+    const next =
+      order.find((p) => p.id === tabStop) ??
+      order.find((p) => p.members.some((m) => m.id === selectedId)) ??
+      order[0];
+    if (!next) return;
+    holdTabStop(next.id);
+    if (refocus) pinLayer.entry(next.id)!.el.focus({ preventScroll: true });
+    refocus = false;
+  }
 
   /** The pin the pointer is on. */
   let pointedPin: number | null = null;
@@ -559,6 +623,7 @@
       loadPinPictures();
     }
     clearSpot();
+    settleTabStop();
   }
 
   /** Asks for the pictures of the pins in sight, nearest the middle first. */
@@ -1409,6 +1474,14 @@
     filter: var(--shadow-pin);
     transition: filter 120ms ease-out;
     pointer-events: none;
+  }
+  :global(.pm-pin:focus-visible) {
+    outline: none;
+    z-index: 100000 !important;
+  }
+  :global(.pm-pin:focus-visible .pm-pin-frame) {
+    outline: 3px solid var(--color-accent);
+    outline-offset: 2px;
   }
   :global(.pm-pin-frame) {
     pointer-events: auto;

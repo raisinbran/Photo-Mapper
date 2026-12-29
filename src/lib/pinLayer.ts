@@ -9,11 +9,13 @@ export type PinEntry = {
   badge: HTMLSpanElement;
 };
 
-/** A pin's element. Decorative for assistive technology: the photo list gives the same access. */
+/** A pin's element: a button, reached from the keyboard through one tab stop among the pins. */
 export function buildPinElement(): PinEntry {
   const el = document.createElement('div');
   el.className = 'pm-pin';
-  el.setAttribute('aria-hidden', 'true');
+  el.setAttribute('role', 'button');
+  el.setAttribute('aria-keyshortcuts', 'Enter Shift+Enter');
+  el.tabIndex = -1;
   const frame = document.createElement('div');
   frame.className = 'pm-pin-frame';
   const img = document.createElement('img');
@@ -30,6 +32,8 @@ export function buildPinElement(): PinEntry {
 /** Puts the pin's count, picture and selection on its element. */
 export function fillPinElement(e: PinEntry, pin: Pin, url: string | undefined, selectedId: number | null): void {
   const count = pin.members.length;
+  const name = (pin.members.find((m) => m.id === pin.id) ?? pin.members[0])?.label ?? 'Photo';
+  e.el.setAttribute('aria-label', count > 1 ? `${count} photos at a pin, with ${name}` : `Pin of ${name}`);
   setCount(e, count > 1 ? String(count) : '');
   if (url && e.img.getAttribute('src') !== url) e.img.src = url;
   e.img.hidden = !e.img.getAttribute('src');
