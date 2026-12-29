@@ -62,9 +62,8 @@
   </select>
 {/snippet}
 
-<!-- Shut until asked for, so the panel's settings fit a small window. -->
-<details>
-<summary>On the page</summary>
+<!-- Always shown (owner, 2026-12-29); the panel scrolls where the window is small. -->
+<h3>On the page</h3>
 <fieldset {disabled} aria-label="On the page">
   <label class="opt"><input type="checkbox" bind:checked={items.pictures} /> Photo pictures by the dots</label>
   <div class="row">
@@ -138,26 +137,14 @@
     </label>
   {/if}
 </fieldset>
-</details>
 
 <style>
-  summary {
-    min-height: var(--control-height);
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-control);
-    background: var(--color-card-inset);
-    color: var(--color-text);
-    font-size: var(--text-sm);
-    font-weight: 600;
-    line-height: calc(var(--control-height) - var(--space-2));
-    cursor: pointer;
-  }
   fieldset {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
     min-width: 0;
-    margin: var(--space-2) 0 0;
+    margin: 0;
     padding: 0;
     border: none;
     font-size: var(--text-sm);

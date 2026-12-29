@@ -936,16 +936,12 @@
 {/snippet}
 {#snippet mapPicker()}
   {#if onlineScope !== 'off'}
-    <h3>Map</h3>
-    <label class="pub-map">
-      Map under the page
-      <select value={shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys))} onchange={(e) => (basemap = e.currentTarget.value as Basemap)}>
-        {#each basemapChoices(custom, mapKeys) as b (b.id)}
-          {@const allowed = permits(mapScope, b.id)}
-          <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
-        {/each}
-      </select>
-    </label>
+    <select class="pub-map" aria-label="Map under the page" value={shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys))} onchange={(e) => (basemap = e.currentTarget.value as Basemap)}>
+      {#each basemapChoices(custom, mapKeys) as b (b.id)}
+        {@const allowed = permits(mapScope, b.id)}
+        <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
+      {/each}
+    </select>
   {/if}
 {/snippet}
 {#snippet publishTools()}
@@ -1503,12 +1499,6 @@
     cursor: pointer;
   }
   .pub-map {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    font-size: var(--text-sm);
-  }
-  .pub-map select {
     height: var(--control-height);
     padding: 0 var(--space-2);
     border: 1px solid var(--color-border);
@@ -1516,6 +1506,7 @@
     background-color: var(--color-card-inset);
     color: var(--color-text);
     font: inherit;
+    font-size: var(--text-sm);
   }
   .pub-drawings {
     flex: none;
