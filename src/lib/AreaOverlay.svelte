@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { tooltip } from './tooltip';
   import type { Extent, PrintArea } from './api';
   import {
     extentOf,
@@ -330,7 +331,7 @@
               class="turn"
               role="presentation"
               aria-hidden="true"
-              title="Drag to turn; hold Shift for 5° steps"
+              use:tooltip={'Drag to turn; hold Shift for 5° steps'}
               onpointerdown={(e) => grabTurn(e, a)}
               onpointermove={followTurn}
               onpointerup={releaseTurn}

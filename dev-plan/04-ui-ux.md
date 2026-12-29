@@ -99,6 +99,17 @@ extra thick".
 - One 8 px scroll bar (`tokens.css`, from Scribe). `src/lib/scrollBars.ts` shows it while the pointer is
   anywhere in the card that scrolls. No component styles its own scroll bar.
 
+## Tooltips
+
+Owner, 2026-12-29: "All map controls in the Publish page need to have tooltips. All tooltips in the app
+and in your general work are strongly encouraged to be short phrases or no more than 1 sentence, unless
+for good reason otherwise." On the Google turn tooltip: it "is not a helpful message".
+
+- Every map control has a tooltip, using `src/lib/tooltip.ts`, never the `title` attribute.
+- A tooltip is a short phrase or one sentence. On a greyed control it says what to do instead, when
+  there is something.
+- The owner also said the rotate icons "are so small i couldn't even tell what they were".
+
 ## In-app text
 
 Owner rule, 2026-12-23. Text on a screen tells the person how to use it, in as few words as possible. A label says what the control does. A hint is one or two short sentences, and only where the control isn't clear without it; steps are a short numbered list. A tooltip is a few words, apart from the greyed-out control sentence above. Limits, background and file-format detail go in `docs/help.md`, not on the screen. What a person must know before they agree to something (what an online map service can see, that a key is saved as readable text, that a step can't be undone) stays on the screen, in one short sentence. `src/lib/Settings.test.ts` and `src/lib/GroupsScreen.test.ts` fail when a paragraph grows past 45 words.

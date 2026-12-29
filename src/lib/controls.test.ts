@@ -21,6 +21,12 @@ describe('on/off controls', () => {
     expect(plain.sort()).toEqual(PICKS);
   });
 
+  it("uses the app's tooltip, never the system's", () => {
+    // An iframe's title is its accessible name.
+    const titled = files.filter((f) => /<(?!iframe\b)[a-z][^<>]*\stitle=/s.test(readFileSync(f, 'utf8').replace(/=>/g, '')));
+    expect(titled).toEqual([]);
+  });
+
   it('loads the shared hover and switch styles', () => {
     expect(readFileSync(join(src, 'main.ts'), 'utf8')).toContain("'./lib/controls.css'");
   });

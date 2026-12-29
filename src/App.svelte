@@ -948,14 +948,15 @@
     </label>
   {/if}
 {/snippet}
+<!-- Each tooltip sits on a wrapper, so a greyed-out button can still say why. -->
 {#snippet publishTools()}
-  <button type="button" aria-label="Zoom out" onclick={() => mapView?.zoomBy(-1)}>−</button>
-  <button type="button" aria-label="Zoom in" onclick={() => mapView?.zoomBy(1)}>+</button>
-  <button type="button" onclick={() => mapView?.fitPoints()} disabled={plottable.length === 0}>Fit all photos</button>
+  <span use:tooltip={'Zoom out'}><button type="button" aria-label="Zoom out" onclick={() => mapView?.zoomBy(-1)}>−</button></span>
+  <span use:tooltip={'Zoom in'}><button type="button" aria-label="Zoom in" onclick={() => mapView?.zoomBy(1)}>+</button></span>
+  <span use:tooltip={'Show every photo on the page'}><button type="button" onclick={() => mapView?.fitPoints()} disabled={plottable.length === 0}>Fit all photos</button></span>
   {#if printMode === 'view'}
-    <button type="button" aria-label="Turn the page left" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(-15)}>⟲</button>
-    <button type="button" aria-label="Turn the page right" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(15)}>⟳</button>
-    <button type="button" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(null)}>North up</button>
+    <span use:tooltip={turnLock ?? 'Turn left 15°'}><button type="button" aria-label="Turn the page left" disabled={turnLock !== null} onclick={() => mapView?.turnBy(-15)}><Icon name="turnLeft" size={20} /></button></span>
+    <span use:tooltip={turnLock ?? 'Turn right 15°'}><button type="button" aria-label="Turn the page right" disabled={turnLock !== null} onclick={() => mapView?.turnBy(15)}><Icon name="turnRight" size={20} /></button></span>
+    <span use:tooltip={turnLock ?? 'Turn back to north up'}><button type="button" disabled={turnLock !== null} onclick={() => mapView?.turnBy(null)}>North up</button></span>
   {/if}
 {/snippet}
 {#snippet sideButton()}

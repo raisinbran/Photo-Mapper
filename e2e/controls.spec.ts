@@ -55,3 +55,14 @@ test('a list shows its scroll bar while the pointer is anywhere in its card', as
   await page.getByRole('button', { name: 'Map', exact: true }).hover();
   await expect(list).not.toHaveAttribute('data-scroll-bar');
 });
+
+test('every map button on the Publish page has a tooltip', async ({ page }) => {
+  await openApp(page);
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  for (const name of ['Zoom out', 'Zoom in', 'Fit all photos', 'Turn the page left', 'Turn the page right', 'North up']) {
+    await page.mouse.move(0, 0);
+    await page.locator('.pub-tools').getByRole('button', { name }).hover();
+    await expect(page.locator('.pm-tooltip.open'), name).toBeVisible();
+  }
+  await page.locator('.pub-tools').screenshot({ path: 'test-results/controls-publish-tools.png' });
+});
