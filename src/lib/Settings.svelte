@@ -9,6 +9,7 @@
   import type { ThemeSetting } from './theme';
   import type { PictureTimingOutcome, Timings } from './pictureBench';
   import { readyText } from './readyText';
+  import { DATE_FORMATS, dateFormats, formatDate, setDateFormat, type DateFormat } from './dates.svelte';
 
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
   type Props = {
@@ -199,6 +200,16 @@
         <option value="dark">Dark</option>
       </select>
     </label>
+    {#each [['library', 'Dates on the Map and Photos pages'], ['publish', 'Dates on the Publish page and PDFs']] as const as [place, text] (place)}
+      <label class="field">
+        <span>{text}</span>
+        <select value={dateFormats[place]} onchange={(e) => setDateFormat(place, e.currentTarget.value as DateFormat)}>
+          {#each DATE_FORMATS as f (f)}
+            <option value={f}>{f === 'Mmm D, YYYY' ? formatDate('2026-12-25', f) : f}</option>
+          {/each}
+        </select>
+      </label>
+    {/each}
   </section>
 
   <section class="card" aria-labelledby="online">
@@ -210,15 +221,14 @@
         checked={online}
         onchange={(e) => onsetonline(e.currentTarget.checked)}
       />
-      Show an online map under my photos
+      Enable online maps
     </label>
     {#if onlineError}
       <p class="note" role="alert">{onlineError}</p>
     {/if}
     <p class="note">
-      Choose the map in the top-right corner of the Map screen. The map service sees your network
-      address and the area you view, so it can tell where your photos were taken. Your photos are
-      never sent.
+      Map services see your network address and the area you view. Your project information and
+      photos are never sent.
     </p>
     {#if streetOnly}
       <p class="note" role="status">

@@ -132,7 +132,7 @@ Large or complex drawings can be incomplete or refused on the map even if import
 
 ## Online maps
 
-The online map is on for a new library and for one where you never changed the setting, so the map service is asked for the area in view as soon as the Map screen opens. To stop that, untick **Show an online map under my photos** in **Settings > Online map**; the choice is stored per library. Pick the map in the top-right corner of the map:
+The online map is on for a new library and for one where you never changed the setting, so the map service is asked for the area in view as soon as the Map screen opens. To stop that, untick **Enable online maps** in **Settings > Online map**; the choice is stored per library. Pick the map in the top-right corner of the map:
 
 - **Aerial photos (US)**, the default: USGS aerial photos, about 1 m per pixel in the lower 48 states. Offshore and outside the US it has no close-up pictures, so the same service's coarse picture of land and sea shows there instead, on the map and on a published page. When it sends nothing for part of the view, the map says so in one line and mentions the satellite map; that line only reports what the service sent, so it can also appear if the service has a fault.
 - **Satellite (world, 2016)**: EOX's worldwide 2016 satellite map, about 10 m per pixel. Good for context; too soft to see site detail. Zoomed in further, the map enlarges it.
@@ -151,6 +151,10 @@ Turn the setting off to return to the local background and stop new tile request
 On Windows, the app's window is drawn by Microsoft Edge WebView2, which makes some connections of its own even with online maps off; see the known limit in [Release notes and limits](release-notes-and-limits.md#online-maps-and-privacy).
 
 There is no offline tile download. The map shown can be printed under a PDF page (see below). See [provider evidence](b3-provider-evidence.md) for the source and service constraints.
+
+## Date formats
+
+**Settings > Appearance** has two date formats, both `YYYY/MM/DD` to start: one for the Map and Photos pages, one for the Publish page and the PDFs it saves. The choices are `YYYY/MM/DD`, `YYYY-MM-DD`, `MM/DD/YYYY`, `MM/DD/YY`, `DD/MM/YYYY` and `Dec 25, 2026`. Type a date in the chosen format (a year-first date is read in all of them) or pick it with the calendar button. The choice is remembered on this computer.
 
 ## Publish the map view to PDF
 
