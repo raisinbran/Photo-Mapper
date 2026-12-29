@@ -63,8 +63,9 @@
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
   import { applyTheme, loadThemeSetting } from './lib/theme';
+  import { dateFormats } from './lib/dates.svelte';
   import { applyPhotoSize, loadPhotoSize, PHOTO_SIZE_MAX, PHOTO_SIZE_MIN, PHOTO_SIZE_STEP } from './lib/photoSize';
-  import { tooltip } from './lib/tooltip';
+  import { tooltip, tooltipRight } from './lib/tooltip';
   import {
     NO_KEYS,
     keyedService,
@@ -948,14 +949,15 @@
     </label>
   {/if}
 {/snippet}
+<!-- Each tooltip sits on a wrapper, so a greyed-out button can still say why. -->
 {#snippet publishTools()}
-  <button type="button" aria-label="Zoom out" onclick={() => mapView?.zoomBy(-1)}>−</button>
-  <button type="button" aria-label="Zoom in" onclick={() => mapView?.zoomBy(1)}>+</button>
-  <button type="button" onclick={() => mapView?.fitPoints()} disabled={plottable.length === 0}>Fit all photos</button>
+  <span use:tooltip={'Zoom out'}><button type="button" aria-label="Zoom out" onclick={() => mapView?.zoomBy(-1)}>−</button></span>
+  <span use:tooltip={'Zoom in'}><button type="button" aria-label="Zoom in" onclick={() => mapView?.zoomBy(1)}>+</button></span>
+  <span use:tooltip={'Show every photo on the page'}><button type="button" onclick={() => mapView?.fitPoints()} disabled={plottable.length === 0}>Fit all photos</button></span>
   {#if printMode === 'view'}
-    <button type="button" aria-label="Turn the page left" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(-15)}>⟲</button>
-    <button type="button" aria-label="Turn the page right" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(15)}>⟳</button>
-    <button type="button" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(null)}>North up</button>
+    <span use:tooltip={turnLock ?? 'Turn left 15°'}><button type="button" aria-label="Turn the page left" disabled={turnLock !== null} onclick={() => mapView?.turnBy(-15)}><Icon name="turnLeft" size={20} /></button></span>
+    <span use:tooltip={turnLock ?? 'Turn right 15°'}><button type="button" aria-label="Turn the page right" disabled={turnLock !== null} onclick={() => mapView?.turnBy(15)}><Icon name="turnRight" size={20} /></button></span>
+    <span use:tooltip={turnLock ?? 'Turn back to north up'}><button type="button" disabled={turnLock !== null} onclick={() => mapView?.turnBy(null)}>North up</button></span>
   {/if}
 {/snippet}
 {#snippet sideButton()}
@@ -973,20 +975,20 @@
 <div class="shell" class:publishing={printOpen && screen === 'map'}>
   <nav class="sidebar" aria-label="Main">
     <div class="brand">Photo Mapper</div>
-    <button class="nav" aria-current={screen === 'map' && !printOpen ? 'page' : undefined} onclick={showMap}>
+    <button class="nav" use:tooltipRight={'See your photos on the map.'} aria-current={screen === 'map' && !printOpen ? 'page' : undefined} onclick={showMap}>
       <Icon name="map" /> Map
     </button>
-    <button class="nav" aria-current={screen === 'photos' ? 'page' : undefined} onclick={showPhotos}>
+    <button class="nav" use:tooltipRight={'Add, sort and export your photos.'} aria-current={screen === 'photos' ? 'page' : undefined} onclick={showPhotos}>
       <Icon name="photos" /> Photos
     </button>
-    <button class="nav" aria-current={screen === 'drawings' ? 'page' : undefined} onclick={() => (screen = 'drawings')}>
+    <button class="nav" use:tooltipRight={'Add CAD drawings and place them.'} aria-current={screen === 'drawings' ? 'page' : undefined} onclick={() => (screen = 'drawings')}>
       <Icon name="drawing" /> Drawings
     </button>
     <button
       class="nav"
       aria-current={screen === 'map' && printOpen ? 'page' : undefined}
       disabled={printWhyNot !== null || exportStage !== null}
-      use:tooltip={printWhyNot ?? 'Make a PDF of this map.'}
+      use:tooltipRight={printWhyNot ?? 'Make a PDF of this map.'}
       onclick={() => (printOpen ? (screen = 'map') : void openPrint())}
     >
       <Icon name="publish" /> Publish
@@ -994,6 +996,7 @@
     <div class="grow"></div>
     <button
       class="nav"
+      use:tooltipRight={'Change the theme, online map and library.'}
       aria-current={screen === 'settings' ? 'page' : undefined}
       onclick={() => {
         screen = 'settings';
@@ -1152,13 +1155,14 @@
           {/if}
           {#if !fixtures && counts && counts.missing > 0}
             <label class="toggle">
-              <input type="checkbox" bind:checked={showMissing} />
+              <input type="checkbox" role="switch" bind:checked={showMissing} />
               Show photos whose original is missing
             </label>
           {/if}
           {#if !fixtures && points.length > 0}
             <FilterBar
               bind:filters
+              dateFormat={printOpen ? dateFormats.publish : dateFormats.library}
               cameras={cameraList}
               matched={shown.length}
               total={unfiltered.length}
@@ -1260,7 +1264,7 @@
             <legend>Drawings</legend>
             {#each drawings as d (d.id)}
               <label class="toggle">
-                <input type="checkbox" checked={d.visible} onchange={(e) => changeDrawing(() => api.setDrawingVisible(d.id, e.currentTarget.checked))} />
+                <input type="checkbox" role="switch" checked={d.visible} onchange={(e) => changeDrawing(() => api.setDrawingVisible(d.id, e.currentTarget.checked))} />
                 {d.relPath.split('/').pop()}
               </label>
             {/each}
@@ -1415,9 +1419,6 @@
     color: var(--color-text-muted);
     text-align: left;
     cursor: pointer;
-  }
-  .nav:hover {
-    background: var(--color-surface-hover);
   }
   .nav[aria-current='page'] {
     background: var(--color-surface-selected);

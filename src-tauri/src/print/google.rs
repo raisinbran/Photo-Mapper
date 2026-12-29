@@ -411,14 +411,24 @@ fn text_mask(strip: &RgbImage) -> Vec<bool> {
 /// The data credit ("Map data © … Imagery © …") out of Google's credit bar, without the links
 /// beside it, and whether it was cut out. The bar's items are told apart by their text, as the
 /// gaps between their boxes vanish over pale imagery. The bar reads: keyboard shortcuts, data
-/// credit, terms, report. The credit is taken only when the widest item is also third from the
-/// right; otherwise the whole bar is kept, so that a link is never printed in its place.
+/// credit, terms, and, except with the map zoomed far out, report a map error. "Terms" is the
+/// shortest of these, so whether the bar ends in it says where the credit is. The credit is taken
+/// only when it is the widest item, or is short and follows the keyboard shortcuts link alone;
+/// otherwise the whole bar is kept, so that a link is never printed in its place.
 fn data_credit(bar: &RgbImage) -> (RgbImage, bool) {
     let (w, h) = bar.dimensions();
     let items = bar_items(bar);
-    let widest = (0..items.len()).max_by_key(|&i| items[i].1 - items[i].0);
-    match widest {
-        Some(i) if i + 3 == items.len() => {
+    let width = |i: usize| items[i].1 - items[i].0;
+    let n = items.len();
+    let widest = (0..n).max_by_key(|&i| width(i));
+    // How many items follow the credit: terms, or terms and the report link.
+    let after = if n >= 2 && width(n - 1) < width(n - 2) {
+        1
+    } else {
+        2
+    };
+    match n.checked_sub(after + 1) {
+        Some(i) if widest == Some(i) || (after == 1 && i == 1 && widest == Some(0)) => {
             let pad = h * 5 / 14;
             let left = items[i].0.saturating_sub(pad);
             let right = (items[i].1 + pad + 1).min(w);
@@ -2042,10 +2052,26 @@ mod tests {
     }
 
     #[test]
+    fn the_data_credit_is_kept_from_a_bar_with_no_report_link() {
+        // Zoomed far out, the bar ends in "Terms". The credit may be shorter than the link
+        // before it.
+        for credit in [(301, 8), (71, 3)] {
+            let whole = bar(&[(90, 2), credit, (41, 1)], [50, 60, 40]);
+            let (kept, cut) = data_credit(&whole);
+            assert!(cut, "{credit:?}");
+            assert_eq!(
+                kept,
+                image::imageops::crop_imm(&whole, 91, 0, kept.width(), 14).to_image()
+            );
+            assert!((credit.0 - 11..=credit.0).contains(&kept.width()));
+        }
+    }
+
+    #[test]
     fn a_bar_not_laid_out_as_expected_is_kept_whole() {
         // A link missing, or a link wider than the credit: never print a link in its place.
         for items in [
-            &[(90, 2), (301, 8), (41, 1)][..],
+            &[(301, 8), (41, 1), (90, 2), (101, 4)][..],
             &[(90, 2), (101, 8), (41, 1), (151, 4)][..],
             &[(301, 8)][..],
         ] {
