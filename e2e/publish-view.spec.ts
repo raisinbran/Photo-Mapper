@@ -110,7 +110,7 @@ test('another page leaves Publish as it was', async ({ page }) => {
   const made = (await calls(page, 'prepare_print')).length;
   const framed = await page.locator('.maplibregl-canvas').screenshot();
 
-  for (const other of ['Photos', 'Map', 'Settings']) {
+  for (const other of ['Photos', 'Map', 'Settings', 'Help']) {
     await page.getByRole('button', { name: other, exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Publish map to PDF' })).toBeHidden();
     await open(page);
