@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import { render } from '../test/dom';
+import { box } from '../test/reactive.svelte';
 import HelpScreen from './HelpScreen.svelte';
 
 vi.mock('maplibre-gl', () => ({ getVersion: () => '0.0.0' }));
@@ -16,6 +17,22 @@ describe('Help', () => {
     expect(about.textContent).toContain('Not for distribution or unauthorized use');
     expect(about.textContent).toContain('Authorized only for its owner, BJC');
     expect(about.querySelector('details')!.open).toBe(false);
+    view.destroy();
+  });
+
+  it('keeps the details as the person left them when the page redraws', async () => {
+    const readyMs = box<number | null>(null);
+    const view = render(HelpScreen as never, {
+      info: null, bench: null, benchRunning: false, onrunbench: noop, pictureTiming: null, ontimepictures: noop,
+      get readyMs() { return readyMs.value; },
+    } as never);
+    const details = view.target.querySelector('details')!;
+    details.open = true;
+    details.dispatchEvent(new Event('toggle'));
+    readyMs.value = 1200;
+    await view.settle();
+    expect(view.target.textContent).toContain('1200 ms');
+    expect(details.open).toBe(true);
     view.destroy();
   });
 
