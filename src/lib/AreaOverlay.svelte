@@ -81,12 +81,15 @@
   $effect(() => {
     if (!host) return;
     const h = host;
-    const update = () => {
-      cancel();
-      tick++;
-      level = h.level();
-    };
-    untrack(update);
+    // Untracked: the map calls this at once from inside whatever effect moved it, and reading
+    // `tick` there would tie that effect to the redraw it causes, round and round.
+    const update = () =>
+      untrack(() => {
+        cancel();
+        tick++;
+        level = h.level();
+      });
+    update();
     return h.onview(update);
   });
 

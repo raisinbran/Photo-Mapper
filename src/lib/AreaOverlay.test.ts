@@ -2,7 +2,7 @@
 import { flushSync, type ComponentProps } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../test/dom';
-import { box } from '../test/reactive.svelte';
+import { box, effect } from '../test/reactive.svelte';
 import AreaOverlay from './AreaOverlay.svelte';
 import type { PrintArea } from './api';
 import { DEFAULT_PAGE, shapeOf, type AreaHost, type PageSettings } from './printAreas';
@@ -209,6 +209,25 @@ describe('AreaOverlay', () => {
     flushSync();
     pointer(q('.tag'), 'pointerup', 160, 90);
     expect(onchange).not.toHaveBeenCalled();
+  });
+
+  it('does not tie an effect that moves the map to its own redraw', () => {
+    // A map tells of a move at once, so from inside whatever effect moved it.
+    const h = host().h;
+    mountOverlay({ host: h });
+    flushSync();
+    let runs = 0;
+    const stop = effect(() => {
+      runs++;
+      h.fire();
+    });
+    flushSync();
+    expect(runs).toBe(1);
+    // A later move of the map is the frames' business alone.
+    h.fire();
+    flushSync();
+    expect(runs).toBe(1);
+    stop();
   });
 
   it('starts no drag while the map is moving', () => {
