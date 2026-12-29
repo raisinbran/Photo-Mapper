@@ -35,7 +35,9 @@ test('pointing at a pin behind another brings it forward, and a click selects it
   await expect(page.locator('.hover')).toHaveCount(0);
   await page.mouse.click(bare.x, bare.y);
   await expect(page.locator('.sel-label')).toBeVisible();
-  // Moving away puts the pins back in order (the selected one is not moved to the front).
+  // The selected pin stays in front until a click on the bare map puts the pins back in order.
   await page.mouse.move(back.x - 200, back.y - 100);
+  await expect.poll(() => at(shared)).toBe('back');
+  await page.mouse.click(back.x - 200, back.y - 100);
   await expect.poll(() => at(shared)).toBe('front');
 });
