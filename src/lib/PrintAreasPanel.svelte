@@ -2,6 +2,7 @@
   import { onMount, type Snippet, untrack } from 'svelte';
   import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type SetView, type PublishRequest } from './api';
   import AreaOverlay from './AreaOverlay.svelte';
+  import { metricPaper } from './paper';
   import { halfTurn,
     buildPublishRequest,
     DEFAULT_PAGE,
@@ -13,9 +14,12 @@
     newSetName,
     pageName,
     newAreaPage,
+    atScale,
+    scaleOf,
+    shapedExtent,
+    shapeOf,
     pageOf,
     publishBlocked,
-    SCALES,
     withChanges,
     type AreaHost,
     type PageSettings,
@@ -308,6 +312,7 @@
       if (set && name.trim() !== set.name) await api.renamePrintSet(set.id, name);
     });
 
+  /** A new area is fitted to its page, so its size is set on the map, and takes its own shape's orientation. */
   function add(extent: Extent) {
     drawing = false;
     return run(async () => {
@@ -317,7 +322,7 @@
         setId = s.id;
       }
       if (s.areas.length >= MAX_AREAS) throw new Error(`A sheet set can hold at most ${MAX_AREAS} areas.`);
-      const a = await api.addPrintArea(s.id, { name: newAreaName(s.areas), extent, ...newAreaPage(nextPage, extent), bearing: 0, included: true });
+      const a = await api.addPrintArea(s.id, { name: newAreaName(s.areas), extent, ...newAreaPage({ ...nextPage, scale: null }, extent), bearing: 0, included: true });
       areaId = a.id;
     });
   }
@@ -328,14 +333,34 @@
       error = b;
       return;
     }
-    void add(printExtent(b));
+    // The largest box of the page's shape inside the view, so nothing outside it is taken in.
+    const view = printExtent(b);
+    const page = newAreaPage({ ...nextPage, scale: null }, view);
+    void add(shapedExtent(view, shapeOf(page), 'inside'));
   }
 
   const update = (a: PrintArea, changes: Parameters<typeof withChanges>[1]) =>
     run(async () => {
-      const stored = await api.updatePrintArea(a.id, withChanges(a, changes));
+      const next = withChanges(a, changes);
+      // A new page size changes the map window's shape, and the area's with it, about its middle.
+      const reshaped = ['paper', 'landscape', 'margin'].some((k) => k in changes) && next.scale === null;
+      if (reshaped) next.extent = shapedExtent(next.extent, shapeOf(next), 'area');
+      const stored = await api.updatePrintArea(a.id, next);
       if (stored.id === areaId) nextPage = pageOf(stored);
     });
+
+  /** Feet to the inch on inch paper, the `n` of 1:n on metric, to a tenth. */
+  const perUnit = (a: PrintArea) => (metricPaper(a.paper) ? 1 : 12);
+  const shownScale = (a: PrintArea) => Math.round((scaleOf(a.extent, a) / perUnit(a)) * 10) / 10;
+
+  function setScale(a: PrintArea, field: HTMLInputElement) {
+    const n = field.valueAsNumber * perUnit(a);
+    const extent = n > 0 ? atScale(a.extent, a, n) : null;
+    // Past the map's limit, or no number: the field goes back to what the area is.
+    if (extent && extent.south > -85.0511 && extent.north < 85.0511 && extent.east - extent.west <= 360)
+      void update(a, { extent, scale: null });
+    else field.value = String(shownScale(a));
+  }
 
   const reorder = (index: number, delta: number) =>
     run(async () => {
@@ -563,7 +588,11 @@
       <button class="btn" onclick={addView} disabled={locked}>Add current view</button>
     </div>
     {#if drawing}
-      <p class="muted">Drag a box on the map. Press Esc to stop.</p>
+      <fieldset class="settings" disabled={locked}>
+        <legend>New area</legend>
+        <PaperPicker label="New area paper" value={nextPage.paper} onchange={(paper) => (nextPage = { ...nextPage, paper })} />
+      </fieldset>
+      <p class="muted">Click the map to place the frame on the pointer, or drag to size it. Then pull its corners or edges, as with a crop box. Press Esc to stop.</p>
     {/if}
 
     {#key refused}
@@ -616,13 +645,15 @@
         </div>
         <div class="row">
           <label class="field grow">
-            <span>Scale</span>
-            <select value={area.scale ?? 'fit'} onchange={(e) => update(area, { scale: e.currentTarget.value === 'fit' ? null : Number(e.currentTarget.value) })}>
-              <option value="fit">Fit to page</option>
-              {#each SCALES as s (s.value)}
-                <option value={s.value}>{s.label}</option>
-              {/each}
-            </select>
+            <!-- The scale the area prints at; a number typed here sizes the area about its middle. -->
+            <span>{metricPaper(area.paper) ? 'Scale 1:' : 'Scale: 1 inch in feet'}</span>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={shownScale(area)}
+              onchange={(e) => setScale(area, e.currentTarget)}
+            />
           </label>
           <label class="field">
             <span>Margins</span>
@@ -649,7 +680,7 @@
           />
         </label>
         <p class="muted">
-          {area.scale === null ? 'Drag the frame on the map to move or resize it.' : 'Drag the frame on the map to move it.'}
+          Drag inside the frame to move it, its edges or corners to resize it.
         </p>
         <button class="btn" onclick={() => onshow(area.extent)}>Show on map</button>
       </fieldset>
@@ -705,12 +736,13 @@
       areas={set?.areas ?? []}
       selectedId={areaId}
       {drawing}
+      next={nextPage}
       busy={locked}
       onselect={(id) => {
         const a = set?.areas.find((x) => x.id === id);
         if (a) choose(a);
       }}
-      onchange={(a, extent) => update(a, { extent })}
+      onchange={(a, extent, sized) => update(a, sized ? { extent, scale: null } : { extent })}
       onturn={(a, bearing) => update(a, { bearing })}
       ondraw={add}
       oncanceldraw={() => (drawing = false)}

@@ -1121,11 +1121,12 @@ mod tests {
             landscape: true,
             margin_pt: DEFAULT_MARGIN.pt(),
         };
-        // Resized around the same centre at the same scale, and moved on a revision.
+        // Resized around the same centre at the same scale by v13; v17 then lets the scale go and
+        // keeps that box.
         let (lon, lat) = centre(scaled);
-        assert_eq!(areas[0].scale, Some(240));
+        assert_eq!(areas[0].scale, None);
         assert_eq!(areas[0].extent, fixed_extent(lon, lat, page, 240).unwrap());
-        assert_eq!(areas[0].revision, 2);
+        assert_eq!(areas[0].revision, 3);
         // One that would now reach past the latitude limit keeps its box, fitted to the page.
         assert_eq!((areas[1].scale, areas[1].extent), (None, near_limit));
         assert_eq!(areas[1].revision, 2);

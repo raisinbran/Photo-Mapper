@@ -80,6 +80,14 @@ macro_rules! papers {
                 }
             }
 
+            /// Whether the size is given in millimetres, so its map window is in whole ones.
+            pub fn metric(self) -> bool {
+                match self {
+                    $(Paper::$variant => stringify!($unit) != "inch",)*
+                    Paper::Custom(c) => c.name().ends_with("mm"),
+                }
+            }
+
             /// Portrait width and height in points.
             pub fn size(self) -> (f64, f64) {
                 match self {

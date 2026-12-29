@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../test/dom';
 import { box } from '../test/reactive.svelte';
+import { scaleOf } from './printAreas';
 import PrintAreasPanel from './PrintAreasPanel.svelte';
 import { api, type PrintArea, type PrintPreview, type PrintSet, type PublishRequest } from './api';
 import type { CameraState } from './printJob';
@@ -110,7 +111,8 @@ describe('PrintAreasPanel', () => {
     await mounted!.settle();
     expect(m.addPrintArea).toHaveBeenCalledWith(1, {
       name: 'Area 4',
-      extent: { west: 10, south: 20, east: 11, north: 21 },
+      // The largest box of the page's shape inside the view: narrower, never larger.
+      extent: { west: expect.closeTo(10.0617, 3), south: 20, east: expect.closeTo(10.9383, 3), north: 21 },
       paper: 'letter',
       // A degree of latitude at 20° N is taller on the map than a degree of longitude is wide.
       landscape: false,
@@ -156,11 +158,17 @@ describe('PrintAreasPanel', () => {
     expect(m.updatePrintArea).toHaveBeenLastCalledWith(3, expect.objectContaining({ included: false }));
     (mounted!.target.querySelectorAll('.areas .name')[0] as HTMLElement).click();
     await mounted!.settle();
-    const scale = [...mounted!.target.querySelectorAll('select')].find((s) => s.querySelector('option[value=fit]'))!;
-    scale.value = '480';
+    // A typed scale sizes the area about its middle and leaves it free to resize.
+    const scale = [...mounted!.target.querySelectorAll('label')]
+      .find((l) => l.textContent?.includes('Scale: 1 inch in feet'))!
+      .querySelector('input')!;
+    scale.value = '40';
     scale.dispatchEvent(new Event('change', { bubbles: true }));
     await mounted!.settle();
-    expect(m.updatePrintArea).toHaveBeenLastCalledWith(1, expect.objectContaining({ scale: 480 }));
+    const sent = m.updatePrintArea.mock.lastCall![1];
+    expect(sent.scale).toBeNull();
+    expect(scaleOf(sent.extent, sent)).toBeCloseTo(480, 6);
+    expect((sent.extent.west + sent.extent.east) / 2).toBeCloseTo((area(1).extent.west + area(1).extent.east) / 2, 9);
     const margins = [...mounted!.target.querySelectorAll('select')].find((s) => s.querySelector('option[value="25mm"]'))!;
     margins.value = '25mm';
     margins.dispatchEvent(new Event('change', { bubbles: true }));
