@@ -53,6 +53,8 @@ Online maps on, in the test library only. Write the `places` set and import it i
 At 1000×720 and at 960×600, Light, then Dark:
 
 - Map page, More filters open: the From and To boxes each show a whole date (type one in each), side by side or one above the other.
+- Click the calendar button beside From: the system calendar opens, and the day picked appears in the box in the chosen date format (#322).
+- Help > About > Details for bug reports > Copy details, then paste (Cmd+V) into a text editor: the version and every row of the details are there (#323).
 - Start an import of the `import-60` set: the progress and the result banner do not cover the map's + and − buttons. Then open Export originals and Publish: neither covers them.
 
 ## 4. Map readiness after an import (#228, #219)
