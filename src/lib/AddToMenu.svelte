@@ -112,9 +112,6 @@
     background: none;
     cursor: pointer;
   }
-  .menu button:hover {
-    background: var(--color-surface-hover);
-  }
   h3,
   p {
     margin: 0;

@@ -74,6 +74,20 @@ Owner rule, 2026-12-19. A control that does much less than a user would expect, 
 
 The CAD import dialog distinguishes tested local formats, incomplete imports and unsupported proprietary files. Recommend DXF for drawing linework/fills, LandXML for alignment geometry and GeoPackage for georeferenced vectors; provide actionable local export instructions for unsupported DWG/DGN. No custom companion, host launch or CAD editor is required. Overlay controls affect only display (visibility, colors, weights, opacity, registration), never source geometry. The CRS wizard shows source metadata, units, drawing bounds, selected approximate region and locally ranked candidates (name, authority code, datum, units, area of use and confidence). Allow candidate map previews, manual CRS search, control-point registration, independent residual checks and explicitly confirmed project presets. Unverified candidates must not become committed overlays; use an approximate status when explicitly confirmed as approximate. Print preview offers eligible local aerial imagery, source date/resolution and attribution.
 
+## Buttons and on/off switches
+
+Owner, 2026-12-29: "checkboxes that really should be on/off toggles (i.e. the toggles apple uses a lot)
+instead should be such." and "few if any of your buttons inherited the hover/click
+appearance/animation that is standard in the scrb repo's Scribe app. Your buttons should be using
+them. They aren't at the moment and the user gets NO visual feedback if the button is hovered over or
+toggled--BAD."
+
+- `src/lib/controls.css` gives every `<button>` its hover and pressed fill. A component sets a button's
+  resting and selected look, never its own hover fill.
+- Something that is turned on or off is a checkbox with `role="switch"`, drawn as a switch. Picking
+  items out of a list (the photos and areas to print) stays a checkbox. Scribe draws its settings as
+  checkboxes; the switch is this app's difference, from the owner's words above.
+
 ## In-app text
 
 Owner rule, 2026-12-23. Text on a screen tells the person how to use it, in as few words as possible. A label says what the control does. A hint is one or two short sentences, and only where the control isn't clear without it; steps are a short numbered list. A tooltip is a few words, apart from the greyed-out control sentence above. Limits, background and file-format detail go in `docs/help.md`, not on the screen. What a person must know before they agree to something (what an online map service can see, that a key is saved as readable text, that a step can't be undone) stays on the screen, in one short sentence. `src/lib/Settings.test.ts` and `src/lib/GroupsScreen.test.ts` fail when a paragraph grows past 45 words.

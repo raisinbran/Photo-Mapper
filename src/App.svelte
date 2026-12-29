@@ -1152,7 +1152,7 @@
           {/if}
           {#if !fixtures && counts && counts.missing > 0}
             <label class="toggle">
-              <input type="checkbox" bind:checked={showMissing} />
+              <input type="checkbox" role="switch" bind:checked={showMissing} />
               Show photos whose original is missing
             </label>
           {/if}
@@ -1260,7 +1260,7 @@
             <legend>Drawings</legend>
             {#each drawings as d (d.id)}
               <label class="toggle">
-                <input type="checkbox" checked={d.visible} onchange={(e) => changeDrawing(() => api.setDrawingVisible(d.id, e.currentTarget.checked))} />
+                <input type="checkbox" role="switch" checked={d.visible} onchange={(e) => changeDrawing(() => api.setDrawingVisible(d.id, e.currentTarget.checked))} />
                 {d.relPath.split('/').pop()}
               </label>
             {/each}
@@ -1415,9 +1415,6 @@
     color: var(--color-text-muted);
     text-align: left;
     cursor: pointer;
-  }
-  .nav:hover {
-    background: var(--color-surface-hover);
   }
   .nav[aria-current='page'] {
     background: var(--color-surface-selected);

@@ -4,6 +4,7 @@ import { installDropdowns } from './lib/dropdown';
 import './lib/tokens.css';
 import './lib/shared.css';
 import './lib/publish.css';
+import './lib/controls.css';
 
 installDropdowns();
 mount(App, { target: document.getElementById('app')! });
