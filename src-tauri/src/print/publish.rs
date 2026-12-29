@@ -638,13 +638,13 @@ pub(crate) mod tests {
         )
         .unwrap();
         let detail = &p.summaries[1];
-        // 1:240 fills the letter page's map box exactly: 720 x 484 points inside half-inch
-        // margins, a 30 point title band and a 26 point footer.
+        // 1:240 fills the letter page's map box exactly: inside half-inch margins, a 30 point
+        // title band and a 26 point footer, rounded down to eighths of an inch (10 x 6.625).
         assert!(
             (detail.map_box[2] - (792.0 - 72.0)).abs() < 1e-6,
             "{detail:?}"
         );
-        assert!((detail.map_box[3] - (612.0 - 72.0 - 30.0 - 26.0)).abs() < 1e-6);
+        assert!((detail.map_box[3] - 477.0).abs() < 1e-6, "{detail:?}");
     }
 
     #[test]
@@ -679,13 +679,13 @@ pub(crate) mod tests {
             margin: Margin::In100,
         });
         let p = prepare_publish(&s, &r).unwrap();
-        // Each map box starts at its page's margin and fills the width inside it.
+        // Each map box is the width inside its page's margin in whole eighths of an inch, centred.
         for (summary, m) in p.summaries.iter().zip([72.0, 18.0, 25.0 * 72.0 / 25.4]) {
-            assert!((summary.map_box[0] - m).abs() < 1e-6, "{summary:?}");
-            assert!(
-                (summary.map_box[2] - (792.0 - 2.0 * m)).abs() < 1e-6,
-                "{summary:?}"
-            );
+            let room = 792.0 - 2.0 * m;
+            let wide = f64::floor(room / 9.0 + 1e-6) * 9.0;
+            assert!((summary.map_box[2] - wide).abs() < 1e-6, "{summary:?}");
+            let left = m + (room - wide) / 2.0;
+            assert!((summary.map_box[0] - left).abs() < 1e-6, "{summary:?}");
         }
     }
 

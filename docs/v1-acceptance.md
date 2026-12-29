@@ -87,6 +87,7 @@ Checked against main [5ca7098][base23] on 2026-12-23. No pull request was open. 
 - [ ] **Google preview after a small move of the map, both systems** ([#309][p309]): moved to the final runs by the owner ([D24][decisions]), section 7 of the [Windows][winblock] and [macOS][macblock] steps. Not run against Google's real map before the merge, its speed included.
 - [ ] **New app icon on the built app, both systems** ([#300][p300]): moved to the final runs by the owner ([D25][decisions]), section 8 of the [Windows][winblock] and [macOS][macblock] steps. Not seen on a desktop before the merge.
 - [ ] **Candidate packages:** freeze one commit, build it on both systems, and record SHA-256 and the rebuild comparison in the [reproducibility record][repro] (section 9c). First open and notices on those packages.
+- [ ] **Owner's review of print areas** ([D22][decisions]): the owner checks placing, resizing and page shape before V1 (2026-12-27: "Before V1, it is required that i have the opportunity to review the print area feature to make sure it is implemented properly.")
 - [ ] **Owner's manual UI lookover** of the installed candidate, before the release PR ([#236][p236]); no screenshots.
 
 ### Owner decisions

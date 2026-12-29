@@ -99,6 +99,14 @@ export function customPaper({ width, height, unit }: CustomSize): string | null 
 
 const toPt = (v: number, unit: Size['unit']) => (unit === 'pt' ? v : unit === 'in' ? v * 72 : (v * 72) / 25.4);
 
+/** Whether the size is given in millimetres (the two held in points are). */
+export function metricPaper(value: string): boolean {
+  const custom = parseCustom(value);
+  if (custom) return custom.unit === 'mm';
+  const s = PAPER_GROUPS.flatMap((g) => g.sizes).find((s) => s.value === value);
+  return !!s && s.unit !== 'in';
+}
+
 /** Portrait width and height in points. An unknown name is drawn as Letter. */
 export function paperPoints(value: string): [number, number] {
   const custom = parseCustom(value);
