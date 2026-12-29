@@ -343,11 +343,6 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
         .imagery
         .as_ref()
         .is_some_and(|c| c.source.starts_with("google"));
-    if google && included.iter().any(|a| a.bearing != 0.0) {
-        return Err(
-            "Google's map can't be turned. Turn the areas north up, or pick another map.".into(),
-        );
-    }
     let (photos, drawings) =
         freeze_content(store, &request.photos, &request.drawings, PAGE_BUDGET)?;
 
@@ -430,7 +425,10 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
             },
         }
     });
-    let scenes = key.into_iter().chain((0..count).map(sheet)).collect();
+    let scenes: Vec<Scene> = key.into_iter().chain((0..count).map(sheet)).collect();
+    if google {
+        scenes.iter().try_for_each(super::google::turn_fits)?;
+    }
     let title = if request.title.trim().is_empty() {
         &set_name
     } else {
@@ -1186,7 +1184,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_turned_sheet_is_refused_over_googles_map() {
+    fn a_turned_sheet_is_drafted_over_googles_map() {
         let dir = Scratch::new("publish-turned-google");
         let (s, mut r) = set_up(&dir);
         let id = r.areas[0].id;
@@ -1207,8 +1205,8 @@ pub(crate) mod tests {
             serde_json::from_value(serde_json::json!({ "source": "google-map", "capture": null }))
                 .unwrap(),
         );
-        let refused = draft_publish(&s, &r).map(|_| ()).unwrap_err();
-        assert!(refused.contains("can't be turned"), "{refused}");
+        let d = draft_publish(&s, &r).unwrap();
+        assert!(d.scenes.iter().any(|scene| scene.bearing == 40.0));
     }
 
     #[test]
