@@ -7,7 +7,7 @@
 //! name and the provider credit captured from the foot of its map, as Google asks for screenshots.
 //! Nothing similar goes in the page's footer.
 
-use super::{map_placement, Jpeg, MapCredit, Scene};
+use super::{map_placement, unmercator, Extent, Jpeg, MapCredit, Scene, MAX_LAT};
 use image::RgbImage;
 use serde::{Deserialize, Serialize};
 
@@ -156,7 +156,33 @@ impl Bounds {
     }
 }
 
-/// The page's map box at `dpi`, no larger than `max_side` pixels on its long side.
+/// The north-up ground a page's pictures must cover: its own extent, or for a turned page the
+/// upright box round it, whose picture the composer then turns.
+fn ground(scene: &Scene) -> Extent {
+    if scene.bearing == 0.0 {
+        return scene.extent;
+    }
+    let (_, sw, ne) = map_placement(scene);
+    Extent {
+        west: sw[0].to_degrees(),
+        east: ne[0].to_degrees(),
+        south: unmercator(sw[1]),
+        north: unmercator(ne[1]),
+    }
+}
+
+/// Refuses a turned page whose corners reach past the end of the map, where Google has nothing
+/// to picture.
+pub(crate) fn turn_fits(scene: &Scene) -> Result<(), String> {
+    let e = ground(scene);
+    if scene.bearing != 0.0 && (e.north > MAX_LAT || e.south < -MAX_LAT) {
+        return Err("Turned this far out, the page reaches past the end of Google's map. Zoom in, or turn north up.".into());
+    }
+    Ok(())
+}
+
+/// The page's map box at `dpi`, no larger than `max_side` pixels on its long side. A turned
+/// page's box is the upright one round it.
 pub fn plans(scenes: &[Scene], dpi: f64, max_side: u32) -> Vec<PagePlan> {
     scenes
         .iter()
@@ -168,7 +194,7 @@ pub fn plans(scenes: &[Scene], dpi: f64, max_side: u32) -> Vec<PagePlan> {
                 px = px.map(|v| v * f64::from(max_side) / long);
             }
             let size = |v: f64| (v.round() as u32).clamp(1, max_side);
-            let e = scene.extent;
+            let e = ground(scene);
             PagePlan {
                 west: e.west,
                 south: e.south,
@@ -1268,6 +1294,36 @@ mod tests {
         image::load_from_memory(&scene.backdrop.as_ref().unwrap().bytes)
             .unwrap()
             .to_rgb8()
+    }
+
+    #[test]
+    fn a_turned_page_is_pictured_over_the_upright_box_round_it() {
+        let north_up = scene(town());
+        let mut turned = scene(town());
+        turned.bearing = 30.0;
+        let (a, b) = (
+            plans(&[north_up], 72.0, 4000)[0],
+            plans(&[turned], 72.0, 4000)[0],
+        );
+        assert!(b.west < a.west && b.east > a.east);
+        assert!(b.south < a.south && b.north > a.north);
+        assert!(b.width > a.width && b.height > a.height);
+        // Ground per pixel is as on the north-up page, so the picture is turned, not stretched.
+        let across = |p: &PagePlan| (p.east - p.west) / f64::from(p.width);
+        assert!((across(&a) / across(&b) - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_turn_that_reaches_past_the_end_of_the_map_is_refused() {
+        let mut s = scene(Extent {
+            west: -170.0,
+            south: -84.0,
+            east: 170.0,
+            north: 84.0,
+        });
+        assert!(turn_fits(&s).is_ok());
+        s.bearing = 45.0;
+        assert!(turn_fits(&s).unwrap_err().contains("Zoom in"));
     }
 
     #[test]

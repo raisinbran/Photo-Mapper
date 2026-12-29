@@ -253,15 +253,7 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         landscape: request.landscape,
         margin_pt: request.margin.pt(),
     };
-    // Google's map is a page of its own that only moves and scales.
-    let google = request
-        .imagery
-        .as_ref()
-        .is_some_and(|c| c.source.starts_with("google"));
-    if google && request.bearing != 0.0 {
-        return Err("Google's map can't be turned. Turn north up, or pick another map.".into());
-    }
-    Ok(Scene {
+    let scene = Scene {
         title: request.title.clone(),
         subtitle: request.subtitle.clone(),
         attribution: Vec::new(),
@@ -275,7 +267,15 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         map_credit: None,
         outlines: Vec::new(),
         items,
-    })
+    };
+    let google = request
+        .imagery
+        .as_ref()
+        .is_some_and(|c| c.source.starts_with("google"));
+    if google {
+        super::google::turn_fits(&scene)?;
+    }
+    Ok(scene)
 }
 
 /// The page's extras, with the day each photo was taken where the date range is asked for.

@@ -147,6 +147,9 @@
   let error = $state<string | null>(null);
   let mapView = $state<MapView>();
   const turnLock = $derived(mapView?.turnWhyNot() ?? null);
+  const pageOnlyTurn = $derived(mapView?.turnsPageOnly() ?? false);
+  /** How far the published page is turned over Google's map, in degrees. */
+  let pageTurn = $state(0);
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
   let bench = $state<BenchResult | null>(null);
   let benchRunning = $state(false);
@@ -573,6 +576,11 @@
    * view it reported, which can be out of date while the camera moves or after the map is replaced.
    * Reading `bounds` makes the live preview follow the map each time it stops.
    */
+  function turnPage(step: number | null) {
+    if (!pageOnlyTurn) return mapView?.turnBy(step);
+    pageTurn = step === null ? 0 : ((pageTurn + step + 540) % 360) - 180;
+  }
+
   function printRequest() {
     void bounds;
     const why = printBlocked(fixtures, hasContent);
@@ -580,7 +588,7 @@
     const camera = mapView?.camera() ?? null;
     const area = printArea(camera);
     if (typeof area === 'string') return area;
-    const r = buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints), camera?.bearing);
+    const r = buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints), pageOnlyTurn ? pageTurn : camera?.bearing);
     return { ...r, items: { ...r.items!, pinSize: photoSize } };
   }
 
@@ -1014,9 +1022,9 @@
   <span use:tooltip={'Zoom in'}><button type="button" aria-label="Zoom in" onclick={() => mapView?.zoomBy(1)}>+</button></span>
   <span use:tooltip={'Show every photo on the page'}><button type="button" onclick={() => mapView?.fitPoints()} disabled={plottable.length === 0}>Fit all photos</button></span>
   {#if printMode === 'view'}
-    <span use:tooltip={turnLock ?? 'Turn left 15°'}><button type="button" aria-label="Turn the page left" disabled={turnLock !== null} onclick={() => mapView?.turnBy(-15)}><Icon name="turnLeft" size={20} /></button></span>
-    <span use:tooltip={turnLock ?? 'Turn right 15°'}><button type="button" aria-label="Turn the page right" disabled={turnLock !== null} onclick={() => mapView?.turnBy(15)}><Icon name="turnRight" size={20} /></button></span>
-    <span use:tooltip={turnLock ?? 'Turn back to north up'}><button type="button" disabled={turnLock !== null} onclick={() => mapView?.turnBy(null)}>North up</button></span>
+    <span use:tooltip={(pageOnlyTurn ? null : turnLock) ?? 'Turn left 15°'}><button type="button" aria-label="Turn the page left" disabled={turnLock !== null && !pageOnlyTurn} onclick={() => turnPage(-15)}><Icon name="turnLeft" size={20} /></button></span>
+    <span use:tooltip={(pageOnlyTurn ? null : turnLock) ?? 'Turn right 15°'}><button type="button" aria-label="Turn the page right" disabled={turnLock !== null && !pageOnlyTurn} onclick={() => turnPage(15)}><Icon name="turnRight" size={20} /></button></span>
+    <span use:tooltip={(pageOnlyTurn ? null : turnLock) ?? 'Turn back to north up'}><button type="button" disabled={turnLock !== null && !pageOnlyTurn} onclick={() => turnPage(null)}>North up</button></span>
   {/if}
 {/snippet}
 {#snippet sideButton()}
