@@ -713,9 +713,8 @@
             </label>
           </div>
         {/if}
+        <ImageryOption {picker} {map} bind:use={imagery} bind:planPrints />
         <PageItemsFields bind:items />
-        {@render picker?.()}
-        <ImageryOption {map} bind:use={imagery} bind:planPrints />
         {#if why}<p class="muted">{why}</p>{/if}
       </fieldset>
     {/if}

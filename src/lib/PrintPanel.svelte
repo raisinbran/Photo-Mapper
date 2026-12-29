@@ -361,9 +361,8 @@
           Portrait
         </label>
       </fieldset>
+      <ImageryOption {picker} {map} bind:use={imagery} bind:planPrints disabled={busy} />
       <PageItemsFields bind:items={settings.items} disabled={busy} />
-      {@render picker?.()}
-      <ImageryOption {map} bind:use={imagery} bind:planPrints disabled={busy} />
       {#if error ?? (image === 'failed' && preview)}
         <p class="error" role="alert">{error ?? PREVIEW_FAILED}</p>
         <button class="btn" onclick={retry} disabled={busy || making}>Try again</button>
