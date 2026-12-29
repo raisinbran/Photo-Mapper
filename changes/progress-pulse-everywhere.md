@@ -1,2 +1,2 @@
 Kind: patch
-Change: The import and export progress bars have the same moving light as the Publish bar (#311).
+Change: The light crossing a progress bar now moves in the Mac app too, and the import and export bars have it (#311).
