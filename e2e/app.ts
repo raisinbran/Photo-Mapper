@@ -25,10 +25,16 @@ export const calls = (page: Page, cmd: string) =>
 export const test = base.extend<{ page: Page }>({
   page: async ({ page }, use) => {
     const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('pageerror', (e) => errors.push(e.stack ?? e.message));
+    // On an endless effect Svelte logs which effects ran; printed so a failed run names them.
+    const effects: string[] = [];
+    page.on('console', (m) => {
+      if (m.text().includes('effect')) effects.push(m.text());
+    });
     await use(page);
     const unmocked = await page.evaluate(() => (window as unknown as PmWindow).__pm?.unmocked ?? []);
     expect(unmocked, 'commands the mock does not answer').toEqual([]);
+    if (errors.length && effects.length) console.log(effects.join('\n'));
     expect(errors, 'uncaught page errors').toEqual([]);
   },
 });
