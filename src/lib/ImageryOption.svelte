@@ -18,10 +18,10 @@
 </script>
 
 {#if map}
-  <label class="opt"><input type="checkbox" bind:checked={use} {disabled} /> Include the map imagery</label>
+  <label class="opt"><input type="checkbox" role="switch" bind:checked={use} {disabled} /> Include the map imagery</label>
   {#if use && map.maptiler}
     <label class="opt">
-      <input type="checkbox" bind:checked={planPrints} {disabled} />
+      <input type="checkbox" role="switch" bind:checked={planPrints} {disabled} />
       My MapTiler plan includes printing
     </label>
   {/if}

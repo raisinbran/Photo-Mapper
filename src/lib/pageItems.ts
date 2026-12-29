@@ -1,5 +1,6 @@
 /** What a person can add to every page, each optional, as the Publish view holds it. */
 import type { CaptionCorner, PageItems, Slot } from './api';
+import { dateFormats } from './dates.svelte';
 
 export type ItemSettings = {
   count: boolean;
@@ -61,5 +62,6 @@ export function pageItems(s: ItemSettings, now = new Date()): PageItems {
     logo: s.logo ? { side: s.logo, version: s.logoVersion } : null,
     places: { ...s.places },
     pictures: s.pictures,
+    dateFormat: dateFormats.publish,
   };
 }

@@ -8,6 +8,8 @@ These override the proposed behavior below where they differ. This section holds
 
 ### Confirmed
 
+- Google's credit on a PDF (owner, 2026-12-29): "The Google name next to the copyright 2026 map data google credit is really goofy looking. it is redundant and just silly in an app that is supposed to be serious. come on. just fix it." and "The byline/credit literally is its attribution." Google's [Geo Guidelines](https://about.google/brand-resource-center/products-and-services/geo-guidelines/) accept attribution as text naming Google and the data providers, near the map and legible.
+
 - 2026-12-18, on credits (checked in the project chat): "Never add credit lines outside the map."
 - Point 14: "It appears several requested features of the PDF publisher are entirely missing now....... uh ok? pretty sure this was explicitly documented and affirmed by you earlier too. this includes at least 1 custom logo (typ placed on bottom left corner or bottom right corner of sheet), photo timespan range, print date, etc."
 - Point 25: "why are there only 5 available paper sizes in Publish? There were way, way more that we agreed to..."
