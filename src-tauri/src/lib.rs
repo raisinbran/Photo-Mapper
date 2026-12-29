@@ -794,12 +794,14 @@ async fn clear_tile_cache(app: tauri::AppHandle) -> CmdResult<tiles::Cleared> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         // Through every source's client, so tiles still downloading are not saved afterwards.
+        let cleared = state.tiles.clear_all().map_err(|e| e.to_string());
+        // Forgotten after the tiles, so a print that started during the clear keeps nothing.
         state
             .kept_map
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
-        state.tiles.clear_all().map_err(|e| e.to_string())
+        cleared
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1144,6 +1146,7 @@ fn add_imagery(
         &draft.scenes,
     );
     let kept = || state.kept_map.lock().unwrap_or_else(|e| e.into_inner());
+    let clears = kept().clears();
     if kept().put_back(&key, &mut draft.scenes, &credit) {
         return Ok(());
     }
@@ -1174,7 +1177,7 @@ fn add_imagery(
         imagery::file_tiles(source),
         meter,
     )?;
-    kept().keep(key, &draft.scenes);
+    kept().keep(clears, key, &draft.scenes);
     Ok(())
 }
 

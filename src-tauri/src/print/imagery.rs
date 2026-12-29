@@ -457,7 +457,11 @@ pub fn underlay(
 /// The downloaded map under the last pages made, so that a change which leaves their maps alone (a
 /// title, a logo, a photo switched off) neither fetches nor stitches them again.
 #[derive(Default)]
-pub struct KeptMap(Option<(String, Vec<Jpeg>)>);
+pub struct KeptMap {
+    kept: Option<(String, Vec<Jpeg>)>,
+    /// How many times the cache was cleared, so pictures fetched before a clear are not kept.
+    clears: u64,
+}
 
 impl KeptMap {
     /// What the pages' map pictures depend on: the map, the consent it was allowed under, and
@@ -472,7 +476,7 @@ impl KeptMap {
 
     /// Puts the pictures and their credit back under `scenes` when they are the ones kept.
     pub fn put_back(&self, key: &str, scenes: &mut [Scene], credit: &str) -> bool {
-        let Some((kept, pictures)) = &self.0 else {
+        let Some((kept, pictures)) = &self.kept else {
             return false;
         };
         if kept != key || pictures.len() != scenes.len() {
@@ -485,14 +489,24 @@ impl KeptMap {
         true
     }
 
-    /// Keeps the pictures now under `scenes`, when each page has one.
-    pub fn keep(&mut self, key: String, scenes: &[Scene]) {
+    /// Read before pictures are fetched, and handed back to [`KeptMap::keep`].
+    pub fn clears(&self) -> u64 {
+        self.clears
+    }
+
+    /// Keeps the pictures now under `scenes`, when each page has one and nothing was cleared
+    /// since `clears` was read.
+    pub fn keep(&mut self, clears: u64, key: String, scenes: &[Scene]) {
+        if clears != self.clears {
+            return;
+        }
         let pictures: Option<Vec<Jpeg>> = scenes.iter().map(|s| s.backdrop.clone()).collect();
-        self.0 = pictures.map(|p| (key, p));
+        self.kept = pictures.map(|p| (key, p));
     }
 
     pub fn clear(&mut self) {
-        self.0 = None;
+        self.kept = None;
+        self.clears += 1;
     }
 }
 
@@ -841,7 +855,7 @@ mod tests {
         first[0].backdrop = Some(encode(&RgbImage::new(4, 4)).unwrap());
         let mut kept = KeptMap::default();
         let key = |s: &[Scene]| KeptMap::key("esri", 1, 200.0, s);
-        kept.keep(key(&first), &first);
+        kept.keep(kept.clears(), key(&first), &first);
 
         // Another title is the same map.
         let mut again = vec![scene(town(), Paper::Letter)];
@@ -859,6 +873,14 @@ mod tests {
         assert!(!kept.put_back(&other_key, &mut later, "Credit"));
         kept.clear();
         assert!(!kept.put_back(&key(&later), &mut later, "Credit"));
+
+        // A print that was fetching when the cache was cleared keeps nothing.
+        let started = kept.clears();
+        kept.clear();
+        kept.keep(started, key(&first), &first);
+        assert!(!kept.put_back(&key(&later), &mut later, "Credit"));
+        kept.keep(kept.clears(), key(&first), &first);
+        assert!(kept.put_back(&key(&later), &mut later, "Credit"));
     }
 
     #[test]
