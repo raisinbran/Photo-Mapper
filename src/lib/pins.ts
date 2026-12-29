@@ -167,3 +167,13 @@ export function pinStep(zoom: number, bearing: number): { zoom: number; bearing:
   // Rounded down: at the real zoom the pins are then no closer than they were laid out.
   return { zoom: Math.floor(zoom * 4) / 4, bearing: Math.round(bearing / 3) * 3 };
 }
+
+/**
+ * Whether a pin whose pointer tip is at `tip` covers any of the map within `radius` px of `spot`,
+ * both in screen px. A pin is its picture, `size` square, over a pointer `tail` high.
+ */
+export function coversSpot(tip: { x: number; y: number }, spot: { x: number; y: number }, size: number, tail: number, radius: number): boolean {
+  const dx = Math.max(0, Math.abs(spot.x - tip.x) - size / 2);
+  const dy = Math.max(0, tip.y - size - tail - spot.y, spot.y - tip.y);
+  return Math.hypot(dx, dy) < radius;
+}
