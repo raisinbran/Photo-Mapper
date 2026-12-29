@@ -40,6 +40,8 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     });
     if (reducedMotion === 'reduce') expect(light).toBe('none');
     else expect(light).toContain('sheen');
+    // Never a transform: the Mac's web view keeps its percentages at the width the bar began with.
+    expect(await share.evaluate((el) => getComputedStyle(el, '::after').transform)).toBe('none');
 
     // After 3 seconds the speed so far gives the time left.
     await expect(row).toContainText('Estimating…');
