@@ -49,6 +49,8 @@ export function readKeys(value: unknown): MapKeys {
 export type CustomImagery = { host: string; credit: string; id: string };
 
 export type BasemapInfo = {
+  /** Which of the picker's groups it is in; none for the person's own source. */
+  kind?: 'aerial' | 'street' | 'terrain';
   id: Basemap;
   /** Shown in the map picker. */
   label: string;
@@ -109,7 +111,8 @@ const MAPTILER_CREDIT = '© MapTiler © OpenStreetMap contributors';
 export const BASEMAPS: readonly BasemapInfo[] = [
   {
     id: 'usgs',
-    label: 'Aerial photos (US)',
+    kind: 'aerial',
+    label: 'Aerial photos (USGS, detailed in US only)',
     maxzoom: 16,
     // The service's own credit, then the acknowledgement USGS asks for (issue 196). A page prints the first part only.
     credit:
@@ -123,7 +126,8 @@ export const BASEMAPS: readonly BasemapInfo[] = [
   },
   {
     id: 'eox2016',
-    label: 'Satellite (world, 2016)',
+    kind: 'aerial',
+    label: 'Satellite (EOX 2016, worldwide, low detail)',
     maxzoom: 14,
     // The 2016 layer's own credit in EOX's licence table, which names data from both years.
     credit:
@@ -135,7 +139,8 @@ export const BASEMAPS: readonly BasemapInfo[] = [
   },
   {
     id: 'google',
-    label: 'Google satellite (embedded)',
+    kind: 'aerial',
+    label: 'Google satellite',
     // In the app's zoom steps; Google's own steps are one higher (see `googleEmbedUrl`).
     maxzoom: GOOGLE_MAXZOOM,
     // Google shows its own logo and copyright inside its map; the app must not cover or crop them.
@@ -146,6 +151,7 @@ export const BASEMAPS: readonly BasemapInfo[] = [
   },
   {
     id: 'esri',
+    kind: 'aerial',
     label: 'Esri World Imagery (your key)',
     maxzoom: 19,
     // Esri's attribution rules: "Powered by Esri" plus the service's own source credit.
@@ -156,6 +162,7 @@ export const BASEMAPS: readonly BasemapInfo[] = [
   },
   {
     id: 'esri-hybrid',
+    kind: 'aerial',
     label: 'Esri imagery with labels (your key)',
     maxzoom: 19,
     credit: `Powered by Esri | ${ESRI_IMAGERY}; labels: ${ESRI_MAP_SOURCES}`,
@@ -166,17 +173,8 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     labels: 'esri-labels',
   },
   {
-    id: 'esri-outdoor',
-    label: 'Esri outdoor (your key)',
-    maxzoom: 19,
-    credit: `Powered by Esri | Sources: ${ESRI_MAP_SOURCES}`,
-    gaps: false,
-    embed: false,
-    needsKey: true,
-    tileSize: 512,
-  },
-  {
     id: 'maptiler',
+    kind: 'aerial',
     label: 'MapTiler satellite (your key)',
     maxzoom: 19,
     credit: MAPTILER_CREDIT,
@@ -187,6 +185,7 @@ export const BASEMAPS: readonly BasemapInfo[] = [
   },
   {
     id: 'maptiler-hybrid',
+    kind: 'aerial',
     label: 'MapTiler hybrid (your key)',
     maxzoom: 19,
     credit: MAPTILER_CREDIT,
@@ -195,7 +194,49 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     needsKey: true,
   },
   {
+    id: 'osm',
+    kind: 'street',
+    label: 'Street map (OpenStreetMap)',
+    maxzoom: 19,
+    credit: '© OpenStreetMap contributors',
+    gaps: false,
+    embed: false,
+    needsKey: false,
+  },
+  {
+    id: 'google-map',
+    kind: 'street',
+    label: 'Google street map',
+    maxzoom: GOOGLE_MAXZOOM,
+    credit: 'Google',
+    gaps: false,
+    embed: true,
+    needsKey: false,
+  },
+  {
+    id: 'google-terrain',
+    kind: 'terrain',
+    label: 'Google terrain',
+    maxzoom: GOOGLE_TERRAIN_MAXZOOM,
+    credit: 'Google',
+    gaps: false,
+    embed: true,
+    needsKey: false,
+  },
+  {
+    id: 'esri-outdoor',
+    kind: 'terrain',
+    label: 'Esri outdoor (your key)',
+    maxzoom: 19,
+    credit: `Powered by Esri | Sources: ${ESRI_MAP_SOURCES}`,
+    gaps: false,
+    embed: false,
+    needsKey: true,
+    tileSize: 512,
+  },
+  {
     id: 'maptiler-topo',
+    kind: 'terrain',
     label: 'MapTiler topo (your key)',
     maxzoom: 19,
     credit: MAPTILER_CREDIT,
@@ -205,39 +246,13 @@ export const BASEMAPS: readonly BasemapInfo[] = [
   },
   {
     id: 'maptiler-outdoor',
+    kind: 'terrain',
     label: 'MapTiler outdoor (your key)',
     maxzoom: 19,
     credit: MAPTILER_CREDIT,
     gaps: true,
     embed: false,
     needsKey: true,
-  },
-  {
-    id: 'osm',
-    label: 'Street map',
-    maxzoom: 19,
-    credit: '© OpenStreetMap contributors',
-    gaps: false,
-    embed: false,
-    needsKey: false,
-  },
-  {
-    id: 'google-map',
-    label: 'Google street map (embedded)',
-    maxzoom: GOOGLE_MAXZOOM,
-    credit: 'Google',
-    gaps: false,
-    embed: true,
-    needsKey: false,
-  },
-  {
-    id: 'google-terrain',
-    label: 'Google terrain (embedded)',
-    maxzoom: GOOGLE_TERRAIN_MAXZOOM,
-    credit: 'Google',
-    gaps: false,
-    embed: true,
-    needsKey: false,
   },
 ];
 
@@ -267,6 +282,14 @@ export function basemapInfo(id: Basemap, custom: CustomImagery | null = null): B
 export function hasKey(id: Basemap, keys: MapKeys): boolean {
   const service = keyedService(id);
   return service ? keys[service] : true;
+}
+
+/** The picker's maps in the groups it divides them into: the kinds in turn, then the person's own. */
+export function basemapGroups(custom: CustomImagery | null, keys: MapKeys = NO_KEYS): BasemapInfo[][] {
+  const list = basemapChoices(custom, keys);
+  return (['aerial', 'street', 'terrain', undefined] as const)
+    .map((kind) => list.filter((b) => b.kind === kind))
+    .filter((group) => group.length > 0);
 }
 
 /** Every map the picker offers: keyed services only once their key is saved, the person's own last. */
@@ -392,7 +415,7 @@ export function tileTrouble(
   if (message.includes(MISSING_TILE) && shown === 'usgs') {
     return {
       kind: 'missing',
-      note: 'No aerial photos came back for part of this view. They cover the US only; Satellite (world, 2016) covers everywhere.',
+      note: 'No aerial photos came back for part of this view. They cover the US only; the EOX satellite map covers everywhere.',
     };
   }
   const service = keyedService(shown);
@@ -417,27 +440,6 @@ export function tileTrouble(
   return { kind: 'unavailable' };
 }
 
-/**
- * The whole app zoom step to settle on while Google is shown, from the map's zoom `z` and the
- * shallowest zoom the map can reach, `floor` (MapLibre keeps the world at least as tall as the
- * view, so a tall window cannot zoom out to 0). Never a step below `floor`, which the map would
- * refuse and so never settle.
- */
-export function embedZoom(z: number, floor: number): number {
-  const step = Math.round(z);
-  return step < floor - 1e-6 ? Math.ceil(floor - 1e-6) : step;
-}
-
-/**
- * What to do after the map stops while Google is shown: ease to a whole step, or load the page.
- * `asked` is the step asked for after the last stop; it is asked for once, so a map that cannot
- * land on it still gets its page (scaled to match) instead of asking again on every stop.
- */
-export function embedSettle(z: number, floor: number, asked: number | null): { ease: number } | { load: true } {
-  const step = embedZoom(z, floor);
-  return Math.abs(z - step) > 1e-6 && asked !== step ? { ease: step } : { load: true };
-}
-
 /** The furthest latitude north or south that Google's embedded page is centred on. */
 export const GOOGLE_MAX_LAT = 85;
 
@@ -455,10 +457,10 @@ export type EmbedView = { src: string; lat: number; lng: number; zoom: number };
 
 /**
  * The grid, in the app's map pixels at the page's zoom, that the centre sent to Google is rounded
- * to (owner decision, 2026-12-19). At the closest zoom (19) a cell is about 19 m at the equator,
- * and twice that for each step out. While Google's map is shown the app's map is nudged so the
- * page's centre sits on a grid corner, so Google's page keeps one size and place for every view
- * in a cell and nothing it can see tells where in the cell the view was.
+ * to (owner decision, 2026-12-19). At zoom 19 a cell is about 19 m at the equator, and twice that
+ * for each step out. The app's map stays where the person put it; the frame with Google's map is
+ * shifted to match, outside Google's page, and the page is told nothing of the shift and has a size
+ * that never depends on where in the cell the view is.
  */
 export const EMBED_GRID = 128;
 
@@ -488,15 +490,17 @@ export function snapEmbedCentre(lat: number, lng: number, zoom: number): { lat: 
 }
 
 /**
- * How far, in map pixels, the map has to move so that the place `lat`, `lng` (the page's centre)
- * lands on its grid corner: the corner's position minus the place's, at the app's zoom `zoom`.
+ * The `EMBED_GRID` corner at or south and east of `lat`, `lng` at the app's zoom `zoom`: the centre
+ * Google's page is made for. The app then shifts the map inside the page by the difference, less
+ * than a cell each way, always towards the south and east, where the page has a spare cell on its
+ * other side to cover the gap (see `MapView`).
  */
-export function embedNudge(lat: number, lng: number, zoom: number): { dx: number; dy: number } {
+export function embedCorner(lat: number, lng: number, zoom: number): { lat: number; lng: number } {
   const size = worldSize(zoom);
-  const s = snapEmbedCentre(lat, lng, zoom);
   const [x, y] = toWorld(lat, lng, size);
-  const [sx, sy] = toWorld(s.lat, s.lng, size);
-  return { dx: sx - x, dy: sy - y };
+  // A place on a corner, give or take rounding, stays there.
+  const up = (v: number) => Math.ceil((v - 1e-3) / EMBED_GRID) * EMBED_GRID;
+  return fromWorld(up(x), up(y), size);
 }
 
 /**
