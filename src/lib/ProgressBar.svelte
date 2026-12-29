@@ -89,12 +89,17 @@
     background: var(--color-accent);
     transition: width 0.3s ease;
   }
+  /* The light moves as a background position, not a transform: the Mac app's web view keeps a
+     transform's percentages at the width the filled part began with, so it never crossed it. The
+     picture is three parts wide with the light in the middle one, and goes from just off the left
+     edge to just off the right. */
   .share::after {
     content: '';
     position: absolute;
     inset: 0;
-    background: linear-gradient(90deg, transparent, var(--color-sheen), transparent);
-    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent 33.333%, var(--color-sheen), transparent 66.667%) no-repeat;
+    background-size: 300% 100%;
+    background-position-x: 100%;
     animation: sheen 2s ease-in-out infinite;
   }
   .measured .on-share {
@@ -114,7 +119,7 @@
   }
   @keyframes sheen {
     to {
-      transform: translateX(100%);
+      background-position-x: 0;
     }
   }
   @media (prefers-reduced-motion: reduce) {

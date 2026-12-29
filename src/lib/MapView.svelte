@@ -1,10 +1,13 @@
 <script lang="ts">
   import {
     Map as MapLibreMap,
+    MercatorCoordinate,
     Marker,
     addProtocol,
     setWorkerUrl,
     type GeoJSONSource,
+    type MapLayerMouseEvent,
+    type MapMouseEvent,
   } from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
@@ -949,9 +952,45 @@
     if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15), duration: MOVE_MS });
   }
 
-  /** Frames a box without turning the map back to north. */
+  /**
+   * Frames a box so that all of it shows, without turning the map back to north. While Google is shown the map is settled after a move:
+   * onto the nearest whole zoom step, which may be closer in than the fit, and a little aside, to
+   * put the page on its grid (`embedAfterMove`). So the fit takes the step below and leaves room
+   * for that shift.
+   */
   function fitBox(box: [[number, number], [number, number]], padding = 48) {
-    map?.fitBounds(box, { padding, maxZoom: 15, bearing: map.getBearing() });
+    if (!map) return;
+    const bearing = map.getBearing();
+    const fit = embedShown ? map.cameraForBounds(box, { padding, maxZoom: 15, bearing }) : undefined;
+    if (!fit?.center || fit.zoom === undefined) {
+      map.fitBounds(box, { padding, maxZoom: 15, bearing });
+      return;
+    }
+    const [x, y] = embedCentrePx(leftCut(container.clientWidth));
+    const middle = MercatorCoordinate.fromLngLat(fit.center);
+    let zoom = Math.floor(fit.zoom + 1e-6);
+    for (;;) {
+      const world = 512 * 2 ** zoom;
+      const page = new MercatorCoordinate(
+        middle.x + (x - container.clientWidth / 2) / world,
+        middle.y + (y - container.clientHeight / 2) / world,
+      ).toLngLat();
+      const { dx, dy } = embedNudge(page.lat, page.lng, zoom);
+      const across = padding + Math.ceil(Math.abs(dx));
+      const down = padding + Math.ceil(Math.abs(dy));
+      const room = { left: across, right: across, top: down, bottom: down };
+      const fits = map.cameraForBounds(box, { padding: room, maxZoom: 15, bearing })?.zoom;
+      if (fits !== undefined && fits < zoom - 1e-6 && zoom > 0) {
+        zoom = Math.max(0, Math.floor(fits + 1e-6));
+        continue;
+      }
+      map.fitBounds(box, { padding: room, maxZoom: zoom, bearing });
+      // Starting it stops a move in progress, which settles the old view and may have begun its
+      // shift onto the grid, now cut short. The view the fit ends on is settled afresh.
+      embedNudged = false;
+      embedEase = null;
+      return;
+    }
   }
 
   /** Frames the camera on a box; resizes first because the map may have been hidden behind another screen. */
