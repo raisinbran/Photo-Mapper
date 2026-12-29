@@ -19,6 +19,7 @@
   } from './printJob';
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
+  import Counted from './Counted.svelte';
   import PageItemsFields from './PageItemsFields.svelte';
   import { PAUSED } from './googleCapture';
   import JobProgressRow from './JobProgressRow.svelte';
@@ -380,14 +381,8 @@
       <p role="alert">{done.left}</p>
     {/if}
       <h3>Page</h3>
-      <label class="field">
-        <span>Title</span>
-        <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={settings.title} disabled={busy} />
-      </label>
-      <label class="field">
-        <span>Subtitle</span>
-        <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={settings.subtitle} placeholder="Optional" disabled={busy} />
-      </label>
+      <Counted label="Title" max={PRINT_TEXT_MAX} bind:value={settings.title} disabled={busy} />
+      <Counted label="Subtitle" max={PRINT_TEXT_MAX} bind:value={settings.subtitle} placeholder="Optional" disabled={busy} />
       <PaperPicker value={settings.paper} onchange={(paper) => (settings.paper = paper)} disabled={busy} />
       <label class="field">
         <span>Margins</span>
@@ -408,9 +403,8 @@
           Portrait
         </label>
       </fieldset>
+      <ImageryOption {picker} {map} bind:use={imagery} bind:planPrints disabled={busy} />
       <PageItemsFields bind:items={settings.items} disabled={busy} />
-      {@render picker?.()}
-      <ImageryOption {map} bind:use={imagery} bind:planPrints disabled={busy} />
       {#if error ?? (image === 'failed' && preview)}
         <p class="error" role="alert">{error ?? PREVIEW_FAILED}</p>
         <button class="btn" onclick={retry} disabled={busy || making}>Try again</button>
@@ -470,7 +464,6 @@
     padding: 0;
     margin-bottom: var(--space-1);
   }
-  .field input[type='text'],
   .field select {
     height: var(--control-height);
     padding: 0 var(--space-2);

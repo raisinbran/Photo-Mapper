@@ -144,7 +144,7 @@
           </div>
         {/each}
       </div>
-      <label>
+      <label class="undated">
         No date
         <select bind:value={filters.undated}>
           <option value="hide">Hide when dated</option>
@@ -237,11 +237,9 @@
     min-width: 0;
     margin-left: auto;
   }
-  /* Fields as wide as what they hold, not as wide as the panel. */
-  .more-filters select {
-    width: 11rem;
-  }
   .end {
+    flex: 1 1 10rem;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
@@ -262,9 +260,11 @@
   .more[aria-expanded='true'] {
     border-color: var(--color-accent);
   }
+  /* The opened filters are a card of their own, set off from the search row and what follows, and
+     laid out two to a row so they stay short (owner, 2026-12-29). */
   .more-filters {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(6.5rem, 100%), 1fr));
     align-items: end;
     gap: var(--space-2);
     flex: 1 1 100%;
@@ -272,16 +272,36 @@
     /* Open filters scroll rather than push the list off the column. */
     max-height: 30vh;
     overflow-y: auto;
-    /* Room for the focus ring, which a scrolling box would otherwise cut off. */
-    margin: calc(-1 * var(--focus-room));
-    padding: var(--focus-room);
+    margin-block: var(--space-1);
+    padding: var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
   }
-  /* From and To share one row, so the open filters stay short, and each take a row of their own
-     where the panel is too narrow to show a whole date in both (seen cut to "mm/dd/y" at 1000 px). */
+  .more-filters select {
+    width: 100%;
+  }
+  .undated {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .undated select {
+    flex: 1;
+  }
+  /* A choice and a button too wide for half the card take a row; the label stands beside its box. */
+  .undated,
+  .area,
+  .more-filters > :global(.area-note),
+  .more-filters > .tags {
+    grid-column: 1 / -1;
+  }
+  /* From and To share one row, and take a row each where the panel is too narrow to show a whole
+     date in both (seen cut to "mm/dd/y" at 1000 px). */
   .dates {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
+    grid-column: 1 / -1;
     min-width: 0;
   }
   /* Many tags scroll inside about two rows, so the photo list stays in reach. */
@@ -325,7 +345,7 @@
     color: var(--color-accent-text);
   }
   .hint {
-    margin: 0;
+    margin: var(--space-1) 0 0;
     font-size: var(--text-sm);
     color: var(--color-text-muted);
   }

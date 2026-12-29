@@ -975,19 +975,15 @@
 {/snippet}
 {#snippet mapPicker()}
   {#if onlineScope !== 'off'}
-    <h3>Map</h3>
-    <label class="pub-map">
-      Map under the page
-      <select value={shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys))} onchange={(e) => (basemap = e.currentTarget.value as Basemap)}>
-        {#each basemapGroups(custom, mapKeys) as group, i (group[0].id)}
-          {#if i}<hr />{/if}
-          {#each group as b (b.id)}
-            {@const allowed = permits(mapScope, b.id)}
-            <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
-          {/each}
+    <select class="pub-map" aria-label="Map under the page" value={shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys))} onchange={(e) => (basemap = e.currentTarget.value as Basemap)}>
+      {#each basemapGroups(custom, mapKeys) as group, i (group[0].id)}
+        {#if i}<hr />{/if}
+        {#each group as b (b.id)}
+          {@const allowed = permits(mapScope, b.id)}
+          <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
         {/each}
-      </select>
-    </label>
+      {/each}
+    </select>
   {/if}
 {/snippet}
 <!-- Each tooltip sits on a wrapper, so a greyed-out button can still say why. -->
@@ -1566,12 +1562,6 @@
     cursor: pointer;
   }
   .pub-map {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    font-size: var(--text-sm);
-  }
-  .pub-map select {
     height: var(--control-height);
     padding: 0 var(--space-2);
     border: 1px solid var(--color-border);
@@ -1579,6 +1569,7 @@
     background-color: var(--color-card-inset);
     color: var(--color-text);
     font: inherit;
+    font-size: var(--text-sm);
   }
   .pub-drawings {
     flex: none;

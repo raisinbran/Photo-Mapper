@@ -639,12 +639,12 @@ pub(crate) mod tests {
         .unwrap();
         let detail = &p.summaries[1];
         // 1:240 fills the letter page's map box exactly: inside half-inch margins, a 30 point
-        // title band and a 26 point footer, rounded down to eighths of an inch (10 x 6.625).
+        // title band and a 44 point footer, rounded down to eighths of an inch (10 x 6.375).
         assert!(
             (detail.map_box[2] - (792.0 - 72.0)).abs() < 1e-6,
             "{detail:?}"
         );
-        assert!((detail.map_box[3] - 477.0).abs() < 1e-6, "{detail:?}");
+        assert!((detail.map_box[3] - 459.0).abs() < 1e-6, "{detail:?}");
     }
 
     #[test]

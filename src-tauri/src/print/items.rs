@@ -1,17 +1,21 @@
 //! What a person can add to every page, each optional: how many photos it shows, the dates they
-//! were taken, a print date, a last revised date and a caption box. The window sends
-//! [`PageItems`]; the composer draws [`Items`].
+//! were taken, a print date, a last revised date, notes on the map, a caption under it and up to
+//! three logos. The window sends [`PageItems`]; the composer draws [`Items`].
 
+use super::logo::MAX_LOGOS;
 use super::pdf::{text_width, wrap};
 use super::Jpeg;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Longest caption, in characters.
-pub const MAX_CAPTION_CHARS: usize = 500;
-/// Most lines a caption takes on a page; a longer one is refused, never cut.
-const MAX_CAPTION_LINES: usize = 12;
+/// Longest notes box, in characters.
+pub const MAX_NOTES_CHARS: usize = 500;
+/// Most lines the notes take on a page; longer ones are refused, never cut.
+const MAX_NOTES_LINES: usize = 12;
+/// Longest caption under the map, in characters.
+pub const MAX_CAPTION_CHARS: usize = 250;
+/// The size of the notes and of the caption.
 pub(super) const CAPTION_SIZE: f64 = 8.0;
 
 /// A calendar day, checked.
@@ -87,7 +91,7 @@ pub enum DateFormat {
     Words,
 }
 
-/// Where the caption box sits on the map. The bottom right is the credit's.
+/// Where the notes box sits on the map. The bottom right is the credit's.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Corner {
@@ -105,23 +109,45 @@ pub enum Side {
     Right,
 }
 
-/// The window's ask for the kept logo. `version` only marks a new choice of file, so the
+/// The window's ask for one of the kept logos. `version` only marks a new choice of file, so the
 /// preview is made again; the app prints the logo it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LogoRef {
+    pub slot: usize,
     pub side: Side,
     pub version: u64,
 }
 
+/// The most height a logo takes; it is shorter where the page has less room under the map.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogoSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl LogoSize {
+    /// In points: a quarter inch, a third and a little under half.
+    pub(super) fn height(self) -> f64 {
+        match self {
+            LogoSize::Small => 18.0,
+            LogoSize::Medium => 24.0,
+            LogoSize::Large => 32.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Caption {
+pub struct Notes {
     pub text: String,
     pub corner: Corner,
 }
 
-/// Where a detail stands in the band under the map.
+/// Where a detail stands: under the map, or above it beside the title.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Slot {
@@ -129,9 +155,11 @@ pub enum Slot {
     Left,
     Centre,
     Right,
+    TopCentre,
+    TopRight,
 }
 
-/// The place of each detail under the map.
+/// The place of each detail.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Places {
@@ -150,8 +178,12 @@ pub struct PageItems {
     /// Today, as the window reads it, or `None` to leave it off.
     pub printed: Option<String>,
     pub revised: Option<String>,
-    pub caption: Option<Caption>,
-    pub logo: Option<LogoRef>,
+    /// The box of notes on the map.
+    pub notes: Option<Notes>,
+    /// The line or two under the map.
+    pub caption: Option<String>,
+    pub logos: Vec<LogoRef>,
+    pub logo_size: LogoSize,
     pub places: Places,
     /// Whether each photo's picture stands by its dot.
     pub pictures: bool,
@@ -166,8 +198,10 @@ impl Default for PageItems {
             date_range: false,
             printed: None,
             revised: None,
+            notes: None,
             caption: None,
-            logo: None,
+            logos: Vec::new(),
+            logo_size: LogoSize::default(),
             places: Places::default(),
             pictures: true,
             date_format: DateFormat::default(),
@@ -183,9 +217,11 @@ pub struct Items {
     pub printed: Option<Day>,
     pub revised: Option<Day>,
     pub date_format: DateFormat,
-    pub caption: Option<Caption>,
-    /// The logo's picture and corner, put here by the command that reads it from the folder.
-    pub logo: Option<(Side, Jpeg)>,
+    pub notes: Option<Notes>,
+    pub caption: Option<String>,
+    /// The logos' pictures and corners, put here by the command that reads them from the folder.
+    pub logos: Vec<(Side, Jpeg)>,
+    pub logo_size: LogoSize,
     pub places: Places,
     /// The photos' pictures and names, put here by the command that reads them. Without it the
     /// page has plain dots.
@@ -207,14 +243,24 @@ impl Items {
                 .map(Some)
                 .ok_or_else(|| format!("The {what} date is not a date.")),
         };
-        let caption = asked.caption.clone().filter(|c| !c.text.trim().is_empty());
+        let notes = asked.notes.clone().filter(|n| !n.text.trim().is_empty());
+        if notes
+            .as_ref()
+            .is_some_and(|n| n.text.chars().count() > MAX_NOTES_CHARS)
+        {
+            return Err(format!("The notes are over {MAX_NOTES_CHARS} characters."));
+        }
+        let caption = asked.caption.clone().filter(|c| !c.trim().is_empty());
         if caption
             .as_ref()
-            .is_some_and(|c| c.text.chars().count() > MAX_CAPTION_CHARS)
+            .is_some_and(|c| c.chars().count() > MAX_CAPTION_CHARS)
         {
             return Err(format!(
                 "The caption is over {MAX_CAPTION_CHARS} characters."
             ));
+        }
+        if asked.logos.len() > MAX_LOGOS {
+            return Err(format!("A page takes at most {MAX_LOGOS} logos."));
         }
         Ok(Items {
             hide_count: !asked.count,
@@ -222,8 +268,10 @@ impl Items {
             printed: day(&asked.printed, "print")?,
             revised: day(&asked.revised, "last revised")?,
             date_format: asked.date_format,
+            notes,
             caption,
-            logo: None,
+            logos: Vec::new(),
+            logo_size: asked.logo_size,
             places: asked.places,
             pictures: None,
             plain_dots: false,
@@ -231,7 +279,7 @@ impl Items {
         })
     }
 
-    /// The details under the map for the photos shown on a page, each with its place. The photo
+    /// The details for the photos shown on a page, each with its place. The photo
     /// count, when on, comes first.
     pub(super) fn footer_parts(&self, shown: &[i64]) -> Vec<(Slot, String)> {
         let mut parts = Vec::new();
@@ -269,23 +317,30 @@ impl Items {
         parts
     }
 
-    /// The caption's lines within `width` points, keeping the person's own line breaks, or
-    /// `None` when it does not fit.
-    pub(super) fn caption_lines(&self, width: f64) -> Option<Option<Vec<String>>> {
-        let Some(caption) = &self.caption else {
+    /// The notes' lines within `width` points, keeping the person's own line breaks, or `None`
+    /// when they do not fit.
+    pub(super) fn notes_lines(&self, width: f64) -> Option<Option<Vec<String>>> {
+        let Some(notes) = &self.notes else {
             return Some(None);
         };
-        let mut lines = Vec::new();
-        for paragraph in caption.text.trim().lines() {
-            if paragraph.trim().is_empty() {
-                lines.push(String::new());
-                continue;
-            }
-            lines.extend(wrap(paragraph, CAPTION_SIZE, width)?);
-        }
-        debug_assert!(lines.iter().all(|l| text_width(l, CAPTION_SIZE) <= width));
-        (lines.len() <= MAX_CAPTION_LINES).then_some(Some(lines))
+        let lines = lines_of(&notes.text, width)?;
+        (lines.len() <= MAX_NOTES_LINES).then_some(Some(lines))
     }
+}
+
+/// `text` wrapped to `width` at the caption's size, keeping its line breaks, or `None` when a
+/// word is wider than that.
+pub(super) fn lines_of(text: &str, width: f64) -> Option<Vec<String>> {
+    let mut lines = Vec::new();
+    for paragraph in text.trim().lines() {
+        if paragraph.trim().is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        lines.extend(wrap(paragraph, CAPTION_SIZE, width)?);
+    }
+    debug_assert!(lines.iter().all(|l| text_width(l, CAPTION_SIZE) <= width));
+    Some(lines)
 }
 
 #[cfg(test)]
@@ -370,19 +425,40 @@ mod tests {
     }
 
     #[test]
-    fn a_caption_keeps_its_lines_and_is_never_cut() {
-        let caption = |text: &str| Items {
-            caption: Some(Caption {
+    fn notes_keep_their_lines_and_are_never_cut() {
+        let notes = |text: &str| Items {
+            notes: Some(Notes {
                 text: text.into(),
                 corner: Corner::TopLeft,
             }),
             ..Items::default()
         };
         assert_eq!(
-            caption("North lot\n\nPhase 2").caption_lines(200.0),
+            notes("North lot\n\nPhase 2").notes_lines(200.0),
             Some(Some(vec!["North lot".into(), "".into(), "Phase 2".into()]))
         );
-        assert_eq!(caption(&"word ".repeat(99)).caption_lines(40.0), None);
-        assert_eq!(Items::default().caption_lines(40.0), Some(None));
+        assert_eq!(notes(&"word ".repeat(99)).notes_lines(40.0), None);
+        assert_eq!(Items::default().notes_lines(40.0), Some(None));
+    }
+
+    #[test]
+    fn a_caption_and_the_logos_have_their_limits() {
+        let mut asked = PageItems {
+            caption: Some("x".repeat(MAX_CAPTION_CHARS)),
+            ..PageItems::default()
+        };
+        assert!(Items::new(&asked, HashMap::new()).is_ok());
+        asked.caption = Some("x".repeat(MAX_CAPTION_CHARS + 1));
+        assert!(Items::new(&asked, HashMap::new()).is_err());
+        asked.caption = None;
+        asked.logos = vec![
+            LogoRef {
+                slot: 0,
+                side: Side::Left,
+                version: 0
+            };
+            MAX_LOGOS + 1
+        ];
+        assert!(Items::new(&asked, HashMap::new()).is_err());
     }
 }

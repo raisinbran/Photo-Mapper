@@ -112,7 +112,7 @@ describe('PrintAreasPanel', () => {
     expect(m.addPrintArea).toHaveBeenCalledWith(1, {
       name: 'Area 4',
       // The largest box of the page's shape inside the view: narrower, never larger.
-      extent: { west: expect.closeTo(10.0617, 3), south: 20, east: expect.closeTo(10.9383, 3), north: 21 },
+      extent: { west: expect.closeTo(10.0489, 3), south: 20, east: expect.closeTo(10.9511, 3), north: 21 },
       paper: 'letter',
       // A degree of latitude at 20° N is taller on the map than a degree of longitude is wide.
       landscape: false,
@@ -194,7 +194,7 @@ describe('PrintAreasPanel', () => {
       photos: [{ id: 5, lon: 0.5, lat: 0.5 }],
       drawings: [],
       imagery: { source: 'usgs', planPrints: false },
-      items: { count: true, dateRange: false, printed: null, revised: null, caption: null, logo: null, places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' }, pictures: true, dateFormat: 'YYYY/MM/DD' },
+      items: { count: true, dateRange: false, printed: null, revised: null, notes: null, caption: null, logos: [], logoSize: 'medium', places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' }, pictures: true, dateFormat: 'YYYY/MM/DD' },
     }, expect.any(Function));
     expect(text()).toContain('Page 1 of 3: Key page');
     expect(text()).toContain('Viewed 0 of 3 pages.');

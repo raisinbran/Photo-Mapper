@@ -110,14 +110,17 @@ describe('PrintPanel', () => {
   it('offers the shown map under the page, and asks about MapTiler plans only for MapTiler', async () => {
     mountPanel(undefined, undefined, undefined, { source: 'esri', label: 'Esri World Imagery (your key)', maptiler: false, google: false });
     const text = () => mounted!.target.textContent ?? '';
-    expect(text()).toContain('Include the map imagery');
+    const printMap = () => mounted!.target.querySelector('input[role="switch"][aria-label="Include the map imagery"]');
+    expect(printMap()).not.toBeNull();
+    // No permanent description beside the switch (owner, 2026-12-29).
+    expect(text()).not.toContain('Include the map imagery');
     expect(text()).not.toContain('MapTiler plan');
     mounted!.destroy();
     mountPanel(undefined, undefined, undefined, { source: 'maptiler', label: 'MapTiler satellite (your key)', maptiler: true, google: false });
     expect(text()).toContain('My MapTiler plan includes printing');
     mounted!.destroy();
     mountPanel();
-    expect(text()).not.toContain('Include the map imagery');
+    expect(printMap()).toBeNull();
   });
 
   it('shows labels and controls only, with no explanation of how the page is made', async () => {
