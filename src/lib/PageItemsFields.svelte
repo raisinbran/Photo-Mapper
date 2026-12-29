@@ -64,17 +64,17 @@
 <details>
 <summary>On the page</summary>
 <fieldset {disabled} aria-label="On the page">
-  <label class="opt"><input type="checkbox" bind:checked={items.pictures} /> Photo pictures by the dots</label>
+  <label class="opt"><input type="checkbox" role="switch" bind:checked={items.pictures} /> Photo pictures by the dots</label>
   <div class="row">
-    <label class="opt"><input type="checkbox" bind:checked={items.count} /> Photo count</label>
+    <label class="opt"><input type="checkbox" role="switch" bind:checked={items.count} /> Photo count</label>
     {#if items.count}{@render place('count', 'photo count')}{/if}
   </div>
   <div class="row">
-    <label class="opt"><input type="checkbox" bind:checked={items.dateRange} /> Dates the photos were taken</label>
+    <label class="opt"><input type="checkbox" role="switch" bind:checked={items.dateRange} /> Dates the photos were taken</label>
     {#if items.dateRange}{@render place('dateRange', 'photo dates')}{/if}
   </div>
   <div class="row">
-    <label class="opt"><input type="checkbox" bind:checked={items.printDate} /> Print date</label>
+    <label class="opt"><input type="checkbox" role="switch" bind:checked={items.printDate} /> Print date</label>
     {#if items.printDate}{@render place('printed', 'print date')}{/if}
   </div>
   <div class="field">

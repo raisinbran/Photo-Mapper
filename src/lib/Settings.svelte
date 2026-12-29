@@ -217,6 +217,7 @@
     <label class="check">
       <input
         type="checkbox"
+        role="switch"
         checked={online}
         onchange={(e) => onsetonline(e.currentTarget.checked)}
       />
@@ -516,9 +517,6 @@
     color: var(--color-text-muted);
     text-align: start;
   }
-  .row:hover {
-    background: var(--color-card-inset);
-  }
   .row[aria-current='true'] {
     background: var(--color-page);
     color: var(--color-text);
@@ -618,9 +616,6 @@
   select {
     border: 1px solid var(--color-border);
     min-width: 12rem;
-  }
-  .button:hover:not(:disabled) {
-    background: var(--color-surface-hover);
   }
   .button:disabled {
     opacity: 0.6;

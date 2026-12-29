@@ -171,6 +171,7 @@
     <label class="check">
       <input
         type="checkbox"
+        role="switch"
         checked={drawing.visible}
         disabled={!placed}
         onchange={(e) => onvisible(e.currentTarget.checked)}
@@ -241,7 +242,7 @@
         {#each drawing.layers as l (l.name)}
           <li>
             <label class="check">
-              <input type="checkbox" checked={l.visible} onchange={(e) => onlayer(l.name, e.currentTarget.checked)} />
+              <input type="checkbox" role="switch" checked={l.visible} onchange={(e) => onlayer(l.name, e.currentTarget.checked)} />
               {l.name}
             </label>
           </li>
@@ -411,15 +412,7 @@
     background: var(--color-card-inset);
     color: var(--color-text);
   }
-  .button:hover:not(:disabled) {
-    background: var(--color-surface-hover);
-  }
-  .button.primary,
-  .button.primary:hover:not(:disabled) {
-    background: var(--color-accent);
-    color: var(--color-on-accent);
-  }
-  .button.primary:hover:not(:disabled) {
+  .button.primary {
     filter: brightness(1.1);
   }
   .button:disabled {
