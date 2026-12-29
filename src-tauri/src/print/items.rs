@@ -128,8 +128,10 @@ pub struct PageItems {
     pub caption: Option<Caption>,
     pub logo: Option<LogoRef>,
     pub places: Places,
-    /// Whether each photo's picture stands by its dot.
+    /// Whether each photo has a pin with its picture.
     pub pictures: bool,
+    /// The window's Pin size setting; the composer keeps it within its limits.
+    pub pin_size: Option<f64>,
 }
 
 impl Default for PageItems {
@@ -143,6 +145,7 @@ impl Default for PageItems {
             logo: None,
             places: Places::default(),
             pictures: true,
+            pin_size: None,
         }
     }
 }
@@ -158,9 +161,10 @@ pub struct Items {
     /// The logo's picture and corner, put here by the command that reads it from the folder.
     pub logo: Option<(Side, Jpeg)>,
     pub places: Places,
-    /// The photos' pictures and names, put here by the command that reads them. Without it the
+    /// The photos' pictures and times, put here by the command that reads them. Without it the
     /// page has plain dots.
     pub pictures: Option<Arc<HashMap<i64, super::Picture>>>,
+    pub pin_size: Option<f64>,
     /// The page that only shows where the sheets are, so its dots stay plain.
     pub plain_dots: bool,
     /// The day each photo was taken, for the photos that have one.
@@ -188,6 +192,7 @@ impl Items {
             ));
         }
         Ok(Items {
+            pin_size: asked.pin_size,
             hide_count: !asked.count,
             date_range: asked.date_range,
             printed: day(&asked.printed, "print")?,

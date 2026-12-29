@@ -289,8 +289,10 @@ export type PageItems = {
   logo: { side: 'left' | 'right'; version: number } | null;
   /** Where each detail stands under the map. */
   places: Record<'count' | 'dateRange' | 'printed' | 'revised', Slot>;
-  /** Each photo's picture by its dot; numbers and a key page when they cannot fit. */
+  /** A pin with each photo's picture, shared where pins would hide each other. */
   pictures: boolean;
+  /** The Pin size setting, the same one as the Map page's. */
+  pinSize?: number;
 };
 /** What the window asks to print: typed settings, and what it showed. Never a path. */
 export type PrintRequest = {

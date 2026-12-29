@@ -1,2 +1,2 @@
 Kind: minor
-Change: Published maps show each photo's picture with a line to its exact spot, or numbered dots and a photo key when crowded (#291).
+Change: Published maps show the same photo pins as the Map page, with a dot on each photo's spot, and Publish has the Pin size control (#291).

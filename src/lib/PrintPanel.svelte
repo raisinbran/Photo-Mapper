@@ -42,6 +42,8 @@
     picker,
     tools,
     extra,
+    pinSize = 1,
+    onpinsize,
   }: {
     settings: PrintSettings;
     /** Whether the person has picked the orientation; until then it follows the map's view. */
@@ -77,6 +79,9 @@
     tools?: Snippet;
     /** More controls for the bar over the view. */
     extra?: Snippet;
+    /** The pins' size, shared with the Map page. */
+    pinSize?: number;
+    onpinsize?: (size: number) => void;
   } = $props();
 
   /** Whether the view can be left now; a save or a change under way keeps it open. */
@@ -366,7 +371,7 @@
           Portrait
         </label>
       </fieldset>
-      <PageItemsFields bind:items={settings.items} disabled={busy} />
+      <PageItemsFields bind:items={settings.items} disabled={busy} {pinSize} {onpinsize} />
       {@render picker?.()}
       <ImageryOption {map} bind:use={imagery} bind:planPrints disabled={busy} />
       {#if error ?? (image === 'failed' && preview)}

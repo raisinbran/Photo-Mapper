@@ -202,16 +202,12 @@ export function buildPrintRequest(
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/**
- * One line about what the previewed page holds. It is for the one-page publish only, where a
- * second page can only be the photo key.
- */
+/** One line about what the previewed page holds, for the one-page publish. */
 export function previewLine(p: PrintPreview): string {
   const { photos, paths } = p.summary;
   const parts = [plural(photos, 'photo', 'photos')];
   if (paths > 0) parts.push(plural(paths, 'drawing line or area', 'drawing lines and areas'));
-  const key = p.pages > 1 ? ' The photos are numbered; a key follows the map.' : '';
-  return `${parts.join(', ')}.${key}`;
+  return `${parts.join(', ')}.`;
 }
 
 /** What saving did, in a sentence, and a note when a temporary copy was left behind. */

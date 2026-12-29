@@ -1,9 +1,21 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { PHOTO_SIZE_MAX, PHOTO_SIZE_MIN, PHOTO_SIZE_STEP } from './photoSize';
   import { CAPTION_MAX, CORNERS, SLOTS, type ItemSettings } from './pageItems';
   import { api, type CaptionCorner, type PageItems, type Slot } from './api';
 
-  let { items = $bindable(), disabled = false }: { items: ItemSettings; disabled?: boolean } = $props();
+  let {
+    items = $bindable(),
+    disabled = false,
+    pinSize = 1,
+    onpinsize,
+  }: {
+    items: ItemSettings;
+    disabled?: boolean;
+    /** The pins' size, shared with the Map page. */
+    pinSize?: number;
+    onpinsize?: (size: number) => void;
+  } = $props();
 
   /** The kept logo as a data address, or null. */
   let logo = $state<string | null>(null);
@@ -62,7 +74,22 @@
 <details>
 <summary>On the page</summary>
 <fieldset {disabled} aria-label="On the page">
-  <label class="opt"><input type="checkbox" bind:checked={items.pictures} /> Photo pictures by the dots</label>
+  <label class="opt"><input type="checkbox" bind:checked={items.pictures} /> Photo pins</label>
+  {#if items.pictures}
+    <!-- Takes effect when let go, so the page is not made again at every step of a drag. -->
+    <label class="field">
+      <span>Pin size</span>
+      <input
+        type="range"
+        min={PHOTO_SIZE_MIN}
+        max={PHOTO_SIZE_MAX}
+        step={PHOTO_SIZE_STEP}
+        value={pinSize}
+        aria-valuetext="{Math.round(pinSize * 100)}%"
+        onchange={(e) => onpinsize?.(Number(e.currentTarget.value))}
+      />
+    </label>
+  {/if}
   <div class="row">
     <label class="opt"><input type="checkbox" bind:checked={items.count} /> Photo count</label>
     {#if items.count}{@render place('count', 'photo count')}{/if}

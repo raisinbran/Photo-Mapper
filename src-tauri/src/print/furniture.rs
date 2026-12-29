@@ -284,16 +284,6 @@ pub(super) fn layout(
     })
 }
 
-/// The room the north arrow at `c` takes.
-pub(super) fn north_box(c: [f64; 2]) -> Rect {
-    Rect {
-        x: c[0] - NORTH_R,
-        y: c[1] - NORTH_R,
-        w: 2.0 * NORTH_R,
-        h: 2.0 * NORTH_R,
-    }
-}
-
 /// The centre of the north arrow: the top right corner if no photo is under it, else the top left,
 /// else the bottom left, else the same corners moved in a little. With no clear spot, the one
 /// covering the fewest photos.

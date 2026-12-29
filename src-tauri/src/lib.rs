@@ -1448,7 +1448,7 @@ fn set_logo(
     Ok(())
 }
 
-/// Puts each photo's name, and its picture where the page can carry pictures, on every page. A
+/// Gives every page its photo pins, reading the picture of each photo that leads one. A
 /// picture that cannot be read leaves an empty box; a page is never refused for one.
 fn set_pictures(
     state: &AppState,
@@ -1458,10 +1458,10 @@ fn set_pictures(
     if !asked.pictures {
         return Ok(());
     }
-    let names = lock(state)?
-        .photo_names(&draft.photo_ids())
+    let taken = lock(state)?
+        .photo_walls(&draft.photo_ids())
         .map_err(|e| e.to_string())?;
-    draft.set_pictures(names, |id| {
+    draft.set_pictures(taken, |id| {
         thumbs::get(&state.store, &state.thumbs_dir, id)
             .ok()
             .and_then(print::Jpeg::from_bytes)

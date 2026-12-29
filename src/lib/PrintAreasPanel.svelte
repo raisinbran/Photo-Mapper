@@ -57,6 +57,8 @@
     picker,
     tools,
     extra,
+    pinSize = 1,
+    onpinsize,
   }: {
     host: AreaHost | null;
     /** The map's camera now, for "Add current view". */
@@ -96,6 +98,9 @@
     tools?: Snippet;
     /** More controls for the bar over the view. */
     extra?: Snippet;
+    /** The pins' size, shared with the Map page. */
+    pinSize?: number;
+    onpinsize?: (size: number) => void;
   } = $props();
 
   /** Whether the view can be left now; a save or a change under way keeps it open. */
@@ -408,7 +413,7 @@
     startedAt = null;
     stage = 'preparing';
     const key = keyPage ? { paper: keyPaper, landscape: keyLandscape, margin: keyMargin } : null;
-    const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery, pageItems(items));
+    const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery, { ...pageItems(items), pinSize });
     try {
       const p = await inTurn(async () => {
         startedAt = Date.now();
@@ -715,7 +720,7 @@
             </label>
           </div>
         {/if}
-        <PageItemsFields bind:items />
+        <PageItemsFields bind:items {pinSize} {onpinsize} />
         {@render picker?.()}
         <ImageryOption {map} bind:use={imagery} bind:planPrints />
         {#if why}<p class="muted">{why}</p>{/if}

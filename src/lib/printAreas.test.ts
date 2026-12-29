@@ -158,7 +158,7 @@ describe('publishing a set', () => {
     expect(pageName(0, areas, true)).toBe('Key page');
     expect(pageName(2, areas, true)).toBe('Sheet 2: South');
     expect(pageName(0, areas, false)).toBe('Sheet 1: North');
-    expect(pageName(5, areas, false)).toBe('Photo key');
+    expect(pageName(5, areas, false)).toBe('Page 6');
   });
 });
 
