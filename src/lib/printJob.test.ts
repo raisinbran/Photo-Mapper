@@ -102,7 +102,7 @@ describe('printArea', () => {
 });
 
 describe('imageryChoice', () => {
-  const usgs = { source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false };
+  const usgs = { source: 'usgs', label: 'Aerial photos (USGS, detailed in US only)', maptiler: false, google: false };
   const maptiler = { source: 'maptiler', label: 'MapTiler satellite (your key)', maptiler: true, google: false };
   it('asks for the shown map only while the person keeps it ticked', () => {
     expect(imageryChoice(usgs, true, true)).toEqual({ source: 'usgs', planPrints: false });

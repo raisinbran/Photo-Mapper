@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Located } from './geo';
-import { layoutPins, newLayout, pinOrder, pinStep, restack, splitZoom, stackPins, worldPx, type Layout, type PinView } from './pins';
+import { coversSpot, layoutPins, newLayout, pinOrder, pinStep, restack, splitZoom, stackPins, worldPx, type Layout, type PinView } from './pins';
 import { nearestCopy } from './thumbMarkers';
 
 const at = (id: number, lon: number, lat: number, taken: string | null = null): Located => ({
@@ -162,5 +162,24 @@ describe('worldPx', () => {
   it('puts 0,0 in the middle of the world', () => {
     const [x, y] = worldPx(0, 0, 1024);
     expect([x, Math.round(y)]).toEqual([512, 512]);
+  });
+});
+
+describe('coversSpot', () => {
+  const spot = { x: 100, y: 100 };
+  const covers = (x: number, y: number) => coversSpot({ x, y }, spot, 56, 10, 28);
+
+  it('takes in a pin whose picture or pointer lies over the ground near the spot', () => {
+    expect(covers(100, 100)).toBe(true);
+    // Standing lower on screen, its picture is over the spot.
+    expect(covers(100, 150)).toBe(true);
+    expect(covers(150, 100)).toBe(true);
+  });
+
+  it('leaves a pin that is clear of it', () => {
+    // Beside it, far below it, and standing well above it.
+    expect(covers(160, 100)).toBe(false);
+    expect(covers(100, 200)).toBe(false);
+    expect(covers(100, 60)).toBe(false);
   });
 });

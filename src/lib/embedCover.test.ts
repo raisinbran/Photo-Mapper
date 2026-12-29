@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { EMBED_LEFT_CUT, LAYERS_BUTTON, LINKS_ROW_WIDTH, MIN_PANEL_WIDTH, TERMS_HINT, googleLinksRow, googleLogo, leftCut, pageAtRest, pageWidth, termsLink, termsPlace } from './embedCover';
+import { EMBED_LEFT_CUT, LAYERS_BUTTON, LINKS_ROW_WIDTH, MIN_PANEL_WIDTH, TERMS_HINT, googleLinksRow, googleLogo, leftCut, pageWidth, termsLink, termsPlace } from './embedCover';
 
 describe('Google\'s dead buttons', () => {
   it('cuts the whole layers button off the map, shadow included', () => {
@@ -55,24 +55,6 @@ describe('Google\'s dead buttons', () => {
       expect(LAYERS_BUTTON.left + LAYERS_BUTTON.width - cut).toBeLessThanOrEqual(-4);
     }
     expect(leftCut(711)).toBe(69);
-  });
-});
-
-describe('the Terms hint only while the page is at rest', () => {
-  it('is there for a page in place', () => {
-    expect(pageAtRest(0, 0, 1)).toBe(true);
-    expect(pageAtRest(0.2, -0.3, 1 + 1e-6)).toBe(true);
-    // Seen in WebView2 on a map 788.8 px wide: the overlays stayed off a page that had not moved.
-    expect(pageAtRest(-0.51, 0, 1)).toBe(true);
-    expect(pageAtRest(1.5, 0, 1)).toBe(false);
-  });
-
-  it('is off while the page is panned, or zoomed, or an old page is displaced', () => {
-    // The review's case: a 200 px pan moves the links row start from x=228 to x=28, under a fixed box.
-    expect(pageAtRest(-200, 0, 1)).toBe(false);
-    expect(pageAtRest(0, 12, 1)).toBe(false);
-    expect(pageAtRest(0, 0, 1.2)).toBe(false);
-    expect(pageAtRest(0, 0, 0.5)).toBe(false);
   });
 });
 

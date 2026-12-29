@@ -75,7 +75,7 @@
     readScope,
     shownBasemap,
     usableBasemap,
-    basemapChoices,
+    basemapGroups,
     permits,
     type Basemap,
     type CustomImagery,
@@ -979,9 +979,12 @@
     <label class="pub-map">
       Map under the page
       <select value={shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys))} onchange={(e) => (basemap = e.currentTarget.value as Basemap)}>
-        {#each basemapChoices(custom, mapKeys) as b (b.id)}
-          {@const allowed = permits(mapScope, b.id)}
-          <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
+        {#each basemapGroups(custom, mapKeys) as group, i (group[0].id)}
+          {#if i}<hr />{/if}
+          {#each group as b (b.id)}
+            {@const allowed = permits(mapScope, b.id)}
+            <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
+          {/each}
         {/each}
       </select>
     </label>
@@ -1671,7 +1674,8 @@
   .photo-size {
     position: absolute;
     left: var(--space-2);
-    bottom: var(--space-2);
+    /* Above the strip where Google's logo sits; the logo moves left on a narrower map. */
+    bottom: 2.75rem;
     z-index: 1;
     display: flex;
     align-items: center;
