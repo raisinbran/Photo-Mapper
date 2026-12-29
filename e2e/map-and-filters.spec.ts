@@ -28,7 +28,7 @@ test('camera and date filters combine, and "No date" decides about undated photo
   await page.getByRole('button', { name: 'More filters' }).click();
   await page.getByRole('combobox', { name: /^Camera/ }).selectOption('Synthetic Cam B');
   await expect(rows).toHaveCount(3); // 3, 4 and the undated 5
-  await page.getByLabel('From').fill('2024-04-11');
+  await page.getByLabel('From', { exact: true }).fill('2024/04/11');
   await expect(rows).toHaveCount(1); // a date range hides undated photos by default
   await page.getByLabel('No date').selectOption('include');
   await expect(rows).toHaveCount(2);

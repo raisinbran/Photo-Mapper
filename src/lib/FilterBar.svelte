@@ -3,6 +3,8 @@
   import type { PhotoGroup } from './api';
   import type { Bounds } from './geo';
   import { isActive, noFilters, type Filters } from './filters';
+  import DateField from './DateField.svelte';
+  import { dateFormats, type DateFormat } from './dates.svelte';
   import { tooltip } from './tooltip';
 
   type Props = {
@@ -20,8 +22,10 @@
     trailing?: Snippet;
     /** Leaves the match count to the page, which shows its own. */
     countShown?: boolean;
+    /** How the date boxes are written; the Map and Photos pages' format unless said. */
+    dateFormat?: DateFormat;
   };
-  let { filters = $bindable(), cameras, matched, total, groups = [], takearea, onshowarea, trailing, countShown = false }: Props = $props();
+  let { filters = $bindable(), cameras, matched, total, groups = [], takearea, onshowarea, trailing, countShown = false, dateFormat = dateFormats.library }: Props = $props();
 
   let areaNote = $state<string | null>(null);
   let areaBox = $state<HTMLElement>();
@@ -126,26 +130,19 @@
         </label>
       {/if}
       <div class="dates">
-        <label>
-          From
-          <input
-            type="date"
-            class:unset={!filters.from}
-            bind:value={filters.from}
-            max={filters.to || undefined}
-            disabled={filters.undated === 'only'}
-          />
-        </label>
-        <label>
-          To
-          <input
-            type="date"
-            class:unset={!filters.to}
-            bind:value={filters.to}
-            min={filters.from || undefined}
-            disabled={filters.undated === 'only'}
-          />
-        </label>
+        {#each [['from', 'From'], ['to', 'To']] as const as [end, text] (end)}
+          <div class="end">
+            <span aria-hidden="true">{text}</span>
+            <DateField
+              label={text}
+              format={dateFormat}
+              bind:value={filters[end]}
+              min={end === 'to' ? filters.from || undefined : undefined}
+              max={end === 'from' ? filters.to || undefined : undefined}
+              disabled={filters.undated === 'only'}
+            />
+          </div>
+        {/each}
       </div>
       <label>
         No date
@@ -244,8 +241,10 @@
   .more-filters select {
     width: 11rem;
   }
-  .dates input {
-    width: 9.5rem;
+  .end {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
   }
   /* The box's placeholder says it on screen; this keeps the label for screen readers. */
   .name {
@@ -284,13 +283,6 @@
     flex-wrap: wrap;
     gap: var(--space-2);
     min-width: 0;
-  }
-  /* macOS shows today as an empty box's hint, and after a screen switch draws it in the full text
-     colour, so it looked like a set date. Keep the hint faint until the box is being filled in. */
-  .dates input.unset:not(:focus-within)::-webkit-datetime-edit-year-field,
-  .dates input.unset:not(:focus-within)::-webkit-datetime-edit-month-field,
-  .dates input.unset:not(:focus-within)::-webkit-datetime-edit-day-field {
-    color: color-mix(in srgb, var(--color-text) 45%, transparent);
   }
   /* Many tags scroll inside about two rows, so the photo list stays in reach. */
   .area {

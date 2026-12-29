@@ -55,13 +55,13 @@ describe('about text', () => {
   });
 
   it('names the app, version, changes since the release, commit and date', () => {
-    expect(versionLine('1.2.3', '2026-12-11', 0, '')).toBe('Photo Mapper 1.2.3, last updated 2026-12-11');
+    expect(versionLine('1.2.3', '2026-12-11', 0, '')).toBe('Photo Mapper 1.2.3, last updated 2026/12/11');
     expect(versionLine(null, 'Not recorded', 0, '')).toBe('Photo Mapper -, last updated Not recorded');
     expect(versionLine('0.8.1', '2026-12-13', 3, 'abc1234')).toBe(
-      'Photo Mapper 0.8.1 + 3 changes (abc1234), last updated 2026-12-13',
+      'Photo Mapper 0.8.1 + 3 changes (abc1234), last updated 2026/12/13',
     );
-    expect(versionLine('0.8.1', '2026-12-13', 1, '')).toBe('Photo Mapper 0.8.1 + 1 change, last updated 2026-12-13');
-    expect(versionLine('0.8.1', '2026-12-13', 0, 'abc1234')).toBe('Photo Mapper 0.8.1 (abc1234), last updated 2026-12-13');
+    expect(versionLine('0.8.1', '2026-12-13', 1, '')).toBe('Photo Mapper 0.8.1 + 1 change, last updated 2026/12/13');
+    expect(versionLine('0.8.1', '2026-12-13', 0, 'abc1234')).toBe('Photo Mapper 0.8.1 (abc1234), last updated 2026/12/13');
   });
 });
 

@@ -200,8 +200,10 @@ pub(super) fn layout(
 
     let captured = captured.map(|c| {
         let [w, h] = c.size;
+        let named = !c.name.is_empty();
         let name_w = text_width(&c.name, MAP_CREDIT_NAME_PT);
-        let beside = name_w + MAP_CREDIT_GAP + w <= full && h <= bh;
+        let gap = if named { MAP_CREDIT_GAP } else { 0.0 };
+        let beside = name_w + gap + w <= full && h <= bh;
         // Made smaller only as far as the map asks, with the name above it.
         let fit = if beside {
             1.0
@@ -214,7 +216,9 @@ pub(super) fn layout(
             w: w * fit,
             h: h * fit,
         };
-        let name = if beside {
+        let name = if !named {
+            [strip.x, strip.y]
+        } else if beside {
             [
                 strip.x - MAP_CREDIT_GAP - name_w,
                 next + (h - MAP_CREDIT_NAME_PT * 0.7) / 2.0,
@@ -405,6 +409,9 @@ fn draw_scale(c: &mut Canvas, r: Rect, s: &Scale) {
 fn draw_captured(c: &mut Canvas, at: &Captured, credit: &MapCredit) {
     let s = at.strip;
     c.image(credit.strip.clone(), s.x, s.y, s.w, s.h);
+    if credit.name.is_empty() {
+        return;
+    }
     let [x, y] = at.name;
     // A dark copy just behind, so the white name reads over pale imagery as well as dark.
     c.fill_rgb([40, 40, 40]);

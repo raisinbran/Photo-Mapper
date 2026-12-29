@@ -63,7 +63,7 @@ describe('Settings layout', () => {
     for (const p of view.target.querySelectorAll('p')) expect(words(p), p.textContent ?? '').toBeLessThanOrEqual(45);
     const online = view.target.querySelector('section[aria-labelledby="online"]')!;
     const first = online.querySelector('p')!.textContent!.replace(/\s+/g, ' ');
-    expect(first).toContain('sees your network address and the area you view');
+    expect(first).toContain('see your network address and the area you view');
     // The credits the map services ask for stay in Settings, folded away.
     const credits = online.querySelector('details')!;
     expect(credits.open).toBe(false);

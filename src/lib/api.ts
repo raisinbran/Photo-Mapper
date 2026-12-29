@@ -1,5 +1,6 @@
 // The renderer's only route to the native side. Each name here needs a matching permission in
 // src-tauri/capabilities/default.json.
+import type { DateFormat } from './dates.svelte';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { PagesProgress } from './jobProgress';
 
@@ -293,6 +294,8 @@ export type PageItems = {
   pictures: boolean;
   /** The Pin size setting, the same one as the Map page's. */
   pinSize?: number;
+  /** How the dates under the map are written. */
+  dateFormat: DateFormat;
 };
 /** What the window asks to print: typed settings, and what it showed. Never a path. */
 export type PrintRequest = {

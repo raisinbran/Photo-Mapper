@@ -2289,7 +2289,7 @@ mod tests {
         .unwrap();
         let (text, summary) = pdf_text(&s);
         assert!(
-            text.contains("(0 photos   \\267   Printed Dec 25, 2026) Tj"),
+            text.contains("(0 photos   \\267   Printed 2026/12/25) Tj"),
             "{text}"
         );
         assert!(text.contains("(North lot) Tj"));

@@ -52,14 +52,39 @@ impl Day {
         )
     }
 
-    /// "Dec 25, 2026".
-    pub fn label(self) -> String {
+    /// The day as the person chose to see it in PDFs.
+    pub fn label(self, format: DateFormat) -> String {
         const MONTHS: [&str; 12] = [
             "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
         ];
-        let month = MONTHS[usize::from(self.month) - 1];
-        format!("{month} {}, {}", self.day, self.year)
+        let Day { year, month, day } = self;
+        match format {
+            DateFormat::YearSlash => format!("{year:04}/{month:02}/{day:02}"),
+            DateFormat::YearDash => format!("{year:04}-{month:02}-{day:02}"),
+            DateFormat::MonthFirst => format!("{month:02}/{day:02}/{year:04}"),
+            DateFormat::MonthFirstShort => format!("{month:02}/{day:02}/{:02}", year % 100),
+            DateFormat::DayFirst => format!("{day:02}/{month:02}/{year:04}"),
+            DateFormat::Words => format!("{} {day}, {year}", MONTHS[usize::from(month) - 1]),
+        }
     }
+}
+
+/// The window's choices in `dates.svelte.ts`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub enum DateFormat {
+    #[default]
+    #[serde(rename = "YYYY/MM/DD")]
+    YearSlash,
+    #[serde(rename = "YYYY-MM-DD")]
+    YearDash,
+    #[serde(rename = "MM/DD/YYYY")]
+    MonthFirst,
+    #[serde(rename = "MM/DD/YY")]
+    MonthFirstShort,
+    #[serde(rename = "DD/MM/YYYY")]
+    DayFirst,
+    #[serde(rename = "Mmm D, YYYY")]
+    Words,
 }
 
 /// Where the caption box sits on the map. The bottom right is the credit's.
@@ -132,6 +157,8 @@ pub struct PageItems {
     pub pictures: bool,
     /// The window's Pin size setting; the composer keeps it within its limits.
     pub pin_size: Option<f64>,
+    /// How the dates under the map are written.
+    pub date_format: DateFormat,
 }
 
 impl Default for PageItems {
@@ -146,6 +173,7 @@ impl Default for PageItems {
             places: Places::default(),
             pictures: true,
             pin_size: None,
+            date_format: DateFormat::default(),
         }
     }
 }
@@ -157,6 +185,7 @@ pub struct Items {
     pub date_range: bool,
     pub printed: Option<Day>,
     pub revised: Option<Day>,
+    pub date_format: DateFormat,
     pub caption: Option<Caption>,
     /// The logo's picture and corner, put here by the command that reads it from the folder.
     pub logo: Option<(Side, Jpeg)>,
@@ -197,6 +226,7 @@ impl Items {
             date_range: asked.date_range,
             printed: day(&asked.printed, "print")?,
             revised: day(&asked.revised, "last revised")?,
+            date_format: asked.date_format,
             caption,
             logo: None,
             places: asked.places,
@@ -218,18 +248,28 @@ impl Items {
             let days = shown.iter().filter_map(|id| self.days.get(id));
             if let (Some(a), Some(b)) = (days.clone().min(), days.max()) {
                 let text = if a == b {
-                    format!("Photos taken {}", a.label())
+                    format!("Photos taken {}", a.label(self.date_format))
                 } else {
-                    format!("Photos taken {} to {}", a.label(), b.label())
+                    format!(
+                        "Photos taken {} to {}",
+                        a.label(self.date_format),
+                        b.label(self.date_format)
+                    )
                 };
                 parts.push((self.places.date_range, text));
             }
         }
         if let Some(d) = self.printed {
-            parts.push((self.places.printed, format!("Printed {}", d.label())));
+            parts.push((
+                self.places.printed,
+                format!("Printed {}", d.label(self.date_format)),
+            ));
         }
         if let Some(d) = self.revised {
-            parts.push((self.places.revised, format!("Last revised {}", d.label())));
+            parts.push((
+                self.places.revised,
+                format!("Last revised {}", d.label(self.date_format)),
+            ));
         }
         parts
     }
@@ -263,10 +303,34 @@ mod tests {
 
     #[test]
     fn days_are_checked_and_written_out() {
-        assert_eq!(Day::parse("2026-12-25").unwrap().label(), "Dec 25, 2026");
+        let one_day = Day::parse("2026-12-05").unwrap();
+        let written = [
+            "YYYY/MM/DD",
+            "YYYY-MM-DD",
+            "MM/DD/YYYY",
+            "MM/DD/YY",
+            "DD/MM/YYYY",
+            "Mmm D, YYYY",
+        ]
+        .map(|f| {
+            one_day.label(serde_json::from_value(serde_json::Value::from(f)).expect("format"))
+        });
         assert_eq!(
-            Day::parse("2024:02:29 14:30:05").unwrap().label(),
-            "Feb 29, 2024"
+            written,
+            [
+                "2026/12/05",
+                "2026-12-05",
+                "12/05/2026",
+                "12/05/26",
+                "05/12/2026",
+                "Dec 5, 2026"
+            ]
+        );
+        assert_eq!(
+            Day::parse("2024:02:29 14:30:05")
+                .unwrap()
+                .label(DateFormat::default()),
+            "2024/02/29"
         );
         for bad in [
             "2026-02-29",
@@ -295,19 +359,16 @@ mod tests {
             texts(items.footer_parts(&[1, 2, 4])),
             [
                 "3 photos",
-                "Photos taken Jun 3, 2026 to Jun 9, 2026",
-                "Printed Dec 25, 2026",
-                "Last revised Dec 20, 2026"
+                "Photos taken 2026/06/03 to 2026/06/09",
+                "Printed 2026/12/25",
+                "Last revised 2026/12/20"
             ]
         );
         asked.count = false;
         asked.printed = None;
         asked.revised = None;
         let items = Items::new(&asked, days.into()).unwrap();
-        assert_eq!(
-            texts(items.footer_parts(&[1])),
-            ["Photos taken Jun 9, 2026"]
-        );
+        assert_eq!(texts(items.footer_parts(&[1])), ["Photos taken 2026/06/09"]);
         assert!(items.footer_parts(&[4]).is_empty());
         asked.printed = Some("today".into());
         assert!(Items::new(&asked, HashMap::new()).is_err());
