@@ -417,27 +417,6 @@ export function tileTrouble(
   return { kind: 'unavailable' };
 }
 
-/**
- * The whole app zoom step to settle on while Google is shown, from the map's zoom `z` and the
- * shallowest zoom the map can reach, `floor` (MapLibre keeps the world at least as tall as the
- * view, so a tall window cannot zoom out to 0). Never a step below `floor`, which the map would
- * refuse and so never settle.
- */
-export function embedZoom(z: number, floor: number): number {
-  const step = Math.round(z);
-  return step < floor - 1e-6 ? Math.ceil(floor - 1e-6) : step;
-}
-
-/**
- * What to do after the map stops while Google is shown: ease to a whole step, or load the page.
- * `asked` is the step asked for after the last stop; it is asked for once, so a map that cannot
- * land on it still gets its page (scaled to match) instead of asking again on every stop.
- */
-export function embedSettle(z: number, floor: number, asked: number | null): { ease: number } | { load: true } {
-  const step = embedZoom(z, floor);
-  return Math.abs(z - step) > 1e-6 && asked !== step ? { ease: step } : { load: true };
-}
-
 /** The furthest latitude north or south that Google's embedded page is centred on. */
 export const GOOGLE_MAX_LAT = 85;
 
@@ -455,10 +434,10 @@ export type EmbedView = { src: string; lat: number; lng: number; zoom: number };
 
 /**
  * The grid, in the app's map pixels at the page's zoom, that the centre sent to Google is rounded
- * to (owner decision, 2026-12-19). At the closest zoom (19) a cell is about 19 m at the equator,
- * and twice that for each step out. While Google's map is shown the app's map is nudged so the
- * page's centre sits on a grid corner, so Google's page keeps one size and place for every view
- * in a cell and nothing it can see tells where in the cell the view was.
+ * to (owner decision, 2026-12-19). At zoom 19 a cell is about 19 m at the equator, and twice that
+ * for each step out. The app's map stays where the person put it; inside Google's page the map is
+ * shifted to match (`src-tauri/google-frame.js`), and the page's size never depends on where in the
+ * cell the view is.
  */
 export const EMBED_GRID = 128;
 
@@ -488,28 +467,17 @@ export function snapEmbedCentre(lat: number, lng: number, zoom: number): { lat: 
 }
 
 /**
- * How much wider and taller Google's page is made so that its centre lands on a grid corner while
- * the map stays where the person left it. `lat`, `lng` is the place under the centre of a page of
- * the ordinary size. Google's credit is along the page's bottom and right, which stay on the map's
- * edges, so the page can only grow up and to the left: its centre moves to the corner up and left
- * of the place, and each px the centre moves is two px of page. A grid corner needs no spare.
+ * The `EMBED_GRID` corner at or south and east of `lat`, `lng` at the app's zoom `zoom`: the centre
+ * Google's page is made for. The app then shifts the map inside the page by the difference, less
+ * than a cell each way, always towards the south and east, where the page has a spare cell on its
+ * other side to cover the gap (see `MapView`).
  */
-export function embedSpare(lat: number, lng: number, zoom: number): { x: number; y: number } {
-  const [x, y] = toWorld(lat, lng, worldSize(zoom));
-  const over = (v: number) => (Math.round(v - Math.floor(v / EMBED_GRID) * EMBED_GRID) % EMBED_GRID) * 2;
-  return { x: over(x), y: over(y) };
-}
-
-/**
- * How far, in map pixels, the map has to move so that the place `lat`, `lng` (the page's centre)
- * lands on its grid corner: the corner's position minus the place's, at the app's zoom `zoom`.
- */
-export function embedNudge(lat: number, lng: number, zoom: number): { dx: number; dy: number } {
+export function embedCorner(lat: number, lng: number, zoom: number): { lat: number; lng: number } {
   const size = worldSize(zoom);
-  const s = snapEmbedCentre(lat, lng, zoom);
   const [x, y] = toWorld(lat, lng, size);
-  const [sx, sy] = toWorld(s.lat, s.lng, size);
-  return { dx: sx - x, dy: sy - y };
+  // A place on a corner, give or take rounding, stays there.
+  const up = (v: number) => Math.ceil((v - 1e-3) / EMBED_GRID) * EMBED_GRID;
+  return fromWorld(up(x), up(y), size);
 }
 
 /**

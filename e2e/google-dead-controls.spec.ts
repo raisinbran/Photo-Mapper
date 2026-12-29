@@ -6,7 +6,8 @@ import { test, expect, openApp } from './app';
 // nothing can depend on the English words. The app's startup script runs in the frame as it does in
 // the real window.
 const item = (inner: string, attrs = 'class="gm-style-cc"') => `<div ${attrs}><div></div><div>${inner}</div></div>`;
-const ROW = `<div style="display: inline-flex; position: absolute; right: 0; bottom: 0">
+const ROW = `<div class="gm-style"><div></div></div>
+<div style="display: inline-flex; position: absolute; right: 0; bottom: 0">
   <div class="gmnoprint">${item('<button type="button">Raccourcis clavier</button>')}</div>
   <div class="gmnoprint">${item('<button type="button" style="display: none">Données</button><span>Données ©2026 Google</span>')}</div>
   ${item('<a href="https://www.google.com/intl/fr_US/help/terms_maps.html">Conditions d’utilisation</a>', 'class="gmnoprint gm-style-cc"')}
@@ -25,10 +26,7 @@ async function openOnGoogle(page: Page, options = {}, row = ROW) {
   await expect(page.locator('.embed iframe:not(.loading)')).toHaveCount(1);
 }
 
-/**
- * Waits for the hint to lie on Google's Terms link. Both are measured each time: the page still slides
- * the last few pixels onto its grid when it is first shown, so a place read once can be out of date.
- */
+/** Waits for the hint to lie on Google's Terms link, measuring both each time. */
 async function hintOverTerms(page: Page) {
   const link = page.frameLocator('.embed iframe:not(.loading)').locator('.gm-style-cc', { hasText: 'Conditions' });
   await expect

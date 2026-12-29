@@ -7,14 +7,11 @@ import {
   DEFAULT_BASEMAP,
   basemapChoices,
   basemapInfo,
-  embedSettle,
-  embedZoom,
   layerIsCurrent,
   embedLat,
   embedView,
   EMBED_GRID,
-  embedNudge,
-  embedSpare,
+  embedCorner,
   snapEmbedCentre,
   googleEmbedUrl,
   KEY_REFUSED,
@@ -320,23 +317,6 @@ describe('printableMap', () => {
   });
 });
 
-describe('Google page zoom', () => {
-  it('settles a tall window at the world limit on a reachable step, and asks only once', () => {
-    // A 600 px tall view cannot zoom out past log2(600 / 512), about 0.229.
-    const floor = Math.log2(600 / 512);
-    expect(embedZoom(floor, floor)).toBe(1);
-    expect(embedSettle(floor, floor, null)).toEqual({ ease: 1 });
-    // The map landed on 1: load the page.
-    expect(embedSettle(1, floor, 1)).toEqual({ load: true });
-    // A map that could not land on the step asked for still loads, instead of asking again.
-    expect(embedSettle(0.6, floor, 1)).toEqual({ load: true });
-    // Ordinary steps are unchanged.
-    expect(embedZoom(14.4, 0)).toBe(14);
-    expect(embedSettle(14.4, 0, null)).toEqual({ ease: 14 });
-    expect(embedSettle(14, 0, null)).toEqual({ load: true });
-  });
-});
-
 describe('layerIsCurrent', () => {
   const own = { host: 'tiles.example', credit: 'Example', id: 'a'.repeat(32) };
   it('loads Esri or MapTiler again after a new key, in the same view and without switching maps', () => {
@@ -430,17 +410,6 @@ describe('snapEmbedCentre', () => {
     expect(cell).toBeLessThan(20);
   });
 
-  it('moves the map at most half a cell near both of Google\'s latitude limits, at every zoom (review P229-NUDGE-1)', () => {
-    for (let z = 0; z <= 19; z++) {
-      for (const lat of [85, 84.9999, 84.99, 84.9, 84.5, 84, -84, -84.5, -84.9, -84.99, -84.9999, -85]) {
-        const n = embedNudge(lat, 10.123, z);
-        expect(Math.abs(n.dx)).toBeLessThanOrEqual(EMBED_GRID / 2 + 1e-6);
-        expect(Math.abs(n.dy)).toBeLessThanOrEqual(EMBED_GRID / 2 + 1e-6);
-        expect(Math.abs(snapEmbedCentre(lat, 10.123, z).lat)).toBeLessThanOrEqual(85);
-      }
-    }
-  });
-
   it('sends Google a rounded latitude near both limits too: 85° itself (review P229-PRIVACY-2)', () => {
     for (const z of [0, 5, 12, 19]) {
       const near = [84.99999, 84.9999, 84.999];
@@ -469,49 +438,37 @@ describe('snapEmbedCentre', () => {
   });
 });
 
-describe('embedNudge', () => {
-  it('moves the map at most half a cell each way, and not at all on a corner', () => {
+describe('embedCorner', () => {
+  const px = (lat: number, lng: number, z: number) => {
+    const size = 512 * 2 ** z;
+    const r = (lat * Math.PI) / 180;
+    return [((lng + 180) / 360) * size, ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * size];
+  };
+
+  it('is the grid corner south and east of the place, less than a cell away', () => {
     for (const z of [3, 12, 19]) {
       for (const [lat, lng] of [[47.12345678, 8.1234567], [-33.86, 151.21], [0.0001, -0.0001]]) {
-        const n = embedNudge(lat, lng, z);
-        expect(Math.abs(n.dx)).toBeLessThanOrEqual(EMBED_GRID / 2 + 1e-6);
-        expect(Math.abs(n.dy)).toBeLessThanOrEqual(EMBED_GRID / 2 + 1e-6);
-        const s = snapEmbedCentre(lat, lng, z);
-        const again = embedNudge(s.lat, s.lng, z);
-        expect(Math.hypot(again.dx, again.dy)).toBeLessThan(1e-6);
+        const c = embedCorner(lat, lng, z);
+        const [x, y] = px(lat, lng, z);
+        for (const [at, over] of px(c.lat, c.lng, z).map((v, i) => [v, v - [x, y][i]])) {
+          expect(over).toBeGreaterThanOrEqual(-1e-2);
+          expect(over).toBeLessThan(EMBED_GRID);
+          expect(Math.abs(at - Math.round(at / EMBED_GRID) * EMBED_GRID)).toBeLessThan(1e-2);
+        }
+        const again = embedCorner(c.lat, c.lng, z);
+        expect(again.lat).toBeCloseTo(c.lat, 7);
+        expect(again.lng).toBeCloseTo(c.lng, 7);
       }
     }
   });
 
   it('sends Google the same page for every view in a cell (review P229-PRIVACY-1)', () => {
-    // After the nudge the page centre is the corner, so the address and the page's size (which
-    // depends only on the map's size) are the same wherever in the cell the view started.
-    const a = snapEmbedCentre(47.12345678, 8.1234567, 19);
-    for (const [dlat, dlng] of [[0.00002, 0.00002], [-0.00002, 0.00003], [0, -0.00004]]) {
-      const b = snapEmbedCentre(a.lat + dlat, a.lng + dlng, 19);
-      expect(embedView('google', b.lat, b.lng, 19).src).toBe(embedView('google', a.lat, a.lng, 19).src);
+    const corner = snapEmbedCentre(47.12345678, 8.1234567, 19);
+    const src = embedView('google', corner.lat, corner.lng, 19).src;
+    // Places up to a cell north and west of the corner all ask for it.
+    for (const [dlat, dlng] of [[0.00001, -0.00001], [0.00005, -0.00008], [0.00009, -0.00015]]) {
+      const c = embedCorner(corner.lat + dlat, corner.lng + dlng, 19);
+      expect(embedView('google', c.lat, c.lng, 19).src).toBe(src);
     }
-  });
-});
-
-
-describe('embedSpare', () => {
-  it('enlarges the page so its centre is sent as the grid corner up and left of the place', () => {
-    for (const [lat, lng, z] of [[47.3, 8.5, 19], [-33.9, 151.2, 12], [64.1, -21.9, 5]]) {
-      const spare = embedSpare(lat, lng, z);
-      for (const side of [spare.x, spare.y]) {
-        expect(side).toBeGreaterThanOrEqual(0);
-        expect(side).toBeLessThan(2 * EMBED_GRID);
-      }
-      // Half the spare is how far the page's centre moves, which lands it on a corner.
-      const size = 512 * 2 ** z;
-      const x = ((lng + 180) / 360) * size - spare.x / 2;
-      expect(Math.abs(x - Math.round(x / EMBED_GRID) * EMBED_GRID)).toBeLessThanOrEqual(0.5 + 1e-6);
-    }
-  });
-
-  it('adds nothing for a place already on a corner', () => {
-    const on = snapEmbedCentre(47.3, 8.5, 19);
-    expect(embedSpare(on.lat, on.lng, 19)).toEqual({ x: 0, y: 0 });
   });
 });

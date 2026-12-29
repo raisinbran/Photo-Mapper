@@ -9,7 +9,7 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
-  import { EMBED_TOP_CUT, LINKS_ROW_WIDTH, TERMS_HINT, leftCut, pageAtRest, termsLink, termsPlace, type TermsPlace } from './embedCover';
+  import { EMBED_TOP_CUT, TERMS_HINT, leftCut, termsLink, termsPlace, type TermsPlace } from './embedCover';
   import { tooltip } from './tooltip';
   import MapControls from './MapControls.svelte';
   import { wrapBearing } from './turn';
@@ -26,7 +26,7 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, embedLat, embedNudge, embedSettle, embedSpare, embedView, embedViewAt, googleMaxZoom, keyedService, labelsUrl, layerIsCurrent, parseTileUrl, permits, shownBasemap as shownFor,
+  import { basemapChoices, basemapInfo, embedLat, embedCorner, EMBED_GRID, embedView, embedViewAt, googleMaxZoom, keyedService, labelsUrl, layerIsCurrent, parseTileUrl, permits, shownBasemap as shownFor,
     tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type GoogleMap, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
   import { frameFor, uprightBounds } from './printJob';
@@ -108,36 +108,31 @@
 
   /**
    * Google's embedded map page, shown under the app's transparent map while a Google map is
-   * picked. Each page is built for one centre and whole zoom step; while the map moves, the shown
-   * page is shifted and scaled to follow, and after the move a new page is loaded for the new view
-   * and swapped in once it has loaded. Google's own logo and copyright, along the bottom of the
-   * page, are never covered or cropped at rest: the page ends exactly at the map's bottom and right
-   * edges. A strip along the top is cut off, which hides the page's "Open in Maps" card, and one
-   * along the left, which hides its layers button (only on a map wide enough, see `leftCut`); the
-   * map panel itself keeps its size. Each page keeps the cuts it was made for. The page's centre is
-   * a grid corner (`snapEmbedCentre`), so Google is never sent the exact place. The map stays where
-   * the person left it: the page is made larger up and to the left until its centre is on a corner
-   * (`embedSpare`; owner, 2026-12-29). Only on a map too narrow for a larger page, where Google's
-   * links row would run off it, is the map moved onto the grid instead.
-   * Every page here is named "pm-live", which hides the dead controls in Google's links row
-   * (`src-tauri/google-frame.js`); a print pictures pages of its own (`src/googleView.ts`).
+   * picked. Each page is built for one corner of a privacy grid (`embedCorner`) and one whole zoom
+   * step, at or below the map's. Inside the page, Google's map alone is shifted and magnified to lie
+   * under the app's map (`src-tauri/google-frame.js`), so the app's map never moves or zooms by
+   * itself (owner, 2026-12-29) and Google's logo and credit, along the bottom of the page, stay
+   * where and as large as Google drew them: the page's bottom and right edges are always the map's.
+   * The page is larger than the map at the top and left, by the strips that hide its "Open in Maps"
+   * card and layers button (see `leftCut`) and one grid cell for the shift; its size never depends
+   * on where the view is. A page that does not say it can be lined up is not shown.
+   * Every page here is named "pm-live", which hides the dead controls in Google's links row; a
+   * print pictures pages of its own (`src/googleView.ts`).
    */
-  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; top: number; size: string; ready: boolean; terms?: TermsPlace | null };
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; top: number; size: string; ready: boolean; answered?: boolean; terms?: TermsPlace | null };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
-  /** Bumped on every camera change, so each page's position is worked out again. */
-  let cameraTick = $state(0);
   /** Waits for a window resize to settle before Google's page is reloaded for the new size. */
   let embedResizeTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Google's view has a new size and has not settled on its grid yet, though the camera is still. */
-  let embedSettling = false;
   /** The map's width, for the hint over Google's Terms link. */
   let mapWidth = $state(0);
   let embedTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The whole zoom step last asked for after a move, so an unreachable one is asked for once. */
-  let embedEase: number | null = null;
-  /** True while the map moves for a nudge onto the grid (see `embedAfterMove`). */
-  let embedNudged = false;
+  /** Google's page could not be lined up with the app's map. */
+  let embedProblem = $state<string | null>(null);
+  /** How long a loaded page has to say it can be lined up. */
+  const EMBED_ANSWER_MS = 8000;
+  /** Zoom steps past Google's deepest page that its map is magnified, as Google's own site does. */
+  const EMBED_MAGNIFY = 3;
   /** The deepest zoom MapLibre allows by default; restored when Google is no longer shown. */
   const DEFAULT_MAX_ZOOM = 22;
 
@@ -149,49 +144,43 @@
     return [container.clientWidth / 2 - cut / 2, container.clientHeight / 2 - top / 2];
   }
 
-  /** How far a page is shifted and scaled to keep its centre under the same place on the moving map. */
-  function pageShift(page: EmbedPage): { dx: number; dy: number; scale: number } {
+  /** How Google's map is shifted and magnified inside a page to lie under the app's map. */
+  function pageView(page: EmbedPage): { x: number; y: number; scale: number; cut: number } {
     // The copy of the page's centre nearest the camera, so panning across the 180° meridian
     // does not throw the page a whole world away.
     const lng = page.lng + 360 * Math.round((map!.getCenter().lng - page.lng) / 360);
     const p = map!.project([lng, page.lat]);
     const [cx, cy] = embedCentrePx(page.cut, page.top);
-    return { dx: p.x - cx, dy: p.y - cy, scale: 2 ** (map!.getZoom() - page.zoom) };
+    return { x: p.x - cx, y: p.y - cy, scale: 2 ** (map!.getZoom() - page.zoom), cut: page.cut };
   }
 
-  function pageStyle(page: EmbedPage, _tick: number): string {
-    if (!map) return '';
-    const { dx, dy, scale } = pageShift(page);
-    return `transform: translate(${dx}px, ${dy}px) scale(${scale});`;
+  /** Tells each of Google's pages where its map goes now. */
+  function placePages() {
+    if (!map || !embedBox) return;
+    const frames = embedBox.querySelectorAll('iframe');
+    embedPages.forEach((page, i) => frames[i]?.contentWindow?.postMessage({ pmView: pageView(page) }, 'https://www.google.com'));
   }
 
-  /**
-   * True only while the page on screen sits exactly where it was loaded. The hint over Google's Terms
-   * link is fixed, so it is there only while the link is under it, not while the page is moved or
-   * scaled (a pan, a zoom, or an old page waiting for its replacement).
-   */
-  function embedAtRest(_tick: number): boolean {
-    if (!map) return false;
-    const page = embedPages.find((p) => p.ready);
-    if (!page) return false;
-    const { dx, dy, scale } = pageShift(page);
-    return pageAtRest(dx, dy, scale);
-  }
+  $effect(() => {
+    void embedPages;
+    untrack(placePages);
+  });
 
   /** The frames of Google's pages, in the order of `embedPages`. */
   let embedBox = $state<HTMLDivElement | null>(null);
 
-  /** Google's page says where its Terms link sits; anything from another window is ignored. */
+  /** Google's page says it can be lined up, and where its Terms link sits; other windows are ignored. */
   function embedMessage(e: MessageEvent) {
     if (e.origin !== 'https://www.google.com' || !embedBox) return;
     const i = [...embedBox.querySelectorAll('iframe')].findIndex((f) => f.contentWindow === e.source);
     if (i < 0 || i >= embedPages.length) return;
-    embedPages[i].terms = termsPlace(e.data);
+    if ((e.data as { pmReady?: unknown } | null)?.pmReady === true) pageAnswered(embedPages[i].key);
+    else embedPages[i].terms = termsPlace(e.data);
   }
 
-  /** Where the hint over Google's Terms link goes, or null while the page is moved or has not said. */
-  function termsHint(tick: number) {
-    const at = embedAtRest(tick) ? embedPages.find((p) => p.ready)?.terms : null;
+  /** Where the hint over Google's Terms link goes, or null until a page has said. */
+  function termsHint() {
+    const at = embedPages.find((p) => p.ready)?.terms;
     return at ? termsLink(mapWidth, at) : null;
   }
 
@@ -218,10 +207,9 @@
     over?.dispatchEvent(new Event('pointerenter'));
   }
 
-  /** After a move while Google is shown: settle on a whole zoom step, then load the page for this view. */
+  /** After a move while Google is shown: load the page for this view. The map is left where it is. */
   function embedAfterMove() {
-    // A resize's delayed call can land while the camera is still travelling (Zoom to drawing shows
-    // the map, then flies): any jump or ease below would cancel that move. Its end calls this again.
+    // A resize's delayed call can land while the camera is still travelling; its end calls this again.
     if (!map || !embedShown || map.isMoving()) return;
     // Google's page is centred no nearer the poles than GOOGLE_MAX_LAT; the map follows it there,
     // so the page and everything drawn over it share one centre.
@@ -230,56 +218,17 @@
       map.jumpTo({ center: [centre.lng, embedLat(centre.lat)] });
       return;
     }
-    const z = map.getZoom();
-    // MapLibre keeps the world at least as tall as the view, so a tall window has a floor above 0.
-    const floor = Math.max(map.getMinZoom(), Math.log2(Math.max(1, container.clientHeight) / 512));
-    const next = embedSettle(z, floor, embedEase);
-    if ('ease' in next) {
-      embedEase = next.ease;
-      map.easeTo({ zoom: next.ease, duration: 150 });
-      return;
-    }
-    embedEase = null;
-    // On a narrow map the page can't be made larger (see `embedFor`), so put its centre on its grid
-    // corner by moving the map, at most half a cell. A nudge that leaves the map short of the corner
-    // (it cannot go that far) is not tried again until the map is moved, and the page loads as is.
-    const c = map.unproject(embedCentrePx(leftCut(container.clientWidth), EMBED_TOP_CUT)).wrap();
-    const { dx, dy } = embedNudge(c.lat, c.lng, Math.round(z));
-    if (container.clientWidth < LINKS_ROW_WIDTH && Math.hypot(dx, dy) > 0.5 && !embedNudged) {
-      embedNudged = true;
-      map.panBy([dx, dy], { duration: 150 });
-      return;
-    }
-    embedNudged = false;
-    if (embedSettling) {
-      embedSettling = false;
-      // A page asked for while the view settled was refused as moving; let it ask again.
-      emitBounds();
-    }
     clearTimeout(embedTimer);
     embedTimer = setTimeout(loadEmbedPage, 250);
   }
 
-  /**
-   * Google's page for the view the map shows now, and the centre and zoom it was made for. Loading
-   * the page and printing both use this, so a print waits for the very page the map loads.
-   */
+  /** Google's page for the view the map shows now, and the centre and zoom it was made for. */
   function embedFor(which: GoogleMap, m: MapLibreMap) {
-    // The page is centred on the place under its own centre (`embedCentrePx`), not the map's
-    // centre, so its clipped top strip leaves Google's logo and copyright on the panel's bottom
-    // edge. On all but a narrow map the page is then enlarged until that place is a grid corner;
-    // on a narrow one the map has been nudged there. `embedView` rounds to the corner and returns
-    // the centre it really asked for, so the page stays aligned.
-    const zoom = Math.round(m.getZoom());
-    let cut = leftCut(container.clientWidth);
-    let top = EMBED_TOP_CUT;
-    if (container.clientWidth >= LINKS_ROW_WIDTH) {
-      const plain = m.unproject(embedCentrePx(cut, top)).wrap();
-      const spare = embedSpare(plain.lat, plain.lng, zoom);
-      cut += spare.x;
-      top += spare.y;
-    }
-    const c = m.unproject(embedCentrePx(cut, top)).wrap();
+    const zoom = Math.max(0, Math.min(googleMaxZoom(which), Math.floor(m.getZoom() + 1e-6)));
+    const cut = leftCut(container.clientWidth) + EMBED_GRID;
+    const top = EMBED_TOP_CUT + EMBED_GRID;
+    const under = m.unproject(embedCentrePx(cut, top)).wrap();
+    const c = embedCorner(under.lat, under.lng, zoom);
     return { ...embedView(which, c.lat, c.lng, zoom), cut, top, size: mapSize() };
   }
 
@@ -309,11 +258,25 @@
     embedPages = [...(current ? [current] : []), { key: ++embedKey, ...want, ready: false }];
   }
 
-  /** A loaded page waits a moment for its imagery to draw, then replaces the one on screen. */
+  /** A loaded page that has not answered in time is dropped, and the person is told. */
   function embedLoaded(key: number) {
+    placePages();
     setTimeout(() => {
       const page = embedPages.find((p) => p.key === key);
-      if (page) embedPages = [{ ...page, ready: true }];
+      if (!page || page.answered) return;
+      embedPages = embedPages.filter((p) => p.key !== key);
+      embedProblem = "Google's map can't be lined up with your photos right now. Pick another map.";
+    }, EMBED_ANSWER_MS);
+  }
+
+  /** A page that can be lined up waits a moment for its imagery to draw, then replaces the one on screen. */
+  function pageAnswered(key: number) {
+    embedPages = embedPages.map((p) => (p.key === key ? { ...p, answered: true } : p));
+    embedProblem = null;
+    setTimeout(() => {
+      const page = embedPages.find((p) => p.key === key);
+      // A newer page may be loading by now; it stays.
+      if (page) embedPages = [{ ...page, ready: true }, ...embedPages.filter((p) => !p.ready && p.key > key)];
     }, 400);
   }
 
@@ -375,14 +338,14 @@
   function applyEmbed(which: GoogleMap | null) {
     if (!map || which === embedShown) return;
     embedShown = which;
-    embedEase = null;
+    embedProblem = null;
     if (which && map.getBearing() !== 0) map.jumpTo({ bearing: 0 });
     clearTimeout(embedTimer);
     embedPages = [];
     // The app's own background would hide the page underneath; the map's camera keeps whole
     // zoom steps so the page lines up with the photos and drawings drawn over it.
     map.setPaintProperty('background', 'background-opacity', which ? 0 : 1);
-    map.setMaxZoom(which ? googleMaxZoom(which) : DEFAULT_MAX_ZOOM);
+    map.setMaxZoom(which ? googleMaxZoom(which) + EMBED_MAGNIFY : DEFAULT_MAX_ZOOM);
     if (which) embedAfterMove();
   }
 
@@ -826,7 +789,7 @@
       if (e.sourceId === 'online' && e.tile) onlineProblem = null;
     });
     m.on('move', () => {
-      if (embedShown) cameraTick++;
+      if (embedShown) placePages();
       if (loaded) updatePins();
     });
     // A note about missing tiles describes the view it came from; a new view starts without one.
@@ -865,15 +828,11 @@
         updatePins();
         loadPinPictures();
       }
-      // Google's page was made for the old size: it no longer sits at rest, so its hint
-      // hides, and a wider map can show a strip it never drew. Once the size settles, load the page
-      // for the new size (Mac V1 run, PR 245), as after a move.
+      // Google's page was made for the old size, and a wider map can show a strip it never drew.
+      // Once the size settles, load the page for the new size (Mac V1 run, PR 245), as after a move.
       if (embedShown) {
-        cameraTick++;
+        placePages();
         clearTimeout(embedResizeTimer);
-        embedSettling = true;
-        // A nudge cut short by the new size says nothing about the new size's grid.
-        embedNudged = false;
         embedResizeTimer = setTimeout(embedAfterMove, 200);
       }
     });
@@ -984,7 +943,7 @@
     const c = map.getCenter();
     return {
       // A still map that has yet to settle would be published, then moved, then published again.
-      moving: map.isMoving() || (embedShown !== null && embedSettling),
+      moving: map.isMoving(),
       bearing: map.getBearing(),
       pitch: map.getPitch(),
       bounds: turned
@@ -1043,7 +1002,6 @@
   export function fitView(b: Bounds, to = 0) {
     if (!map) return;
     map.resize();
-    embedNudged = false;
     if (Math.abs(to) < 1e-9) {
       map.fitBounds([[b.west, b.south], [b.east, b.north]], { padding: 0, duration: 0 });
       return;
@@ -1248,7 +1206,7 @@
         name="pm-live"
         src={page.src}
         class:loading={!page.ready}
-        style="left: -{page.cut}px; top: -{page.top}px; width: calc(100% + {page.cut}px); height: calc(100% + {page.top}px); {pageStyle(page, cameraTick)}"
+        style="left: -{page.cut}px; top: -{page.top}px; width: calc(100% + {page.cut}px); height: calc(100% + {page.top}px);"
         sandbox="allow-scripts allow-same-origin"
         referrerpolicy="no-referrer"
         tabindex="-1"
@@ -1269,8 +1227,8 @@
   use:twist
 ></div>
 <MapControls {bearing} locked={turnLocked} onzoom={zoomBy} onturn={turnTo} />
-{#if termsHint(cameraTick)}
-  {@const terms = termsHint(cameraTick)!}
+{#if termsHint()}
+  {@const terms = termsHint()!}
   <!-- Above the app's map, so pointing at Google's Terms link shows why it does nothing. -->
   <div class="dead-hints" aria-hidden="true" bind:this={hintsBox}>
     <div
@@ -1292,10 +1250,10 @@
     {/each}
   </select>
   <!-- Google's own credit is on its map, so the app adds none of its own over it. -->
-  {#if !credit.embed || keyProblem || onlineProblem || noImagery || linkProblem}
+  {#if !credit.embed || keyProblem || onlineProblem || embedProblem || noImagery || linkProblem}
   <div class="credit" class:top={credit.embed}>
-    {#if keyProblem ?? onlineProblem}
-      <p role="status">{keyProblem ?? onlineProblem}</p>
+    {#if keyProblem ?? onlineProblem ?? embedProblem}
+      <p role="status">{keyProblem ?? onlineProblem ?? embedProblem}</p>
     {:else if noImagery}
       <p role="status">{noImagery}</p>
     {/if}
@@ -1398,7 +1356,6 @@
        embedCover): the top and left strips are clipped by .embed, and the bottom and right edges
        (with Google's logo and copyright) stay exactly on the map's. */
     border: 0;
-    transform-origin: center;
     /* The app's map on top takes every click and gesture; Google's page only shows the imagery. */
     pointer-events: none;
   }
