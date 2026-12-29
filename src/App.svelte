@@ -1617,7 +1617,8 @@
   .photo-size {
     position: absolute;
     left: var(--space-2);
-    bottom: var(--space-2);
+    /* Above the strip where Google's logo sits; the logo moves left on a narrower map. */
+    bottom: 2.75rem;
     z-index: 1;
     display: flex;
     align-items: center;

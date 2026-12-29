@@ -9,7 +9,7 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
-  import { EMBED_TOP_CUT, TERMS_HINT, leftCut, pageAtRest, termsLink, termsPlace, type TermsPlace } from './embedCover';
+  import { EMBED_TOP_CUT, LINKS_ROW_WIDTH, TERMS_HINT, leftCut, pageAtRest, termsLink, termsPlace, type TermsPlace } from './embedCover';
   import { tooltip } from './tooltip';
   import MapControls from './MapControls.svelte';
   import { wrapBearing } from './turn';
@@ -21,12 +21,12 @@
   import type { PictureRun, PictureTimingOutcome } from './pictureBench';
   import { startPictureTiming } from './pictureTiming';
   import { loadForMarker, MarkerLoader, nearestCopy } from './thumbMarkers';
-  import { newLayout, pinOrder, pinStep, restack, splitZoom, type Layout, type Pin } from './pins';
+  import { coversSpot, newLayout, pinOrder, pinStep, restack, splitZoom, type Layout, type Pin } from './pins';
   import { buildPinElement, fillPinElement, PinLayer, type PinEntry } from './pinLayer';
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, embedLat, embedNudge, embedSettle, embedView, embedViewAt, googleMaxZoom, keyedService, labelsUrl, layerIsCurrent, parseTileUrl, permits, shownBasemap as shownFor,
+  import { basemapChoices, basemapInfo, embedLat, embedNudge, embedSettle, embedSpare, embedView, embedViewAt, googleMaxZoom, keyedService, labelsUrl, layerIsCurrent, parseTileUrl, permits, shownBasemap as shownFor,
     tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type GoogleMap, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
   import { frameFor, uprightBounds } from './printJob';
@@ -114,13 +114,15 @@
    * page, are never covered or cropped at rest: the page ends exactly at the map's bottom and right
    * edges. A strip along the top is cut off, which hides the page's "Open in Maps" card, and one
    * along the left, which hides its layers button (only on a map wide enough, see `leftCut`); the
-   * map panel itself keeps its size. Each page keeps the left cut it was made for. The page's centre
-   * is a grid corner (`snapEmbedCentre`): after a move the map is nudged onto one, so Google is never
-   * sent the exact place and the page's size never depends on where in the cell the view was.
+   * map panel itself keeps its size. Each page keeps the cuts it was made for. The page's centre is
+   * a grid corner (`snapEmbedCentre`), so Google is never sent the exact place. The map stays where
+   * the person left it: the page is made larger up and to the left until its centre is on a corner
+   * (`embedSpare`; owner, 2026-12-29). Only on a map too narrow for a larger page, where Google's
+   * links row would run off it, is the map moved onto the grid instead.
    * Every page here is named "pm-live", which hides the dead controls in Google's links row
    * (`src-tauri/google-frame.js`); a print pictures pages of its own (`src/googleView.ts`).
    */
-  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; size: string; ready: boolean; terms?: TermsPlace | null };
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; top: number; size: string; ready: boolean; terms?: TermsPlace | null };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
   /** Bumped on every camera change, so each page's position is worked out again. */
@@ -140,11 +142,11 @@
   const DEFAULT_MAX_ZOOM = 22;
 
   /**
-   * The map pixel under the centre of a page with left cut `cut`: the page is taller and wider than
-   * the map by the cut strips, so it sits half a strip high and half a strip to the left.
+   * The map pixel under the centre of a page cut by `cut` on its left and `top` at its top: the page
+   * is wider and taller than the map by those strips, so it sits half of each left and high.
    */
-  function embedCentrePx(cut: number): [number, number] {
-    return [container.clientWidth / 2 - cut / 2, container.clientHeight / 2 - EMBED_TOP_CUT / 2];
+  function embedCentrePx(cut: number, top: number): [number, number] {
+    return [container.clientWidth / 2 - cut / 2, container.clientHeight / 2 - top / 2];
   }
 
   /** How far a page is shifted and scaled to keep its centre under the same place on the moving map. */
@@ -153,7 +155,7 @@
     // does not throw the page a whole world away.
     const lng = page.lng + 360 * Math.round((map!.getCenter().lng - page.lng) / 360);
     const p = map!.project([lng, page.lat]);
-    const [cx, cy] = embedCentrePx(page.cut);
+    const [cx, cy] = embedCentrePx(page.cut, page.top);
     return { dx: p.x - cx, dy: p.y - cy, scale: 2 ** (map!.getZoom() - page.zoom) };
   }
 
@@ -238,12 +240,12 @@
       return;
     }
     embedEase = null;
-    // Put the page's centre on its grid corner, at most half a cell away, so the page Google is sent
-    // is the same for every view in the cell. A nudge that leaves the map short of the corner (it
-    // cannot go that far) is not tried again until the map is moved, and the page then loads as is.
-    const c = map.unproject(embedCentrePx(leftCut(container.clientWidth))).wrap();
+    // On a narrow map the page can't be made larger (see `embedFor`), so put its centre on its grid
+    // corner by moving the map, at most half a cell. A nudge that leaves the map short of the corner
+    // (it cannot go that far) is not tried again until the map is moved, and the page loads as is.
+    const c = map.unproject(embedCentrePx(leftCut(container.clientWidth), EMBED_TOP_CUT)).wrap();
     const { dx, dy } = embedNudge(c.lat, c.lng, Math.round(z));
-    if (Math.hypot(dx, dy) > 0.5 && !embedNudged) {
+    if (container.clientWidth < LINKS_ROW_WIDTH && Math.hypot(dx, dy) > 0.5 && !embedNudged) {
       embedNudged = true;
       map.panBy([dx, dy], { duration: 150 });
       return;
@@ -265,12 +267,20 @@
   function embedFor(which: GoogleMap, m: MapLibreMap) {
     // The page is centred on the place under its own centre (`embedCentrePx`), not the map's
     // centre, so its clipped top strip leaves Google's logo and copyright on the panel's bottom
-    // edge. The map has already been nudged so that place is a grid corner (`embedAfterMove`);
-    // `embedView` rounds to the corner anyway and returns the centre it really asked for, so the
-    // page stays aligned (the Terms hint is off while it is shifted).
-    const cut = leftCut(container.clientWidth);
-    const c = m.unproject(embedCentrePx(cut)).wrap();
-    return { ...embedView(which, c.lat, c.lng, Math.round(m.getZoom())), cut, size: mapSize() };
+    // edge. On all but a narrow map the page is then enlarged until that place is a grid corner;
+    // on a narrow one the map has been nudged there. `embedView` rounds to the corner and returns
+    // the centre it really asked for, so the page stays aligned.
+    const zoom = Math.round(m.getZoom());
+    let cut = leftCut(container.clientWidth);
+    let top = EMBED_TOP_CUT;
+    if (container.clientWidth >= LINKS_ROW_WIDTH) {
+      const plain = m.unproject(embedCentrePx(cut, top)).wrap();
+      const spare = embedSpare(plain.lat, plain.lng, zoom);
+      cut += spare.x;
+      top += spare.y;
+    }
+    const c = m.unproject(embedCentrePx(cut, top)).wrap();
+    return { ...embedView(which, c.lat, c.lng, zoom), cut, top, size: mapSize() };
   }
 
   function mapSize(): string {
@@ -281,8 +291,8 @@
    * Whether a page was made for this view. A resize can leave the address unchanged, so the page
    * also has to match the strip cut off it and the map it is drawn for.
    */
-  function samePage(p: EmbedPage, want: Pick<EmbedPage, 'src' | 'cut' | 'size'>): boolean {
-    return p.src === want.src && p.cut === want.cut && p.size === want.size;
+  function samePage(p: EmbedPage, want: Pick<EmbedPage, 'src' | 'cut' | 'top' | 'size'>): boolean {
+    return p.src === want.src && p.cut === want.cut && p.top === want.top && p.size === want.size;
   }
 
   function loadEmbedPage() {
@@ -439,6 +449,7 @@
   function openPin(id: number) {
     const pin = pinLayer.pin(id);
     if (!map || !pin) return;
+    spotDismissed = false;
     if (pin.members.length === 1) {
       onselect(id);
       return;
@@ -463,6 +474,14 @@
     create(pin) {
       const entry = buildPinElement() as MapPin;
       const id = pin.id;
+      entry.el.addEventListener('pointerenter', () => {
+        pointedPin = id;
+        clearSpot();
+      });
+      entry.el.addEventListener('pointerleave', () => {
+        if (pointedPin === id) pointedPin = null;
+        clearSpot();
+      });
       entry.el.addEventListener('pointerdown', (e) => (pressedAt = { x: e.clientX, y: e.clientY }));
       entry.el.addEventListener('click', (e) => {
         // The map's own click handling must not also run for this click.
@@ -486,6 +505,35 @@
       setTimeout(() => marker.remove(), PIN_FADE_OUT_MS);
     },
   });
+
+  /** The pin the pointer is on. */
+  let pointedPin: number | null = null;
+  /** True after a click on the bare map: the selected photo's spot is no longer held clear. */
+  let spotDismissed = false;
+
+  /**
+   * Turns see-through every pin that covers the ground at one pin's pointer tip, so the place shows:
+   * the pin under the pointer, or else the selected photo's (owner, 2026-12-29).
+   */
+  function clearSpot() {
+    if (!map) return;
+    const shown = pinLayer.shown;
+    const target =
+      shown.find((p) => p.id === pointedPin) ??
+      (spotDismissed ? undefined : shown.find((p) => p.members.some((m) => m.id === selectedId)));
+    const size = pinSize();
+    const centreLon = map.getCenter().lng;
+    const tipOf = (p: Pin) => map!.project([nearestCopy(p.lon, centreLon), p.lat]);
+    const spot = target && tipOf(target);
+    for (const pin of shown) {
+      const el = pinLayer.entry(pin.id)!.el;
+      el.classList.toggle('target', pin === target);
+      el.classList.toggle(
+        'faded',
+        spot !== undefined && pin !== target && coversSpot(tipOf(pin), spot, size, pinTail(size), Math.max(24, size / 2)),
+      );
+    }
+  }
 
   function fill(e: MapPin, pin: Pin) {
     const p = pin.members[0];
@@ -528,10 +576,11 @@
     const same = !relaid && before.length === inSight.length && inSight.every((p) => pinLayer.pin(p.id) === p);
     if (same) {
       if (restacked) renderPins();
-      return;
+    } else {
+      pinLayer.show(inSight);
+      loadPinPictures();
     }
-    pinLayer.show(inSight);
-    loadPinPictures();
+    clearSpot();
   }
 
   /** Asks for the pictures of the pins in sight, nearest the middle first. */
@@ -805,7 +854,11 @@
       loadPinPictures();
     });
     // A pin's own click stops before it gets here.
-    m.on('click', () => closeStack());
+    m.on('click', () => {
+      closeStack();
+      spotDismissed = true;
+      clearSpot();
+    });
     m.on('resize', () => {
       closeStack();
       if (loaded) {
@@ -910,6 +963,7 @@
   // The selected photo leads the layout, so it has a pin of its own at its own place.
   $effect(() => {
     void selectedId;
+    spotDismissed = false;
     if (loaded) untrack(() => {
       laid = null;
       updatePins();
@@ -1194,7 +1248,7 @@
         name="pm-live"
         src={page.src}
         class:loading={!page.ready}
-        style="left: -{page.cut}px; top: -{EMBED_TOP_CUT}px; width: calc(100% + {page.cut}px); height: calc(100% + {EMBED_TOP_CUT}px); {pageStyle(page, cameraTick)}"
+        style="left: -{page.cut}px; top: -{page.top}px; width: calc(100% + {page.cut}px); height: calc(100% + {page.top}px); {pageStyle(page, cameraTick)}"
         sandbox="allow-scripts allow-same-origin"
         referrerpolicy="no-referrer"
         tabindex="-1"
@@ -1419,6 +1473,7 @@
   }
   :global(.pm-pin-frame) {
     pointer-events: auto;
+    transition: opacity 150ms ease-out;
     position: relative;
     width: var(--pin);
     height: var(--pin);
@@ -1468,6 +1523,13 @@
   :global(.pm-pin-count-going) {
     opacity: 0;
     animation: pm-pin-out 250ms ease-in-out;
+  }
+  /* Pins over the pointed-at or selected pin's place turn see-through, to show the ground there. */
+  :global(.pm-pin.target) {
+    z-index: 99999 !important;
+  }
+  :global(.pm-pin.faded .pm-pin-frame) {
+    opacity: 0.18;
   }
   /* The fade is on the child: MapLibre sets the marker element's own opacity inline. */
   :global(.pm-pin.leaving .pm-pin-frame) {

@@ -488,6 +488,19 @@ export function snapEmbedCentre(lat: number, lng: number, zoom: number): { lat: 
 }
 
 /**
+ * How much wider and taller Google's page is made so that its centre lands on a grid corner while
+ * the map stays where the person left it. `lat`, `lng` is the place under the centre of a page of
+ * the ordinary size. Google's credit is along the page's bottom and right, which stay on the map's
+ * edges, so the page can only grow up and to the left: its centre moves to the corner up and left
+ * of the place, and each px the centre moves is two px of page. A grid corner needs no spare.
+ */
+export function embedSpare(lat: number, lng: number, zoom: number): { x: number; y: number } {
+  const [x, y] = toWorld(lat, lng, worldSize(zoom));
+  const over = (v: number) => (Math.round(v - Math.floor(v / EMBED_GRID) * EMBED_GRID) % EMBED_GRID) * 2;
+  return { x: over(x), y: over(y) };
+}
+
+/**
  * How far, in map pixels, the map has to move so that the place `lat`, `lng` (the page's centre)
  * lands on its grid corner: the corner's position minus the place's, at the app's zoom `zoom`.
  */

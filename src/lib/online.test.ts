@@ -14,6 +14,7 @@ import {
   embedView,
   EMBED_GRID,
   embedNudge,
+  embedSpare,
   snapEmbedCentre,
   googleEmbedUrl,
   KEY_REFUSED,
@@ -493,3 +494,24 @@ describe('embedNudge', () => {
   });
 });
 
+
+describe('embedSpare', () => {
+  it('enlarges the page so its centre is sent as the grid corner up and left of the place', () => {
+    for (const [lat, lng, z] of [[47.3, 8.5, 19], [-33.9, 151.2, 12], [64.1, -21.9, 5]]) {
+      const spare = embedSpare(lat, lng, z);
+      for (const side of [spare.x, spare.y]) {
+        expect(side).toBeGreaterThanOrEqual(0);
+        expect(side).toBeLessThan(2 * EMBED_GRID);
+      }
+      // Half the spare is how far the page's centre moves, which lands it on a corner.
+      const size = 512 * 2 ** z;
+      const x = ((lng + 180) / 360) * size - spare.x / 2;
+      expect(Math.abs(x - Math.round(x / EMBED_GRID) * EMBED_GRID)).toBeLessThanOrEqual(0.5 + 1e-6);
+    }
+  });
+
+  it('adds nothing for a place already on a corner', () => {
+    const on = snapEmbedCentre(47.3, 8.5, 19);
+    expect(embedSpare(on.lat, on.lng, 19)).toEqual({ x: 0, y: 0 });
+  });
+});
