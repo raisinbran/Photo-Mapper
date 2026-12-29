@@ -212,6 +212,15 @@ describe('PrintAreasPanel', () => {
     await mounted!.settle();
     expect(m.savePrint).toHaveBeenCalledWith(9);
     expect(text()).toContain('Saved Site.pdf.');
+    // The pages stay, to be looked through and saved again.
+    expect(text()).toContain('Page 2 of 3: Sheet 1: Area 1');
+    button('Save PDF').click();
+    await mounted!.settle();
+    expect(m.savePrint).toHaveBeenCalledTimes(2);
+    expect(button('Close')).not.toBeUndefined();
+    button('Place areas').click();
+    await mounted!.settle();
+    expect(button('Preview 3 pages').disabled).toBe(false);
   });
 
   it('fills the bar with what native code reports, starting empty each time', async () => {

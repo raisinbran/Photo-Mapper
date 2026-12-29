@@ -139,7 +139,7 @@
   let keyLandscape = $state(true);
   let keyMargin = $state<Margin>(DEFAULT_MARGIN);
 
-  let stage = $state<'edit' | 'preparing' | 'preview' | 'saving' | 'done'>('edit');
+  let stage = $state<'edit' | 'preparing' | 'preview' | 'saving'>('edit');
   /** How far the pages being made are, and when their work began. */
   let progress = $state.raw<JobProgress | null>(null);
   let startedAt = $state<number | null>(null);
@@ -460,16 +460,13 @@
   async function save() {
     if (!preview || !canSavePreview(image) || busy) return;
     error = null;
+    saved = null;
     busy = true;
     stage = 'saving';
     try {
       const result = await api.savePrint(preview.token);
-      if (result) {
-        saved = result;
-        stage = 'done';
-      } else {
-        stage = 'preview';
-      }
+      saved = result;
+      stage = 'preview';
     } catch (e) {
       error = `${e}`;
       stage = 'preview';
@@ -525,12 +522,10 @@
       <button aria-pressed="false" onclick={onsingle} disabled={working}>One page</button>
       <button aria-pressed="true">Several areas</button>
     </div>
-    <p class="pub-summary">{preview && stage !== 'edit' ? `${preview.pages} pages. ${formatBytes(preview.bytes)} PDF.` : ''}</p>
+    <p class="pub-summary" role="status">{done ? done.text : preview && stage !== 'edit' ? `${preview.pages} pages. ${formatBytes(preview.bytes)} PDF.` : ''}</p>
     {@render extra?.()}
-    <button class="btn" onclick={ondismiss} disabled={working && !capturing}>{stage === 'done' ? 'Close' : 'Cancel'}</button>
-    {#if stage !== 'done'}
-      <button class="btn primary" onclick={save} disabled={stage !== 'preview' || working || !canSavePreview(image)}>Save PDF…</button>
-    {/if}
+    <button class="btn" onclick={ondismiss} disabled={working && !capturing}>{saved ? 'Close' : 'Cancel'}</button>
+    <button class="btn primary" onclick={save} disabled={stage !== 'preview' || working || !canSavePreview(image)}>Save PDF…</button>
   </header>
 
   <div class="pub-settings">
@@ -730,6 +725,9 @@
     {#if error}
       <p class="error" role="alert">{error}</p>
     {/if}
+    {#if done?.left}
+      <p role="alert">{done.left}</p>
+    {/if}
   </div>
 
   <div class="pub-stage">
@@ -804,14 +802,6 @@
             </button>
           {/each}
         </div>
-      </div>
-    {:else if stage === 'done' && done}
-      <div class="sheets">
-        <p role="status">{done.text}</p>
-        {#if done.left}
-          <p role="alert">{done.left}</p>
-        {/if}
-        <button class="btn" onclick={backToAreas}>Back to areas</button>
       </div>
     {:else}
       <div class="pub-tools">{@render tools?.()}</div>
