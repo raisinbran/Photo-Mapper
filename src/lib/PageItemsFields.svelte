@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DateField from './DateField.svelte';
+  import { dateFormats } from './dates.svelte';
   import { onMount } from 'svelte';
   import { CAPTION_MAX, CORNERS, SLOTS, type ItemSettings } from './pageItems';
   import { api, type CaptionCorner, type PageItems, type Slot } from './api';
@@ -62,23 +64,23 @@
 <details>
 <summary>On the page</summary>
 <fieldset {disabled} aria-label="On the page">
-  <label class="opt"><input type="checkbox" bind:checked={items.pictures} /> Photo pictures by the dots</label>
+  <label class="opt"><input type="checkbox" role="switch" bind:checked={items.pictures} /> Photo pictures by the dots</label>
   <div class="row">
-    <label class="opt"><input type="checkbox" bind:checked={items.count} /> Photo count</label>
+    <label class="opt"><input type="checkbox" role="switch" bind:checked={items.count} /> Photo count</label>
     {#if items.count}{@render place('count', 'photo count')}{/if}
   </div>
   <div class="row">
-    <label class="opt"><input type="checkbox" bind:checked={items.dateRange} /> Dates the photos were taken</label>
+    <label class="opt"><input type="checkbox" role="switch" bind:checked={items.dateRange} /> Dates the photos were taken</label>
     {#if items.dateRange}{@render place('dateRange', 'photo dates')}{/if}
   </div>
   <div class="row">
-    <label class="opt"><input type="checkbox" bind:checked={items.printDate} /> Print date</label>
+    <label class="opt"><input type="checkbox" role="switch" bind:checked={items.printDate} /> Print date</label>
     {#if items.printDate}{@render place('printed', 'print date')}{/if}
   </div>
-  <label class="field">
-    <span>Last revised</span>
-    <input type="date" bind:value={items.revised} />
-  </label>
+  <div class="field">
+    <span aria-hidden="true">Last revised</span>
+    <DateField label="Last revised" format={dateFormats.publish} bind:value={items.revised} />
+  </div>
   {#if items.revised}
     <div class="row"><span>Its place</span>{@render place('revised', 'last revised date')}</div>
   {/if}
@@ -165,7 +167,6 @@
     flex-direction: column;
     gap: var(--space-1);
   }
-  input[type='date'],
   select,
   textarea {
     width: 100%;
@@ -176,7 +177,6 @@
     color: var(--color-text);
     font: inherit;
   }
-  input[type='date'],
   select {
     height: var(--control-height);
   }

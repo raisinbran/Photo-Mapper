@@ -26,6 +26,7 @@
   /* Room for the zoom buttons and compass at the map's top left: a 10 px margin and 30 px of buttons. Panels over the top of the map keep this far in from each side, so they never cover the buttons and stay centred. */
   --map-controls-inset: 40px;
   --control-height: 30px;
+  --scrollbar-size: var(--space-card-gap);
   /* The focus ring's width and offset: scrolling boxes keep this much room around their controls. */
   --focus-room: 4px;
   --caret-size: 6px;
@@ -74,6 +75,11 @@
   --shadow-pin-count: 0 0 2px #000000, 0 1px 3px #000000cc;
   --shadow-pin: drop-shadow(0 0 1px #00000059) drop-shadow(0 3px 7px #00000059);
   --shadow-pin-hover: drop-shadow(0 0 3px #000000b3) drop-shadow(0 6px 14px #000000b3);
+  /* Laid over a button's own fill while it is pointed at or pressed (controls.css). */
+  --color-hover-wash: #1f23280f;
+  --color-press-wash: #1f232821;
+  --color-switch-knob: #ffffff;
+  --shadow-knob: 0 1px 3px #00000066;
   --color-focus: #0077b6;
   --color-ok: #16703b;
   --color-warning: #8a5a00;
@@ -115,6 +121,11 @@
   --shadow-pin-count: 0 0 2px #000000, 0 1px 3px #000000cc;
   --shadow-pin: drop-shadow(0 0 1px #00000059) drop-shadow(0 3px 7px #00000059);
   --shadow-pin-hover: drop-shadow(0 0 3px #000000b3) drop-shadow(0 6px 14px #000000b3);
+  /* Laid over a button's own fill while it is pointed at or pressed (controls.css). */
+  --color-hover-wash: #f2f3f50f;
+  --color-press-wash: #f2f3f521;
+  --color-switch-knob: #ffffff;
+  --shadow-knob: 0 1px 3px #00000066;
   --color-focus: #20b8f0;
   --color-ok: #57c98a;
   --color-warning: #f0b232;
@@ -194,4 +205,32 @@ select:where(:not([size])) {
   background-size: var(--caret-size) var(--caret-size);
   background-position: var(--caret-position);
   background-image: var(--caret-image);
+}
+
+/* The one scroll bar for every scrolling area, from Scribe: a slim rounded thumb in a strip that
+   is always kept, so showing it moves nothing. scrollBars.ts sets data-scroll-bar. High-contrast
+   themes keep the system's bars. */
+@media (forced-colors: none) {
+  ::-webkit-scrollbar {
+    width: var(--scrollbar-size);
+    height: var(--scrollbar-size);
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: transparent content-box;
+    border: 1px solid transparent;
+    border-radius: var(--scrollbar-size);
+  }
+  [data-scroll-bar]::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--color-text-muted) 70%, transparent);
+  }
+  [data-scroll-bar]::-webkit-scrollbar-thumb:active {
+    background-color: var(--color-text-muted);
+  }
+  ::-webkit-scrollbar-thumb:vertical {
+    min-height: var(--space-6);
+  }
 }
