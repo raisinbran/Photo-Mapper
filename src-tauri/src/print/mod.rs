@@ -2030,7 +2030,15 @@ mod tests {
         let figures: Vec<&str> = bar.ticks.iter().map(|t| t.1.as_str()).collect();
         assert_eq!(figures, ["0", "20", "50", "100", "200 FT"]);
         assert!((bar.ground - 200.0 * 0.3048).abs() < 1e-9);
-        // The map stays as asked; the line states its true scale.
+        // The map stays as asked; the line states its true scale, checked here against the ground
+        // the map spans and the width it prints at.
+        let ground_feet = 0.003f64.to_radians() * WGS84_A / FOOT_M;
+        let inches = View::new(map_frame(s.page), s.extent, 0.0).map_box[2] / 72.0;
+        let written: f64 = bar.caption["SCALE: 1\" = ".len()..]
+            .trim_end_matches('\'')
+            .parse()
+            .unwrap();
+        assert!((written * inches / ground_feet - 1.0).abs() < 0.005);
         assert_eq!(bar.caption, "SCALE: 1\" = 120'");
         // Each figure is outlined in white and then lettered; nothing is boxed behind them.
         let text = pdf_text(&s).0;
