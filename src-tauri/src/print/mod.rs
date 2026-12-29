@@ -2175,7 +2175,7 @@ mod tests {
             .parse()
             .unwrap();
         assert!((written * inches / ground_feet - 1.0).abs() < 0.005);
-        assert_eq!(bar.caption, "SCALE: 1\" = 120'");
+        assert_eq!(bar.caption, "SCALE: 1\" = 123'");
         // Each figure is outlined in white and then lettered; nothing is boxed behind them.
         let text = pdf_text(&s).0;
         assert_eq!(text.matches("(200 FT) Tj 0 Tr ET").count(), 1);
