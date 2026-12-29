@@ -4,6 +4,7 @@
 
 const MASTER: &str = include_str!("icon-src/icon.svg");
 const SMALL: &str = include_str!("icon-src/icon-small.svg");
+const TASKBAR: &str = include_str!("icon-src/icon-taskbar.svg");
 const TINY: &str = include_str!("icon-src/icon-tiny.svg");
 /// Width and height of the `viewBox` shared by the drawings.
 const VIEW: f64 = 512.0;
@@ -361,13 +362,21 @@ impl Canvas {
     }
 }
 
+fn drawing(size: u32) -> &'static str {
+    match size {
+        0..=16 => TINY,
+        17..=24 => TASKBAR,
+        25..=32 => SMALL,
+        _ => MASTER,
+    }
+}
+
 /// The icon at `size` real pixels, as straight (not premultiplied) RGBA rows.
 pub fn pixels(size: u32) -> Vec<u8> {
-    let drawing = match size {
-        0..=16 => TINY,
-        17..=32 => SMALL,
-        _ => MASTER,
-    };
+    draw(drawing(size), size)
+}
+
+fn draw(drawing: &str, size: u32) -> Vec<u8> {
     let samples = if size <= 256 { 8 } else { 4 };
     let side = size as usize * samples;
     let mut canvas = Canvas {
@@ -446,9 +455,10 @@ fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-/// Windows icon holding PNG images; 32 leads, as Tauri's icon guide asks.
+/// Windows icon holding PNG images; 32 leads, as Tauri's icon guide asks. 24, 30, 36, 42 and 48 are
+/// the taskbar's sizes from 100% to 200% scaling.
 pub fn ico() -> Vec<u8> {
-    let images = [32, 16, 24, 48, 64, 256].map(|size| (size, png(size)));
+    let images = [32, 16, 24, 30, 36, 42, 48, 64, 256].map(|size| (size, png(size)));
     let mut out = vec![0, 0, 1, 0];
     out.extend_from_slice(&(images.len() as u16).to_le_bytes());
     let mut offset = 6 + 16 * images.len() as u32;
@@ -523,8 +533,47 @@ mod tests {
             assert_eq!(pixel(&rgba, size, 0, 0)[3], 0, "{size}");
             let edge = pixel(&rgba, size, size / 2, 0);
             assert_eq!(edge[3], 255, "{size}");
-            let tip = pixel(&rgba, size, size / 2, size * 4 / 5);
+            let tip = pixel(&rgba, size, size / 2, size * 3 / 4);
             assert_eq!(tip, [255, 255, 255, 255], "{size}");
+        }
+    }
+
+    /// White between the outside of the pin and the photo's frame, in pixels, along a line of red
+    /// values that starts outside the pin. Red is 30 in the blue tile, 255 in the pin and 10 in the
+    /// frame, so a pixel on an edge counts for the part of it that is white.
+    fn gap(line: impl Iterator<Item = u8>) -> f64 {
+        let (mut white, mut before) = (0.0, 0);
+        for red in line {
+            if red < before {
+                return white + (f64::from(red) - 10.0) / 245.0;
+            }
+            white += (f64::from(red) - 30.0).max(0.0) / 225.0;
+            before = red;
+        }
+        panic!("no photo frame");
+    }
+
+    /// The gaps above and beside the photo match, and little of the pin is left under it.
+    #[test]
+    fn the_photo_sits_evenly_in_the_pin() {
+        for size in [16, 24, 30, 32, 36, 42, 48, 64, 256] {
+            // Without the map, all that is behind the pin is the blue tile.
+            let (tile, rest) = drawing(size)
+                .split_once(r#"<g clip-path="url(#tile)">"#)
+                .expect("the map");
+            let pin = rest.split_once("</g>").expect("its end").1;
+            let rgba = draw(&format!("{tile}{pin}"), size);
+            let red = |x: u32, y: u32| pixel(&rgba, size, x, y)[0];
+            let (middle, row) = (size / 2, size / 5);
+            let top = gap((0..middle).map(|y| red(middle, y)));
+            let left = gap((size / 8..middle).map(|x| red(x, row)));
+            let right = gap((middle..size - size / 8).rev().map(|x| red(x, row)));
+            assert!(
+                (top - left).abs() < 0.2 && (top - right).abs() < 0.2,
+                "{size}: {top} {left} {right}"
+            );
+            let under = (middle..size).filter(|&y| red(middle, y) >= 128).count();
+            assert!(under as f64 <= 0.3 * f64::from(size), "{size}: {under}");
         }
     }
 
@@ -607,7 +656,7 @@ mod tests {
         let sizes: Vec<u8> = (0..usize::from(file[4]))
             .map(|i| file[6 + 16 * i])
             .collect();
-        assert_eq!(sizes, [32, 16, 24, 48, 64, 0]);
+        assert_eq!(sizes, [32, 16, 24, 30, 36, 42, 48, 64, 0]);
     }
 
     #[test]

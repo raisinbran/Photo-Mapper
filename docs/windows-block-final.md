@@ -147,6 +147,12 @@ After a small move of the map the app draws the preview from the pictures of Goo
 - Extract the MSI (`msiexec /a <msi> /qn TARGETDIR=<new empty folder under %TEMP%>`) and compare the same two files.
 - Uninstall from Settings > Apps. Record what is left behind in the install folder.
 
+### The new app icon (#300)
+
+This needs #300 in the build; without it, record NOT RUN with that reason.
+
+Do this before the uninstall step above. With the installed app open at 100% display scaling, look at its icon on the taskbar, in Alt+Tab and in the title bar. PASS if each shows the framed picture in the pin, and the taskbar icon is as sharp as its neighbours. Set scaling to 150%, start the app again, repeat, then put scaling back to what it was.
+
 ## 9. CAD drawings (#102, synthetic Civil 3D-style)
 
 Real Civil 3D exports are not used (owner decision). In `src-tauri`, write the synthetic set into a new empty folder under `%TEMP%`: `cargo run --example cad_fixtures -- <that folder>`. It must end with "0 mismatches".
