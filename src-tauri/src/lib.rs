@@ -1432,18 +1432,19 @@ async fn capture_google_view(app: tauri::AppHandle, capture: GoogleCapture) -> C
     .map_err(|e| format!("Capturing the map stopped unexpectedly: {e}"))?
 }
 
-/// Puts the kept logo on every page that asks for it.
-fn set_logo(
+/// Puts the kept logos on every page that asks for them.
+fn set_logos(
     state: &AppState,
     draft: &mut print::job::Draft,
     asked: &print::PageItems,
 ) -> CmdResult<()> {
-    let Some(asked) = asked.logo else {
-        return Ok(());
-    };
-    let logo = print::logo::load(&state.dir)?.ok_or("Choose a logo file first.")?;
+    let mut logos = Vec::new();
+    for asked in &asked.logos {
+        let logo = print::logo::load(&state.dir, asked.slot)?.ok_or("Choose a logo file first.")?;
+        logos.push((asked.side, logo));
+    }
     for scene in &mut draft.scenes {
-        scene.items.logo = Some((asked.side, logo.clone()));
+        scene.items.logos = logos.clone();
     }
     Ok(())
 }
@@ -1469,11 +1470,12 @@ fn set_pictures(
     Ok(())
 }
 
-/// Asks for a picture file and keeps a copy of it as the logo. `None` when the picker is closed.
+/// Asks for a picture file and keeps a copy of it as the logo in `slot`. `None` when the picker is closed.
 #[tauri::command]
 async fn choose_print_logo(
     app: tauri::AppHandle,
     window: tauri::Window,
+    slot: usize,
 ) -> CmdResult<Option<String>> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(picked) = app
@@ -1490,29 +1492,33 @@ async fn choose_print_logo(
             return Ok(None);
         };
         let path = picked.into_path().map_err(|e| e.to_string())?;
-        let logo = print::logo::choose(&app.state::<AppState>().dir, &path)?;
+        let logo = print::logo::choose(&app.state::<AppState>().dir, slot, &path)?;
         Ok(Some(print::preview::jpeg_address(&logo)))
     })
     .await
     .map_err(|e| format!("Choosing the logo stopped unexpectedly: {e}"))?
 }
 
-/// The kept logo as the window shows it, or `None`.
+/// The kept logos as the window shows them, in their slots.
 #[tauri::command]
-async fn print_logo(app: tauri::AppHandle) -> CmdResult<Option<String>> {
+async fn print_logo(app: tauri::AppHandle) -> CmdResult<Vec<Option<String>>> {
     tauri::async_runtime::spawn_blocking(move || {
-        let logo = print::logo::load(&app.state::<AppState>().dir)?;
-        Ok(logo.map(|l| print::preview::jpeg_address(&l)))
+        let dir = &app.state::<AppState>().dir;
+        (0..print::logo::MAX_LOGOS)
+            .map(|slot| Ok(print::logo::load(dir, slot)?.map(|l| print::preview::jpeg_address(&l))))
+            .collect::<Result<Vec<_>, String>>()
     })
     .await
-    .map_err(|e| format!("Reading the logo stopped unexpectedly: {e}"))?
+    .map_err(|e| format!("Reading the logos stopped unexpectedly: {e}"))?
 }
 
 #[tauri::command]
-async fn remove_print_logo(app: tauri::AppHandle) -> CmdResult<()> {
-    tauri::async_runtime::spawn_blocking(move || print::logo::remove(&app.state::<AppState>().dir))
-        .await
-        .map_err(|e| format!("Removing the logo stopped unexpectedly: {e}"))?
+async fn remove_print_logo(app: tauri::AppHandle, slot: usize) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        print::logo::remove(&app.state::<AppState>().dir, slot)
+    })
+    .await
+    .map_err(|e| format!("Removing the logo stopped unexpectedly: {e}"))?
 }
 
 /// Composes the page from the library as it is now (refusing it if anything differs from what
@@ -1539,7 +1545,7 @@ async fn prepare_print(
         let _admitted = print_admit(&state.print_busy)?;
         // The library lock covers reading only; map imagery downloads without it.
         let mut draft = print::job::draft(&*lock(&state)?, &request)?;
-        set_logo(&state, &mut draft, &request.items)?;
+        set_logos(&state, &mut draft, &request.items)?;
         set_pictures(&state, &mut draft, &request.items)?;
         let meter = Meter::new(move |p| {
             let _ = progress.send(p);
@@ -1576,7 +1582,7 @@ async fn prepare_publish(
         let state = app.state::<AppState>();
         let _admitted = print_admit(&state.print_busy)?;
         let mut draft = print::publish::draft_publish(&*lock(&state)?, &request)?;
-        set_logo(&state, &mut draft, &request.items)?;
+        set_logos(&state, &mut draft, &request.items)?;
         set_pictures(&state, &mut draft, &request.items)?;
         let meter = Meter::new(move |p| {
             let _ = progress.send(p);

@@ -24,7 +24,7 @@ pub mod setview;
 
 use crate::cad::Fill;
 pub use callouts::{Picture, MAX_PICTURES};
-pub use items::{Caption, Corner, Day, Items, PageItems, Places, Side, Slot};
+pub use items::{Corner, Day, Items, LogoSize, Notes, PageItems, Places, Side, Slot};
 pub use paper::Paper;
 pub use pdf::Jpeg;
 use pdf::{encodable, fit_text, text_width, Canvas};
@@ -46,11 +46,13 @@ pub const MAX_ATTRIBUTION_LINES: usize = 3;
 pub(crate) const MIN_PROJECTED_SPAN: f64 = 1e-7;
 /// Web Mercator's latitude limit; extents and points beyond it are drawn at the limit.
 pub(crate) const MAX_LAT: f64 = 85.051_128_78;
-/// The bands above and below the map, in points: the title and subtitle, and the line about what
-/// the page holds. Kept just tall enough for their text, so the map gets the rest of the page
-/// (PR 247: the map is the page's centrepiece). Stored fixed-scale areas are sized from these.
+/// The bands above and below the map, in points: the title and subtitle, and what the page holds
+/// with the caption and logos. Kept just tall enough for them, so the map gets the rest of the
+/// page (PR 247: the map is the page's centrepiece). The foot holds a line of details over a large
+/// logo inside the margin (owner, 2026-12-29: logos keep to the margin). The map's box never
+/// depends on what is on the page.
 const TITLE_PT: f64 = 30.0;
-const FOOTER_PT: f64 = 26.0;
+const FOOTER_PT: f64 = 44.0;
 /// WGS 84 semi-major axis and first eccentricity squared, for the scale bar.
 const WGS84_A: f64 = 6_378_137.0;
 const WGS84_E2: f64 = 0.006_694_379_990_14;
@@ -1104,94 +1106,106 @@ fn place(scene: &Scene, v: &View, bar: &Bar) -> Result<furniture::Layout, PrintE
     let width = furniture::caption_width(v.map_box);
     let lines = scene
         .items
-        .caption_lines(width)
-        .ok_or_else(|| invalid("the caption does not fit on this page; shorten it"))?;
-    if let (Some(caption), Some(lines)) = (&scene.items.caption, lines) {
-        layout.place_caption(v.map_box, caption.corner, lines)?;
+        .notes_lines(width)
+        .ok_or_else(|| invalid("the notes do not fit on this page; shorten them"))?;
+    if let (Some(notes), Some(lines)) = (&scene.items.notes, lines) {
+        layout.place_caption(v.map_box, notes.corner, lines)?;
     }
     // Checked here too, so a page that cannot take them is refused before any download.
     let shown: Vec<i64> = marker_points(v, &scene.photos)
         .into_iter()
         .map(|p| p.0)
         .collect();
-    footer_lines(
-        &scene.items.footer_parts(&shown),
-        !scene.items.hide_count,
-        footer_room(scene).1,
-    )?;
+    around(scene, under(scene, v), &shown)?;
     Ok(layout)
 }
 
-/// Tallest the logo is printed, and widest, in points.
+/// Widest a logo is printed, in points.
 const LOGO_MAX_W: f64 = 180.0;
-/// How near the page's edge the logo may reach into the margin: a quarter inch.
-const LOGO_EDGE: f64 = 18.0;
+/// Space between two logos, and between anything else that shares a row.
+const APART: f64 = 8.0;
+/// Space between the map and what is under it, and the height of a row of details.
+const UNDER: f64 = 2.0;
+const ROW: f64 = 10.0;
+/// The least width the title, and the caption, are given; and the width from which a caption is
+/// worth centring on the page.
+const MIN_TITLE_W: f64 = 72.0;
+const MIN_CAPTION_W: f64 = 72.0;
+const FAIR_CAPTION_W: f64 = 200.0;
 
-/// The box the logo takes at its bottom corner of the sheet: up to the foot of the map, and
-/// down into the margin where the margin is wider than a quarter inch.
-fn logo_box(page: Page, side: Side, logo: &Jpeg) -> [f64; 4] {
-    let (w, _) = page.size();
-    let m = page.margin_pt;
-    let bottom = (m - LOGO_EDGE).max(LOGO_EDGE).min(m);
-    let mut height = m + FOOTER_PT - 2.0 - bottom;
-    let shape = f64::from(logo.width.max(1)) / f64::from(logo.height.max(1));
-    let mut width = height * shape;
-    let most = LOGO_MAX_W.min((w - 2.0 * m) / 2.0);
-    if width > most {
-        width = most;
-        height = width / shape;
-    }
-    let x = match side {
-        Side::Left => m,
-        Side::Right => w - m - width,
-    };
-    [x, bottom, width, height]
-}
-
-/// Where the line under the map starts and how wide it may be: the page between its margins,
-/// less the logo's corner.
-fn footer_room(scene: &Scene) -> (f64, f64) {
-    let m = scene.page.margin_pt;
-    let (mut left, mut width) = (m, scene.page.size().0 - 2.0 * m);
-    if let Some((side, logo)) = &scene.items.logo {
-        let taken = logo_box(scene.page, *side, logo)[2] + 8.0;
-        width -= taken;
-        if *side == Side::Left {
-            left += taken;
-        }
-    }
-    (left, width)
-}
-
-/// The details under the map as drawn: offsets from the left of the room they have.
+/// The details of one place as drawn, from the left of the map's box.
+#[derive(Default)]
 struct Footer {
-    /// Where the legend dot's space starts, when the photo count is shown.
-    dot: Option<f64>,
-    /// Each line's offset, row (0 or 1) and text.
+    /// Where the legend dot's space starts, and its row, when the photo count is here.
+    dot: Option<(f64, usize)>,
+    /// Each line's offset, row and text.
     lines: Vec<(f64, usize, String)>,
 }
 
-/// Fits the details into `width` points, up to two lines at the left, the centre and the right.
-/// The page is refused rather than leave out, cut or overprint anything the person asked for.
-fn footer_lines(parts: &[(Slot, String)], legend: bool, width: f64) -> Result<Footer, PrintError> {
+/// Everything around the map but the title: where each detail, logo and caption line goes.
+struct Around {
+    /// Under the map.
+    foot: Footer,
+    /// Above it, beside the title.
+    head: Footer,
+    /// Each logo and its box on the page.
+    logos: Vec<(Jpeg, [f64; 4])>,
+    /// Each caption line's left end, baseline and text.
+    caption: Vec<(f64, f64, String)>,
+    /// How wide the title and subtitle may be.
+    title_w: f64,
+}
+
+/// The logos of one corner, at most `height` tall and `room` wide together.
+fn corner_logos<'a>(
+    logos: &[&'a Jpeg],
+    height: f64,
+    room: f64,
+) -> (Vec<(&'a Jpeg, f64)>, f64, f64) {
+    let shape = |l: &Jpeg| f64::from(l.width.max(1)) / f64::from(l.height.max(1));
+    let widths: Vec<f64> = logos
+        .iter()
+        .map(|l| (height * shape(l)).min(LOGO_MAX_W))
+        .collect();
+    let gaps = APART * logos.len().saturating_sub(1) as f64;
+    let wide: f64 = widths.iter().sum();
+    let fit = (((room - gaps).max(0.0)) / wide.max(1e-9)).min(1.0);
+    let sized = logos
+        .iter()
+        .zip(widths)
+        .map(|(&l, w)| (l, w * fit))
+        .collect();
+    let total = if logos.is_empty() {
+        0.0
+    } else {
+        wide * fit + gaps
+    };
+    (sized, total, height)
+}
+
+/// Fits the details of three places (left, centre, right) into `width` points, as many lines each
+/// as `taken` has rows. The page is refused rather than leave out, cut or overprint anything the person asked
+/// for.
+fn detail_lines(
+    parts: &[(Slot, String)],
+    slots: [Option<Slot>; 3],
+    legend: Option<Slot>,
+    width: f64,
+    taken: &mut [Vec<(f64, f64)>],
+) -> Result<[Footer; 3], PrintError> {
     let refused = || {
         invalid(
-            "the details under the map do not fit on this page; move or turn some off, \
+            "the details around the map do not fit on this page; move or turn some off, \
              or use a wider paper",
         )
     };
-    let mut footer = Footer {
-        dot: None,
-        lines: Vec::new(),
-    };
-    // The room each row has in use, so that two places never print over each other.
-    let mut used: [Vec<(f64, f64)>; 2] = [Vec::new(), Vec::new()];
-    for slot in [Slot::Left, Slot::Centre, Slot::Right] {
+    let mut out: [Footer; 3] = Default::default();
+    for (column, slot) in slots.into_iter().enumerate() {
         // The count comes first in the parts, and its place carries the legend dot.
-        let indent = match parts.first() {
-            Some(first) if legend && first.0 == slot => 10.0,
-            _ => 0.0,
+        let Some(slot) = slot else {
+            continue;
         };
+        let indent = if legend == Some(slot) { 10.0 } else { 0.0 };
         let room = width - indent;
         let mut lines: Vec<String> = Vec::new();
         for (_, part) in parts.iter().filter(|p| p.0 == slot) {
@@ -1212,45 +1226,193 @@ fn footer_lines(parts: &[(Slot, String)], legend: bool, width: f64) -> Result<Fo
             .iter()
             .map(|l| text_width(l, LEGEND_SIZE))
             .fold(0.0, f64::max);
-        if lines.len() > 2 || widest > room {
+        if lines.len() > taken.len() || widest > room {
             return Err(refused());
         }
         for (row, line) in lines.into_iter().enumerate() {
             let w = text_width(&line, LEGEND_SIZE);
-            let start = match slot {
-                Slot::Left => 0.0,
-                Slot::Centre => (width - w - indent) / 2.0,
-                Slot::Right => width - w - indent,
+            let start = match column {
+                0 => 0.0,
+                1 => (width - w - indent) / 2.0,
+                _ => width - w - indent,
             };
             let end = start + indent + w;
-            if used[row]
+            if taken[row]
                 .iter()
-                .any(|&(a, b)| start < b + 8.0 && a < end + 8.0)
+                .any(|&(a, b)| start < b + APART && a < end + APART)
             {
                 return Err(refused());
             }
-            used[row].push((start, end));
+            taken[row].push((start, end));
             if indent > 0.0 && row == 0 {
-                footer.dot = Some(start);
+                out[column].dot = Some((start, row));
             }
-            footer.lines.push((start + indent, row, line));
+            out[column].lines.push((start + indent, row, line));
         }
     }
-    Ok(footer)
+    Ok(out)
 }
 
-/// What the person asked to have about the photos and the page, under the map.
-fn draw_footer(c: &mut Canvas, footer: &Footer, left: f64, m: f64) {
-    if let Some(dot) = footer.dot {
+fn joined(parts: [Footer; 3]) -> Footer {
+    let mut all = Footer::default();
+    for p in parts {
+        all.dot = all.dot.or(p.dot);
+        all.lines.extend(p.lines);
+    }
+    all
+}
+
+/// The box what goes around the map is laid out against: as wide as the page's map box, from the
+/// foot of the map as drawn, which is higher where the area does not fill the box.
+fn under(scene: &Scene, v: &View) -> [f64; 4] {
+    let [x, _, w, _] = map_frame(scene.page);
+    [x, v.map_box[1], w, v.map_box[3]]
+}
+
+/// Lays out what goes around the map. Under it, each corner holds its details first and its logos
+/// directly below them, or directly under the map where it has none, all inside the margins and
+/// flush with the map's sides; the caption takes the room between the two corners.
+fn around(scene: &Scene, map: [f64; 4], shown: &[i64]) -> Result<Around, PrintError> {
+    let [mx, my, mw, _] = map;
+    let m = scene.page.margin_pt;
+    let parts = scene.items.footer_parts(shown);
+    let legend = (!scene.items.hide_count)
+        .then(|| parts.first().map(|p| p.0))
+        .flatten();
+
+    let refused = || {
+        invalid(
+            "the details, caption and logos do not all fit on this page; move or turn some off, \
+             shorten the caption or use a wider paper",
+        )
+    };
+
+    // Above the map, beside the title: three rows. The title has the left.
+    let mut taken: [Vec<(f64, f64)>; 3] = Default::default();
+    let head = joined(detail_lines(
+        &parts,
+        [None, Some(Slot::TopCentre), Some(Slot::TopRight)],
+        legend,
+        mw,
+        &mut taken,
+    )?);
+    let head_start = head
+        .lines
+        .iter()
+        .map(|l| l.0)
+        .chain(head.dot.map(|d| d.0))
+        .fold(f64::INFINITY, f64::min);
+    let title_w = (head_start - APART).min(mw);
+    if title_w < MIN_TITLE_W && !(scene.title.is_empty() && scene.subtitle.is_empty()) {
+        return Err(refused());
+    }
+
+    // Under the map, down to the margin: two rows of details at most.
+    let mut taken: [Vec<(f64, f64)>; 2] = Default::default();
+    let columns = detail_lines(
+        &parts,
+        [Some(Slot::Left), Some(Slot::Centre), Some(Slot::Right)],
+        legend,
+        mw,
+        &mut taken,
+    )?;
+    let top = my - UNDER;
+    let rows = |f: &Footer| f.lines.iter().map(|l| l.1 + 1).max().unwrap_or(0);
+    let mut logos: Vec<(Jpeg, [f64; 4])> = Vec::new();
+    // Each corner's logos: how wide together, and how high they reach.
+    let mut corners = [(0.0, f64::NEG_INFINITY); 2];
+    for (k, side) in [Side::Left, Side::Right].into_iter().enumerate() {
+        let here: Vec<&Jpeg> = scene
+            .items
+            .logos
+            .iter()
+            .filter(|l| l.0 == side)
+            .map(|l| &l.1)
+            .collect();
+        if here.is_empty() {
+            continue;
+        }
+        let logo_top = top - rows(&columns[2 * k]) as f64 * ROW;
+        let height = scene.items.logo_size.height().min(logo_top - m);
+        let (sized, total, height) = corner_logos(&here, height, mw / 2.0 - APART);
+        corners[k] = (total, logo_top);
+        let mut x = if side == Side::Left {
+            mx
+        } else {
+            mx + mw - total
+        };
+        for (logo, width) in sized {
+            logos.push((logo.clone(), [x, logo_top - height, width, height]));
+            x += width + APART;
+        }
+    }
+    // A centred line never runs through a logo that stands directly under the map.
+    for &(x, row, ref line) in &columns[1].lines {
+        let below = top - (row + 1) as f64 * ROW;
+        let end = x + text_width(line, LEGEND_SIZE);
+        let [(left, left_top), (right, right_top)] = corners;
+        if (left > 0.0 && left_top > below && x < left + APART)
+            || (right > 0.0 && right_top > below && end > mw - right - APART)
+        {
+            return Err(refused());
+        }
+    }
+
+    let mut caption = Vec::new();
+    if let Some(text) = &scene.items.caption {
+        // The room between what the two corners hold.
+        let left = columns[0]
+            .lines
+            .iter()
+            .map(|l| l.0 + text_width(&l.2, LEGEND_SIZE))
+            .fold(corners[0].0, f64::max);
+        let right = columns[2]
+            .lines
+            .iter()
+            .map(|l| l.0)
+            .fold(mw - corners[1].0, f64::min);
+        let left = if left > 0.0 { left + APART } else { 0.0 };
+        let right = if right < mw { right - APART } else { mw };
+        // Centred on the page where that leaves a fair width.
+        let half = (mw / 2.0 - left).min(right - mw / 2.0);
+        let (centre, width) = if 2.0 * half >= FAIR_CAPTION_W {
+            (mw / 2.0, 2.0 * half)
+        } else {
+            ((left + right) / 2.0, right - left)
+        };
+        let cap_top = top - rows(&columns[1]) as f64 * ROW;
+        let lines = (width >= MIN_CAPTION_W)
+            .then(|| items::lines_of(text, width))
+            .flatten()
+            .filter(|l| l.len() as f64 * ROW <= cap_top - m + 1e-6)
+            .ok_or_else(refused)?;
+        for (i, line) in lines.into_iter().enumerate() {
+            let x = mx + centre - text_width(&line, items::CAPTION_SIZE) / 2.0;
+            caption.push((x, cap_top - (i + 1) as f64 * ROW + 2.5, line));
+        }
+    }
+
+    Ok(Around {
+        foot: joined(columns),
+        head,
+        logos,
+        caption,
+        title_w: title_w.max(0.0),
+    })
+}
+
+/// Draws the details of one band; `baseline` is that of its first row.
+fn draw_details(c: &mut Canvas, details: &Footer, left: f64, baseline: f64) {
+    if let Some((dot, row)) = details.dot {
         c.fill_rgb(MARKER_COLOUR);
         c.stroke_rgb([255, 255, 255]);
         c.line_width(0.75);
-        c.circle([left + dot + 3.0, m + 17.0], 3.0);
+        c.circle([left + dot + 3.0, baseline - ROW * row as f64 + 3.0], 3.0);
         c.fill_nonzero(true);
     }
     c.fill_rgb(TEXT_BLACK);
-    for (x, row, line) in &footer.lines {
-        c.text(left + x, m + 14.0 - 10.0 * *row as f64, LEGEND_SIZE, line);
+    for (x, row, line) in &details.lines {
+        c.text(left + x, baseline - ROW * *row as f64, LEGEND_SIZE, line);
     }
 }
 
@@ -1421,28 +1583,26 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
     );
 
     let top = h - m;
+    let under = under(scene, &v);
+    let [mx, my, ..] = under;
+    let around = around(scene, under, &shown)?;
     c.fill_rgb(TEXT_BLACK);
-    let title_w = subtitle_room(scene.page);
     if !scene.title.is_empty() {
-        c.text(m, top - 14.0, 16.0, &fit_text(&scene.title, 16.0, title_w));
+        let title = fit_text(&scene.title, 16.0, around.title_w);
+        c.text(mx, top - 14.0, 16.0, &title);
     }
     if !scene.subtitle.is_empty() {
-        c.text(
-            m,
-            top - 26.0,
-            SUBTITLE_PT,
-            &fit_text(&scene.subtitle, SUBTITLE_PT, title_w),
-        );
+        let subtitle = fit_text(&scene.subtitle, SUBTITLE_PT, around.title_w);
+        c.text(mx, top - 26.0, SUBTITLE_PT, &subtitle);
     }
-    if let Some((side, logo)) = &scene.items.logo {
-        let [x, y, lw, lh] = logo_box(scene.page, *side, logo);
-        c.image(logo.clone(), x, y, lw, lh);
+    draw_details(&mut c, &around.head, mx, top - 9.0);
+    for (logo, [x, y, lw, lh]) in &around.logos {
+        c.image(logo.clone(), *x, *y, *lw, *lh);
     }
-    let legend = !scene.items.hide_count;
-    let (left, room) = footer_room(scene);
-    let lines = footer_lines(&scene.items.footer_parts(&shown), legend, room)?;
-    draw_footer(&mut c, &lines, left, m);
-
+    draw_details(&mut c, &around.foot, mx, my - UNDER - ROW + 2.5);
+    for (x, y, line) in &around.caption {
+        c.text(*x, *y, items::CAPTION_SIZE, line);
+    }
     let summary = Summary {
         photos,
         paths,
@@ -1602,10 +1762,9 @@ mod tests {
 
     #[test]
     fn the_layout_reference_letterboxes_without_cropping() {
-        // #103, with the bands and margins of PR 247: tabloid landscape, quarter-inch margins,
-        // a 30 pt title band and a 26 pt footer leave 1188 x 700 pt, and the window is the whole
-        // eighths of an inch in it, 1188 x 693; 2:1, 1:2 and 1188:693 extents fill 1188 x 594,
-        // 346.5 x 693 and all of it.
+        // #103: tabloid landscape, quarter-inch margins, a 30 pt title band and a 44 pt footer
+        // leave 1188 x 682 pt, and the window is the whole eighths of an inch in it, 1188 x 675;
+        // 2:1, 1:2 and 1188:675 extents fill 1188 x 594, 337.5 x 675 and all of it.
         let page = Page {
             paper: Paper::Tabloid,
             landscape: true,
@@ -1613,13 +1772,13 @@ mod tests {
         };
         let (w, h) = page.size();
         let frame = map_frame(page);
-        assert_eq!(frame, [18.0, 18.0 + 26.0 + 3.5, w - 36.0, 693.0]);
-        assert_eq!((frame[2], frame[3]), (w - 36.0, 693.0));
-        assert!(h - 36.0 - 30.0 - 26.0 - 693.0 < 9.0);
+        assert_eq!(frame, [18.0, 18.0 + 44.0 + 3.5, w - 36.0, 675.0]);
+        assert_eq!((frame[2], frame[3]), (w - 36.0, 675.0));
+        assert!(h - 36.0 - 30.0 - 44.0 - 675.0 < 9.0);
         for (ew, eh, want) in [
             (2.0, 1.0, (1188.0, 594.0)),
-            (1.0, 2.0, (346.5, 693.0)),
-            (1188.0, 693.0, (1188.0, 693.0)),
+            (1.0, 2.0, (337.5, 675.0)),
+            (1188.0, 675.0, (1188.0, 675.0)),
         ] {
             let ([x, y, bw, bh], _) = fit(frame, ew, eh);
             assert!((bw - want.0).abs() < 1e-9 && (bh - want.1).abs() < 1e-9);
@@ -2305,7 +2464,7 @@ mod tests {
         s.items = Items::new(
             &PageItems {
                 printed: Some("2026-12-25".into()),
-                caption: Some(Caption {
+                notes: Some(Notes {
                     text: "North lot".into(),
                     corner: Corner::TopRight,
                 }),
@@ -2330,55 +2489,101 @@ mod tests {
         assert!(!pdf_text(&s).0.contains("photos"));
     }
 
-    #[test]
-    fn the_logo_takes_a_bottom_corner_of_the_sheet_and_the_line_keeps_clear() {
-        let logo = Jpeg {
+    fn logo(width: u32, height: u32) -> Jpeg {
+        Jpeg {
             bytes: vec![0xff, 0xd8, 0xff, 0xd9],
-            width: 300,
-            height: 100,
-        };
+            width,
+            height,
+        }
+    }
+
+    fn placed(s: &Scene) -> Around {
+        around(s, map_frame(s.page), &[]).unwrap()
+    }
+
+    #[test]
+    fn logos_keep_inside_the_margins_under_the_details_of_their_corner() {
         let mut s = scene();
         s.page = letter(true);
-        s.page.margin_pt = 36.0;
-        let right = logo_box(s.page, Side::Right, &logo);
-        assert_eq!(right, [792.0 - 36.0 - 126.0, 18.0, 126.0, 42.0]);
-        // A quarter-inch margin is not reached into.
-        let tight = Page {
-            margin_pt: 18.0,
-            ..s.page
-        };
-        assert_eq!(logo_box(tight, Side::Left, &logo), [18.0, 18.0, 72.0, 24.0]);
-        s.items.logo = Some((Side::Left, logo));
-        let (text, summary) = pdf_text(&s);
-        assert!(text.contains("q\n126 0 0 42 36 18 cm\n/Im0 Do"));
-        assert!(summary.map_box[1] >= 18.0 + 42.0);
-        // The photo count starts to the logo's right.
-        assert!(text.contains(&format!(" {} 50 Td (0 photos) Tj", 36 + 126 + 8 + 10)));
+        let m = s.page.margin_pt;
+        let [mx, my, mw, _] = map_frame(s.page);
+        s.items.logo_size = LogoSize::Large;
+        s.items.logos = vec![(Side::Left, logo(300, 100)), (Side::Right, logo(100, 100))];
+        s.items.printed = items::Day::parse("2026-12-25");
+        s.items.places.printed = Slot::Right;
+        s.items.places.count = Slot::Right;
+        let a = placed(&s);
+        let [left, right] = [a.logos[0].1, a.logos[1].1];
+        // Nothing over it on the left, so it starts right under the map.
+        assert_eq!(left, [mx, my - UNDER - 32.0, 96.0, 32.0]);
+        // The right one stands under the details, flush with the map's right side.
+        assert_eq!(right[1] + right[3], my - UNDER - ROW);
+        assert!((right[0] + right[2] - (mx + mw)).abs() < 1e-9);
+        assert!(left[1] >= m && right[1] >= m);
+        // The details end where the map does: no room is kept for the logo beside them.
+        let (x, _, line) = &a.foot.lines[0];
+        assert!((x + text_width(line, LEGEND_SIZE) - mw).abs() < 1e-9);
         assert!(preview::preview(&render(&s).unwrap().0).is_ok());
     }
 
     #[test]
-    fn a_logo_on_the_narrowest_sheet_never_drops_details_under_the_map() {
+    fn a_logo_gives_way_to_two_rows_and_three_share_a_corner() {
         let mut s = scene();
+        s.page = letter(false);
+        s.items.logo_size = LogoSize::Large;
+        s.items.logos = vec![(Side::Left, logo(600, 100)); 3];
+        let [_, _, mw, _] = map_frame(s.page);
+        let a = placed(&s);
+        assert_eq!(a.logos.len(), 3);
+        let end = a.logos[2].1[0] + a.logos[2].1[2] - a.logos[0].1[0];
+        assert!(end <= mw / 2.0 - APART + 1e-9, "{end}");
+        assert!(a.logos[1].1[0] >= a.logos[0].1[0] + a.logos[0].1[2] + APART - 1e-9);
+    }
+
+    #[test]
+    fn the_caption_takes_the_room_between_the_logos_and_is_never_cut() {
+        let mut s = scene();
+        s.page = letter(true);
+        s.items.logos = vec![(Side::Left, logo(300, 100)), (Side::Right, logo(300, 100))];
+        s.items.caption = Some("Roof survey, north lot. ".repeat(10));
+        let [mx, my, mw, _] = map_frame(s.page);
+        let a = placed(&s);
+        assert!(a.caption.len() > 1);
+        for (x, y, line) in &a.caption {
+            assert!(*x >= mx + 72.0 + APART - 1e-9);
+            assert!(x + text_width(line, items::CAPTION_SIZE) <= mx + mw - 72.0 - APART + 1e-9);
+            assert!(*y < my && *y > s.page.margin_pt);
+        }
         s.page = Page {
             paper: Paper::parse("custom:4x8in").unwrap(),
             landscape: false,
             margin_pt: 18.0,
         };
-        s.items.printed = items::Day::parse("2026-12-25");
-        s.items.revised = items::Day::parse("2026-12-24");
-        assert!(render(&s).is_ok(), "they fit without a logo");
-        s.items.logo = Some((
-            Side::Right,
-            Jpeg {
-                bytes: vec![0xff, 0xd8, 0xff, 0xd9],
-                width: 900,
-                height: 100,
-            },
-        ));
+        // The map fills its box, as a published page does, so only the foot is left.
+        s.extent = filled_extent(s.extent, s.page);
         let err = render(&s).unwrap_err().to_string();
-        assert!(err.contains("do not fit"), "{err}");
+        assert!(err.contains("do not all fit"), "{err}");
         assert!(check_layout(&s).is_err());
+    }
+
+    #[test]
+    fn details_above_the_map_stand_beside_the_title_and_shorten_it() {
+        let mut s = scene();
+        s.page = letter(true);
+        s.title = "A very long title ".repeat(12);
+        s.items.places.count = Slot::TopRight;
+        s.items.places.printed = Slot::TopCentre;
+        s.items.printed = items::Day::parse("2026-12-25");
+        let [_, _, mw, _] = map_frame(s.page);
+        let a = placed(&s);
+        assert!(a.foot.lines.is_empty());
+        assert_eq!(a.head.lines.len(), 2);
+        assert!(a.head.dot.is_some());
+        let centre = &a.head.lines[0];
+        assert!(a.title_w <= centre.0 - APART);
+        let right = &a.head.lines[1];
+        assert!((right.0 + text_width(&right.2, LEGEND_SIZE) - mw).abs() < 1e-9);
+        assert!(render(&s).is_ok());
     }
 
     #[test]
@@ -2698,6 +2903,19 @@ mod tests {
         assert!(render(&bad).is_err());
     }
 
+    fn footer(parts: &[(Slot, String)], width: f64) -> Result<Footer, PrintError> {
+        let mut taken: [Vec<(f64, f64)>; 2] = Default::default();
+        let columns = [Slot::Left, Slot::Centre, Slot::Right].map(Some);
+        detail_lines(
+            parts,
+            columns,
+            parts.first().map(|p| p.0),
+            width,
+            &mut taken,
+        )
+        .map(joined)
+    }
+
     #[test]
     fn details_that_do_not_fit_under_the_map_are_refused_not_dropped() {
         let at = |slot: Slot| {
@@ -2710,28 +2928,29 @@ mod tests {
             .to_vec()
         };
         let parts = at(Slot::Left);
-        assert_eq!(footer_lines(&parts, true, 600.0).unwrap().lines.len(), 1);
-        assert_eq!(footer_lines(&parts, true, 300.0).unwrap().lines.len(), 2);
+        assert_eq!(footer(&parts, 600.0).unwrap().lines.len(), 1);
+        assert_eq!(footer(&parts, 300.0).unwrap().lines.len(), 2);
         for width in [180.0, 100.0] {
-            let err = footer_lines(&parts, true, width).err().unwrap().to_string();
+            let err = footer(&parts, width).err().unwrap().to_string();
             assert!(err.contains("do not fit"), "{err}");
         }
     }
 
     #[test]
     fn each_detail_stands_where_it_was_put_and_none_overprints_another() {
+        // The count's place carries the legend dot.
         let parts = [
             (Slot::Right, "14 photos".to_string()),
             (Slot::Left, "Printed Dec 25, 2026".to_string()),
             (Slot::Centre, "Last revised Dec 24, 2026".to_string()),
         ];
-        let footer = footer_lines(&parts, true, 700.0).unwrap();
+        let footer_at = footer(&parts, 700.0).unwrap();
         let w = |s: &str| text_width(s, LEGEND_SIZE);
-        assert_eq!(footer.lines[0].0, 0.0);
-        assert_eq!(footer.lines[1].0, (700.0 - w(&parts[2].1)) / 2.0);
-        assert_eq!(footer.lines[2].0, 700.0 - w("14 photos"));
-        assert_eq!(footer.dot, Some(700.0 - w("14 photos") - 10.0));
-        assert!(footer_lines(&parts, true, 200.0).is_err());
+        assert_eq!(footer_at.lines[0].0, 0.0);
+        assert_eq!(footer_at.lines[1].0, (700.0 - w(&parts[2].1)) / 2.0);
+        assert_eq!(footer_at.lines[2].0, 700.0 - w("14 photos"));
+        assert_eq!(footer_at.dot, Some((700.0 - w("14 photos") - 10.0, 0)));
+        assert!(footer(&parts, 200.0).is_err());
     }
 
     #[test]

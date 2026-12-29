@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Counted from './Counted.svelte';
   import { onMount, type Snippet, untrack } from 'svelte';
   import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type SetView, type PublishRequest } from './api';
   import AreaOverlay from './AreaOverlay.svelte';
@@ -690,10 +691,7 @@
     {#if set && set.areas.length > 0}
       <fieldset class="settings" disabled={locked}>
         <legend>Every page</legend>
-        <label class="field">
-          <span>Title on every page</span>
-          <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={title} />
-        </label>
+        <Counted label="Title on every page" max={PRINT_TEXT_MAX} bind:value={title} />
         <label class="opt"><input type="checkbox" bind:checked={keyPage} /> Key page</label>
         {#if keyPage}
           <PaperPicker label="Key page paper" value={keyPaper} onchange={(paper) => (keyPaper = paper)} />

@@ -1,31 +1,35 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { CAPTION_MAX, CORNERS, SLOTS, type ItemSettings } from './pageItems';
-  import { api, type CaptionCorner, type PageItems, type Slot } from './api';
+  import { CAPTION_MAX, CORNERS, LOGO_SIZES, NOTES_MAX, SLOTS, type ItemSettings, type LogoSide } from './pageItems';
+  import { api, type CaptionCorner, type LogoSize, type PageItems, type Slot } from './api';
+  import Counted from './Counted.svelte';
 
   let { items = $bindable(), disabled = false }: { items: ItemSettings; disabled?: boolean } = $props();
 
-  /** The kept logo as a data address, or null. */
-  let logo = $state<string | null>(null);
+  /** The kept logos as data addresses, or null, in their slots. */
+  let logos = $state<(string | null)[]>([null, null, null]);
   let choosing = $state(false);
   let problem = $state('');
+  const free = $derived(logos.findIndex((l) => !l));
   onMount(async () => {
     try {
-      logo = (await api.printLogo()) ?? null;
+      const kept = (await api.printLogos()) ?? [];
+      logos = logos.map((_, i) => kept[i] ?? null);
     } catch (e) {
       problem = `${e}`;
     }
   });
 
-  async function choose() {
+  async function choose(slot: number) {
     choosing = true;
     problem = '';
     try {
-      const chosen = await api.choosePrintLogo();
+      const chosen = await api.choosePrintLogo(slot);
       if (chosen) {
-        logo = chosen;
+        logos[slot] = chosen;
         items.logoVersion += 1;
-        if (!items.logo) items.logo = 'right';
+        // A first logo takes the bottom right; a second goes to the other corner.
+        if (!items.logos[slot]) items.logos[slot] = items.logos.includes('right') ? 'left' : 'right';
       }
     } catch (e) {
       problem = `${e}`;
@@ -33,12 +37,12 @@
     choosing = false;
   }
 
-  async function remove() {
+  async function remove(slot: number) {
     problem = '';
     try {
-      await api.removePrintLogo();
-      logo = null;
-      items.logo = '';
+      await api.removePrintLogo(slot);
+      logos[slot] = null;
+      items.logos[slot] = '';
     } catch (e) {
       problem = `${e}`;
     }
@@ -82,36 +86,50 @@
   {#if items.revised}
     <div class="row"><span>Its place</span>{@render place('revised', 'last revised date')}</div>
   {/if}
-  <div class="field">
-    <span>Logo</span>
-    {#if logo}
-      <img src={logo} alt="Your logo" />
-    {/if}
-    <div class="buttons">
-      <button type="button" class="btn" onclick={choose} disabled={disabled || choosing}>{logo ? 'Change…' : 'Choose file…'}</button>
+  <div class="field" role="group" aria-label="Logos">
+    <span>Logos</span>
+    {#each logos as logo, slot (slot)}
       {#if logo}
-        <button type="button" class="btn" onclick={remove} disabled={disabled || choosing}>Remove</button>
+        <div class="logo">
+          <img src={logo} alt={`Logo ${slot + 1}`} />
+          <select
+            aria-label={`Position of logo ${slot + 1}`}
+            value={items.logos[slot]}
+            onchange={(e) => (items.logos[slot] = e.currentTarget.value as LogoSide)}
+          >
+            <option value="">Off</option>
+            <option value="left">Bottom left</option>
+            <option value="right">Bottom right</option>
+          </select>
+          <div class="buttons">
+            <button type="button" class="btn" onclick={() => choose(slot)} disabled={disabled || choosing}>Change…</button>
+            <button type="button" class="btn" onclick={() => remove(slot)} disabled={disabled || choosing}>Remove</button>
+          </div>
+        </div>
       {/if}
-    </div>
+    {/each}
+    {#if free >= 0}
+      <div class="buttons">
+        <button type="button" class="btn" onclick={() => choose(free)} disabled={disabled || choosing}>Add a logo…</button>
+      </div>
+    {/if}
     {#if problem}<p class="error" role="alert">{problem}</p>{/if}
   </div>
-  {#if logo}
+  {#if logos.some(Boolean)}
     <label class="field">
-      <span>Logo position</span>
-      <select value={items.logo} onchange={(e) => (items.logo = e.currentTarget.value as ItemSettings['logo'])}>
-        <option value="">Off</option>
-        <option value="left">Bottom left</option>
-        <option value="right">Bottom right</option>
+      <span>Logo size</span>
+      <select value={items.logoSize} onchange={(e) => (items.logoSize = e.currentTarget.value as LogoSize)}>
+        {#each LOGO_SIZES as s (s.value)}
+          <option value={s.value}>{s.label}</option>
+        {/each}
       </select>
     </label>
   {/if}
-  <label class="field">
-    <span>Caption box</span>
-    <textarea rows="3" maxlength={CAPTION_MAX} placeholder="Optional" bind:value={items.caption}></textarea>
-  </label>
-  {#if items.caption.trim()}
+  <Counted label="Caption under the map" rows={2} max={CAPTION_MAX} placeholder="Optional" bind:value={items.caption} />
+  <Counted label="Notes on the map" rows={3} max={NOTES_MAX} placeholder="Optional" bind:value={items.notes} />
+  {#if items.notes.trim()}
     <label class="field">
-      <span>Caption position</span>
+      <span>Notes position</span>
       <select value={items.corner} onchange={(e) => (items.corner = e.currentTarget.value as CaptionCorner)}>
         {#each CORNERS as c (c.value)}
           <option value={c.value}>{c.label}</option>
@@ -166,8 +184,7 @@
     gap: var(--space-1);
   }
   input[type='date'],
-  select,
-  textarea {
+  select {
     width: 100%;
     padding: 0 var(--space-2);
     border: 1px solid var(--color-border);
@@ -179,6 +196,11 @@
   input[type='date'],
   select {
     height: var(--control-height);
+  }
+  .logo {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
   }
   img {
     align-self: flex-start;
@@ -207,9 +229,5 @@
   .error {
     margin: 0;
     color: var(--color-danger);
-  }
-  textarea {
-    padding: var(--space-1) var(--space-2);
-    resize: vertical;
   }
 </style>

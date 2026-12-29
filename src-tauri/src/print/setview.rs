@@ -1,7 +1,8 @@
 //! What a sheet set remembers besides its areas: the filters, the map, the title and what is added
 //! to every page. The window sends it whole; every field is typed and bounded.
 
-use super::{Corner, Places};
+use super::logo::MAX_LOGOS;
+use super::{Corner, LogoSize, Places};
 use serde::{Deserialize, Serialize};
 
 /// Longest stored form, in bytes. Far above what the fields' own limits reach in real use.
@@ -66,9 +67,21 @@ pub struct SavedItems {
     pub date_range: bool,
     pub print_date: bool,
     pub revised: String,
+    /// The line under the map.
     pub caption: String,
+    /// The box of notes on the map and its corner. A set saved before there were notes has none
+    /// here, and its `caption` was that box.
+    #[serde(default)]
+    pub notes: Option<String>,
     pub corner: Corner,
-    pub logo: SavedLogo,
+    /// The single logo of a set saved before there could be several.
+    #[serde(default, skip_serializing)]
+    pub logo: Option<SavedLogo>,
+    /// Where each kept logo goes, in their order.
+    #[serde(default)]
+    pub logos: Vec<SavedLogo>,
+    #[serde(default)]
+    pub logo_size: LogoSize,
     pub places: Places,
     /// Sets saved before pictures existed show them, as a new set does.
     #[serde(default = "yes")]
@@ -92,6 +105,11 @@ impl SetView {
             &self.items.revised,
             &self.items.caption,
         ];
+        let notes_ok = self
+            .items
+            .notes
+            .as_ref()
+            .is_none_or(|n| n.chars().count() <= MAX_TEXT);
         let area_ok = self.filters.area.is_none_or(|a| {
             [a.west, a.south, a.east, a.north]
                 .iter()
@@ -100,6 +118,8 @@ impl SetView {
         if texts.iter().any(|t| t.chars().count() > MAX_TEXT)
             || self.filters.tags.len() > MAX_TAGS
             || !area_ok
+            || !notes_ok
+            || self.items.logos.len() > MAX_LOGOS
         {
             return None;
         }
@@ -109,7 +129,36 @@ impl SetView {
     }
 
     pub fn from_stored(s: &str) -> Option<SetView> {
-        let view: SetView = serde_json::from_str(s).ok()?;
+        let mut view: SetView = serde_json::from_str(s).ok()?;
+        let items = &mut view.items;
+        if items.notes.is_none() {
+            items.notes = Some(std::mem::take(&mut items.caption));
+        }
+        if let Some(logo) = items.logo.take() {
+            if items.logos.is_empty() {
+                items.logos.push(logo);
+            }
+        }
         view.to_stored().map(|_| view)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_set_saved_before_notes_and_several_logos_keeps_them() {
+        let old = r#"{"title":"North","basemap":"usgs","imagery":true,
+            "filters":{"camera":"","from":"","to":"","undated":"hide","tags":[],"search":"","area":null},
+            "items":{"count":true,"dateRange":false,"printDate":false,"revised":"","caption":"Old box",
+                     "corner":"topRight","logo":"left",
+                     "places":{"count":"left","dateRange":"left","printed":"left","revised":"left"}}}"#;
+        let items = SetView::from_stored(old).unwrap().items;
+        assert_eq!(
+            (items.notes.as_deref(), items.caption.as_str()),
+            (Some("Old box"), "")
+        );
+        assert_eq!((items.logos, items.logo), (vec![SavedLogo::Left], None));
     }
 }

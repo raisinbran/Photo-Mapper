@@ -278,16 +278,19 @@ export type Paper = string;
 export type Margin = '0.25in' | '0.5in' | '0.75in' | '1in' | '1.25in' | '6mm' | '13mm' | '19mm' | '25mm' | '32mm';
 export type CaptionCorner = 'topLeft' | 'topRight' | 'bottomLeft';
 /** What is added to every page besides the title and the map. Dates are "2026-12-25". */
-export type Slot = 'left' | 'centre' | 'right';
+export type Slot = 'left' | 'centre' | 'right' | 'topCentre' | 'topRight';
+export type LogoSize = 'small' | 'medium' | 'large';
 export type PageItems = {
   count: boolean;
   dateRange: boolean;
   printed: string | null;
   revised: string | null;
-  caption: { text: string; corner: CaptionCorner } | null;
-  /** The kept logo's corner; `version` changes with the file, so the preview is made again. */
-  logo: { side: 'left' | 'right'; version: number } | null;
-  /** Where each detail stands under the map. */
+  notes: { text: string; corner: CaptionCorner } | null;
+  caption: string | null;
+  /** Each logo's corner; `version` changes with a file, so the preview is made again. */
+  logos: { slot: number; side: 'left' | 'right'; version: number }[];
+  logoSize: LogoSize;
+  /** Where each detail stands. */
   places: Record<'count' | 'dateRange' | 'printed' | 'revised', Slot>;
   /** Each photo's picture by its dot; numbers and a key page when they cannot fit. */
   pictures: boolean;
@@ -384,8 +387,10 @@ export type SetView = {
     printDate: boolean;
     revised: string;
     caption: string;
+    notes: string;
     corner: CaptionCorner;
-    logo: 'off' | 'left' | 'right';
+    logos: ('off' | 'left' | 'right')[];
+    logoSize: LogoSize;
     places: PageItems['places'];
     pictures: boolean;
   };
@@ -532,9 +537,9 @@ export const api = {
   /** Saves the previewed page through the native dialog; null when the person cancels. */
   savePrint: (token: number) => invoke<PrintSaved | null>('save_print', { token }),
   /** Opens a file picker; resolves to the kept logo as a data address, or null if closed. */
-  choosePrintLogo: () => invoke<string | null>('choose_print_logo'),
-  printLogo: () => invoke<string | null>('print_logo'),
-  removePrintLogo: () => invoke<void>('remove_print_logo'),
+  choosePrintLogo: (slot: number) => invoke<string | null>('choose_print_logo', { slot }),
+  printLogos: () => invoke<(string | null)[]>('print_logo'),
+  removePrintLogo: (slot: number) => invoke<void>('remove_print_logo', { slot }),
   /** Every sheet set with its areas in sheet order, sets in name order. */
   listPrintSets: () => invoke<PrintSet[]>('list_print_sets'),
   /** Rejects an empty, over-long or already used name (letter case ignored). */
