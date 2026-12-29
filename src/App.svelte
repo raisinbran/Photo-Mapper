@@ -1144,11 +1144,17 @@
         {/if}
       <section class="card list-card" id="list-card" aria-labelledby="list-title">
         <header class="list-head">
-          <h1 id="list-title">{listName}</h1>
+          <div class="title-row">
+            <h1 id="list-title">{listName}</h1>
+            {#if offMap && counts}
+              <!-- A warning sign, so it takes no rows of the list's column. -->
+              <button type="button" class="off-map" aria-label={offMap} use:tooltip={offMap}>
+                <Icon name="warning" /> {counts.total - counts.located + counts.missing}
+              </button>
+            {/if}
+          </div>
           {#if fixtures}
             <p class="hint">Synthetic test data, not imported photos.</p>
-          {:else if offMap}
-            <p class="hint">{offMap}</p>
           {/if}
           {#if !fixtures && counts && counts.missing > 0}
             <label class="toggle">
@@ -1745,6 +1751,25 @@
     overflow-y: auto;
     margin: calc(-1 * var(--focus-room));
     padding: var(--focus-room);
+  }
+  .title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+  .off-map {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 0 var(--space-2);
+    border: none;
+    border-radius: var(--radius-control);
+    background: var(--color-card-inset);
+    color: var(--color-text-muted);
+    font: inherit;
+    font-size: var(--text-sm);
+    cursor: help;
   }
   h1 {
     font-size: var(--text-lg);

@@ -8,6 +8,11 @@ These override the proposed behavior below where they differ. This section holds
 
 ### Confirmed
 
+- The Publish panel (owner, 2026-12-29):
+  - "Why does printing one page create that \"dismiss\" button and then, when clicking it, it forces you back to the Map page? seems weird to do that."
+  - "The \"not on the map\" should be in a warning icon and tooltip or idk--but it definitely is not important enough to take up a bunch of rows on the right panel of the Publish page, when vertical space is so precious."
+  - "What is \"search fil\" in the search text box? the descrip is cut off so idk what it wants to say."
+
 - 2026-12-18, on credits (checked in the project chat): "Never add credit lines outside the map."
 - Point 14: "It appears several requested features of the PDF publisher are entirely missing now....... uh ok? pretty sure this was explicitly documented and affirmed by you earlier too. this includes at least 1 custom logo (typ placed on bottom left corner or bottom right corner of sheet), photo timespan range, print date, etc."
 - Point 25: "why are there only 5 available paper sizes in Publish? There were way, way more that we agreed to..."

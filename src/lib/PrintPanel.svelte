@@ -85,7 +85,7 @@
   }
 
   let panel: HTMLElement;
-  let stage = $state<'edit' | 'saving' | 'done'>('edit');
+  let stage = $state<'edit' | 'saving'>('edit');
   let preview = $state.raw<PrintPreview | null>(null);
   /** The preview is not (yet) of the settings and the map as they are now. */
   let stale = $state(true);
@@ -217,6 +217,7 @@
             if (closed) return;
             preview = p;
             made = r;
+            saved = null;
             failed = null;
             saveError = null;
           } catch (e) {
@@ -268,6 +269,7 @@
   async function save() {
     if (!canSave || !preview || !made) return;
     saveError = null;
+    saved = null;
     stage = 'saving';
     try {
       // The live preview over Google's map uses few pictures; the file gets them all, and is
@@ -289,17 +291,15 @@
       }
       const token = preview.token;
       const result = await inTurn(() => api.savePrint(token));
-      if (result) saved = result;
-      stage = result ? 'done' : 'edit';
+      saved = result;
+      stage = 'edit';
     } catch (e) {
       saveError = `${e}`;
       stage = 'edit';
     }
     // The map may have changed while the save was under way.
-    if (stage === 'edit') {
-      clearTimeout(timer);
-      timer = setTimeout(update, 0);
-    }
+    clearTimeout(timer);
+    timer = setTimeout(update, 0);
   }
 
   const busy = $derived(stage === 'saving');
@@ -319,24 +319,19 @@
     <h2>Publish</h2>
     <div class="pub-seg" role="group" aria-label="What to publish">
       <button aria-pressed="true">One page</button>
-      <button aria-pressed="false" onclick={onareas} disabled={busy || stage === 'done'}>Several areas</button>
+      <button aria-pressed="false" onclick={onareas} disabled={busy}>Several areas</button>
     </div>
-    <p class="pub-summary">{preview && stage !== 'done' ? `${previewLine(preview)} ${formatBytes(preview.bytes)} PDF.` : ''}</p>
+    <p class="pub-summary" role="status">
+      {done ? done.text : preview ? `${previewLine(preview)} ${formatBytes(preview.bytes)} PDF.` : ''}
+    </p>
     {@render extra?.()}
-    {#if stage === 'done'}
-      <button class="btn primary" onclick={ondismiss}>Dismiss</button>
-    {:else}
-      <button class="btn" onclick={ondismiss} disabled={busy && !capturing}>Cancel</button>
-      <button class="btn primary" onclick={save} disabled={!canSave}>Save PDF…</button>
-    {/if}
+    <button class="btn" onclick={ondismiss} disabled={busy && !capturing}>{saved ? 'Close' : 'Cancel'}</button>
+    <button class="btn primary" onclick={save} disabled={!canSave}>Save PDF…</button>
   </header>
   <div class="pub-settings">
-    {#if stage === 'done' && done}
-      <p role="status">{done.text}</p>
-      {#if done.left}
-        <p role="alert">{done.left}</p>
-      {/if}
-    {:else}
+    {#if done?.left}
+      <p role="alert">{done.left}</p>
+    {/if}
       <h3>Page</h3>
       <label class="field">
         <span>Title</span>
@@ -376,7 +371,6 @@
       {#if saveError}
         <p class="error" role="alert">{saveError}</p>
       {/if}
-    {/if}
   </div>
   <div class="pub-stage" aria-busy={error === null && (stale || making || job !== null)}>
     {#if imageUrl && preview}
@@ -390,7 +384,7 @@
         onerror={() => (image = 'failed')}
       />
     {/if}
-    {#if stage !== 'done' && error === null && (stale || making || job)}
+    {#if error === null && (stale || making || job)}
       <div class="pub-updating">
         {#key job?.startedAt}
           <JobProgressRow
@@ -404,9 +398,7 @@
         {/key}
       </div>
     {/if}
-    {#if stage !== 'done'}
-      <div class="pub-tools">{@render tools?.()}</div>
-    {/if}
+    <div class="pub-tools">{@render tools?.()}</div>
   </div>
 </div>
 

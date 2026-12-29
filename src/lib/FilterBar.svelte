@@ -231,8 +231,8 @@
     opacity: 0.6;
   }
   .search {
-    /* Small enough to share its row with More filters in the narrowest column. */
-    flex: 1 1 5rem;
+    /* Never narrower than its "Search file names": in a narrow column it takes its own row. */
+    flex: 1 1 10rem;
     max-width: 28rem;
   }
   .trailing {
