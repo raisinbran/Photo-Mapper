@@ -542,10 +542,17 @@
       order.find((p) => p.id === tabStop) ??
       order.find((p) => p.members.some((m) => m.id === selectedId)) ??
       order[0];
-    if (!next) return;
-    holdTabStop(next.id);
-    if (refocus) pinLayer.entry(next.id)!.el.focus({ preventScroll: true });
+    // Settled now or not at all: focus must not be taken back once the user is elsewhere.
+    const takeFocus = refocus;
     refocus = false;
+    if (!next) {
+      // Every pin still drawn is off screen, so Tab reaches none, and a pin that has gone lets go.
+      for (const pin of pinLayer.shown) pinLayer.entry(pin.id)!.el.tabIndex = -1;
+      if (takeFocus) (document.activeElement as HTMLElement | null)?.blur();
+      return;
+    }
+    holdTabStop(next.id);
+    if (takeFocus) pinLayer.entry(next.id)!.el.focus({ preventScroll: true });
   }
 
   /** The pin the pointer is on. */

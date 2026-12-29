@@ -98,3 +98,53 @@ test('the pins work from the keyboard', async ({ page }) => {
   await page.keyboard.press('Shift+Enter');
   await expect.poll(pins).toBeLessThan(before);
 });
+
+test('Tab reaches no pin that is off screen', async ({ page }) => {
+  await openApp(page);
+  await mapSettled(page);
+  const stop = page.locator('.pm-pin[tabindex="0"]');
+  await expect(stop).toHaveCount(1);
+  const map = (await page.locator('.maplibregl-canvas').boundingBox())!;
+  const boxes = await page.locator('.pm-pin:not(.leaving)').evaluateAll((all) => all.map((e) => e.getBoundingClientRect().right));
+  const right = Math.max(...boxes);
+  // Drags every pin past the left edge, the last one by less than the margin that keeps it drawn.
+  let left = right - map.x + 4;
+  while (left > 0) {
+    const by = Math.min(left, map.width - 120);
+    await page.mouse.move(map.x + map.width - 60, map.y + map.height - 90);
+    await page.mouse.down();
+    await page.mouse.move(map.x + map.width - 60 - by, map.y + map.height - 90, { steps: 10 });
+    await page.waitForTimeout(250);
+    await page.mouse.up();
+    left -= by;
+  }
+  await expect(stop).toHaveCount(0);
+  expect(await page.locator('.pm-pin:not(.leaving)').count()).toBeGreaterThan(0);
+});
+
+test('a pin that goes while focused does not take focus back later', async ({ page }) => {
+  await openApp(page);
+  await mapSettled(page);
+  await page.locator('.pm-pin[tabindex="0"]').focus();
+  const map = (await page.locator('.maplibregl-canvas').boundingBox())!;
+  // The wheel zooms in on an empty corner and leaves focus where it is, until no pin is left.
+  await page.mouse.move(map.x + 40, map.y + map.height - 90);
+  await expect
+    .poll(async () => {
+      await page.mouse.wheel(0, -600);
+      return page.locator('.pm-pin:not(.leaving)').count();
+    })
+    .toBe(0);
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('.pm-pin'))).toBe(false);
+  const elsewhere = page.getByRole('button', { name: 'In current view' });
+  await elsewhere.focus();
+  await page.mouse.move(map.x + 40, map.y + map.height - 90);
+  await expect
+    .poll(async () => {
+      await page.mouse.wheel(0, 600);
+      return page.locator('.pm-pin:not(.leaving)').count();
+    })
+    .toBeGreaterThan(0);
+  await mapSettled(page);
+  await expect(elsewhere).toBeFocused();
+});
