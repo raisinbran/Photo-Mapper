@@ -12,11 +12,11 @@ pub(super) const INSET: f64 = 8.0;
 const PAD: f64 = 3.0;
 
 /// The scale's figures and the line under it.
-const SCALE_SIZE: f64 = 7.0;
+const SCALE_SIZE: f64 = 8.0;
 /// Height of each of the bar's two rows.
-const BAR_ROW: f64 = 3.0;
+const BAR_ROW: f64 = 4.0;
 /// How far the white outline reaches past the scale's lines and letters.
-const HALO: f64 = 0.8;
+const HALO: f64 = 1.0;
 /// Small enough to sit quietly on a Letter page, and no larger than Google's credit beside it
 /// (owner rule, 2026-12-25).
 const CREDIT_SIZE: f64 = 5.0;
@@ -391,7 +391,7 @@ fn draw_scale(c: &mut Canvas, r: Rect, s: &Scale) {
         c.fill_nonzero(false);
     }
     c.stroke_rgb(BLACK);
-    c.line_width(0.5);
+    c.line_width(0.75);
     c.rect(x, y, len, 2.0 * BAR_ROW);
     c.stroke();
 
@@ -599,7 +599,7 @@ mod tests {
         let s = Scale {
             bar_len: 1.0,
             ticks: &[],
-            caption: "Scale true at latitude 0.0",
+            caption: "SCALE: 1\" = 100'",
         };
         let inside = |map: [f64; 4], [x, y]: [f64; 2]| {
             x - NORTH_R >= 0.0
@@ -607,9 +607,9 @@ mod tests {
                 && y - NORTH_R >= 0.0
                 && y + NORTH_R <= map[3]
         };
-        let shallow = [0.0, 0.0, 120.0, 36.0];
+        let shallow = [0.0, 0.0, 120.0, 42.0];
         let at = layout(shallow, &[], None, &s).expect("the scale fits");
-        assert!(inside(shallow, north_spot(shallow, &at, &[[20.0, 36.0]])));
+        assert!(inside(shallow, north_spot(shallow, &at, &[[20.0, 42.0]])));
         // Every accepted map up to 100 pt, with photos in none, some and all of the arrow's spots.
         for w in 1..=100 {
             for h in 1..=100 {
