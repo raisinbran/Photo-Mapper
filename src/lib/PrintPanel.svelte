@@ -37,6 +37,7 @@
     captureNote = null,
     onareas,
     ondismiss,
+    paused = false,
     layout = null,
     moving = false,
     picker,
@@ -67,6 +68,8 @@
     /** Switches to printing several saved areas into one file. */
     onareas: () => void;
     ondismiss: () => void;
+    /** Another page is showing: nothing is made until the person is back. */
+    paused?: boolean;
     /** Where the page sits in the stage, over the live map; null before the stage has a size. */
     layout?: PageLayout | null;
     /** Whether the map under the page is moving, when the preview would not match it. */
@@ -117,6 +120,8 @@
   let again = false;
   let opened = false;
   let closed = false;
+  /** The person left while a page was being made, so why it failed says nothing about the page. */
+  let interrupted = false;
   onDestroy(() => {
     closed = true;
     clearTimeout(timer);
@@ -141,6 +146,11 @@
   });
 
   $effect(() => {
+    if (paused) {
+      interrupted = true;
+      clearTimeout(timer);
+      return;
+    }
     const now = request();
     offView = made !== null && typeof now !== 'string' && moved(now, made);
     stale = true;
@@ -192,11 +202,12 @@
   /** Makes the preview again if the page has changed; a change meanwhile is picked up after. */
   async function update() {
     if (making) again = true;
-    if (making || closed || stage !== 'edit') return;
+    if (making || closed || paused || stage !== 'edit') return;
     making = true;
     try {
       await inTurn(async () => {
-        if (closed) return;
+        if (closed || paused) return;
+        interrupted = false;
         const now = request();
         if (typeof now === 'string') {
           error = now;
@@ -220,7 +231,9 @@
             failed = null;
             saveError = null;
           } catch (e) {
-            noPage(r, e);
+            // Leaving stops a capture; back again, the page is simply made again.
+            if (interrupted) again = true;
+            else noPage(r, e);
             return;
           }
         }

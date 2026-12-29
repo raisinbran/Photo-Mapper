@@ -29,6 +29,8 @@ These override the proposed behavior below where they differ. This section holds
 - On placing areas: "orientation is irrelevant while the user is choose print area; do not add this." "scale will be be adjusted by the user mainly via the print area boundary mouse controls, similar to the controls available when configuring a crop box in a photo editor application e.g. photoshop, macos photos, etc." "Before V1, it is required that i have the opportunity to review the print area feature to make sure it is implemented properly." (2026-12-27)
 - On typing a scale: "the user is welcome to enter the scale as well in a text/number field as well. when they do this, the print area rectangle/boundary should dynamically adjust to the new values while staying centered on the prior print area's centerpoint; this will cause the least confusion to the user." (2026-12-27)
 
+- Publish keeps its work (owner, 2026-12-29): "switching between any other page and the Publish Page should NOT wipe all ongoing work on the Publish Page; the Publish page should keep its ongoing task/work, as if the user had never switched away from it."
+
 ### Reported, not confirmed
 
 Another planning agent (Claude Duet) summarised these from the project chat, and the owner passed that summary on. The wording and dates have not been re-read at source, so none is quoted here as the owner's. Confirm each before relying on it.

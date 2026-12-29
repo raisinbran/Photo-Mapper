@@ -51,6 +51,7 @@
     onrestore,
     before,
     captureNote = null,
+    paused = false,
     onshow,
     ondismiss,
     onsingle,
@@ -85,6 +86,8 @@
     before?: (r: PublishRequest, onpicture: (done: number, total: number) => void) => Promise<void>;
     /** What is being captured of Google's map, which leaving Publish stops; null when nothing is. */
     captureNote?: string | null;
+    /** Another page is showing: what changes there is not kept in the set. */
+    paused?: boolean;
     /** Frames the map on an area. */
     onshow: (e: Extent) => void;
     ondismiss: () => void;
@@ -190,7 +193,7 @@
   $effect(() => {
     const view = captureView(title, filters, basemap, imagery, items);
     const id = titleFor;
-    if (id === null || id !== setId) return;
+    if (paused || id === null || id !== setId) return;
     const text = JSON.stringify(view);
     untrack(() => {
       if (text === (pending ? JSON.stringify(pending.view) : lastView)) return;
