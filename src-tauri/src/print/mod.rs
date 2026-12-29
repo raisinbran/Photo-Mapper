@@ -1156,31 +1156,35 @@ struct Around {
     title_w: f64,
 }
 
-/// The logos of one corner, at most `height` tall and `room` wide together.
+/// The logos of one corner and their sizes, each at most `height` tall and `room` wide together,
+/// and how wide they are together. A logo keeps its shape however it is limited.
 fn corner_logos<'a>(
     logos: &[&'a Jpeg],
     height: f64,
     room: f64,
-) -> (Vec<(&'a Jpeg, f64)>, f64, f64) {
-    let shape = |l: &Jpeg| f64::from(l.width.max(1)) / f64::from(l.height.max(1));
-    let widths: Vec<f64> = logos
+) -> (Vec<(&'a Jpeg, [f64; 2])>, f64) {
+    let sizes: Vec<[f64; 2]> = logos
         .iter()
-        .map(|l| (height * shape(l)).min(LOGO_MAX_W))
+        .map(|l| {
+            let shape = f64::from(l.width.max(1)) / f64::from(l.height.max(1));
+            let width = (height * shape).min(LOGO_MAX_W);
+            [width, width / shape]
+        })
         .collect();
     let gaps = APART * logos.len().saturating_sub(1) as f64;
-    let wide: f64 = widths.iter().sum();
+    let wide: f64 = sizes.iter().map(|s| s[0]).sum();
     let fit = (((room - gaps).max(0.0)) / wide.max(1e-9)).min(1.0);
-    let sized = logos
-        .iter()
-        .zip(widths)
-        .map(|(&l, w)| (l, w * fit))
-        .collect();
     let total = if logos.is_empty() {
         0.0
     } else {
         wide * fit + gaps
     };
-    (sized, total, height)
+    let sized = logos
+        .iter()
+        .zip(sizes)
+        .map(|(&l, [w, h])| (l, [w * fit, h * fit]))
+        .collect();
+    (sized, total)
 }
 
 /// Fits the details of three places (left, centre, right) into `width` points, as many lines each
@@ -1334,14 +1338,14 @@ fn around(scene: &Scene, map: [f64; 4], shown: &[i64]) -> Result<Around, PrintEr
         }
         let logo_top = top - rows(&columns[2 * k]) as f64 * ROW;
         let height = scene.items.logo_size.height().min(logo_top - m);
-        let (sized, total, height) = corner_logos(&here, height, mw / 2.0 - APART);
+        let (sized, total) = corner_logos(&here, height, mw / 2.0 - APART);
         corners[k] = (total, logo_top);
         let mut x = if side == Side::Left {
             mx
         } else {
             mx + mw - total
         };
-        for (logo, width) in sized {
+        for (logo, [width, height]) in sized {
             logos.push((logo.clone(), [x, logo_top - height, width, height]));
             x += width + APART;
         }
@@ -2538,6 +2542,13 @@ mod tests {
         let end = a.logos[2].1[0] + a.logos[2].1[2] - a.logos[0].1[0];
         assert!(end <= mw / 2.0 - APART + 1e-9, "{end}");
         assert!(a.logos[1].1[0] >= a.logos[0].1[0] + a.logos[0].1[2] + APART - 1e-9);
+        // Made to fit the corner, and over the widest a logo prints, they keep their shape.
+        for (_, [_, _, w, h]) in &a.logos {
+            assert!((w / h - 6.0).abs() < 1e-9, "{w} x {h}");
+        }
+        s.items.logos = vec![(Side::Left, logo(1000, 100))];
+        let [_, _, w, h] = placed(&s).logos[0].1;
+        assert!((w - LOGO_MAX_W).abs() < 1e-9 && (w / h - 10.0).abs() < 1e-9);
     }
 
     #[test]
