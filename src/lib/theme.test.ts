@@ -51,6 +51,14 @@ describe('tokens', () => {
     }
   });
 
+  it.each([
+    ['light', light],
+    ['dark', dark],
+  ])('keeps a progress bar and its text readable on a card (%s)', (_, t) => {
+    expect(contrast(t['--color-progress-track'], t['--color-card'])).toBeGreaterThanOrEqual(3);
+    expect(contrast(t['--color-on-track'], t['--color-progress-track'])).toBeGreaterThanOrEqual(4.5);
+  });
+
   it('keeps drawing lines visible on the dark app background and on light map tiles', () => {
     // Online tiles are light in both themes, so the line colour is the same in both.
     expect(light['--color-drawing']).toBe(dark['--color-drawing']);

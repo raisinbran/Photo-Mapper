@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { test, expect, openApp, calls } from './app';
+import { test, expect, openApp } from './app';
 
 // Google's links row as its page builds it (read from the live page, 2026-12-23), in French so that
 // nothing can depend on the English words. The app's startup script runs in the frame as it does in
@@ -25,6 +25,17 @@ async function openOnGoogle(page: Page, options = {}, row = ROW) {
   await expect(page.locator('.embed iframe:not(.loading)')).toHaveCount(1);
 }
 
+/**
+ * Waits for the hint to lie on Google's Terms link. Both are measured each time: the page still slides
+ * the last few pixels onto its grid when it is first shown, so a place read once can be out of date.
+ */
+async function hintOverTerms(page: Page) {
+  const link = page.frameLocator('.embed iframe:not(.loading)').locator('.gm-style-cc', { hasText: 'Conditions' });
+  await expect
+    .poll(async () => Math.abs((await page.locator('.dead-hints > div').boundingBox())!.x - (await link.boundingBox())!.x))
+    .toBeLessThan(1);
+}
+
 test('the live Google map hides its dead controls, draws nothing over them, and keeps the credit', async ({ page }) => {
   await openOnGoogle(page);
   const row = page.frameLocator('.embed iframe:not(.loading)');
@@ -35,31 +46,25 @@ test('the live Google map hides its dead controls, draws nothing over them, and 
   }
   await expect(page.locator('.embed > :not(iframe)')).toHaveCount(0);
   // The tooltip's box covers the whole link, whose width depends on Google's language.
+  await hintOverTerms(page);
   const link = (await row.locator('.gm-style-cc', { hasText: 'Conditions' }).boundingBox())!;
   expect(link.width).toBeGreaterThan(60);
   const hint = page.locator('.dead-hints > div');
-  await expect.poll(async () => Math.abs((await hint.boundingBox())!.x - link.x)).toBeLessThan(1);
   expect(Math.abs((await hint.boundingBox())!.width - link.width)).toBeLessThan(1);
   await page.mouse.move(link.x + 3, link.y + link.height / 2);
   await expect(page.getByText(/^Nonfunctional: Google's Terms link/)).toBeVisible();
 });
 
-test('a page loaded for a print keeps Google’s whole row, and the live map returns after it', async ({ page }) => {
-  await openOnGoogle(page, { failures: { prepare_print: 'captured' } });
-  const frame = page.locator('.embed iframe:not(.loading)');
-  await expect(frame).toHaveAttribute('name', 'pm-live');
-  await page.evaluate(() => {
-    const pm = (window as unknown as { __pm: { googlePages: unknown[] } }).__pm;
-    pm.googlePages = [{ west: 2.35, east: 2.351, north: 48.851, south: 48.85, width: 100, height: 100 }];
-  });
-  // What each picture would show is read from the page on screen when it is asked for.
-  const whole = page.frameLocator('.embed iframe:not(.loading):not([name])');
-  await page.getByRole('button', { name: 'Publish' }).click();
-  await expect(whole.getByText('Raccourcis clavier')).toHaveCSS('display', /inline|block/, { timeout: 15_000 });
+test('a page loaded for a print keeps Google’s whole row', async ({ page }) => {
+  await page.route('https://www.google.com/maps?**', (route) =>
+    route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html>${ROW}` }));
+  await page.addInitScript(SCRIPT);
+  // The view a print's pictures are taken of; the app's startup script runs in its frames too.
+  await page.goto('/google-view.html');
+  await page.evaluate(() => (window as unknown as { pmShow: (map: string, shots: object[]) => boolean }).pmShow('google', [{ lng: 2.35, lat: 48.85, zoom: 16 }]));
+  const whole = page.frameLocator('iframe');
+  await expect(whole.getByText('Raccourcis clavier')).toHaveCSS('display', /inline|block/);
   expect(await whole.locator('.gm-style-cc, .gm-inset-map, gmp-internal-camera-control').evaluateAll((all) => all.map((e) => getComputedStyle(e).display))).not.toContain('none');
-  await expect.poll(async () => (await calls(page, 'capture_google_view')).length, { timeout: 20_000 }).toBeGreaterThan(0);
-  await expect(page.getByRole('alert').filter({ hasText: 'captured' })).toBeVisible();
-  await expect(frame).toHaveAttribute('name', 'pm-live');
 });
 
 test('in a right-to-left language the credit stays clear of the strip cut off the left', async ({ page }) => {
@@ -71,6 +76,5 @@ test('in a right-to-left language the credit stays clear of the strip cut off th
   const map = (await page.locator('.map').boundingBox())!;
   const credit = (await row.locator('.gm-style-cc', { hasText: '©2026' }).boundingBox())!;
   expect(credit.x).toBeGreaterThanOrEqual(map.x);
-  const link = (await row.locator('.gm-style-cc', { hasText: 'Conditions' }).boundingBox())!;
-  await expect.poll(async () => Math.abs((await page.locator('.dead-hints > div').boundingBox())!.x - link.x)).toBeLessThan(1);
+  await hintOverTerms(page);
 });

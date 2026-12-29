@@ -58,7 +58,7 @@
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
-  import { captureGoogle, DRAFT_SHOTS, needsCapture } from './lib/googleCapture';
+  import { captureGoogle, needsCapture } from './lib/googleCapture';
   import PhotoPreview from './lib/PhotoPreview.svelte';
   import PointList from './lib/PointList.svelte';
   import Settings from './lib/Settings.svelte';
@@ -143,6 +143,7 @@
   /** The last failed action, until it is dismissed or an import or export starts. */
   let error = $state<string | null>(null);
   let mapView = $state<MapView>();
+  const turnLock = $derived(mapView?.turnWhyNot() ?? null);
   type BenchResult = { frames: number; p50Ms: number; p95Ms: number; maxMs: number };
   let bench = $state<BenchResult | null>(null);
   let benchRunning = $state(false);
@@ -234,10 +235,26 @@
   let stageW = $state(0);
   let stageH = $state(0);
   let mapMoving = $state(false);
-  /** Google's map is being captured, which the whole window is given to. */
-  let capturing = $state(false);
+  /** What is being captured of Google's map for a PDF, or null. */
+  let captureNote = $state<string | null>(null);
   /** The narrow window keeps the photos and drawings behind a button. */
   let sideOpen = $state(false);
+  /** The side of the pictures in the Publish view's photo list. */
+  const PICTURE = { min: 36, max: 112, step: 4 };
+  let pictureSize = $state(
+    Math.min(PICTURE.max, Math.max(PICTURE.min, Number(localStorage.getItem('pm.publishPicture')) || 56)),
+  );
+  $effect(() => localStorage.setItem('pm.publishPicture', String(pictureSize)));
+  /** Set once the Photos page has been opened; it then stays, so coming back shows it at once. */
+  let photosOpened = $state(false);
+  $effect(() => {
+    if (screen === 'photos') photosOpened = true;
+  });
+  /** Escape puts down the photo selected on the map. */
+  function onescape(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented || screen !== 'map' || printOpen) return;
+    if (!(e.target as Element).closest?.('input, select, textarea, [role="dialog"]')) selectedId = null;
+  }
   let printView = $state<{ idle: () => boolean }>();
   let restoreView: (() => void) | null = null;
   /** The map is still taking the page's size; no page is made from it until it has. */
@@ -536,7 +553,7 @@
     await frame();
     await frame();
     await tick();
-    if (printOpen && camera) mapView?.fitView(camera.bounds);
+    if (printOpen && camera) mapView?.fitView(camera.bounds, camera.bearing);
     fitting = false;
   }
 
@@ -550,9 +567,10 @@
     void bounds;
     const why = printBlocked(fixtures, hasContent);
     if (why) return why;
-    const area = printArea(mapView?.camera() ?? null);
+    const camera = mapView?.camera() ?? null;
+    const area = printArea(camera);
     if (typeof area === 'string') return area;
-    return buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints));
+    return buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints), camera?.bearing);
   }
 
   /** What the map draws now, for publishing a sheet set; each sheet keeps what is inside its area. */
@@ -567,23 +585,25 @@
   }
 
   /** Captures Google's map for the pages first, when Google's map is what they print over. */
-  async function beforePrint(target: { print: PrintRequest } | { publish: PublishRequest }, draft = false) {
+  async function beforePrint(
+    target: { print: PrintRequest } | { publish: PublishRequest },
+    draft = false,
+    onpicture?: (done: number, total: number) => void,
+  ) {
     const choice = 'print' in target ? target.print.imagery : target.publish.imagery;
     if (!needsCapture(choice)) return;
-    const host = mapView?.googleHost();
-    if (!host) throw "Google's map is not shown on the map now. Show it, or untick \"Include the map imagery\".";
-    // The map's own box in the page is put back exactly, or the capture would count as a new view.
-    const back = mapView?.keepView();
-    capturing = true;
-    try {
-      await tick();
-      mapView?.resize();
-      await captureGoogle(host, target, draft ? DRAFT_SHOTS : undefined);
-    } finally {
-      capturing = false;
-      await tick();
-      back?.();
-    }
+    await captureGoogle(
+      {
+        viewport: () => [window.innerWidth, window.innerHeight],
+        dpr: () => window.devicePixelRatio || 1,
+        capturing: (note) => (captureNote = note),
+        // Leaving Publish ends the capture at its next picture.
+        stopped: () => !printOpen,
+      },
+      target,
+      draft,
+      onpicture,
+    );
   }
 
   /** Photos is its own page, so an idle Publish view is closed rather than left behind it. */
@@ -919,7 +939,7 @@
     <h3>Map</h3>
     <label class="pub-map">
       Map under the page
-      <select value={shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys))} disabled={capturing} onchange={(e) => (basemap = e.currentTarget.value as Basemap)}>
+      <select value={shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys))} onchange={(e) => (basemap = e.currentTarget.value as Basemap)}>
         {#each basemapChoices(custom, mapKeys) as b (b.id)}
           {@const allowed = permits(mapScope, b.id)}
           <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
@@ -932,6 +952,11 @@
   <button type="button" aria-label="Zoom out" onclick={() => mapView?.zoomBy(-1)}>−</button>
   <button type="button" aria-label="Zoom in" onclick={() => mapView?.zoomBy(1)}>+</button>
   <button type="button" onclick={() => mapView?.fitPoints()} disabled={plottable.length === 0}>Fit all photos</button>
+  {#if printMode === 'view'}
+    <button type="button" aria-label="Turn the page left" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(-15)}>⟲</button>
+    <button type="button" aria-label="Turn the page right" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(15)}>⟳</button>
+    <button type="button" disabled={turnLock !== null} title={turnLock ?? undefined} onclick={() => mapView?.turnBy(null)}>North up</button>
+  {/if}
 {/snippet}
 {#snippet sideButton()}
   <button type="button" class="side-button" aria-expanded={sideOpen} aria-controls="list-card" onclick={() => (sideOpen = !sideOpen)}>
@@ -939,6 +964,12 @@
   </button>
 {/snippet}
 
+<svelte:window onkeydown={onescape} />
+
+<!-- The Publish view shows this with its progress bar; elsewhere it still has to be seen. -->
+{#if captureNote && !(printOpen && screen === 'map')}
+  <p class="capture-note" role="status">{captureNote}</p>
+{/if}
 <div class="shell" class:publishing={printOpen && screen === 'map'}>
   <nav class="sidebar" aria-label="Main">
     <div class="brand">Photo Mapper</div>
@@ -985,8 +1016,7 @@
         {/if}
         <div
           class="map-holder"
-          class:capturing
-          style={printLayout && !capturing ? boxStyle(printLayout.map) : ''}
+          style={printLayout ? boxStyle(printLayout.map) : ''}
         >
         {#if mapMounted}
           {#key source}
@@ -1011,14 +1041,16 @@
               onmoving={() => (mapMoving = true)}
               {onready}
               onstart={(ms) => (readiness = mapStarted(ms))}
-              photoScale={photoSize}
+              pinScale={photoSize}
+              active={screen === 'map'}
+              turnable={!printOpen || printMode === 'view'}
             />
           {/key}
         {/if}
         </div>
         {#if framed.length > 0 && !printOpen}
           <label class="photo-size">
-            Photo size
+            Pin size
             <input
               type="range"
               min={PHOTO_SIZE_MIN}
@@ -1068,8 +1100,13 @@
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
               request={printRequest}
-              before={(r, draft) => beforePrint({ print: r }, draft)}
-              onareas={() => (printMode = 'areas')}
+              before={(r, draft, onpicture) => beforePrint({ print: r }, draft, onpicture)}
+              {captureNote}
+              onareas={() => {
+                // Sheet areas are drawn north up.
+                mapView?.areaHost()?.makeLevel();
+                printMode = 'areas';
+              }}
               ondismiss={closePrint}
               layout={printLayout}
               moving={mapMoving}
@@ -1086,7 +1123,16 @@
               map={printMap}
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
-              before={(r) => beforePrint({ publish: r })}
+              bind:items={printSettings.items}
+              projects={groups.filter((g) => g.kind === 'project')}
+              {filters}
+              {basemap}
+              onrestore={(f, b) => {
+                filters = pruneGroups(f, groups).filters;
+                if (b && permits(mapScope, b as Basemap)) basemap = b as Basemap;
+              }}
+              before={(r, onpicture) => beforePrint({ publish: r }, false, onpicture)}
+              {captureNote}
               onsingle={() => (printMode = 'view')}
               picker={mapPicker}
               tools={publishTools}
@@ -1143,11 +1189,20 @@
           <div class="count-row">
             <p class="hint count">{visible.length} of {points.length} shown</p>
           </div>
-          {#if printOpen && offCount > 0}
-            <p class="hint">
-              {offCount} switched off.
-              <button class="link" onclick={() => offPage.clear()}>Turn all on</button>
-            </p>
+          {#if printOpen && plottable.length > 0}
+            <div class="page-tools">
+              <button disabled={offCount === 0} onclick={() => offPage.clear()}>Select all</button>
+              <button disabled={offCount === plottable.length} onclick={() => plottable.forEach((p) => offPage.add(p.id))}
+                >Deselect all</button
+              >
+              {#if offCount > 0}<span class="hint">{offCount} switched off.</span>{/if}
+            </div>
+            {#if !fixtures}
+              <label class="picture-size">
+                Thumbnail size
+                <input type="range" min={PICTURE.min} max={PICTURE.max} step={PICTURE.step} bind:value={pictureSize} />
+              </label>
+            {/if}
           {/if}
         </header>
         <!-- Outside the header, which scrolls: the selected photo is whole on screen in a small window. -->
@@ -1185,6 +1240,7 @@
             }}
             label={listName}
             pictures={!fixtures}
+            pictureSize={printOpen ? pictureSize : undefined}
             off={printOpen ? offPage : undefined}
             ontoggle={printOpen ? (id) => (offPage.has(id) ? offPage.delete(id) : offPage.add(id)) : undefined}
           />
@@ -1239,9 +1295,10 @@
       />
     {/if}
 
-    {#if screen === 'photos'}
-      <div class="photos-screen">
+    {#if photosOpened || screen === 'photos'}
+      <div class="photos-screen" class:hidden={screen !== 'photos'}>
         <PhotosScreen
+          active={screen === 'photos'}
           {points}
           {groups}
           {flagged}
@@ -1267,8 +1324,8 @@
             <RemoveNote note={removeNote} problem={reloadProblem} onretry={retryReload} ondismiss={() => (removeNote = null)} />
           {/snippet}
         </PhotosScreen>
-        {@render jobPanels()}
-        {#if openError || error}
+        {#if screen === 'photos'}{@render jobPanels()}{/if}
+        {#if screen === 'photos' && (openError || error)}
           <div class="error" role="alert">
             <span>{openError ?? error}</span>
             {#if !openError}
@@ -1383,25 +1440,35 @@
     padding: var(--space-card-gap);
     height: 100%;
   }
-  /* The live map fills its card, or in the Publish view the page's map box; while Google's map is
-     captured it has the whole window, as the pictures need. */
+  /* The live map fills its card, or in the Publish view the page's map box. */
   .map-holder {
     position: absolute;
     inset: 0;
+    /* The pins carry their own stacking order; it stays within the map, under Publish's page. */
+    isolation: isolate;
   }
-  .map-holder.capturing {
+  .capture-note {
     position: fixed;
+    /* Above the buttons under the Publish page. */
+    bottom: calc(var(--control-height) + var(--space-card-gap) * 3 + var(--space-2));
+    left: 50%;
+    transform: translateX(-50%);
     z-index: 4;
+    margin: 0;
+    max-width: 80%;
+    padding: var(--space-1) var(--space-2);
+    background: var(--color-card);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    font-size: var(--text-xs);
+    pointer-events: none;
   }
   .publishing .map-card {
     grid-area: stage;
-    border-radius: 0;
     background: var(--color-card-inset);
   }
   .publishing .list-card {
     grid-area: side;
-    border-radius: 0;
-    border-left: 1px solid var(--color-border);
   }
   .sheet {
     position: absolute;
@@ -1413,7 +1480,7 @@
     line-height: 1.2;
   }
   /* The app's own map controls and credit would sit on the page; it carries its own credit. */
-  .publishing .map-holder :global(.maplibregl-ctrl-top-left),
+  .publishing .map-holder :global(.map-controls),
   .publishing .map-holder :global(.basemap),
   .publishing .map-holder :global(.credit p:not([role='status'])) {
     display: none;
@@ -1454,8 +1521,8 @@
     flex: none;
     max-height: 30%;
     overflow: auto;
-    margin: 0;
-    padding: var(--space-2) 0 0;
+    margin: 0 calc(-1 * var(--focus-room)) calc(-1 * var(--focus-room));
+    padding: var(--space-2) var(--focus-room) var(--focus-room);
     border: none;
     border-top: 1px solid var(--color-border);
   }
@@ -1503,10 +1570,40 @@
     position: relative;
     height: 100%;
   }
-  .map-screen.hidden {
+  .map-screen.hidden,
+  .photos-screen.hidden {
     visibility: hidden;
     position: absolute;
     inset: 0;
+  }
+  .page-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .page-tools button {
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-control);
+    background: var(--color-control);
+    cursor: pointer;
+  }
+  .page-tools button:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+  .picture-size {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+  }
+  .picture-size input {
+    flex: 1;
+    min-width: 0;
   }
   .card {
     background: var(--color-card);
@@ -1646,6 +1743,8 @@
     flex: 0 1 auto;
     min-height: 0;
     overflow-y: auto;
+    margin: calc(-1 * var(--focus-room));
+    padding: var(--focus-room);
   }
   h1 {
     font-size: var(--text-lg);
@@ -1733,14 +1832,5 @@
   }
   .count {
     margin-left: auto;
-  }
-  .link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--color-accent-text);
-    font: inherit;
-    font-size: var(--text-sm);
-    cursor: pointer;
   }
 </style>

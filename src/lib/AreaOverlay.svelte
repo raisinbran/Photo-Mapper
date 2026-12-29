@@ -2,14 +2,17 @@
   import { untrack } from 'svelte';
   import type { Extent, PrintArea } from './api';
   import {
-    boxBetween,
     extentOf,
     MIN_DRAW_PX,
+    halfTurn,
     rectOf,
-    resized,
+    resizedTurned,
+    shapedBox,
+    shapeOf,
     shifted,
     type AreaHost,
     type Handle,
+    type PageSettings,
     type Pt,
     type Rect,
   } from './printAreas';
@@ -19,9 +22,11 @@
     areas,
     selectedId,
     drawing,
+    next,
     busy,
     onselect,
     onchange,
+    onturn,
     ondraw,
     oncanceldraw,
   }: {
@@ -31,10 +36,14 @@
     selectedId: number | null;
     /** Whether a drag on the map draws a new area instead of moving the map. */
     drawing: boolean;
+    /** The page a new area is for: its frame has this map window's shape. */
+    next: PageSettings;
     /** While a change is being saved, frames can't be moved. */
     busy: boolean;
     onselect: (id: number) => void;
-    onchange: (area: PrintArea, extent: Extent) => void;
+    /** `sized` says the box changed size, not just place. */
+    onchange: (area: PrintArea, extent: Extent, sized: boolean) => void;
+    onturn: (area: PrintArea, bearing: number) => void;
     ondraw: (extent: Extent) => void;
     oncanceldraw: () => void;
   } = $props();
@@ -45,19 +54,25 @@
    * the areas being read again, drawing switched, or a change being saved.
    */
   type Drag = { pointer: number; id: number; handle: Handle | 'move'; from: Pt; start: Rect; rect: Rect };
-  type Sketch = { pointer: number; from: Pt; rect: Rect };
+  type Sketch = { pointer: number; from: Pt; to: Pt };
   let drag = $state<Drag | null>(null);
   let sketch = $state<Sketch | null>(null);
+  /** A drag of the turn handle: `from` is the pointer's direction from the frame's middle. */
+  type Twist = { pointer: number; id: number; middle: Pt; from: number; start: number; bearing: number };
+  let twist = $state<Twist | null>(null);
   let layer = $state<HTMLDivElement>();
+  /** Where the pointer is while placing, so the frame to be placed follows it. */
+  let hover = $state<Pt | null>(null);
 
   function cancel() {
     drag = null;
     sketch = null;
+    twist = null;
   }
 
   /** A pointer lost or cancelled ends its own drag, never another one. */
   function lose(e: PointerEvent) {
-    if (drag?.pointer === e.pointerId || sketch?.pointer === e.pointerId) cancel();
+    if (drag?.pointer === e.pointerId || sketch?.pointer === e.pointerId || twist?.pointer === e.pointerId) cancel();
   }
 
   // Bumped on every view change so the frames follow the map.
@@ -66,12 +81,15 @@
   $effect(() => {
     if (!host) return;
     const h = host;
-    const update = () => {
-      cancel();
-      tick++;
-      level = h.level();
-    };
-    untrack(update);
+    // Untracked: the map calls this at once from inside whatever effect moved it, and reading
+    // `tick` there would tie that effect to the redraw it causes, round and round.
+    const update = () =>
+      untrack(() => {
+        cancel();
+        tick++;
+        level = h.level();
+      });
+    update();
     return h.onview(update);
   });
 
@@ -81,10 +99,11 @@
     void drawing;
     void busy;
     untrack(cancel);
+    untrack(() => (hover = null));
   });
 
   /** A new drag starts only with no other under way, on a settled map, with nothing being saved. */
-  const canStart = (e: PointerEvent) => e.button === 0 && !drag && !sketch && !busy && !!host && !host.moving();
+  const canStart = (e: PointerEvent) => e.button === 0 && !drag && !sketch && !twist && !busy && !!host && !host.moving();
 
   const rects = $derived.by(() => {
     void tick;
@@ -113,7 +132,15 @@
     const p = point(e);
     const dx = p.x - drag.from.x;
     const dy = p.y - drag.from.y;
-    drag.rect = drag.handle === 'move' ? shifted(drag.start, dx, dy) : resized(drag.start, drag.handle, dx, dy);
+    const turn = areas.find((x) => x.id === drag!.id)?.bearing ?? 0;
+    drag.rect =
+      drag.handle === 'move' ? shifted(drag.start, dx, dy) : resizedTurned(drag.start, drag.handle, dx, dy, turn, MIN_DRAW_PX, ratioOf(drag.id));
+  }
+
+  /** The shape an area's page gives it, which resizing keeps. */
+  function ratioOf(id: number): number | undefined {
+    const a = areas.find((x) => x.id === id);
+    return a && shapeOf(a);
   }
 
   /** Ends only the drag this pointer started, and saves the box where the pointer was let go. */
@@ -125,7 +152,7 @@
     if (!host) return;
     const a = areas.find((x) => x.id === d.id);
     const same = d.rect.x === d.start.x && d.rect.y === d.start.y && d.rect.w === d.start.w && d.rect.h === d.start.h;
-    if (a && !same) onchange(a, extentOf(d.rect, host));
+    if (a && !same) onchange(a, extentOf(d.rect, host), d.handle !== 'move');
   }
 
   /**
@@ -140,29 +167,88 @@
       ArrowUp: [0, -step],
       ArrowDown: [0, step],
     };
+    if ((e.key === '[' || e.key === ']') && !busy && !drag && !sketch && !twist) {
+      e.preventDefault();
+      onselect(a.id);
+      onturn(a, halfTurn(a.bearing + (e.key === '[' ? -TURN_STEP : TURN_STEP)));
+      return;
+    }
     const d = by[e.key];
     const r = rects.get(a.id);
     if (!d || !r || !host || busy || drag || sketch || host.moving()) return;
     e.preventDefault();
     onselect(a.id);
     if (e.altKey) {
-      if (a.scale !== null) return;
-      onchange(a, extentOf(resized(r, 'se', d[0], d[1]), host));
+      const ratio = shapeOf(a);
+      onchange(a, extentOf(resizedTurned(r, 'se', d[0] || d[1] * ratio, d[1] || d[0] / ratio, a.bearing, MIN_DRAW_PX, ratio), host), true);
     } else {
-      onchange(a, extentOf(shifted(r, d[0], d[1]), host));
+      onchange(a, extentOf(shifted(r, d[0], d[1]), host), false);
     }
   }
+
+  /** Which way the pointer is from `middle`, in degrees clockwise. */
+  const direction = (p: Pt, middle: Pt) => (Math.atan2(p.y - middle.y, p.x - middle.x) * 180) / Math.PI;
+
+  function grabTurn(e: PointerEvent, a: PrintArea) {
+    const r = rects.get(a.id);
+    if (!canStart(e) || !r) return;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    const middle = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    twist = { pointer: e.pointerId, id: a.id, middle, from: direction(point(e), middle), start: a.bearing, bearing: a.bearing };
+  }
+
+  /** Follows the turn in whole degrees; Shift holds it to steps. */
+  function followTurn(e: PointerEvent) {
+    if (!twist || e.pointerId !== twist.pointer) return;
+    const by = direction(point(e), twist.middle) - twist.from;
+    if (by === 0) return;
+    const to = twist.start + by;
+    twist.bearing = halfTurn(e.shiftKey ? Math.round(to / TURN_STEP) * TURN_STEP : Math.round(to));
+  }
+
+  function releaseTurn(e: PointerEvent) {
+    if (!twist || e.pointerId !== twist.pointer) return;
+    followTurn(e);
+    const t = twist;
+    twist = null;
+    const a = areas.find((x) => x.id === t.id);
+    if (a && t.bearing !== t.start) onturn(a, t.bearing);
+  }
+
+  /** The frame a click would place: the page's shape across two fifths of the view. */
+  function ghost(p: Pt): Rect | null {
+    if (!layer) return null;
+    const ratio = shapeOf(next);
+    const view = layer.getBoundingClientRect();
+    const w = 0.4 * Math.min(view.width, view.height * ratio) || 200;
+    return { x: p.x - w / 2, y: p.y - w / ratio / 2, w, h: w / ratio };
+  }
+
+  /** A short drag places the frame under the pointer; a longer one sizes it, upright or wide as dragged. */
+  function placed(s: Sketch): Rect | null {
+    const [w, h] = [Math.abs(s.to.x - s.from.x), Math.abs(s.to.y - s.from.y)];
+    if (w < MIN_DRAW_PX && h < MIN_DRAW_PX) return ghost(s.to);
+    return shapedBox(s.from, s.to, shapeOf({ ...next, landscape: w >= h }));
+  }
+
+  const preview = $derived.by(() => {
+    void tick;
+    if (sketch) return placed(sketch);
+    return hover ? ghost(hover) : null;
+  });
 
   function startSketch(e: PointerEvent) {
     if (!canStart(e)) return;
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     const p = point(e);
-    sketch = { pointer: e.pointerId, from: p, rect: { ...p, w: 0, h: 0 } };
+    sketch = { pointer: e.pointerId, from: p, to: p };
   }
 
   function growSketch(e: PointerEvent) {
-    if (sketch && e.pointerId === sketch.pointer) sketch.rect = boxBetween(sketch.from, point(e));
+    if (sketch && e.pointerId === sketch.pointer) sketch.to = point(e);
+    else if (!sketch) hover = point(e);
   }
 
   function endSketch(e: PointerEvent) {
@@ -170,19 +256,30 @@
     growSketch(e);
     const s = sketch;
     sketch = null;
-    if (!s || !host) return;
-    if (s.rect.w < MIN_DRAW_PX || s.rect.h < MIN_DRAW_PX) return;
-    ondraw(extentOf(s.rect, host));
+    const r = host && placed(s);
+    if (!host || !r) return;
+    ondraw(extentOf(r, host));
   }
 
   function onkey(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
-    if (sketch || drag) cancel();
+    if (sketch || drag || twist) cancel();
     else if (drawing) oncanceldraw();
   }
 
-  const HANDLES: Handle[] = ['nw', 'ne', 'sw', 'se'];
-  const style = (r: Rect) => `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`;
+  const HANDLES: Handle[] = ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w'];
+  const EDGES = [['top', 'n'], ['right', 'e'], ['bottom', 's'], ['left', 'w']] as const;
+
+  /** The wheel over a frame zooms the map under it, as it does everywhere else. */
+  function wheel(e: WheelEvent) {
+    const canvas = document.elementsFromPoint?.(e.clientX, e.clientY).find((el) => el.classList.contains('maplibregl-canvas'));
+    if (!canvas) return;
+    e.preventDefault();
+    canvas.dispatchEvent(new WheelEvent('wheel', e));
+  }
+  const TURN_STEP = 5;
+  const style = (r: Rect, turn = 0) =>
+    `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px${turn ? `;transform:rotate(${turn}deg)` : ''}`;
 </script>
 
 <svelte:window onkeydown={onkey} />
@@ -201,16 +298,23 @@
           class="frame"
           class:chosen={a.id === selectedId}
           class:left-out={!a.included}
-          style={style(r)}
+          style={style(r, twist?.id === a.id ? twist.bearing : a.bearing)}
         >
-          {#each ['top', 'right', 'bottom', 'left'] as edge (edge)}
-            <div class="edge {edge}" role="presentation" onpointerdown={(e) => grab(e, a, 'move')} onpointermove={follow} onpointerup={release} onpointercancel={lose}
-              onlostpointercapture={lose}></div>
+          <!-- The chosen area works as a crop box does: drag inside to move it, its
+               edges and corners to resize it. -->
+          {#if a.id === selectedId}
+            <div class="inside" role="presentation" onpointerdown={(e) => grab(e, a, 'move')} onpointermove={follow} onpointerup={release} onpointercancel={lose}
+              onlostpointercapture={lose} onwheel={wheel}></div>
+          {/if}
+          {#each EDGES as [edge, side] (edge)}
+            {@const sizes = a.id === selectedId}
+            <div class="edge {edge}" class:sizes role="presentation" onpointerdown={(e) => grab(e, a, sizes ? side : 'move')} onpointermove={follow} onpointerup={release} onpointercancel={lose}
+              onlostpointercapture={lose} onwheel={wheel}></div>
           {/each}
           <button
             class="tag"
             aria-pressed={a.id === selectedId}
-            aria-label={`Area ${i + 1}, ${a.name}${a.included ? '' : ', left out'}. Arrow keys move it${a.scale === null ? '; Alt with arrow keys resizes it' : ''}.`}
+            aria-label={`Area ${i + 1}, ${a.name}${a.included ? '' : ', left out'}. Arrow keys move it; Alt with arrow keys resizes it; [ and ] turn it.`}
             onpointerdown={(e) => grab(e, a, 'move')}
             onpointermove={follow}
             onpointerup={release}
@@ -221,7 +325,20 @@
           >
             {i + 1}. {a.name}
           </button>
-          {#if a.id === selectedId && a.scale === null}
+          {#if a.id === selectedId}
+            <div
+              class="turn"
+              role="presentation"
+              aria-hidden="true"
+              title="Drag to turn; hold Shift for 5° steps"
+              onpointerdown={(e) => grabTurn(e, a)}
+              onpointermove={followTurn}
+              onpointerup={releaseTurn}
+              onpointercancel={lose}
+              onlostpointercapture={lose}
+            ></div>
+          {/if}
+          {#if a.id === selectedId}
             {#each HANDLES as h (h)}
               <div
                 class="handle {h}"
@@ -247,9 +364,10 @@
         onpointerup={endSketch}
         onpointercancel={lose}
         onlostpointercapture={lose}
+        onpointerleave={() => (hover = null)}
       >
-        {#if sketch}
-          <div class="frame chosen sketch" style={style(sketch.rect)}></div>
+        {#if preview}
+          <div class="frame chosen sketch" style={style(preview)}></div>
         {/if}
       </div>
     {/if}
@@ -281,6 +399,20 @@
     position: absolute;
     pointer-events: auto;
     cursor: move;
+  }
+  .inside {
+    position: absolute;
+    inset: 0;
+    pointer-events: auto;
+    cursor: move;
+  }
+  .edge.top.sizes,
+  .edge.bottom.sizes {
+    cursor: ns-resize;
+  }
+  .edge.left.sizes,
+  .edge.right.sizes {
+    cursor: ew-resize;
   }
   .edge.top,
   .edge.bottom {
@@ -332,6 +464,19 @@
     outline: 2px solid var(--color-focus);
     outline-offset: 2px;
   }
+  .turn {
+    position: absolute;
+    left: 50%;
+    top: -30px;
+    width: 14px;
+    height: 14px;
+    margin-left: -7px;
+    border: 2px solid var(--color-accent);
+    border-radius: 50%;
+    background: var(--color-surface-raised);
+    pointer-events: auto;
+    cursor: grab;
+  }
   .handle {
     position: absolute;
     width: 12px;
@@ -339,6 +484,28 @@
     border: 2px solid var(--color-accent);
     background: var(--color-surface-raised);
     pointer-events: auto;
+  }
+  .handle.n,
+  .handle.s {
+    left: calc(50% - 8px);
+    cursor: ns-resize;
+  }
+  .handle.n {
+    top: -8px;
+  }
+  .handle.s {
+    bottom: -8px;
+  }
+  .handle.e,
+  .handle.w {
+    top: calc(50% - 8px);
+    cursor: ew-resize;
+  }
+  .handle.e {
+    right: -8px;
+  }
+  .handle.w {
+    left: -8px;
   }
   .handle.nw {
     left: -8px;

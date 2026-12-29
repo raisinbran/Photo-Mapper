@@ -4,11 +4,9 @@
   import {
     canSavePreview,
     captureKey,
-    checkPagesLine,
     inTurn,
     MARGINS,
     pageKey,
-    PAPERS,
     PREVIEW_DELAY_MS,
     PREVIEW_FAILED,
     PRINT_TEXT_MAX,
@@ -20,6 +18,11 @@
   } from './printJob';
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
+  import PageItemsFields from './PageItemsFields.svelte';
+  import { PAUSED } from './googleCapture';
+  import JobProgressRow from './JobProgressRow.svelte';
+  import { captureProgress, nextProgress, pagesProgress, type JobProgress } from './jobProgress';
+  import PaperPicker from './PaperPicker.svelte';
   import type { PrintableMap } from './online';
   import { boxStyle, type PageLayout } from './publishView';
 
@@ -31,6 +34,7 @@
     planPrints = $bindable(),
     request,
     before,
+    captureNote = null,
     onareas,
     ondismiss,
     layout = null,
@@ -57,7 +61,9 @@
      * Work done before the page is made, such as capturing Google's map (which it then names in
      * the request); throws why it failed. A `draft` takes fewer pictures.
      */
-    before?: (r: PrintRequest, draft: boolean) => Promise<void>;
+    before?: (r: PrintRequest, draft: boolean, onpicture: (done: number, total: number) => void) => Promise<void>;
+    /** What is being captured of Google's map, which leaving Publish stops; null when nothing is. */
+    captureNote?: string | null;
     /** Switches to printing several saved areas into one file. */
     onareas: () => void;
     ondismiss: () => void;
@@ -84,6 +90,9 @@
   /** The preview is not (yet) of the settings and the map as they are now. */
   let stale = $state(true);
   let making = $state(false);
+  /** The page being composed: how far it is, and since when. */
+  let job = $state.raw<{ startedAt: number; progress: JobProgress | null } | null>(null);
+  const capturing = $derived(captureNote !== null);
   let saved = $state.raw<PrintSaved | null>(null);
   /** Why there is no page for the settings and the map as they are now. */
   let error = $state<string | null>(null);
@@ -96,8 +105,8 @@
   /** The request the preview was made from. */
   let made: PrintRequest | null = null;
   /**
-   * The request that failed last. It is made again only when the person asks: a capture moves the
-   * map and puts it back, which would otherwise start the same failing capture over and over.
+   * The request that failed last. It is made again only when the person asks, so the same failing
+   * capture does not start over and over.
    */
   let failed: PrintRequest | null = null;
   let failedWhy = '';
@@ -113,6 +122,12 @@
     clearTimeout(timer);
   });
 
+  /** Whether `now` shows another view than `page` does. */
+  function moved(now: PrintRequest, page: PrintRequest) {
+    const r = steady(now, page);
+    return r.extent !== page.extent || r.bearing !== page.bearing;
+  }
+
   // The preview is an SVG drawn from the PDF itself; an <img> shows it without running anything in it.
   $effect(() => {
     if (!preview) return;
@@ -127,30 +142,51 @@
 
   $effect(() => {
     const now = request();
-    offView = made !== null && typeof now !== 'string' && steady(now, made).extent !== made.extent;
+    offView = made !== null && typeof now !== 'string' && moved(now, made);
     stale = true;
     clearTimeout(timer);
     timer = setTimeout(update, opened ? PREVIEW_DELAY_MS : 0);
     opened = true;
   });
 
-  /** Composes the page for `r`, taking pictures of Google's map only when those held don't fit. */
+  /**
+   * Composes the page for `r`, taking pictures of Google's map only when those held don't fit. A
+   * preview's pictures show a little more than its page, so they often fit after a small move;
+   * native code knows whether they do.
+   */
   async function compose(r: PrintRequest, draft: boolean): Promise<PrintPreview> {
     const key = captureKey(r);
-    if (r.imagery && captured?.key === key && (draft || !captured.draft)) {
-      r.imagery.capture = captured.id;
-    } else if (before) {
-      captured = null;
-      const focused = document.activeElement;
-      await before(r, draft);
-      if (r.imagery?.capture != null) {
-        captured = { key, id: r.imagery.capture, draft };
-        // The capture hid this panel, which took the focus from the control in use.
-        await tick();
-        if (focused instanceof HTMLElement && panel?.contains(focused)) focused.focus();
+    const begin = () => (job = { startedAt: Date.now(), progress: null });
+    const report = (p: JobProgress) => {
+      if (job) job = { ...job, progress: nextProgress(job.progress, p) };
+    };
+    let pictured = false;
+    const make = () => api.preparePrint(r, (p) => report(pagesProgress(p, pictured, true)));
+    begin();
+    try {
+      if (draft && r.imagery && captured?.draft && captured.key !== key) {
+        r.imagery.capture = captured.id;
+        try {
+          return await make();
+        } catch {
+          // Moved too far: new pictures, below. Any other reason is met again there, and said.
+          begin();
+        }
       }
+      if (r.imagery && captured?.key === key && (draft || !captured.draft)) {
+        r.imagery.capture = captured.id;
+      } else if (before) {
+        captured = null;
+        await before(r, draft, (done, total) => {
+          pictured = true;
+          report(captureProgress(done, total));
+        });
+        if (r.imagery?.capture != null) captured = { key, id: r.imagery.capture, draft };
+      }
+      return await make();
+    } finally {
+      job = null;
     }
-    return api.preparePrint(r);
   }
 
   /** Makes the preview again if the page has changed; a change meanwhile is picked up after. */
@@ -174,6 +210,8 @@
         const r = steady(now, made);
         const key = pageKey(r);
         if (!preview || !made || pageKey(made) !== key) {
+          // The panel stays in view during a capture, so an earlier complaint must not.
+          error = null;
           try {
             const p = await compose(r, true);
             if (closed) return;
@@ -188,7 +226,7 @@
         }
         error = null;
         const after = request();
-        offView = typeof after !== 'string' && steady(after, r).extent !== r.extent;
+        offView = typeof after !== 'string' && moved(after, r);
         stale = typeof after === 'string' || pageKey(steady(after, r)) !== key;
       });
     } finally {
@@ -288,7 +326,7 @@
     {#if stage === 'done'}
       <button class="btn primary" onclick={ondismiss}>Dismiss</button>
     {:else}
-      <button class="btn" onclick={ondismiss} disabled={busy}>Cancel</button>
+      <button class="btn" onclick={ondismiss} disabled={busy && !capturing}>Cancel</button>
       <button class="btn primary" onclick={save} disabled={!canSave}>Save PDF…</button>
     {/if}
   </header>
@@ -308,14 +346,7 @@
         <span>Subtitle</span>
         <input type="text" maxlength={PRINT_TEXT_MAX} bind:value={settings.subtitle} placeholder="Optional" disabled={busy} />
       </label>
-      <label class="field">
-        <span>Paper</span>
-        <select bind:value={settings.paper} disabled={busy}>
-          {#each PAPERS as p (p.value)}
-            <option value={p.value}>{p.label}</option>
-          {/each}
-        </select>
-      </label>
+      <PaperPicker value={settings.paper} onchange={(paper) => (settings.paper = paper)} disabled={busy} />
       <label class="field">
         <span>Margins</span>
         <select bind:value={settings.margin} disabled={busy}>
@@ -335,21 +366,19 @@
           Portrait
         </label>
       </fieldset>
+      <PageItemsFields bind:items={settings.items} disabled={busy} />
       {@render picker?.()}
       <ImageryOption {map} bind:use={imagery} bind:planPrints disabled={busy} />
       {#if error ?? (image === 'failed' && preview)}
         <p class="error" role="alert">{error ?? PREVIEW_FAILED}</p>
         <button class="btn" onclick={retry} disabled={busy || making}>Try again</button>
       {/if}
-      {#if preview && checkPagesLine(preview.checkPages)}
-        <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
-      {/if}
       {#if saveError}
         <p class="error" role="alert">{saveError}</p>
       {/if}
     {/if}
   </div>
-  <div class="pub-stage" aria-busy={error === null && (stale || making)}>
+  <div class="pub-stage" aria-busy={error === null && (stale || making || job !== null)}>
     {#if imageUrl && preview}
       <img
         class="page"
@@ -361,8 +390,19 @@
         onerror={() => (image = 'failed')}
       />
     {/if}
-    {#if stage !== 'done' && error === null && (stale || making)}
-      <span class="pub-updating">Updating…</span>
+    {#if stage !== 'done' && error === null && (stale || making || job)}
+      <div class="pub-updating">
+        {#key job?.startedAt}
+          <JobProgressRow
+            name="Updating"
+            waiting="Updating…"
+            progress={job?.progress ?? null}
+            startedAt={job?.startedAt ?? null}
+            detail={captureNote}
+            paused={captureNote === PAUSED}
+          />
+        {/key}
+      </div>
     {/if}
     {#if stage !== 'done'}
       <div class="pub-tools">{@render tools?.()}</div>

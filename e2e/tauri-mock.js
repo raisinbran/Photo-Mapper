@@ -32,24 +32,50 @@
     report_metrics: () => null,
     // As the app: a setting never saved means every online map is allowed.
     online_maps: () => opts.onlineMaps || 'all',
-    online_tile: () => PNG.slice(0),
+    // 'coast' stands in for USGS off a shore: see-through everywhere but the zoom 8 world picture, which is blue.
+    online_tile: ({ source, z }) => {
+      if (opts.tiles !== 'coast') return PNG.slice(0);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 256;
+      const ink = canvas.getContext('2d');
+      if (source === 'usgs' && z === 8) {
+        ink.fillStyle = '#0000ff';
+        ink.fillRect(0, 0, 256, 256);
+      }
+      return new Promise((done) => canvas.toBlob((blob) => done(blob.arrayBuffer()), 'image/png'));
+    },
     custom_imagery: () => null,
     map_keys: () => ({ esri: false, maptiler: false }),
     restore_state: () => ({ staged: null, applied: null }),
     list_roots: () => [],
     list_drawings: () => opts.drawings || [],
     list_known_crs: () => [],
-    list_groups: () => [],
+    list_groups: () => opts.groups || [],
     list_print_sets: () => opts.printSets || [],
+    save_print_set_view: () => null,
+    set_print_set_project: ({ id, project }) => void ((opts.printSets || []).find((s) => s.id === id).project = project),
+    print_logo: () => null,
     prepare_print: ({ request }) => {
       const [w, h] = request.landscape ? [792, 612] : [612, 792];
       return {
         token: calls.filter((c) => c.cmd === 'prepare_print').length,
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="#fff"/><rect x="36" y="80" width="${w - 72}" height="${h - 150}" fill="#dde6ea" stroke="#333"/><text x="36" y="60" font-size="20">${request.title}</text></svg>`,
         widthPt: w, heightPt: h, summary: { photos: request.photos.length, paths: 0, mapBox: [0, 0, 1, 1], scaleBarM: 100 },
-        suggestedName: 'map.pdf', bytes: 2048, pages: 1, checkPages: [],
+        suggestedName: 'map.pdf', bytes: 2048, pages: 1,
       };
     },
+    // The test drives it through window.__pm.making: report() sends progress, finish() answers.
+    prepare_publish: ({ request, progress }) =>
+      new Promise((resolve) => {
+        let index = 0;
+        window.__pm.making = {
+          report: (message) => callbacks[progress.id]({ index: index++, message }),
+          finish: () => {
+            const pages = request.areas.length + (request.keyPage ? 1 : 0);
+            resolve({ ...answers.prepare_print({ request: { landscape: true, title: request.title, photos: request.photos } }), pages });
+          },
+        };
+      }),
     save_print: () => ({ fileName: 'map.pdf', bytes: 2048, replaced: false, tempLeft: null }),
     // The test sets window.__pm.googlePages to the pages a print over Google's map is captured for.
     plan_google_print: ({ request }) => ({
@@ -57,9 +83,13 @@
       pages: window.__pm.googlePages,
       usable: [0, 0, request.frame.map[2], request.frame.map[3]],
     }),
+    // window.__pm.googleShowMs makes each picture slow, so a test can act during a capture.
+    show_google_view: () => new Promise((r) => setTimeout(() => r('ready'), window.__pm.googleShowMs || 0)),
     capture_google_view: () => true,
+    end_google_print: () => null,
     thumbnail: () =>
       opts.thumbnailDelayMs ? new Promise((r) => setTimeout(() => r(PNG.slice(0)), opts.thumbnailDelayMs)) : PNG.slice(0),
+    photo_view: () => PNG.slice(0),
     export_preview: ({ ids }) => ({ total: ids.length, conflicts: opts.exportConflicts || [], sharedNames: 0 }),
     export_photos: ({ ids, progress }) => {
       const send = callbacks[progress.id];

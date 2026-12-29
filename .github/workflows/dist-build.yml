@@ -19,6 +19,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
+      - run: python3 tools/build_dwg_converter.py
       - run: npx tauri build --bundles app -- --locked
       - name: Verify signature and archive
         run: |
@@ -42,6 +43,12 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
+      - name: Build the DWG converter
+        shell: cmd
+        run: |
+          set MSYSTEM=MINGW64
+          set CHERE_INVOKING=1
+          C:\msys64\usr\bin\bash -lc "pacman -S --needed --noconfirm make mingw-w64-x86_64-gcc mingw-w64-x86_64-python && python tools/build_dwg_converter.py"
       - run: npx tauri build --no-bundle -- --locked
       - name: Hash
         shell: pwsh
@@ -52,5 +59,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: photo-mapper-windows-x64
-          path: src-tauri/target/release/photo-mapper.exe
+          path: |
+            src-tauri/target/release/photo-mapper.exe
+            src-tauri/target/release/converter
           retention-days: 3

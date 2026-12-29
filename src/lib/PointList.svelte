@@ -20,8 +20,10 @@
     /** Photos switched off the page; given with `ontoggle` while publishing. */
     off?: SvelteSet<number>;
     ontoggle?: (id: number) => void;
+    /** The pictures' side in pixels; rows grow with them. */
+    pictureSize?: number;
   };
-  let { items, flagged, selectedId, onselect, onactivate, label, pictures = false, off, ontoggle }: Props = $props();
+  let { items, flagged, selectedId, onselect, onactivate, label, pictures = false, off, ontoggle, pictureSize = 36 }: Props = $props();
 
   // Rows in sight and just outside it, one read at a time, taking turns with the map's pictures.
   const thumbs = new ThumbCache((id) => inBackground(() => api.thumbnail(id)), 200, 1, 40);
@@ -29,8 +31,8 @@
   /** Only a photo with a location can be on a page. */
   const switchable = (a: Point) => ontoggle !== undefined && a.lat !== null && a.lon !== null;
 
-  // Only the visible rows are in the DOM; rows have one fixed height (--list-row-height).
-  const ROW = 44;
+  // Only the visible rows are in the DOM; all rows have one height, set by the picture size.
+  const ROW = $derived(pictureSize + 8);
   const OVERSCAN = 6;
   let viewport: HTMLDivElement;
   let scrollTop = $state(0);
@@ -96,6 +98,7 @@
         class="row"
         class:selected={a.id === selectedId}
         style:top="{(first + k) * ROW}px"
+        style:height="{ROW}px"
         role="option"
         aria-selected={a.id === selectedId}
         aria-posinset={first + k + 1}
@@ -123,7 +126,7 @@
           <span class="nobox"></span>
         {/if}
         {#if pictures}
-          <RowThumb cache={thumbs} id={a.id} rev={a.rev} />
+          <RowThumb cache={thumbs} id={a.id} rev={a.rev} size={pictureSize} />
         {/if}
         <span class="text" class:dim={off?.has(a.id) && switchable(a)}>
           <span class="label">{a.label}</span>
@@ -157,7 +160,6 @@
     position: absolute;
     left: 0;
     right: 0;
-    height: var(--list-row-height);
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-control);
     display: flex;
@@ -189,6 +191,8 @@
     background: var(--color-surface-selected);
   }
   .label {
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-weight: 600;
   }
   .meta {

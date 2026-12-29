@@ -9,6 +9,23 @@ pub struct Jpeg {
     pub height: u32,
 }
 
+impl Jpeg {
+    /// The picture as a page holds it, or `None` when the bytes are not a colour JPEG.
+    pub fn from_bytes(bytes: Vec<u8>) -> Option<Jpeg> {
+        let decoder =
+            image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes.as_slice())).ok()?;
+        if image::ImageDecoder::color_type(&decoder) != image::ColorType::Rgb8 {
+            return None;
+        }
+        let (width, height) = image::ImageDecoder::dimensions(&decoder);
+        Some(Jpeg {
+            bytes,
+            width,
+            height,
+        })
+    }
+}
+
 /// Builds one page's content stream in PDF points (72 per inch, origin at the bottom left).
 #[derive(Default, Clone)]
 pub(crate) struct Canvas {
@@ -32,23 +49,49 @@ fn num(v: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+/// How solid a see-through fill is: a little clearer than the on-screen credit's 75% (owner
+/// rule, 2026-12-25).
+pub(crate) const SEE_THROUGH_ALPHA: f64 = 0.65;
+pub(crate) const SEE_THROUGH_OP: &str = "/See gs";
+
 impl Canvas {
     /// Size of the content stream so far, in bytes.
     pub(crate) fn byte_len(&self) -> usize {
         self.ops.len() + self.images.iter().map(|i| i.bytes.len()).sum::<usize>()
     }
+    /// Draws `image` as `size` (width, height) points centred on `centre`, turned `degrees`
+    /// counterclockwise.
+    pub(crate) fn image_turned(
+        &mut self,
+        image: Jpeg,
+        centre: [f64; 2],
+        [w, h]: [f64; 2],
+        degrees: f64,
+    ) {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (a, b, c, d) = (w * cos, w * sin, -h * sin, h * cos);
+        self.place(
+            image,
+            [
+                a,
+                b,
+                c,
+                d,
+                centre[0] - (a + c) / 2.0,
+                centre[1] - (b + d) / 2.0,
+            ],
+        );
+    }
     /// Draws `image` stretched over the box at `x`, `y` (bottom left), `w` by `h` points.
     pub(crate) fn image(&mut self, image: Jpeg, x: f64, y: f64, w: f64, h: f64) {
+        self.place(image, [w, 0.0, 0.0, h, x, y]);
+    }
+    /// Draws `image` with its unit square taken to the page by `matrix`.
+    fn place(&mut self, image: Jpeg, matrix: [f64; 6]) {
         let name = self.images.len();
         self.images.push(image);
         self.save();
-        self.op(&format!(
-            "{} 0 0 {} {} {} cm",
-            num(w),
-            num(h),
-            num(x),
-            num(y)
-        ));
+        self.op(&format!("{} cm", matrix.map(num).join(" ")));
         self.op(&format!("/Im{name} Do"));
         self.restore();
     }
@@ -73,6 +116,10 @@ impl Canvas {
     pub(crate) fn fill_rgb(&mut self, c: [u8; 3]) {
         let [r, g, b] = c.map(|v| num(f64::from(v) / 255.0));
         self.op(&format!("{r} {g} {b} rg"));
+    }
+    /// Fills after this let what is under them show through, until the state is restored.
+    pub(crate) fn see_through(&mut self) {
+        self.op(SEE_THROUGH_OP);
     }
     pub(crate) fn line_width(&mut self, w: f64) {
         self.op(&format!("{} w", num(w)));
@@ -127,6 +174,19 @@ impl Canvas {
     /// Clips everything after this to the current path.
     pub(crate) fn clip(&mut self) {
         self.op("W n");
+    }
+    /// The letters' outlines alone, in the stroke colour and line width, with rounded joins.
+    pub(crate) fn text_outline(&mut self, x: f64, y: f64, size: f64, s: &str) {
+        self.op("q");
+        self.op("1 j");
+        self.op(&format!(
+            "BT /F1 {} Tf 1 Tr {} {} Td ({}) Tj 0 Tr ET",
+            num(size),
+            num(x),
+            num(y),
+            escape(s)
+        ));
+        self.op("Q");
     }
     pub(crate) fn text(&mut self, x: f64, y: f64, size: f64, s: &str) {
         self.op(&format!(
@@ -266,10 +326,15 @@ pub(crate) fn document_pages(pages: &[((f64, f64), Canvas)]) -> Vec<u8> {
         } else {
             format!(" /XObject << {} >>", xobjects.join(" "))
         };
+        let states = if canvas.ops.lines().any(|l| l == SEE_THROUGH_OP) {
+            format!(" /ExtGState << /See << /Type /ExtGState /ca {SEE_THROUGH_ALPHA} >> >>")
+        } else {
+            String::new()
+        };
         objects.push(
             format!(
                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] \
-                 /Resources << /Font << /F1 3 0 R >>{xobjects} >> /Contents {} 0 R >>",
+                 /Resources << /Font << /F1 3 0 R >>{xobjects}{states} >> /Contents {} 0 R >>",
                 num(*width),
                 num(*height),
                 id + 1

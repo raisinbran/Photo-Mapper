@@ -1,4 +1,4 @@
-// A small memory cache of photo previews for the hover card, so a second look at a photo is
+// A small memory cache of photo previews, so a second look at a photo is
 // instant. It holds object URLs, so every eviction revokes one; nothing else keeps them alive.
 
 export type Fetcher = (id: number) => Promise<ArrayBuffer>;
@@ -8,34 +8,6 @@ export class ThumbCache {
   private pending = new Map<string, Promise<string>>();
   /** Bumped by `clear`; an answer that began before it must not touch the cache. */
   private epoch = 0;
-  private foreground = 0;
-  private idleListeners = new Set<() => void>();
-
-  /**
-   * A card the person asked for (hover) is showing: automatic loading must give way to it. Call the
-   * returned function when the card goes away.
-   */
-  acquireForeground(): () => void {
-    this.foreground++;
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.foreground--;
-      if (this.foreground === 0) for (const l of [...this.idleListeners]) l();
-    };
-  }
-
-  get foregroundActive(): boolean {
-    return this.foreground > 0;
-  }
-
-  /** Called whenever the last foreground card goes away, so paused automatic loading can resume. */
-  onForegroundIdle(listener: () => void): () => void {
-    this.idleListeners.add(listener);
-    return () => this.idleListeners.delete(listener);
-  }
-
   /** Changes whenever the cache is cleared, so a caller can tell a cleared cache from a displaced read. */
   get generation(): number {
     return this.epoch;

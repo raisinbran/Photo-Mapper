@@ -49,6 +49,8 @@
     justify-content: flex-end;
     gap: var(--space-1);
     margin: 0;
+    font-size: var(--text-credit);
+    line-height: 1.3;
   }
   span {
     min-width: 0;

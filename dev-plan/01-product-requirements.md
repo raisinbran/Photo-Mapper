@@ -11,7 +11,7 @@ A user may have several hundred photographs distributed over multiple sites and 
 | R03 | Read embedded GPS and capture metadata locally. Plot valid coordinates accurately; preserve photos without usable GPS in the list and clearly identify them. |
 | R04 | Switch among supported map providers and street, satellite, terrain or hybrid layers where actually available and licensed. Do not imply every provider offers every layer. |
 | R05 | Show small photo thumbnails anchored at locations. Zooming out combines nearby photos into a thumbnail cluster with the exact count of matching photos; zooming in separates them where possible. |
-| R06 | Hovering a thumbnail immediately opens a larger local preview; clicking or keyboard interaction provides equivalent access. Cluster previews show multiple photos, not merely a marker count. |
+| R06 | Clicking a pin or keyboard interaction shows the larger local preview; a shared pin opens up into its photos. Pins open no hover popup (owner decision, 2026-12-25: "Do option A", click only, replacing the hover preview). |
 | R07 | Provide a list view of all imported photos with search, sorting and filters for geographic location, capture date and camera model. Filters apply consistently across the map and list. |
 | R08 | Create, rename and delete user-defined projects and tags; assign or remove multiple photos in a batch. A photo can belong to multiple projects without duplicating its original. |
 | R09 | Export multiple selected photos locally to a user-chosen folder, with progress, collision handling and clear failure reporting. Preserve original bytes by default. |

@@ -10,10 +10,12 @@
 //! the name never holds a partial file and nothing is replaced without the person's confirmation.
 
 use super::imagery::ImageryChoice;
+use super::progress::{self, Meter, Stage};
 use super::{
-    filled_extent, render_pages, Extent, Margin, Marker, Page, Paper, Path as ScenePath, Scene,
-    Summary,
+    filled_extent, ids_on_page, render_pages, turned_extent, Extent, Margin, Marker, Page, Paper,
+    Path as ScenePath, Scene, Summary,
 };
+use super::{Day, Items, Jpeg, PageItems, Picture, MAX_PICTURES};
 use crate::cad::{Feature, Fill};
 use crate::db::Store;
 use crate::export::{
@@ -60,11 +62,16 @@ pub struct PrintRequest {
     pub landscape: bool,
     pub margin: Margin,
     pub extent: Extent,
+    /// The compass direction at the top of the map, in degrees; the extent is turned to it.
+    #[serde(default)]
+    pub bearing: f64,
     pub photos: Vec<PhotoRef>,
     pub drawings: Vec<DrawingRef>,
     /// The online map to print under the page, or `None` for a page on white.
     #[serde(default)]
     pub imagery: Option<ImageryChoice>,
+    #[serde(default)]
+    pub items: PageItems,
 }
 
 /// The pages of a file, frozen from the library but not yet drawn, so map imagery can be added
@@ -81,16 +88,80 @@ pub struct Draft {
 }
 
 impl Draft {
+    /// The ids of the photos each page could show, once each, in page order. The page that shows
+    /// where the sheets are keeps plain dots, so it has none.
+    fn page_photos(&self) -> Vec<Vec<i64>> {
+        self.scenes
+            .iter()
+            .map(|scene| {
+                if scene.items.plain_dots {
+                    return Vec::new();
+                }
+                match &self.content {
+                    Some(c) => {
+                        ids_on_page(scene, &c.near(&turned_extent(scene.extent, scene.bearing)))
+                    }
+                    None => ids_on_page(scene, &scene.photos),
+                }
+            })
+            .collect()
+    }
+
+    /// Every photo a page could show, once each.
+    pub fn photo_ids(&self) -> Vec<i64> {
+        let mut ids: Vec<i64> = self.page_photos().into_iter().flatten().collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    /// Gives every page the photos' `names`, and their pictures from `picture` for the pages that
+    /// can carry them: a page with more photos is numbered, so its pictures are never read.
+    pub fn set_pictures(
+        &mut self,
+        names: Vec<(i64, String)>,
+        picture: impl Fn(i64) -> Option<Jpeg>,
+    ) {
+        let shown: HashSet<i64> = self
+            .page_photos()
+            .into_iter()
+            .filter(|p| p.len() <= MAX_PICTURES)
+            .flatten()
+            .collect();
+        let pictures: HashMap<i64, Picture> = names
+            .into_iter()
+            .map(|(id, name)| {
+                let jpeg = shown.contains(&id).then(|| picture(id)).flatten();
+                (id, Picture { jpeg, name })
+            })
+            .collect();
+        let pictures = std::sync::Arc::new(pictures);
+        for scene in &mut self.scenes {
+            scene.items.pictures = Some(pictures.clone());
+        }
+    }
+
     /// Draws every page into one file.
     pub fn render(self) -> Result<Prepared, String> {
+        self.render_with(&Meter::silent())
+    }
+
+    /// As `render`, counting each page on `meter` once it is drawn.
+    pub fn render_with(self, meter: &Meter) -> Result<Prepared, String> {
         let content = self.content;
+        // A page's scene is asked for once the page before it is drawn.
+        let mut drawn = 0;
         let pages = self.scenes.into_iter().map(|mut scene| {
+            meter.did(drawn);
+            drawn = progress::PAGE;
             if let Some(c) = &content {
                 c.fill(&mut scene);
             }
             scene
         });
+        meter.begin(Stage::Pages);
         let (pdf, summaries) = render_pages(pages).map_err(|e| e.to_string())?;
+        meter.did(progress::PAGE);
         Ok(Prepared {
             pdf,
             summaries,
@@ -158,11 +229,20 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         .unchecked_transaction()
         .map_err(|e| e.to_string())?;
     let (photos, drawings) = freeze_content(store, &request.photos, &request.drawings, budget)?;
+    let items = freeze_items(store, &request.items, &photos)?;
     let page = Page {
         paper: request.paper,
         landscape: request.landscape,
         margin_pt: request.margin.pt(),
     };
+    // Google's map is a page of its own that only moves and scales.
+    let google = request
+        .imagery
+        .as_ref()
+        .is_some_and(|c| c.source.starts_with("google"));
+    if google && request.bearing != 0.0 {
+        return Err("Google's map can't be turned. Turn north up, or pick another map.".into());
+    }
     Ok(Scene {
         title: request.title.clone(),
         subtitle: request.subtitle.clone(),
@@ -170,12 +250,34 @@ fn freeze(store: &Store, request: &PrintRequest, budget: Budget) -> Result<Scene
         page,
         // The map's view, with more map around it to fill the page's map box.
         extent: filled_extent(request.extent, page),
+        bearing: request.bearing,
         photos,
         drawings,
         backdrop: None,
         map_credit: None,
         outlines: Vec::new(),
+        items,
     })
+}
+
+/// The page's extras, with the day each photo was taken where the date range is asked for.
+pub(super) fn freeze_items(
+    store: &Store,
+    asked: &PageItems,
+    photos: &[Marker],
+) -> Result<Items, String> {
+    let days = if asked.date_range {
+        let ids: Vec<i64> = photos.iter().map(|p| p.id).collect();
+        store
+            .photo_walls(&ids)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter_map(|(id, wall)| Some((id, Day::parse(&wall)?)))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    Items::new(asked, days)
 }
 
 /// The requested photos and drawings as the library holds them now. Call it inside a read
@@ -725,6 +827,7 @@ pub(crate) mod tests {
             paper: Paper::Letter,
             landscape: true,
             margin: Margin::In050,
+            bearing: 0.0,
             extent: Extent {
                 west: -73.91,
                 south: 40.69,
@@ -737,6 +840,7 @@ pub(crate) mod tests {
                 id: drawing,
                 display: display(s, drawing),
             }],
+            items: Default::default(),
         }
     }
 
@@ -756,6 +860,60 @@ pub(crate) mod tests {
         );
         let with_path = json.replace(r#""title":"T""#, r#""title":"T","path":"/tmp/x.pdf""#);
         assert!(serde_json::from_str::<PrintRequest>(&with_path).is_err());
+    }
+
+    #[test]
+    fn pictures_and_names_are_put_on_the_page_and_a_crowded_page_reads_none() {
+        let dir = Scratch::new("job-pictures");
+        let (s, ids, drawing) = library(&dir);
+        let mut draft = draft(&s, &request(&s, &ids[..2], drawing)).unwrap();
+        let wanted = draft.photo_ids();
+        assert_eq!(wanted.len(), 2);
+        let names = s.photo_names(&wanted).unwrap();
+        assert!(names.iter().all(|(_, n)| !n.contains('/') && !n.is_empty()));
+        let jpeg = Jpeg::from_bytes(
+            super::super::imagery::encode(&image::RgbImage::new(32, 24))
+                .unwrap()
+                .bytes,
+        )
+        .unwrap();
+        assert_eq!((jpeg.width, jpeg.height), (32, 24));
+        let asked = std::cell::Cell::new(0);
+        draft.set_pictures(names.clone(), |_| {
+            asked.set(asked.get() + 1);
+            Some(jpeg.clone())
+        });
+        assert_eq!(asked.get(), 2);
+        let pdf = draft.clone().render().unwrap().pdf;
+        let svg = crate::print::preview::preview(&pdf).unwrap().svg;
+        assert_eq!(svg.matches("<image ").count(), 2);
+
+        let crowded: Vec<Marker> = (0..=MAX_PICTURES as i64)
+            .map(|i| Marker {
+                id: 1000 + i,
+                lon: -73.9,
+                lat: 40.7,
+            })
+            .collect();
+        draft.scenes[0].photos = crowded;
+        draft.set_pictures(names, |_| panic!("a numbered page reads no pictures"));
+        let made = draft.render().unwrap();
+        assert!(made.summaries.len() > 1, "a photo key follows the map");
+    }
+
+    #[test]
+    fn only_the_photos_on_the_page_count_towards_reading_pictures() {
+        let dir = Scratch::new("print-outside-view");
+        let (s, ids, drawing) = library(&dir);
+        let mut d = draft(&s, &request(&s, &ids[..1], drawing)).unwrap();
+        // The one-page print is sent every filtered photo, far more than the page shows.
+        let away = (0..=MAX_PICTURES as i64).map(|i| Marker {
+            id: 1000 + i,
+            lon: 10.0,
+            lat: 10.0,
+        });
+        d.scenes[0].photos.extend(away);
+        assert_eq!(d.photo_ids(), [ids[0]]);
     }
 
     #[test]
@@ -992,6 +1150,7 @@ pub(crate) mod tests {
             paper: Paper::Letter,
             landscape: true,
             margin: Margin::In050,
+            bearing: 0.0,
             extent: Extent {
                 west: 179.995,
                 south: 9.995,
@@ -1004,6 +1163,7 @@ pub(crate) mod tests {
                 id,
                 display: display(&s, id),
             }],
+            items: Default::default(),
         };
         let prepared = prepare(&s, &r).unwrap();
         assert_eq!(prepared.summaries[0].paths, 3);
@@ -1275,5 +1435,19 @@ pub(crate) mod tests {
         let err = publish_with(PAGE, &dest, &steps).unwrap_err();
         assert!(err.contains("hard links"), "{err}");
         assert!(listing(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn only_the_key_page_keeps_plain_dots_not_a_sheet_with_its_area_framed() {
+        let dir = Scratch::new("publish-framed-pictures");
+        let (s, r) = crate::print::publish::tests::set_up(&dir);
+        let d = crate::print::publish::draft_publish(&s, &r).unwrap();
+        let pages = d.page_photos();
+        assert!(pages[0].is_empty(), "the key page");
+        let framed: Vec<usize> = (1..pages.len())
+            .filter(|&i| !d.scenes[i].outlines.is_empty())
+            .collect();
+        assert!(!framed.is_empty(), "no sheet has a frame");
+        assert!(framed.iter().any(|&i| !pages[i].is_empty()), "{pages:?}");
     }
 }

@@ -8,14 +8,19 @@
   import PhotoCollections, { type Collection } from './PhotoCollections.svelte';
   import PhotoDetails from './PhotoDetails.svelte';
   import PhotoGrid from './PhotoGrid.svelte';
+  import PhotoViewer from './PhotoViewer.svelte';
   import { noSelection, prune, selectAll, type Selection } from './photoSelect';
   import RemovePhotos from './RemovePhotos.svelte';
   import { SORTS, sortPoints, type SortKey } from './sort';
+  import { tooltip } from './tooltip';
+  import { tick } from 'svelte';
 
   /** The most photos one project or tag change may touch; the library refuses more. */
   const MAX_BATCH = 10_000;
 
   type Props = {
+    /** False while another page is shown over this one, which stays as it was left. */
+    active?: boolean;
     points: Point[];
     groups: PhotoGroup[];
     flagged: SvelteSet<number>;
@@ -41,6 +46,7 @@
     notes?: Snippet;
   };
   let {
+    active = true,
     points,
     groups,
     flagged,
@@ -103,6 +109,39 @@
   );
   const allFlagged = $derived(ids.length > 0 && ids.every((id) => flagged.has(id)));
 
+  /** The photo looked at large, while it is still listed. */
+  let viewing = $state<number | null>(null);
+  const viewed = $derived(items.find((p) => p.id === viewing) ?? null);
+
+  function open(id: number) {
+    viewing = id;
+  }
+  function step(delta: number) {
+    const at = order.indexOf(viewing ?? -1);
+    const next = order[at + delta];
+    if (at < 0 || next === undefined) return;
+    viewing = next;
+    change({ ids: new Set([next]), anchor: next, focus: next });
+  }
+  async function closeViewer() {
+    viewing = null;
+    await tick();
+    main?.querySelector<HTMLElement>('[role="listbox"]')?.focus();
+  }
+  let main = $state<HTMLElement>();
+
+  /** Escape closes the More menu first, then puts down every selected photo. */
+  function onescape(e: KeyboardEvent) {
+    if (!active || e.key !== 'Escape' || e.defaultPrevented) return;
+    if (more) {
+      more = false;
+      return;
+    }
+    // A text or date box, and a list that is open, use Escape themselves.
+    if ((e.target as Element).closest?.('input, select, textarea')) return;
+    if (selection.ids.size > 0) change(noSelection);
+  }
+
   function change(s: Selection) {
     selection = s;
     note = null;
@@ -162,9 +201,9 @@
   }
 </script>
 
-<svelte:window onclickcapture={closeMore} onkeydown={(e) => e.key === 'Escape' && (more = false)} />
+<svelte:window onclickcapture={closeMore} onkeydown={onescape} />
 
-<div class="photos">
+<div class="photos" inert={viewed !== null}>
   <PhotoCollections
     {groups}
     {counts}
@@ -177,10 +216,10 @@
     ondelete={remove}
   />
 
-  <section class="main" aria-labelledby="photos-title">
+  <section class="main" aria-labelledby="photos-title" bind:this={main}>
     <div class="line">
       <h1 id="photos-title">Photos</h1>
-      <span class="muted grow">{items.length === points.length ? points.length.toLocaleString('en-US') : `${items.length.toLocaleString('en-US')} of ${points.length.toLocaleString('en-US')}`}</span>
+      <span class="muted grow" aria-live="polite">{items.length === points.length ? points.length.toLocaleString('en-US') : `${items.length.toLocaleString('en-US')} of ${points.length.toLocaleString('en-US')}`}</span>
       <button class="primary" disabled={!canImport} onclick={onimport}>Add photos</button>
     </div>
     {#if fixtures}
@@ -189,18 +228,19 @@
       <p class="muted">No photos yet. Use Add photos to choose JPEG or PNG files.</p>
     {:else}
       <div class="filter-line">
-        <FilterBar bind:filters {cameras} matched={filtered.length} total={points.length} {groups} />
-        <div class="sort">
-          <select aria-label="Sort" bind:value={sort}>
-            {#each Object.entries(SORTS) as [key, text] (key)}
-              <option value={key}>{text}</option>
-            {/each}
-          </select>
-        </div>
+        <FilterBar bind:filters {cameras} matched={filtered.length} total={points.length} {groups} countShown>
+          {#snippet trailing()}
+            <select class="sort" aria-label="Sort" bind:value={sort}>
+              {#each Object.entries(SORTS) as [key, text] (key)}
+                <option value={key}>{text}</option>
+              {/each}
+            </select>
+          {/snippet}
+        </FilterBar>
       </div>
       <div class="line bar">
         {#if ids.length === 0}
-          <span class="muted grow">{note?.text ?? `Click, ${toggleKey}-click or Shift-click to select.`}</span>
+          <span class="muted grow">{note?.text ?? `Click to select, ${toggleKey}-click to add, double-click to view.`}</span>
           <button disabled={items.length === 0} onclick={() => change(selectAll(order))}>Select all</button>
         {:else}
           <strong class="grow" aria-live="polite">{ids.length.toLocaleString('en-US')} selected</strong>
@@ -224,14 +264,14 @@
             >
             <RemovePhotos {ids} blocked={!canRemove} {onremove} />
           </div>
-          <button aria-label="Clear selection" onclick={() => change(noSelection)}>×</button>
+          <button aria-label="Clear selection" use:tooltip={'Clear selection (Esc)'} onclick={() => change(noSelection)}>×</button>
         {/if}
       </div>
       {#if note && ids.length > 0}
         <p class="note" class:problem={note.error} role={note.error ? 'alert' : 'status'}>{note.text}</p>
       {/if}
       {#if items.length > 0}
-        <PhotoGrid {items} {flagged} {selection} onchange={change} onactivate={onshow} />
+        <PhotoGrid {items} {flagged} {selection} onchange={change} onactivate={open} />
       {:else}
         <p class="muted">{isActive(filters) ? 'No photos match the filters.' : 'No photos here.'}</p>
       {/if}
@@ -247,9 +287,21 @@
     {busy}
     onflag={flag}
     {onshow}
+    onopen={open}
     onmember={member}
   />
 </div>
+{#if viewed}
+  <PhotoViewer
+    photo={viewed}
+    onstep={step}
+    onshow={(id) => {
+      viewing = null;
+      onshow(id);
+    }}
+    onclose={closeViewer}
+  />
+{/if}
 
 <style>
   .photos {
@@ -289,7 +341,7 @@
     font-size: var(--text-sm);
     color: var(--color-text-muted);
   }
-  /* The filters have a line to themselves; the match count and Sort share the next. */
+  /* Search, filters and Sort share a row; open filters and notes go under it. */
   .filter-line {
     display: flex;
     flex-wrap: wrap;
@@ -300,14 +352,8 @@
     flex: 1 1 100%;
     min-width: 0;
   }
-  .filter-line > :global(.hint) {
-    flex: 1;
-    min-width: 0;
-  }
-  .sort {
-    display: flex;
-    min-width: 0;
-    margin-left: auto;
+  .filter-line > :global(.hint:not(.empty)) {
+    flex: 1 1 100%;
   }
   /* One height whether photos are selected or not, so the grid never jumps. */
   .bar {
@@ -325,7 +371,7 @@
     display: none;
   }
   .main button:not(.primary),
-  .sort select {
+  .sort {
     height: var(--control-height);
   }
   button.primary,
@@ -347,7 +393,9 @@
     opacity: 0.6;
     cursor: default;
   }
-  .sort select {
+  .sort {
+    min-width: 0;
+    max-width: 100%;
     padding: 0 var(--space-2);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-control);
@@ -362,6 +410,11 @@
   .problem {
     color: var(--color-danger);
   }
+  @media (min-width: 1500px) {
+    .photos {
+      grid-template-columns: 200px minmax(0, 1fr) 360px;
+    }
+  }
   @media (max-width: 1099px) {
     .photos {
       grid-template-columns: 172px minmax(0, 1fr) 228px;
@@ -374,6 +427,13 @@
     }
     .extra {
       display: none;
+    }
+    /* Too narrow to share the search row: Sort takes a whole row rather than leave a gap. */
+    .filter-line :global(.trailing) {
+      flex: 1 1 100%;
+    }
+    .sort {
+      flex: 1;
     }
     .bar {
       position: relative;

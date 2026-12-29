@@ -22,6 +22,8 @@ const rowsInSight = (page: Page) =>
   });
 
 test('with 1,000 photos the list keeps most of its column, with pictures', async ({ page }) => {
+  // Settling a map of 1,000 photos takes most of the usual 30 seconds on CI.
+  test.slow();
   await page.setViewportSize({ width: 1280, height: 800 });
   await openApp(page, { points: many });
   await mapSettled(page);
@@ -31,6 +33,8 @@ test('with 1,000 photos the list keeps most of its column, with pictures', async
 });
 
 test('one photo can be switched off the page and back on', async ({ page }) => {
+  // Settling a map of 1,000 photos takes most of the usual 30 seconds on CI.
+  test.slow();
   await page.setViewportSize({ width: 1280, height: 800 });
   await openApp(page, { points: many });
   await mapSettled(page);
@@ -50,6 +54,6 @@ test('one photo can be switched off the page and back on', async ({ page }) => {
   await expect.poll(printed).toBe(998);
   await expect(page.getByRole('option', { name: /SYN_0002/ })).toHaveAttribute('aria-checked', 'false');
   await page.screenshot({ path: 'test-results/list-publish.png' });
-  await page.getByRole('button', { name: 'Turn all on' }).click();
+  await page.getByRole('button', { name: 'Select all', exact: true }).click();
   await expect.poll(printed).toBe(1000);
 });

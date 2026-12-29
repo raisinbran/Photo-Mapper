@@ -3,6 +3,7 @@
   import AddToMenu from './AddToMenu.svelte';
   import Icon from './Icon.svelte';
   import PhotoPreview from './PhotoPreview.svelte';
+  import { tooltip } from './tooltip';
 
   type Props = {
     /** The photo pictured: the one the keyboard is on, if it is selected. */
@@ -13,9 +14,10 @@
     busy: boolean;
     onflag: () => void;
     onshow: (id: number) => void;
+    onopen: (id: number) => void;
     onmember: (group: PhotoGroup, member: boolean) => void;
   };
-  let { photo, selected, groups, flagged, busy, onflag, onshow, onmember }: Props = $props();
+  let { photo, selected, groups, flagged, busy, onflag, onshow, onopen, onmember }: Props = $props();
 
   const one = $derived(selected.size === 1 ? photo : null);
   /** Projects and tags holding at least one selected photo. */
@@ -31,7 +33,9 @@
     <p class="muted">Select a photo to see its details.</p>
   {:else}
     {#if photo}
-      <div class="preview"><PhotoPreview id={photo.id} rev={photo.rev} label={photo.label} /></div>
+      <button class="preview" aria-label={`Open ${photo.label} larger`} use:tooltip={'View larger'} onclick={() => onopen(photo.id)}>
+        <PhotoPreview id={photo.id} rev={photo.rev} label={photo.label} />
+      </button>
     {/if}
     {#if one}
       <div>
@@ -57,7 +61,7 @@
           {#each holding.filter((g) => g.kind === k.kind) as g (g.id)}
             <span class="chip">
               <span class="chip-name">{g.name}</span>
-              <button aria-label={`Remove from ${g.kind} ${g.name}`} disabled={busy} onclick={() => onmember(g, false)}>×</button>
+              <button aria-label={`Remove from ${g.kind} ${g.name}`} use:tooltip={`Remove from ${g.kind}`} disabled={busy} onclick={() => onmember(g, false)}>×</button>
             </span>
           {/each}
           <AddToMenu label="+ Add" groups={groups.filter((g) => g.kind === k.kind)} disabled={busy} onpick={(g) => onmember(g, true)} />
@@ -79,7 +83,15 @@
     background: var(--color-card);
   }
   .preview {
+    --preview-height: 45vh;
     flex: none;
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-control);
+    background: none;
+    cursor: zoom-in;
   }
   p {
     margin: 0;

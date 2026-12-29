@@ -5,6 +5,7 @@ and `src-tauri/Cargo.lock`.
 
 | Component | Licence | Use |
 | --- | --- | --- |
+| [GNU LibreDWG](https://www.gnu.org/software/libredwg/) `dwg2dxf` 0.15 | GPL-3.0-or-later | Converting DWG drawings to DXF, as a separate program |
 | [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) | BSD-3-Clause | Map rendering, bundled in the app |
 | [Tauri](https://github.com/tauri-apps/tauri) and `@tauri-apps/api` | MIT or Apache-2.0 | Desktop shell |
 | [tauri-plugin-dialog](https://github.com/tauri-apps/plugins-workspace) and [rfd](https://github.com/PolyMeilex/rfd) | MIT or Apache-2.0 / MIT | Native photo picker, opened from Rust |
@@ -23,6 +24,8 @@ and `src-tauri/Cargo.lock`.
 The Rust dependency tree (472 registry packages, test-only ones included; the lockfile has 473 entries with the app's own crate) is permissively licensed (MIT, Apache-2.0, BSD, ISC,
 Zlib, Unicode-3.0, Unlicense, CC0, CDLA-Permissive-2.0) apart from five MPL-2.0 packages, which are file-level copyleft
 and used unmodified. A complete generated notice file is a packaging (B4) task.
+
+`dwg2dxf` is not part of the app: the app runs it as a separate program and reads the file it writes. It is built by `tools/build_dwg_converter.py` from the unchanged LibreDWG release, and the `converter` folder among the app's resources holds the program, its licence (`COPYING`), the complete source archive it was built from and the build script. Keep those together when you pass the app on. No lawyer has reviewed this.
 
 The design tokens adapt the Scribe design guide by the same owner.
 

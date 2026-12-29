@@ -1,4 +1,4 @@
-//! A picture of what the app's own window shows, taken by the system's web view: WebView2's
+//! A picture of what one of the app's own web views shows, taken by the system's web view: WebView2's
 //! CapturePreview on Windows, WKWebView's takeSnapshot on macOS and WebKitGTK's snapshot on Linux.
 //! It is how Google's embedded map, which the window cannot read, gets into a printed page
 //! (`print::google`). The picture never leaves the app; only the part the print needs is kept.

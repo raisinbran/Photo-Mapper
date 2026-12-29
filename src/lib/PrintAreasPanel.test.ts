@@ -2,13 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../test/dom';
 import { box } from '../test/reactive.svelte';
+import { scaleOf } from './printAreas';
 import PrintAreasPanel from './PrintAreasPanel.svelte';
-import { api, type PrintArea, type PrintPreview, type PrintSet } from './api';
+import { api, type PrintArea, type PrintPreview, type PrintSet, type PublishRequest } from './api';
 import type { CameraState } from './printJob';
 
 vi.mock('./api', () => ({
   api: {
     listPrintSets: vi.fn(),
+    savePrintSetView: vi.fn(),
+    setPrintSetProject: vi.fn(),
     createPrintSet: vi.fn(),
     renamePrintSet: vi.fn(),
     deletePrintSet: vi.fn(),
@@ -33,11 +36,12 @@ const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
   landscape: true,
   margin: '0.5in',
   scale: null,
+  bearing: 0,
   included: true,
   revision: id * 10,
   ...over,
 });
-const site: PrintSet = { id: 1, name: 'Site', areas: [area(1), area(2, { included: false }), area(3)] };
+const site: PrintSet = { id: 1, name: 'Site', project: null, view: null, areas: [area(1), area(2, { included: false }), area(3)] };
 const file: PrintPreview = {
   token: 9,
   svg: '<svg xmlns="http://www.w3.org/2000/svg"/>',
@@ -47,12 +51,14 @@ const file: PrintPreview = {
   suggestedName: 'Site.pdf',
   bytes: 4096,
   pages: 3,
-  checkPages: [],
 };
 const still: CameraState = { moving: false, bearing: 0, pitch: 0, bounds: { west: 10, south: 20, east: 11, north: 21 } };
 
 let mounted: ReturnType<typeof render> | undefined;
-async function mountPanel(camera: CameraState | null = still) {
+async function mountPanel(
+  camera: CameraState | null = still,
+  before?: (r: PublishRequest, onpicture: (done: number, total: number) => void) => Promise<void>,
+) {
   const calls = { onshow: vi.fn(), ondismiss: vi.fn() };
   mounted = render(PrintAreasPanel, {
     host: null,
@@ -61,6 +67,7 @@ async function mountPanel(camera: CameraState | null = still) {
     map: { source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false },
     imagery: true,
     planPrints: false,
+    before,
     ...calls,
   });
   await mounted.settle();
@@ -104,12 +111,14 @@ describe('PrintAreasPanel', () => {
     await mounted!.settle();
     expect(m.addPrintArea).toHaveBeenCalledWith(1, {
       name: 'Area 4',
-      extent: { west: 10, south: 20, east: 11, north: 21 },
+      // The largest box of the page's shape inside the view: narrower, never larger.
+      extent: { west: expect.closeTo(10.0617, 3), south: 20, east: expect.closeTo(10.9383, 3), north: 21 },
       paper: 'letter',
       // A degree of latitude at 20° N is taller on the map than a degree of longitude is wide.
       landscape: false,
       margin: '0.5in',
       scale: null,
+      bearing: 0,
       included: true,
     });
     expect(m.listPrintSets).toHaveBeenCalledTimes(2);
@@ -149,11 +158,17 @@ describe('PrintAreasPanel', () => {
     expect(m.updatePrintArea).toHaveBeenLastCalledWith(3, expect.objectContaining({ included: false }));
     (mounted!.target.querySelectorAll('.areas .name')[0] as HTMLElement).click();
     await mounted!.settle();
-    const scale = [...mounted!.target.querySelectorAll('select')].find((s) => s.querySelector('option[value=fit]'))!;
-    scale.value = '480';
+    // A typed scale sizes the area about its middle and leaves it free to resize.
+    const scale = [...mounted!.target.querySelectorAll('label')]
+      .find((l) => l.textContent?.includes('Scale: 1 inch in feet'))!
+      .querySelector('input')!;
+    scale.value = '40';
     scale.dispatchEvent(new Event('change', { bubbles: true }));
     await mounted!.settle();
-    expect(m.updatePrintArea).toHaveBeenLastCalledWith(1, expect.objectContaining({ scale: 480 }));
+    const sent = m.updatePrintArea.mock.lastCall![1];
+    expect(sent.scale).toBeNull();
+    expect(scaleOf(sent.extent, sent)).toBeCloseTo(480, 6);
+    expect((sent.extent.west + sent.extent.east) / 2).toBeCloseTo((area(1).extent.west + area(1).extent.east) / 2, 9);
     const margins = [...mounted!.target.querySelectorAll('select')].find((s) => s.querySelector('option[value="25mm"]'))!;
     margins.value = '25mm';
     margins.dispatchEvent(new Event('change', { bubbles: true }));
@@ -179,7 +194,8 @@ describe('PrintAreasPanel', () => {
       photos: [{ id: 5, lon: 0.5, lat: 0.5 }],
       drawings: [],
       imagery: { source: 'usgs', planPrints: false },
-    });
+      items: { count: true, dateRange: false, printed: null, revised: null, caption: null, logo: null, places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' }, pictures: true },
+    }, expect.any(Function));
     expect(text()).toContain('Page 1 of 3: Key page');
     expect(text()).toContain('Viewed 0 of 3 pages.');
     expect(button('Save PDF').disabled).toBe(true);
@@ -196,6 +212,57 @@ describe('PrintAreasPanel', () => {
     await mounted!.settle();
     expect(m.savePrint).toHaveBeenCalledWith(9);
     expect(text()).toContain('Saved Site.pdf.');
+  });
+
+  it('fills the bar with what native code reports, starting empty each time', async () => {
+    let finish = (_: PrintPreview) => {};
+    m.preparePublish.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    await mountPanel();
+    const bar = () => labelled('Making the pages');
+    const start = async () => {
+      button('Preview 3 pages').click();
+      await mounted!.settle();
+      expect(bar().getAttribute('role')).toBe('progressbar');
+      expect(bar().hasAttribute('aria-valuenow')).toBe(false);
+      return m.preparePublish.mock.lastCall![1];
+    };
+    const report = await start();
+    report({ stage: 'map', fraction: 0.42 });
+    await mounted!.settle();
+    expect(bar().getAttribute('aria-valuenow')).toBe('42');
+    expect(text()).toContain('42.0%');
+    expect(text()).toContain('Getting the map…');
+    finish(file);
+    await mounted!.settle();
+    expect(bar()).toBeNull();
+    expect(text()).toContain('Page 1 of 3');
+    button('Place areas').click();
+    await mounted!.settle();
+    await start();
+    // Pages are made one file at a time, so an unfinished one would hold up the next test.
+    finish(file);
+    await mounted!.settle();
+  });
+
+  it('counts a capture of Google’s map as part of the work', async () => {
+    let finish = (_: PrintPreview) => {};
+    m.preparePublish.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    let captured = () => {};
+    await mountPanel(still, async (_, onpicture) => {
+      onpicture(1, 2);
+      await new Promise<void>((resolve) => (captured = resolve));
+      onpicture(2, 2);
+    });
+    button('Preview 3 pages').click();
+    await mounted!.settle();
+    expect(labelled('Making the pages').getAttribute('aria-valuenow')).toBe('47');
+    captured();
+    await mounted!.settle();
+    m.preparePublish.mock.lastCall![1]({ stage: 'pages', fraction: 0.5 });
+    await mounted!.settle();
+    expect(labelled('Making the pages').getAttribute('aria-valuenow')).toBe('97');
+    finish(file);
+    await mounted!.settle();
   });
 
   it('says so when the sets cannot be read again after a refused publish', async () => {
@@ -269,7 +336,7 @@ describe('PrintAreasPanel', () => {
   });
 
   it('never deletes a set other than the one the question named', async () => {
-    const other: PrintSet = { id: 2, name: 'Yard', areas: [area(8, { setId: 2 })] };
+    const other: PrintSet = { id: 2, name: 'Yard', project: null, view: null, areas: [area(8, { setId: 2 })] };
     m.listPrintSets.mockResolvedValue([site, other]);
     await mountPanel();
     button('Delete set').click();
@@ -320,8 +387,8 @@ describe('PrintAreasPanel', () => {
   });
 
   it('drops a pending delete question when its own set changes, so the text never goes stale', async () => {
-    const one: PrintSet = { id: 1, name: 'Site', areas: [area(1)] };
-    const two: PrintSet = { id: 1, name: 'Site', areas: [area(1), area(4)] };
+    const one: PrintSet = { id: 1, name: 'Site', project: null, view: null, areas: [area(1)] };
+    const two: PrintSet = { id: 1, name: 'Site', project: null, view: null, areas: [area(1), area(4)] };
     m.listPrintSets.mockResolvedValueOnce([one]).mockResolvedValue([two]);
     m.addPrintArea.mockResolvedValue(area(4));
     await mountPanel();
@@ -376,7 +443,7 @@ describe('PrintAreasPanel', () => {
     button('Add current view').click();
     await mounted!.settle();
     expect(button('Cancel').disabled).toBe(true);
-    created({ id: 7, name: 'Sheet set 1', areas: [] });
+    created({ id: 7, name: 'Sheet set 1', project: null, view: null, areas: [] });
     await mounted!.settle();
     expect(button('Cancel').disabled).toBe(true);
     added(area(1, { setId: 7 }));
@@ -397,7 +464,7 @@ describe('PrintAreasPanel', () => {
 
   it('starts a set with the first area when there is none yet', async () => {
     m.listPrintSets.mockResolvedValue([]);
-    m.createPrintSet.mockResolvedValue({ id: 7, name: 'Sheet set 1', areas: [] });
+    m.createPrintSet.mockResolvedValue({ id: 7, name: 'Sheet set 1', project: null, view: null, areas: [] });
     m.addPrintArea.mockResolvedValue(area(1, { setId: 7 }));
     await mountPanel();
     expect(text()).toContain('No sets yet');

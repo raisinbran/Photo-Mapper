@@ -12,6 +12,8 @@ use std::sync::{Condvar, Mutex};
 
 /// Longest edge of a cached preview, in pixels.
 pub const EDGE: u32 = 320;
+/// Longest edge of the viewer's picture, which is made when asked for and never cached.
+pub const VIEW_EDGE: u32 = 1600;
 /// Bumped when the preview format changes, so older cache files are ignored.
 const VERSION: u32 = 1;
 /// A cached preview is a 320 px JPEG, normally well under 100 KB; anything larger is not ours.
@@ -121,47 +123,40 @@ impl Drop for Slot {
 /// Decodes with the shared bounded decoder (the same one import uses), shrinks and rotates
 /// upright, then encodes a JPEG.
 pub fn render(bytes: &[u8], orientation: Option<u8>) -> Result<Vec<u8>, ThumbError> {
-    let img = crate::decode::decode(bytes).map_err(|e| match e {
-        crate::decode::DecodeError::TooLarge => ThumbError::TooLarge,
-        _ => ThumbError::Undecodable,
-    })?;
-    encode(&img, orientation)
+    encode(&decode(bytes)?, orientation, EDGE, 80)
 }
 
-fn encode(img: &image::DynamicImage, orientation: Option<u8>) -> Result<Vec<u8>, ThumbError> {
-    let mut thumb = img.thumbnail(EDGE, EDGE);
+fn decode(bytes: &[u8]) -> Result<image::DynamicImage, ThumbError> {
+    crate::decode::decode(bytes).map_err(|e| match e {
+        crate::decode::DecodeError::TooLarge => ThumbError::TooLarge,
+        _ => ThumbError::Undecodable,
+    })
+}
+
+fn encode(
+    img: &image::DynamicImage,
+    orientation: Option<u8>,
+    edge: u32,
+    quality: u8,
+) -> Result<Vec<u8>, ThumbError> {
+    let mut thumb = img.thumbnail(edge, edge);
     if let Some(o) = orientation.and_then(Orientation::from_exif) {
         thumb.apply_orientation(o);
     }
     let mut out = Vec::new();
-    JpegEncoder::new_with_quality(&mut out, 80)
+    JpegEncoder::new_with_quality(&mut out, quality)
         .encode_image(&thumb.to_rgb8())
         .map_err(|e| ThumbError::Io(e.to_string()))?;
     Ok(out)
 }
 
-/// The preview for photo `id`: from the cache when present, which keeps working while the
-/// original is offline, otherwise made from the original after confirming its content hash.
-pub fn get(store: &Mutex<Store>, cache: &Path, id: i64) -> Result<Vec<u8>, ThumbError> {
-    let src = {
-        let store = store
-            .lock()
-            .map_err(|_| ThumbError::Store("library lock poisoned".into()))?;
-        source(&store, id).map_err(|e| ThumbError::Store(e.to_string()))?
-    }
-    .ok_or(ThumbError::UnknownPhoto)?;
-    let path = cache_path(cache, &src.content_hash).ok_or(ThumbError::UnknownPhoto)?;
-    // Checking a cached preview decodes it too, so it takes a slot like making one. Holding the
-    // slot also means a request that waited sees a preview another request just finished.
-    let _slot = Slot::take();
-    if let Some(bytes) = read_cached(cache, &path) {
-        return Ok(bytes);
-    }
+/// The bytes of the original, only while they are still what was imported.
+fn original(src: &Source) -> Result<Vec<u8>, ThumbError> {
     // Same containment rule as the file check: a link that now points outside the root counts
     // as missing. The read is capped at the import size limit.
-    let original =
+    let path =
         crate::import::resolve_original(&src.root, &src.rel_path).ok_or(ThumbError::Missing)?;
-    let bytes = read_capped(&original, crate::import::MAX_FILE_BYTES)
+    let bytes = read_capped(&path, crate::import::MAX_FILE_BYTES)
         .map_err(|_| ThumbError::Missing)?
         .ok_or(ThumbError::Changed)?;
     let (hash, _) = crate::metadata::content_hash(bytes.as_slice())
@@ -169,6 +164,41 @@ pub fn get(store: &Mutex<Store>, cache: &Path, id: i64) -> Result<Vec<u8>, Thumb
     if hash != src.content_hash {
         return Err(ThumbError::Changed);
     }
+    Ok(bytes)
+}
+
+fn lookup(store: &Mutex<Store>, id: i64) -> Result<Source, ThumbError> {
+    let store = store
+        .lock()
+        .map_err(|_| ThumbError::Store("library lock poisoned".into()))?;
+    source(&store, id)
+        .map_err(|e| ThumbError::Store(e.to_string()))?
+        .ok_or(ThumbError::UnknownPhoto)
+}
+
+/// The viewer's picture of photo `id`, upright and at most `VIEW_EDGE` long. A smaller original
+/// keeps its own size. Nothing is written to disk.
+pub fn view(store: &Mutex<Store>, id: i64) -> Result<Vec<u8>, ThumbError> {
+    let src = lookup(store, id)?;
+    let _slot = Slot::take();
+    let bytes = original(&src)?;
+    let img = decode(&bytes)?;
+    let edge = VIEW_EDGE.min(img.width().max(img.height()));
+    encode(&img, src.orientation, edge, 85)
+}
+
+/// The preview for photo `id`: from the cache when present, which keeps working while the
+/// original is offline, otherwise made from the original after confirming its content hash.
+pub fn get(store: &Mutex<Store>, cache: &Path, id: i64) -> Result<Vec<u8>, ThumbError> {
+    let src = lookup(store, id)?;
+    let path = cache_path(cache, &src.content_hash).ok_or(ThumbError::UnknownPhoto)?;
+    // Checking a cached preview decodes it too, so it takes a slot like making one. Holding the
+    // slot also means a request that waited sees a preview another request just finished.
+    let _slot = Slot::take();
+    if let Some(bytes) = read_cached(cache, &path) {
+        return Ok(bytes);
+    }
+    let bytes = original(&src)?;
     let thumb = render(&bytes, src.orientation)?;
     // A cache folder that is not the app's own (a link put in its place) is not written through;
     // the preview is still returned, just not cached.
@@ -188,7 +218,7 @@ pub fn store_preview(cache: &Path, hash: &str, img: &image::DynamicImage, orient
     if read_cached(cache, &path).is_some() {
         return;
     }
-    if let Ok(thumb) = encode(img, orientation) {
+    if let Ok(thumb) = encode(img, orientation, EDGE, 80) {
         if cache_dir_ok(cache, &path, true) {
             let _ = write_atomic(&path, &thumb);
         }
@@ -361,6 +391,18 @@ mod tests {
         assert_eq!(turned.dimensions(), (240, 320));
         assert!(is_red(&turned, 230, 10));
         assert!(!is_red(&turned, 10, 10));
+    }
+
+    #[test]
+    fn the_viewer_picture_keeps_a_small_original_at_its_size_and_is_not_cached() {
+        let lib = Scratch::new("view-lib");
+        let src = Scratch::new("view-src");
+        let (store, id) = imported(&lib, &src, &source_png());
+        let picture = decode(&view(&store, id).unwrap());
+        assert_eq!(picture.dimensions(), (640, 480));
+        assert!(!lib.path().join("thumbs").exists());
+        std::fs::remove_file(src.path().join("p.png")).unwrap();
+        assert_eq!(view(&store, id), Err(ThumbError::Missing));
     }
 
     #[test]

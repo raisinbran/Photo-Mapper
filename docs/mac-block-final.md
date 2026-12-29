@@ -1,6 +1,8 @@
-# Photo Mapper final V1 checks on the Mac (paste everything below into Claude Code on the Mac)
+# Photo Mapper final V1 checks on the Mac (paste everything below into Claude Code or Codex on the Mac)
 
-Run this after the owner has merged pull requests #227 to #232, so the build includes them; section 9b also needs #241. You are checking Photo Mapper on this Mac for its V1 release. Work in the Photo-Mapper checkout on this Mac. Record what you see; do not fix app code in this run. A reproduced app defect gets a short note in the report and a separate issue, not a code change.
+Claude Code and Codex can both run this, in a local session on this Mac, not a cloud one. The session needs network access, the build tools and permission to control the app's window. Use the ways of driving and reading the app that each section names. If your session can't do a check in any of those ways, record it NOT RUN and say what was missing; never count it as a PASS.
+
+Run this after the owner has merged pull requests #227 to #232, so the build includes them; section 9b also needs #241, and in section 7 the time-left check needs #296 and the open-sea check needs #302. You are checking Photo Mapper on this Mac for its V1 release. Work in the Photo-Mapper checkout on this Mac. Record what you see; do not fix app code in this run. A reproduced app defect gets a short note in the report and a separate issue, not a code change.
 
 ## Rules for the whole run
 
@@ -82,10 +84,71 @@ Online maps on, plain street map, test library only.
 - Turn the network off after the map has drawn and publish over Google satellite: record the message. Turn the network back on.
 - Publish one page over the plain street map; compare the preview with the saved PDF (map area, credit placement, page size). Over Google satellite, check the PDF has exactly one Google credit, over the map's bottom right, and nothing similar at the foot of the page.
 
+### Is the time left right? (#296)
+
+This needs #296 in the build; without it, record NOT RUN with that reason. You do all of the measuring; the owner watches nothing. To run only this check, do section 0, this check, then sections 10 and 11.
+
+Set up once, in a test library that holds the `places` set (section 2's, or a new one), online maps on:
+
+1. **Show on map** the Yosemite photo and zoom to about zoom 16. Open **Publish**, then **Several areas**, and click **New set**. Click **Add current view** eight times, moving the map by a whole window between clicks so that no two areas overlap. Leave **Key page** and **Include the map imagery** ticked: nine pages.
+2. Write a script that reads the bar twice a second and saves each reading with the seconds since the click on **Preview 9 pages**: the words in the bar, the percent and the time left, exactly as shown. Read them through macOS accessibility, or from window pictures named with their time. If readings come more than 2 s apart, use another way; the check needs them that close.
+3. Do five runs with the same areas. Leave the app alone during each, with its window in front and nothing over it (Google's pictures pause while it is covered), and stop the clock when the first page shows.
+
+| Run | Map under the page | Before it |
+| --- | --- | --- |
+| 1 and 2 | Aerial photos (US) | **Clear cached map tiles** in Settings, each time |
+| 3 | Aerial photos (US) | Nothing, so the tiles are already on this computer |
+| 4 and 5 | Google satellite (embedded) | Nothing |
+
+If run 1 takes under a minute, add areas (20 at most) until it takes longer, and start again with that set. If a run ends with a message instead of pages, record its words and do that run once more.
+
+Work the results out from the saved readings, not by eye. The **real time left** at a reading is the run's whole time less the seconds passed. The app's words stand for a range: "~25 s left" is 20 to 25 s, "<5 s left" is 0 to 5 s, and "~2 min left" is 1.5 to 2.5 min ("~1 min left" is 55 s to 1.5 min). A reading is off by the distance from the real time left to the nearest end of its range. Record PASS or FAIL for each run on each line:
+
+- **Close enough to plan by:** every time left shown, the first included, is off by 10 s or less, or its range reaches between half and double the real time left.
+- **Close once under way:** after the first quarter of the run's time, at least 9 in 10 of the times shown are off by no more than 30% of the real time left, or 10 s if that is more.
+- **Shows up on time:** the time left first shows within 2 s of the bar being both 3 s old and at 3%. Until then it says "Estimating…". Record the second it first showed.
+- **Never goes back:** no percent is lower than the one before it, and none reaches 100% before the first page shows.
+- **Still looks alive:** early, midway and late in runs 1 and 4, take 8 pictures of the bar about a quarter of a second apart. The streak of light in the filled part is in at least three different places each time. If **Reduce motion** is on, the app leaves the streak out on purpose: record NOT RUN and leave the setting as it is.
+
+A FAIL here is a result to record, not something to fix or repeat until it passes.
+
+### Google map over open sea, over a coast and with no network (#302)
+
+This needs #302 in the build; without it, record NOT RUN with that reason. To run only this check, do section 0, this check, then sections 10 and 11.
+
+In a test library that holds the `places` set (section 2's, or a new one), online maps on. Each page is made in **Publish** as one page, with **Include the map imagery** ticked. The photos may be off the page. The pictures meant below are the ones the app itself takes of Google's map. For each save, record the map, the window size and any message word for word.
+
+First, **the whole world:** zoom out to the whole world and save over Google street at the default window size, then over Google satellite at the default size and full screen. Each save writes the file, with no message about repeated or blank pictures.
+
+1. **Open sea only:** Google satellite, then Google street, the middle of the South Pacific at about zoom 6, then zoom 12. **Save PDF** writes the file and asks nothing about blank or repeated pictures. A message that the map was plain grey is a FAIL; record the colour the map shows there.
+2. **A coast:** Google satellite, then Google street, a view with open sea over about half of the page (the coast north of Santa Cruz, California, at about zoom 10). Save writes the file, the coast has no break at the joins and no part is missing.
+3. **No network:** with the preview of a coast page showing, turn the network off, move the map by a whole window and wait. The app says Google's map did not load or did not finish drawing, and **Save PDF** stays off. Turn the network back on and press **Try again**: the page is made.
+4. **The empty map's colour:** the app takes a page to be empty when Google's map is the grey 229, 227, 223, to within 3 of each. Take pictures of the map about ten times a second while a new place loads, and record any one-colour map seen before the imagery, in sRGB. Do it for Google satellite and for Google street. PASS if both are that grey. Otherwise FAIL, with the colours, since a page of only that colour could then be saved empty.
+
+### The preview after a small move of Google's map (#309)
+
+This needs #309 in the build; without it, record NOT RUN with that reason. To run only this check, do section 0, this check, then sections 10 and 11.
+
+After a small move of the map the app draws the preview from the pictures of Google's map it already has. After a large move it takes new ones, and the card over the preview then says "Capturing Google's map". Use the `places` set, online maps on, **Publish** as one page with **Include the map imagery** ticked, and a view of the Paris photos, at about zoom 14 or the nearest that shows at least one of them. Do every step over Google satellite, then Google street. Record the window size, and the time from letting go of the map until "Updating" clears.
+
+1. **Speed:** wait for the preview, then drag the map by about a tenth of the page's width, three times, waiting for the preview each time. Go back to the first view, wait, and drag it by a whole page width, three times. PASS if every first small drag updates with no "Capturing Google's map" line and sooner than the large drags. A later small drag may take new pictures, once the moves add up. Record all the times.
+2. **Place:** before and after a small drag, compare the photo dots in the preview with the ground under them. They sit on the same spots, and no join, gap or grey part shows.
+3. **Credit:** before and after a small drag, Google's credit is on the preview once, at the bottom right of the map, and can be read when zoomed in on. If a place where the provider names differ a short way apart is easy to find, repeat it there; if not, say so.
+4. **Zoom:** zoom in one step. The app takes new pictures and the preview is sharp again.
+5. **The saved PDF:** after a small drag, press **Save PDF**. The app takes new pictures before the save dialog opens. Leave Publish, open it again at the same view, and save again. At 400% both PDFs are equally sharp, and show the same map.
+6. **No network:** turn the network off and make a small drag: the preview still updates. Then drag by a whole window: the app says why it cannot, and **Save PDF** stays off. Turn the network back on and press **Try again**: the page is made.
+7. **Memory:** record the memory of the app and its web content processes in Activity Monitor before opening Publish, with the preview showing, and a minute after leaving Publish. About 8 to 37 MB more while the pictures are held is expected.
+
 ## 8. Packaged app and notices (R18)
 
 - In `Photo Mapper.app/Contents/Resources`: `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY_LICENSES.txt` are both there; their SHA-256 match the same files in the checkout.
 - Open the `.dmg` (do not copy the app out of it into Applications): the same two files inside the app on the disk image match too. Eject it.
+
+### The new app icon (#300)
+
+This needs #300 in the build; without it, record NOT RUN with that reason.
+
+With the packaged app open, look at its icon in the Dock and in Finder. PASS if both show the framed picture in the pin, sharp, and at the same size as neighbouring icons.
 
 ## 9. CAD drawings (#102, synthetic Civil 3D-style)
 
@@ -118,9 +181,11 @@ Following [Rebuild comparison and candidate hashes](build/reproducibility.md): c
 ## 10. Report and publish
 
 1. Write `docs/v1-checks-macos-final-2026-12.md`: the build identity and hashes from step 0, then one table per section with each check's result and a short note. Fill the macOS row of the record in `docs/build/reproducibility.md` from section 9c. No paths, names or logs.
+   For "Is the time left right?" in section 7, also give each run its own small table, so the bar can be tuned from the report: the map, wired or Wi-Fi, the number of pages, the whole time, the seconds at which the words changed from "Getting the map…" to "Making the pages…" and the percent then, the longest time the percent stood still, and one row for each 5% gained (seconds passed, percent, time left as shown, real time left).
+   If the report file already exists from an earlier run, add this run under a dated heading and leave the earlier results as they are.
 2. Commit it on `native/v1-mac-final` and push: `git push -u origin native/v1-mac-final`. The privacy hook must pass; never bypass it.
 3. Open a draft pull request into main titled "Docs: macOS final V1 checks (2026-12)", with the repository's PR template headings and "Docs only, no app change" under Changes. Do not merge it.
 
 ## 11. Cleanup (last, after every section has a result)
 
-Quit the app. Delete only the test library folders, fixture folders, export and PDF folders, the copied Windows backup and fixtures, the throwaway `.app` wrapper and the second clone that this run created under `$TMPDIR`. Leave the current build and the checkout.
+Quit the app. Delete only the test library folders, fixture folders, export and PDF folders, the time-left readings and pictures, the copied Windows backup and fixtures, the throwaway `.app` wrapper and the second clone that this run created under `$TMPDIR`. Leave the current build and the checkout.

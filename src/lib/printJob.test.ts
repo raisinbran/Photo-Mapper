@@ -4,17 +4,19 @@ import { toLines, type MapDrawing } from './drawings';
 import {
   buildPrintRequest,
   canSavePreview,
-  checkPagesLine,
   defaultPrintSettings,
   previewLine,
   printArea,
   printBlocked,
   printExtent,
+  frameFor,
+  uprightBounds,
   imageryChoice,
   landscapeFor,
   MARGINS,
   savedLines,
 } from './printJob';
+import { defaultItems, pageItems } from './pageItems';
 
 const pt = (id: number, lon: number, lat: number): Point & { lon: number; lat: number } => ({
   id,
@@ -93,9 +95,9 @@ describe('printArea', () => {
   it('refuses a map that has not loaded, such as one just replaced', () => {
     expect(printArea(null)).toMatch(/still loading/);
   });
-  it('refuses a turned or tilted camera, since the page is north-up and flat', () => {
-    expect(printArea({ ...settled, bearing: 12 })).toMatch(/north-up/);
-    expect(printArea({ ...settled, pitch: 30 })).toMatch(/north-up/);
+  it('refuses a tilted camera, since the page is flat, and takes a turned one', () => {
+    expect(printArea({ ...settled, bearing: 12 })).toEqual(settled.bounds);
+    expect(printArea({ ...settled, pitch: 30 })).toMatch(/flat/);
   });
 });
 
@@ -124,7 +126,7 @@ describe('canSavePreview', () => {
 describe('buildPrintRequest', () => {
   it('sends ids and shown positions only, with each drawing as the map drew it', () => {
     const r = buildPrintRequest(
-      { title: '  Site walk ', subtitle: ' North lot ', paper: 'tabloid', landscape: false, margin: '13mm' },
+      { title: '  Site walk ', subtitle: ' North lot ', paper: 'tabloid', landscape: false, margin: '13mm', items: defaultItems() },
       { west: -190, south: 1, east: -170, north: 2 },
       [pt(3, 1.5, 2.5), pt(9, -1, -2)],
       [layer(4, 'shown-4')],
@@ -136,18 +138,20 @@ describe('buildPrintRequest', () => {
       landscape: false,
       margin: '13mm',
       extent: { west: 170, south: 1, east: 190, north: 2 },
+      bearing: 0,
       photos: [
         { id: 3, lon: 1.5, lat: 2.5 },
         { id: 9, lon: -1, lat: -2 },
       ],
       drawings: [{ id: 4, display: 'shown-4' }],
       imagery: null,
+      items: pageItems(defaultItems()),
     });
     // Nothing else about a photo (its label, camera or file) goes into the request.
     expect(JSON.stringify(r)).not.toContain('p3');
   });
   it('starts from a landscape letter page titled "Photo map"', () => {
-    expect(defaultPrintSettings()).toEqual({ title: 'Photo map', subtitle: '', paper: 'letter', landscape: true, margin: '0.5in' });
+    expect(defaultPrintSettings()).toEqual({ title: 'Photo map', subtitle: '', paper: 'letter', landscape: true, margin: '0.5in', items: defaultItems() });
   });
   it('offers the inch steps and their nearest whole millimetres', () => {
     expect(MARGINS.map((m) => m.label)).toEqual(['0.25 in', '0.5 in', '0.75 in', '1 in', '1.25 in', '6 mm', '13 mm', '19 mm', '25 mm', '32 mm']);
@@ -165,7 +169,6 @@ describe('print text', () => {
     suggestedName: 'Photo map.pdf',
     bytes: 2048,
     pages: 1,
-    checkPages: [],
   });
   it('says what the page holds', () => {
     expect(previewLine(preview(1, 0))).toBe('1 photo.');
@@ -180,14 +183,6 @@ describe('print text', () => {
   });
 });
 
-describe('checkPagesLine', () => {
-  it("names the pages where Google's map may not have drawn, and nothing when there are none", () => {
-    expect(checkPagesLine([])).toBeNull();
-    expect(checkPagesLine([3])).toMatch(/part of page 3\. .*Check that page before saving/);
-    expect(checkPagesLine([1, 2, 5])).toMatch(/pages 1, 2 and 5\. .*Check those pages/);
-  });
-});
-
 describe('landscapeFor', () => {
   it('measures the shape as the page draws it, in Web Mercator', () => {
     // A square in degrees is taller than wide on the map away from the equator.
@@ -198,5 +193,23 @@ describe('landscapeFor', () => {
     expect(landscapeFor({ west: 0, south: -0.5, east: 0.999, north: 0.5 })).toBe(false);
     // The Paris view from the Mac run: a little taller than wide.
     expect(landscapeFor({ west: 2.3, south: 48.84, east: 2.36, north: 48.8825 })).toBe(false);
+  });
+});
+
+describe('a turned view', () => {
+  const view = { lng: -122.4, lat: 37.75, zoom: 12, width: 1000, height: 600 };
+  it('is the north-up rectangle of the window’s own size and middle, and frames back to the same view', () => {
+    const b = uprightBounds(view);
+    expect(b.east - b.west).toBeCloseTo((1000 / (512 * 2 ** 12)) * 360, 12);
+    expect((b.west + b.east) / 2).toBeCloseTo(view.lng, 12);
+    const f = frameFor(b, view.width, view.height);
+    expect(f.lng).toBeCloseTo(view.lng, 10);
+    expect(f.lat).toBeCloseTo(view.lat, 10);
+    expect(f.zoom).toBeCloseTo(view.zoom, 10);
+  });
+  it('can be published turned but not tilted', () => {
+    const camera = { bearing: 40, pitch: 0, moving: false, bounds: uprightBounds(view) };
+    expect(printArea(camera)).toEqual(camera.bounds);
+    expect(printArea({ ...camera, pitch: 10 })).toContain('tilted');
   });
 });

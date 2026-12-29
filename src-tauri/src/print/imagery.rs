@@ -4,6 +4,7 @@
 //! that the composer stretches over the map box, under the photos and drawings. The service's
 //! credit is printed with the page's other credits. The window never sends an address or a key.
 
+use super::progress::{self, Meter, Stage};
 use super::{map_placement, Jpeg, Paper, Scene};
 use crate::tiles::Source;
 use image::{RgbImage, RgbaImage};
@@ -58,6 +59,11 @@ pub enum Fetched {
 /// A tile service as the printer sees it: the map's own client, under the person's consent.
 pub trait TileSource: Sync {
     fn max_zoom(&self) -> u32;
+    /// A zoom at which the service covers the whole world, for one whose deeper tiles are partly
+    /// empty. Its picture from there shows wherever a deeper tile is see-through or missing.
+    fn floor_zoom(&self) -> Option<u32> {
+        None
+    }
     fn fetch(&self, z: u32, x: u32, y: u32) -> Result<Fetched, String>;
     /// Drops a kept copy of a tile that turned out not to decode, so a later try fetches it again.
     fn forget(&self, _z: u32, _x: u32, _y: u32) {}
@@ -195,10 +201,11 @@ fn decode(bytes: &[u8]) -> Result<RgbImage, String> {
 /// the rest.
 fn fetch_all<T: Send>(
     source: &dyn TileSource,
-    plan: &Plan,
+    z: u32,
+    wanted: &[(u32, u32)],
     read: fn(&[u8]) -> Result<T, String>,
+    meter: &Meter,
 ) -> Result<HashMap<(u32, u32), T>, String> {
-    let wanted = plan.tiles();
     let next = AtomicUsize::new(0);
     let got = Mutex::new(HashMap::new());
     let failed: Mutex<Option<String>> = Mutex::new(None);
@@ -211,14 +218,17 @@ fn fetch_all<T: Send>(
                 let Some(&(x, y)) = wanted.get(next.fetch_add(1, Ordering::Relaxed)) else {
                     return;
                 };
-                let result = match source.fetch(plan.z, x, y) {
+                let result = match source.fetch(z, x, y) {
                     Ok(Fetched::Image(bytes)) => read(&bytes).map(Some).inspect_err(|_| {
                         // A damaged tile (cut short, say) must not be served again on a retry.
-                        source.forget(plan.z, x, y);
+                        source.forget(z, x, y);
                     }),
                     Ok(Fetched::Missing) => Ok(None),
                     Err(e) => Err(e),
                 };
+                if result.is_ok() {
+                    meter.did(progress::TILE);
+                }
                 match result {
                     Ok(Some(tile)) => {
                         got.lock()
@@ -241,6 +251,72 @@ fn fetch_all<T: Send>(
         Some(e) => Err(e),
         None => Ok(got.into_inner().unwrap_or_else(|e| e.into_inner())),
     }
+}
+
+/// The tiles `down` zooms up that cover `tiles`, each once.
+fn parents(tiles: &[(u32, u32)], down: u32) -> Vec<(u32, u32)> {
+    let mut parents: Vec<(u32, u32)> = tiles.iter().map(|&(x, y)| (x >> down, y >> down)).collect();
+    parents.sort_unstable();
+    parents.dedup();
+    parents
+}
+
+/// How many tiles to expect for a page: its own, and every one that could be fetched from the
+/// `floor` to show through them.
+fn expected_tiles(plan: &Plan, floor: Option<u32>) -> usize {
+    let tiles = plan.tiles();
+    tiles.len() + floor.map_or(0, |f| parents(&tiles, plan.z - f).len())
+}
+
+/// The plan's tiles with the service's coarse world picture showing wherever they are see-through
+/// or missing, as off the coast in USGS's aerial photos. Parent tiles are fetched only for those;
+/// `meter` counts the others as done once it is known that they are not needed.
+fn fetch_floored(
+    source: &dyn TileSource,
+    plan: &Plan,
+    floor: u32,
+    meter: &Meter,
+) -> Result<HashMap<(u32, u32), RgbImage>, String> {
+    let wanted = plan.tiles();
+    let detail = fetch_all(source, plan.z, &wanted, decode_rgba, meter)?;
+    let down = plan.z - floor;
+    let holed: Vec<(u32, u32)> = wanted
+        .iter()
+        .copied()
+        .filter(|key| {
+            detail
+                .get(key)
+                .is_none_or(|tile| tile.pixels().any(|p| p.0[3] < 255))
+        })
+        .collect();
+    let needed = parents(&holed, down);
+    meter.did((parents(&wanted, down).len() - needed.len()) * progress::TILE);
+    let coarse = fetch_all(source, floor, &needed, decode, meter)?;
+    // The part of a parent one tile covers, in the parent's pixels.
+    let side = (TILE_PX >> down).max(1);
+    let within = |v: u32| ((v & ((1 << down) - 1)) * TILE_PX) >> down;
+    let mut tiles = HashMap::new();
+    for key in wanted {
+        let mut tile = match coarse.get(&(key.0 >> down, key.1 >> down)) {
+            Some(parent) if holed.contains(&key) => {
+                let part =
+                    image::imageops::crop_imm(parent, within(key.0), within(key.1), side, side)
+                        .to_image();
+                image::imageops::resize(
+                    &part,
+                    TILE_PX,
+                    TILE_PX,
+                    image::imageops::FilterType::Triangle,
+                )
+            }
+            _ => RgbImage::from_pixel(TILE_PX, TILE_PX, image::Rgb(WHITE)),
+        };
+        if let Some(over) = detail.get(&key) {
+            lay_over(&mut tile, over);
+        }
+        tiles.insert(key, tile);
+    }
+    Ok(tiles)
 }
 
 /// The page's image: each pixel sampled from the tiles with bilinear filtering. Pixels where the
@@ -309,7 +385,9 @@ pub fn file_tiles(source: Source) -> usize {
 }
 
 /// Puts the service's imagery under every page and its credit with the page's credits. `name`
-/// says which service failed in a message the person can act on.
+/// says which service failed in a message the person can act on. Each tile and each finished
+/// picture is counted on `meter`.
+#[allow(clippy::too_many_arguments)]
 pub fn underlay(
     scenes: &mut [Scene],
     source: &dyn TileSource,
@@ -318,6 +396,7 @@ pub fn underlay(
     name: &str,
     credit: &str,
     file_tiles: usize,
+    meter: &Meter,
 ) -> Result<(), String> {
     // Every page must be able to print the credit before anything is downloaded.
     for (i, scene) in scenes.iter_mut().enumerate() {
@@ -335,25 +414,42 @@ pub fn underlay(
     let layers = if labels.is_some() { 2 } else { 1 };
     let budget = (page_budget(scenes.len(), file_tiles) / layers).max(1);
     let max_zoom = labels.map_or(source.max_zoom(), |l| source.max_zoom().min(l.max_zoom()));
-    for scene in scenes.iter_mut() {
-        let plan = plan(scene, max_zoom, dpi, budget);
+    let plans: Vec<Plan> = scenes
+        .iter()
+        .map(|scene| plan(scene, max_zoom, dpi, budget))
+        .collect();
+    let floor = |plan: &Plan| source.floor_zoom().filter(|&floor| plan.z > floor);
+    let tiles: usize = plans
+        .iter()
+        .map(|p| expected_tiles(p, floor(p)) + labels.map_or(0, |_| p.tiles().len()))
+        .sum();
+    meter.expect(tiles * progress::TILE + plans.len() * progress::STITCH);
+    meter.begin(Stage::Map);
+    for (scene, plan) in scenes.iter_mut().zip(&plans) {
         let failed = |e: String| {
             format!(
                 "The {name} imagery for this page could not be downloaded: {e}. Check the \
                  connection, or untick \"Include the map imagery\" and make the page again."
             )
         };
-        let mut tiles = fetch_all(source, &plan, decode).map_err(failed)?;
+        let mut tiles = match floor(plan) {
+            Some(floor) => fetch_floored(source, plan, floor, meter),
+            None => fetch_all(source, plan.z, &plan.tiles(), decode, meter),
+        }
+        .map_err(failed)?;
         if let Some(labels) = labels {
-            for (key, over) in fetch_all(labels, &plan, decode_rgba).map_err(failed)? {
+            for (key, over) in
+                fetch_all(labels, plan.z, &plan.tiles(), decode_rgba, meter).map_err(failed)?
+            {
                 let under = tiles
                     .entry(key)
                     .or_insert_with(|| RgbImage::from_pixel(TILE_PX, TILE_PX, image::Rgb(WHITE)));
                 lay_over(under, &over);
             }
         }
-        scene.backdrop = Some(encode(&stitch(&plan, &tiles))?);
+        scene.backdrop = Some(encode(&stitch(plan, &tiles))?);
         scene.attribution.push(credit.to_string());
+        meter.did(progress::STITCH);
     }
     Ok(())
 }
@@ -373,22 +469,21 @@ pub fn service_name(source: Source) -> &'static str {
     }
 }
 
-/// The USGS aerial layer's credit: the map service's own credit text, which names USDA (whose
-/// aerial photos it shows), then the acknowledgement USGS's terms ask for. The window shows the same.
-pub const USGS_CREDIT: &str = "USDA, USGS The National Map: Orthoimagery. Map services and data \
-     available from U.S. Geological Survey, National Geospatial Program.";
+/// The USGS aerial layer's printed credit: the map service's own credit text, which names USDA
+/// (whose aerial photos it shows). The service is public domain; the longer acknowledgement USGS
+/// also asks for stays on screen and in the docs.
+pub const USGS_CREDIT: &str = "USDA, USGS The National Map: Orthoimagery";
 
-/// The credit each service asks for on a printed map. The person's own source prints the
+/// The credit each service asks for on a printed map, as short as its terms allow (owner rule,
+/// 2026-12-25). The person's own source prints the
 /// credit they entered for it.
 pub fn credit(source: Source) -> &'static str {
     match source {
         // Printed works carry the full address, as OpenStreetMap's copyright page asks.
-        Source::Osm => "\u{a9} OpenStreetMap contributors https://www.openstreetmap.org/copyright",
-        // The service's own credit, then the acknowledgement USGS asks for (#196).
+        Source::Osm => "\u{a9} OpenStreetMap contributors, openstreetmap.org/copyright",
         Source::UsgsImagery => USGS_CREDIT,
         Source::Eox2016 => {
-            "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified \
-             Copernicus Sentinel data 2016 & 2017), CC BY 4.0"
+            "EOX cloudless.eox.at, modified Copernicus Sentinel data 2016-2017, CC BY 4.0"
         }
         Source::Esri => {
             "Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community"
@@ -404,14 +499,12 @@ pub fn credit(source: Source) -> &'static str {
 }
 
 /// Esri's Outdoor map: "Powered by Esri" and the sources its service metadata names.
-pub const ESRI_OUTDOOR_CREDIT: &str =
-    "Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, \
-     USGS, \u{a9} OpenStreetMap contributors, and the GIS User Community";
+pub const ESRI_OUTDOOR_CREDIT: &str = "Powered by Esri | Esri, TomTom, Garmin, FAO, NOAA, USGS, \
+     \u{a9} OpenStreetMap contributors, GIS User Community";
 
-/// Esri World Imagery with Esri's imagery labels over it: both layers' sources.
-pub const ESRI_HYBRID_CREDIT: &str = "Powered by Esri | Esri, Vantor, Earthstar Geographics, and \
-     the GIS User Community; labels: Esri, TomTom, Garmin, FAO, NOAA, USGS, \u{a9} OpenStreetMap \
-     contributors, and the GIS User Community";
+/// Esri World Imagery with Esri's imagery labels over it: both layers' sources, each once.
+pub const ESRI_HYBRID_CREDIT: &str = "Powered by Esri | Esri, Vantor, Earthstar Geographics, \
+     TomTom, Garmin, FAO, NOAA, USGS, \u{a9} OpenStreetMap contributors, GIS User Community";
 
 /// The map a print names, as (imagery, labels over it). `esri-hybrid` is Esri World Imagery with
 /// Esri's imagery labels; any other name is one service (`tiles::Source::parse`).
@@ -438,7 +531,12 @@ pub fn maptiler_allows(scenes: &[Scene], plan_prints: bool, dpi: f64) -> Result<
     if dpi > MAPTILER_MAX_DPI {
         return Err("MapTiler allows printing at up to 300 DPI.".into());
     }
-    if scenes.iter().any(|s| !matches!(s.page.paper, Paper::A4)) {
+    let a4 = Paper::A4.size();
+    let over_a4 = |p: Paper| {
+        let (w, h) = p.size();
+        w > a4.0 + 0.5 || h > a4.1 + 0.5
+    };
+    if scenes.iter().any(|s| over_a4(s.page.paper)) {
         return Err(
             "MapTiler allows printed maps up to A4 size (Letter is slightly wider). Choose A4 \
              paper, or pick another map to print over."
@@ -465,11 +563,13 @@ mod tests {
                 margin_pt: 36.0,
             },
             extent,
+            bearing: 0.0,
             photos: Vec::new(),
             drawings: Vec::new(),
             outlines: Vec::new(),
             backdrop: None,
             map_credit: None,
+            items: Default::default(),
         }
     }
 
@@ -528,6 +628,42 @@ mod tests {
                 [(x % 251) as u8, 100, 50, 255],
                 TILE_PX,
             )))
+        }
+    }
+
+    #[test]
+    fn progress_counts_every_tile_and_picture_whether_or_not_a_tile_was_there() {
+        use crate::print::progress::tests::watched;
+        for labels in [false, true] {
+            let mut scenes = vec![scene(town(), Paper::Letter), scene(town(), Paper::A4)];
+            let mut fake = Fake::new(15);
+            // The first page's first column has no tiles.
+            fake.missing = Some(plan(&scenes[0], 15, PRINT_DPI, MAX_PAGE_TILES).tiles()[0].0);
+            let over = Fake::new(15);
+            let seen = watched(|m| {
+                m.expect(progress::LAST);
+                underlay(
+                    &mut scenes,
+                    &fake,
+                    labels.then_some(&over as &dyn TileSource),
+                    PRINT_DPI,
+                    "Esri",
+                    "Credit",
+                    MAX_FILE_TILES,
+                    m,
+                )
+                .unwrap();
+                // Whatever was held back as too soon after another report.
+                m.begin(Stage::Pages);
+            });
+            let fetched = fake.calls.load(Ordering::Relaxed) + over.calls.load(Ordering::Relaxed);
+            let work = fetched * progress::TILE + 2 * progress::STITCH;
+            assert_eq!((seen[0].stage, seen[0].fraction), (Stage::Map, 0.0));
+            assert_eq!(
+                seen.last().unwrap().fraction,
+                work as f64 / (work + progress::LAST) as f64
+            );
+            assert!(seen.windows(2).all(|w| w[0].fraction <= w[1].fraction));
         }
     }
 
@@ -618,6 +754,7 @@ mod tests {
             "Esri",
             ESRI_HYBRID_CREDIT,
             MAX_FILE_TILES,
+            &Meter::silent(),
         )
         .unwrap();
         let img = scenes[0].backdrop.as_ref().unwrap();
@@ -669,6 +806,7 @@ mod tests {
             "aerial photo",
             "Credit line",
             MAX_FILE_TILES,
+            &Meter::silent(),
         )
         .unwrap();
         for s in &scenes {
@@ -746,6 +884,7 @@ mod tests {
             "Esri",
             "Credit",
             MAX_FILE_TILES,
+            &Meter::silent(),
         );
         assert!(e.is_err() && scenes[0].backdrop.is_none());
         assert_eq!(*src.forgot.lock().unwrap(), vec![(p.z, all[0].0, all[0].1)]);
@@ -760,6 +899,7 @@ mod tests {
             "Esri",
             "Credit",
             MAX_FILE_TILES,
+            &Meter::silent(),
         )
         .unwrap();
         assert!(scenes[0].backdrop.is_some());
@@ -783,6 +923,7 @@ mod tests {
             "own source's",
             "\u{5730}\u{56f3} credit",
             MAX_FILE_TILES,
+            &Meter::silent(),
         )
         .unwrap_err();
         assert!(
@@ -805,6 +946,7 @@ mod tests {
             "Esri",
             "Credit",
             MAX_FILE_TILES,
+            &Meter::silent(),
         )
         .unwrap_err();
         assert!(
@@ -822,7 +964,7 @@ mod tests {
         let p = plan(&s, 16, PRINT_DPI, MAX_PAGE_TILES);
         let first = p.tiles()[0].0;
         fake.missing = Some(first);
-        let tiles = fetch_all(&fake, &p, decode).unwrap();
+        let tiles = fetch_all(&fake, p.z, &p.tiles(), decode, &Meter::silent()).unwrap();
         assert!(!tiles.keys().any(|&(x, _)| x == first));
         let img = stitch(&p, &tiles);
         assert_eq!(img.get_pixel(0, 0).0, WHITE);
@@ -842,6 +984,7 @@ mod tests {
             "Esri",
             "Credit",
             MAX_FILE_TILES,
+            &Meter::silent(),
         )
         .unwrap_err();
         assert!(e.contains("Esri imagery"), "{e}");
@@ -924,12 +1067,158 @@ mod tests {
     }
 
     #[test]
-    fn the_usgs_layer_prints_its_service_credit_and_the_acknowledgement_usgs_asks_for() {
-        // #196. The window's credit (online.ts) is the same string; its test checks that side.
+    fn the_usgs_layer_prints_its_short_service_credit() {
+        // Owner rule, 2026-12-25: printed credits are short. The window's full credit (online.ts)
+        // keeps the acknowledgement USGS asks for (#196).
         assert_eq!(
             credit(Source::UsgsImagery),
-            "USDA, USGS The National Map: Orthoimagery. Map services and data available from \
-             U.S. Geological Survey, National Geospatial Program."
+            "USDA, USGS The National Map: Orthoimagery"
         );
+    }
+
+    /// Like USGS off a coast: the west half of each deep tile is see-through, and one column of
+    /// tiles is missing; the floor's tiles are all blue.
+    struct Coast {
+        asked: Mutex<Vec<(u32, u32, u32)>>,
+    }
+
+    impl TileSource for Coast {
+        fn max_zoom(&self) -> u32 {
+            16
+        }
+        fn floor_zoom(&self) -> Option<u32> {
+            Some(8)
+        }
+        fn fetch(&self, z: u32, x: u32, y: u32) -> Result<Fetched, String> {
+            self.asked.lock().unwrap().push((z, x, y));
+            if z == 8 {
+                return Ok(Fetched::Image(png([0, 0, 255, 255], TILE_PX)));
+            }
+            if x % 2 == 1 {
+                return Ok(Fetched::Missing);
+            }
+            let tile = RgbaImage::from_fn(TILE_PX, TILE_PX, |px, _| {
+                image::Rgba([0, 255, 0, if px < TILE_PX / 2 { 0 } else { 255 }])
+            });
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            tile.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            Ok(Fetched::Image(bytes.into_inner()))
+        }
+    }
+
+    #[test]
+    fn see_through_and_missing_tiles_show_the_world_picture_from_the_floor() {
+        let s = scene(town(), Paper::Letter);
+        let p = plan(&s, 16, PRINT_DPI, MAX_PAGE_TILES);
+        assert!(p.z > 8);
+        let source = Coast {
+            asked: Mutex::new(Vec::new()),
+        };
+        let tiles = fetch_floored(&source, &p, 8, &Meter::silent()).unwrap();
+        for (&(x, _), tile) in &tiles {
+            let west = tile.get_pixel(1, 1).0;
+            let east = tile.get_pixel(TILE_PX - 2, 1).0;
+            assert_eq!(west, [0, 0, 255]);
+            assert_eq!(east, if x % 2 == 1 { [0, 0, 255] } else { [0, 255, 0] });
+        }
+        assert_eq!(tiles.len(), p.tiles().len());
+        // Each parent once, however many tiles share it.
+        let mut parents: Vec<_> = source.asked.lock().unwrap().clone();
+        parents.retain(|k| k.0 == 8);
+        let count = parents.len();
+        parents.sort_unstable();
+        parents.dedup();
+        assert_eq!(parents.len(), count);
+    }
+    /// As `Coast`, with the columns `hole` names missing. While it answers for the floor it notes
+    /// the share that the bar shows.
+    struct Shore<'a> {
+        hole: fn(u32) -> bool,
+        meter: &'a Meter<'a>,
+        share: &'a Mutex<f64>,
+        from_floor: Mutex<Vec<f64>>,
+    }
+
+    impl TileSource for Shore<'_> {
+        fn max_zoom(&self) -> u32 {
+            16
+        }
+        fn floor_zoom(&self) -> Option<u32> {
+            Some(8)
+        }
+        fn fetch(&self, z: u32, x: u32, _y: u32) -> Result<Fetched, String> {
+            if z == 8 {
+                // Sent at once, so the share noted is not an older one.
+                self.meter.begin(Stage::Map);
+                let share = *self.share.lock().unwrap();
+                self.from_floor.lock().unwrap().push(share);
+            } else if (self.hole)(x) {
+                return Ok(Fetched::Missing);
+            }
+            Ok(Fetched::Image(png([0, 0, 255, 255], TILE_PX)))
+        }
+    }
+
+    #[test]
+    fn progress_waits_for_the_tiles_fetched_from_the_floor() {
+        // Wide enough that the page comes from just above the floor, with many tiles under it.
+        let wide = Extent {
+            west: -73.0,
+            south: 40.0,
+            east: -69.5,
+            north: 42.5,
+        };
+        // Half the detail of a real page, which keeps the test short.
+        let dpi = PRINT_DPI / 2.0;
+        let page = scene(wide, Paper::Letter);
+        let p = plan(&page, 16, dpi, MAX_PAGE_TILES);
+        assert_eq!(p.z, 9);
+        let under = parents(&p.tiles(), 1).len();
+        assert!(under > 5, "{under}");
+        let work = (p.tiles().len() + under) * progress::TILE + progress::STITCH;
+        let of_all = |done: usize| done as f64 / (work + progress::LAST) as f64;
+        // Every column missing, some, and none.
+        let holes: [fn(u32) -> bool; 3] = [|_| true, |x| x % 8 == 0, |_| false];
+        for (i, hole) in holes.into_iter().enumerate() {
+            let share = Mutex::new(0.0);
+            let shares = Mutex::new(Vec::new());
+            let meter = Meter::new(|p| {
+                *share.lock().unwrap() = p.fraction;
+                shares.lock().unwrap().push(p.fraction);
+            });
+            let source = Shore {
+                hole,
+                meter: &meter,
+                share: &share,
+                from_floor: Mutex::new(Vec::new()),
+            };
+            let mut scenes = vec![page.clone()];
+            meter.expect(progress::LAST);
+            underlay(
+                &mut scenes,
+                &source,
+                None,
+                dpi,
+                "aerial photo",
+                "Credit",
+                MAX_FILE_TILES,
+                &meter,
+            )
+            .unwrap();
+            // Whatever was held back as too soon after another report.
+            meter.begin(Stage::Pages);
+            let from_floor = source.from_floor.lock().unwrap();
+            match i {
+                0 => assert_eq!(from_floor.len(), under),
+                1 => assert!(!from_floor.is_empty() && from_floor.len() < under),
+                _ => assert!(from_floor.is_empty()),
+            }
+            // A tile still being fetched is never counted, nor the picture made from it.
+            let most = of_all(work - progress::STITCH - progress::TILE);
+            assert!(from_floor.iter().all(|&s| s <= most), "{from_floor:?}");
+            let shares = shares.lock().unwrap();
+            assert!(shares.windows(2).all(|w| w[0] <= w[1]));
+            assert_eq!(*shares.last().unwrap(), of_all(work));
+        }
     }
 }

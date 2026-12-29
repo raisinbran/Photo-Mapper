@@ -7,6 +7,8 @@
 
   let url = $state<string | null>(null);
   let failure = $state<string | null>(null);
+  /** Width over height of the picture, so that its frame fits it with nothing left over. */
+  let shape = $state(4 / 3);
 
   $effect(() => {
     const wanted = id;
@@ -30,25 +32,30 @@
       if (current) URL.revokeObjectURL(current);
     };
   });
+
+  function measure(img: HTMLImageElement) {
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) shape = img.naturalWidth / img.naturalHeight;
+  }
 </script>
 
-<div class="preview" aria-busy={!url && !failure}>
+<div class="preview" aria-busy={!url && !failure} style:--shape={shape}>
   {#if url}
-    <img src={url} alt={`Preview of ${label}`} />
+    <img src={url} alt={`Preview of ${label}`} onload={(e) => measure(e.currentTarget as HTMLImageElement)} />
   {:else if failure}
     <p>{failure}</p>
   {/if}
 </div>
 
 <style>
+  /* As wide as the column allows without growing taller than --preview-height. The default is
+     smaller in a short window, so a list below keeps some rows. */
   .preview {
     display: grid;
-    /* One track the size of the box: WebKit ignores a percentage max-height in an automatic row. */
-    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
-    /* Smaller in a short window, so the list below keeps some rows. */
-    height: clamp(72px, 16vh, 120px);
+    width: min(100%, calc(var(--preview-height, clamp(96px, 20vh, 180px)) * var(--shape)));
+    aspect-ratio: var(--shape);
     flex-shrink: 0;
+    margin: 0 auto;
     border-radius: var(--radius-control);
     background: var(--color-card-inset);
     overflow: hidden;
@@ -57,7 +64,7 @@
     width: 100%;
     height: 100%;
     min-height: 0;
-    object-fit: contain;
+    object-fit: cover;
   }
   p {
     margin: 0;

@@ -8,16 +8,26 @@
 //! outside the printed area.
 
 pub mod areas;
+mod callouts;
+mod furniture;
 pub mod google;
 pub mod imagery;
+mod items;
 pub mod job;
+pub mod logo;
+mod paper;
 mod pdf;
 pub mod preview;
+pub mod progress;
 pub mod publish;
+pub mod setview;
 
 use crate::cad::Fill;
+pub use callouts::{Picture, MAX_PICTURES};
+pub use items::{Caption, Corner, Day, Items, PageItems, Places, Side, Slot};
+pub use paper::Paper;
 pub use pdf::Jpeg;
-use pdf::{encodable, fit_text, text_width, wrap, Canvas};
+use pdf::{encodable, fit_text, text_width, Canvas};
 use serde::{Deserialize, Serialize};
 
 /// Most photo markers one page takes.
@@ -36,11 +46,9 @@ pub const MAX_ATTRIBUTION_LINES: usize = 3;
 pub(crate) const MIN_PROJECTED_SPAN: f64 = 1e-7;
 /// Web Mercator's latitude limit; extents and points beyond it are drawn at the limit.
 pub(crate) const MAX_LAT: f64 = 85.051_128_78;
-/// Height kept above the map for the title and below it for the scale bar and attribution: one
-/// inch in total, as in the #103 layout reference.
-/// The bands above and below the map, in points: the title and subtitle with the north arrow, and
-/// the photo count, scale bar and credits. Kept just tall enough for their text, so the map gets
-/// the rest of the page (PR 247: the map is the page's centrepiece).
+/// The bands above and below the map, in points: the title and subtitle, and the line about what
+/// the page holds. Kept just tall enough for their text, so the map gets the rest of the page
+/// (PR 247: the map is the page's centrepiece). Stored fixed-scale areas are sized from these.
 const TITLE_PT: f64 = 30.0;
 const FOOTER_PT: f64 = 26.0;
 /// WGS 84 semi-major axis and first eccentricity squared, for the scale bar.
@@ -49,52 +57,6 @@ const WGS84_E2: f64 = 0.006_694_379_990_14;
 const MARKER_COLOUR: [u8; 3] = [200, 48, 48];
 const FRAME_GREY: [u8; 3] = [140, 140, 140];
 const TEXT_BLACK: [u8; 3] = [0, 0, 0];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Paper {
-    Letter,
-    Legal,
-    Tabloid,
-    A4,
-    A3,
-}
-
-impl Paper {
-    /// The name stored in the library, the same as the serialised one.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Paper::Letter => "letter",
-            Paper::Legal => "legal",
-            Paper::Tabloid => "tabloid",
-            Paper::A4 => "a4",
-            Paper::A3 => "a3",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Paper> {
-        [
-            Paper::Letter,
-            Paper::Legal,
-            Paper::Tabloid,
-            Paper::A4,
-            Paper::A3,
-        ]
-        .into_iter()
-        .find(|p| p.as_str() == s)
-    }
-
-    /// Portrait width and height in points.
-    fn size(self) -> (f64, f64) {
-        match self {
-            Paper::Letter => (612.0, 792.0),
-            Paper::Legal => (612.0, 1008.0),
-            Paper::Tabloid => (792.0, 1224.0),
-            Paper::A4 => (595.28, 841.89),
-            Paper::A3 => (841.89, 1190.55),
-        }
-    }
-}
 
 /// The page margins a person can choose: the usual inch steps and their nearest whole millimetres.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -232,6 +194,8 @@ pub struct Outline {
     pub number: usize,
     pub name: String,
     pub extent: Extent,
+    /// The bearing the area is turned to about its middle.
+    pub bearing: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -241,19 +205,23 @@ pub struct Scene {
     pub attribution: Vec<String>,
     pub page: Page,
     pub extent: Extent,
+    /// The compass direction at the top of the map, in degrees; 0 is north up. The map shows the
+    /// extent's rectangle turned to this about its middle.
+    pub bearing: f64,
     pub photos: Vec<Marker>,
     pub drawings: Vec<Path>,
     pub outlines: Vec<Outline>,
     /// Map imagery stretched over the whole map box, under everything else (`imagery`). Its
     /// credit is one of the `attribution` lines, or `map_credit`.
     pub backdrop: Option<Jpeg>,
-    /// A credit printed over the map's bottom-right corner instead of in the footer (Google's map,
-    /// `google`).
+    /// A credit captured as a picture (Google's map, `google`), printed where the `attribution`
+    /// lines go: the bottom right of the map.
     pub map_credit: Option<MapCredit>,
+    pub items: Items,
 }
 
 /// A map credit printed over the bottom-right corner of the map, on top of everything drawn
-/// there: a picture of the provider's own credit line at the corner, and a name typed beside it.
+/// there: a picture of the provider's own credit line, and a name typed beside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapCredit {
     pub name: String,
@@ -262,8 +230,11 @@ pub struct MapCredit {
     pub size: [f64; 2],
 }
 
-/// Most pages one file takes.
+/// Most map pages one file takes: a full sheet set and its key page.
 pub const MAX_PAGES: usize = 51;
+/// Most photo-key pages that can follow them. They are bounded apart from the maps, so a full
+/// set whose photos are numbered still publishes.
+pub const MAX_KEY_PAGES: usize = 51;
 /// Largest file the composer writes, over all its pages.
 pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024 * 1024;
 /// The fixed scales an area can use, as denominators: 1" = 20', 40', 50' and 100' (1:240, 1:480,
@@ -324,6 +295,9 @@ fn validate(s: &Scene) -> Result<(), PrintError> {
         return Err(invalid(
             "the margin must be between 0 and a quarter of the page",
         ));
+    }
+    if !s.bearing.is_finite() || s.bearing.abs() > 360.0 {
+        return Err(invalid("the map's turn is not an angle"));
     }
     let e = s.extent;
     if !finite(&[e.west, e.south, e.east, e.north]) {
@@ -401,7 +375,7 @@ fn validate(s: &Scene) -> Result<(), PrintError> {
 fn validate_outlines(outlines: &[Outline]) -> Result<(), PrintError> {
     for o in outlines {
         let e = o.extent;
-        if !finite(&[e.west, e.south, e.east, e.north])
+        if !finite(&[e.west, e.south, e.east, e.north, o.bearing])
             || e.east <= e.west
             || e.east - e.west > 360.0
             || e.north <= e.south
@@ -488,33 +462,66 @@ pub(crate) fn projects_large_enough(e: Extent) -> bool {
     hi[0] - lo[0] >= MIN_PROJECTED_SPAN && hi[1] - lo[1] >= MIN_PROJECTED_SPAN
 }
 
-/// The box the map fills on the scene's page, in points (x, y, width, height), and the extent's
-/// corners on the unit-sphere Web Mercator (south-west, north-east), as the composer draws them.
+/// The north-up box around `e` turned to `bearing` about its middle: the ground a turned page or
+/// area can show.
+pub(crate) fn turned_extent(e: Extent, bearing: f64) -> Extent {
+    if bearing == 0.0 {
+        return e;
+    }
+    let (sw, ne) = (mercator(e.west, e.south), mercator(e.east, e.north));
+    let (sin, cos) = bearing.to_radians().sin_cos();
+    let (sin, cos) = (sin.abs(), cos.abs());
+    let (w, h) = (ne[0] - sw[0], ne[1] - sw[1]);
+    let (wide, high) = (w * cos + h * sin, w * sin + h * cos);
+    let (x, y) = ((sw[0] + ne[0]) / 2.0, (sw[1] + ne[1]) / 2.0);
+    Extent {
+        west: (x - wide / 2.0).to_degrees(),
+        east: (x + wide / 2.0).to_degrees(),
+        south: unmercator(y - high / 2.0),
+        north: unmercator(y + high / 2.0),
+    }
+}
+
+/// The north-up picture a page's imagery must cover: its box on the page before turning, in
+/// points, and its corners on the unit-sphere Web Mercator (south-west, north-east). For a page
+/// that is north up this is the map's own box; for a turned one, the upright box round it.
 pub(crate) fn map_placement(scene: &Scene) -> ([f64; 4], [f64; 2], [f64; 2]) {
     let e = scene.extent;
-    let v = View::new(map_frame(scene.page), e);
+    let v = View::new(map_frame(scene.page), e, scene.bearing);
+    let (sw, ne) = (mercator(e.west, e.south), mercator(e.east, e.north));
+    let [sin, cos] = v.turn.map(f64::abs);
+    let [x, y, w, h] = v.map_box;
+    let (wide, high) = (w * cos + h * sin, w * sin + h * cos);
+    let around = [x - (wide - w) / 2.0, y - (high - h) / 2.0, wide, high];
+    let mid = [(sw[0] + ne[0]) / 2.0, (sw[1] + ne[1]) / 2.0];
+    let half = [wide / v.k / 2.0, high / v.k / 2.0];
     (
-        v.map_box,
-        mercator(e.west, e.south),
-        mercator(e.east, e.north),
+        around,
+        [mid[0] - half[0], mid[1] - half[1]],
+        [mid[0] + half[0], mid[1] + half[1]],
     )
 }
 
-/// Width the title and subtitle may use on a page, beside the north arrow.
+/// Width the title and subtitle may use on a page.
 pub(crate) fn subtitle_room(page: Page) -> f64 {
-    page.size().0 - 2.0 * page.margin_pt - 20.0
+    page.size().0 - 2.0 * page.margin_pt
 }
 
-/// The box the map may use on a page: inside the margins, below the title and above the footer.
+/// The box the map uses on a page: the room inside the margins, below the title and above the
+/// footer, rounded down to whole eighths of an inch, or whole millimetres on metric paper (owner
+/// rule, 2026-12-27), and centred in that room.
 fn map_frame(page: Page) -> [f64; 4] {
     let (w, h) = page.size();
     let m = page.margin_pt;
-    [
-        m,
-        m + FOOTER_PT,
-        w - 2.0 * m,
-        h - 2.0 * m - TITLE_PT - FOOTER_PT,
-    ]
+    let step = if page.paper.metric() {
+        72.0 / 25.4
+    } else {
+        9.0
+    };
+    let clean = |room: f64| (room / step + 1e-6).floor() * step;
+    let (aw, ah) = (w - 2.0 * m, h - 2.0 * m - TITLE_PT - FOOTER_PT);
+    let (fw, fh) = (clean(aw), clean(ah));
+    [m + (aw - fw) / 2.0, m + FOOTER_PT + (ah - fh) / 2.0, fw, fh]
 }
 
 /// The area that fills the page's map box exactly at scale 1:`scale` around a centre, with the
@@ -558,12 +565,15 @@ pub fn fixed_extent(lon: f64, lat: f64, page: Page, scale: u32) -> Result<Extent
 /// whole area still shows at the same size. The growth stops at one world's width and at the
 /// map's latitude limit (moving the box away from the limit first); past those the map is
 /// letterboxed as before. An area that already has the box's shape, such as a fixed-scale one,
-/// comes back as it was.
+/// comes back as it was, as does one within rounding of that shape (drawn on screen to it).
 pub fn filled_extent(e: Extent, page: Page) -> Extent {
     let [_, _, fw, fh] = map_frame(page);
     let (lo, hi) = (mercator(e.west, e.south), mercator(e.east, e.north));
     let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
     if !(fw > 0.0 && fh > 0.0 && w > 0.0 && h > 0.0) || !finite(&[w, h]) {
+        return e;
+    }
+    if ((w / h) / (fw / fh) - 1.0).abs() < 5e-4 {
         return e;
     }
     let shape = fw / fh;
@@ -617,27 +627,49 @@ struct View {
     centre_lon: f64,
     /// The latitude through the vertical middle of the map, where the scale bar holds.
     mid_lat: f64,
+    /// The latitudes of the map's bottom and top, before any turn.
+    south: f64,
+    north: f64,
+    /// The sine and cosine of the bearing.
+    turn: [f64; 2],
 }
 
 impl View {
-    fn new(frame: [f64; 4], e: Extent) -> View {
+    fn new(frame: [f64; 4], e: Extent, bearing: f64) -> View {
         let lo = mercator(e.west, e.south);
         let hi = mercator(e.east, e.north);
         let (map_box, k) = fit(frame, hi[0] - lo[0], hi[1] - lo[1]);
+        let (sin, cos) = bearing.to_radians().sin_cos();
         View {
+            turn: [sin, cos],
             origin: lo,
             k,
             map_box,
             centre_lon: (e.west + e.east) / 2.0,
             mid_lat: unmercator((lo[1] + hi[1]) / 2.0),
+            south: unmercator(lo[1]),
+            north: unmercator(hi[1]),
         }
     }
     fn page(&self, lon: f64, lat: f64) -> [f64; 2] {
+        self.turned(self.north_up(lon, lat))
+    }
+    /// Where the place would be on the page were it north up.
+    fn north_up(&self, lon: f64, lat: f64) -> [f64; 2] {
         let [x, y] = mercator(lon, lat);
         [
             self.map_box[0] + (x - self.origin[0]) * self.k,
             self.map_box[1] + (y - self.origin[1]) * self.k,
         ]
+    }
+    /// A point of the north-up drawing as the turned map shows it: turned counterclockwise by
+    /// the bearing about the middle of the map, which brings that compass direction to the top.
+    fn turned(&self, p: [f64; 2]) -> [f64; 2] {
+        let [sin, cos] = self.turn;
+        let [x, y, w, h] = self.map_box;
+        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+        let (dx, dy) = (p[0] - cx, p[1] - cy);
+        [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos]
     }
     /// The whole-turn shift that puts longitude `lon` nearest the middle of the map.
     fn wrap(&self, lon: f64) -> f64 {
@@ -838,28 +870,32 @@ fn draw_drawings(c: &mut Canvas, v: &View, drawings: &[Path]) -> usize {
     shown
 }
 
-/// Draws one marker per photo id, using the copy of the world that puts it inside the map. Each
-/// circle is filled with the nonzero rule, so markers that overlap or coincide stay solid.
-fn draw_markers(c: &mut Canvas, v: &View, photos: &[Marker]) -> usize {
+/// Where each photo's marker goes on the page: one per photo id, on the copy of the world that
+/// puts it inside the map.
+fn marker_points(v: &View, photos: &[Marker]) -> Vec<(i64, [f64; 2])> {
     let mut seen = std::collections::HashSet::new();
     let mut points = Vec::new();
     for p in photos {
         let at = v.page(p.lon + v.wrap(p.lon), p.lat);
         if v.inside(at) && seen.insert(p.id) {
-            points.push(at);
+            points.push((p.id, at));
         }
     }
+    points
+}
+
+/// Each circle is filled with the nonzero rule, so markers that overlap or coincide stay solid.
+fn draw_markers(c: &mut Canvas, points: &[[f64; 2]]) {
     if points.is_empty() {
-        return 0;
+        return;
     }
     c.fill_rgb(MARKER_COLOUR);
     c.stroke_rgb([255, 255, 255]);
     c.line_width(0.75);
-    for at in &points {
+    for at in points {
         c.circle(*at, 3.0);
         c.fill_nonzero(true);
     }
-    points.len()
 }
 
 /// Ground metres per page point along latitude `lat`. Web Mercator stretches east-west distance
@@ -870,11 +906,45 @@ fn metres_per_point(v: &View, lat: f64) -> f64 {
     n * phi.cos() / v.k
 }
 
-/// The longest 1, 2 or 5 times a power of ten that is at most `max` metres, as that multiple
-/// and power, so its label is written exactly.
+/// Whether one written scale holds over the whole map: the ground a point stands for differs
+/// by under 1% between its bottom and top.
+fn scale_holds(v: &View) -> bool {
+    let across = |lat| metres_per_point(v, lat);
+    ((across(v.south) - across(v.north)) / across(v.mid_lat)).abs() < 0.01
+}
+
+/// The metric sheet scale, 1:n, that the map is at, if any.
+fn metric_scale(mpp: f64) -> Option<u32> {
+    let ratio = mpp / (0.0254 / 72.0);
+    [500, 1000]
+        .into_iter()
+        .find(|&n| (ratio / f64::from(n) - 1.0).abs() < 0.005)
+}
+
+/// Whether `feet` to the inch is a round number a survey drawing would state, to within the
+/// rounding error of the arithmetic.
+fn is_round_scale(feet: f64) -> bool {
+    let unit = 10f64.powi(feet.log10().floor() as i32 - 1);
+    [
+        10.0, 12.5, 15.0, 17.5, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0, 70.0, 75.0, 80.0,
+        90.0, 100.0,
+    ]
+    .into_iter()
+    // 12.5 and 17.5 serve only as 125, 175 and up, never as a fraction of a foot.
+    .filter(|m: &f64| m.fract() == 0.0 || unit >= 10.0)
+    .any(|m| (m * unit / feet - 1.0).abs() < 1e-4)
+}
+
+/// The longest 1, 2, 2.5 or 5 times a power of ten that is at most `max` metres, as whole digits
+/// and a power, so its label is written exactly.
 fn nice_length(max: f64) -> (u32, i32) {
     let exp = max.log10().floor() as i32;
-    let fits = |m: u32| f64::from(m) * 10f64.powi(exp) <= max * (1.0 + 1e-12);
+    // At a round scale a round length fills the room exactly, give or take rounding error.
+    let reach = 1.0 + 1e-6;
+    let fits = |m: u32| f64::from(m) * 10f64.powi(exp) <= max * reach;
+    if !fits(5) && max * reach >= 25.0 * 10f64.powi(exp - 1) {
+        return (25, exp - 1);
+    }
     let mult = [5, 2, 1].into_iter().find(|&m| fits(m)).unwrap_or(1);
     (mult, exp)
 }
@@ -883,19 +953,50 @@ fn metres(len: (u32, i32)) -> f64 {
     f64::from(len.0) * 10f64.powi(len.1)
 }
 
-/// "500 m", "2 km", "0.05 m": built from digits, so a positive length never shows as zero.
-fn distance_label((mult, exp): (u32, i32)) -> String {
-    let (exp, unit) = if exp >= 3 {
-        (exp - 3, "km")
+/// `n` times ten to the `exp`, written from its digits, so a positive figure never shows as
+/// zero, with commas between thousands.
+fn figure(n: u32, exp: i32) -> String {
+    if n == 0 {
+        return "0".into();
+    }
+    let mut digits = n.to_string();
+    let mut places = 0;
+    if exp >= 0 {
+        digits.push_str(&"0".repeat(exp.unsigned_abs() as usize));
     } else {
-        (exp, "m")
+        places = exp.unsigned_abs() as usize;
+        if digits.len() <= places {
+            digits = format!("{}{digits}", "0".repeat(places + 1 - digits.len()));
+        }
+    }
+    let (whole, part) = digits.split_at(digits.len() - places);
+    let mut out = String::new();
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    let part = part.trim_end_matches('0');
+    if !part.is_empty() {
+        out.push('.');
+        out.push_str(part);
+    }
+    out
+}
+
+/// Feet to the inch, to three figures or the nearest whole foot, whichever is finer, so the
+/// written scale is within half a percent of the bar.
+fn feet(v: f64) -> String {
+    let exp: i32 = match v {
+        v if v >= 99.95 => 0,
+        v if v >= 9.995 => -1,
+        v if v >= 0.9995 => -2,
+        _ => -3,
     };
-    let digits = if exp >= 0 {
-        format!("{mult}{}", "0".repeat(exp.unsigned_abs() as usize))
-    } else {
-        format!("0.{}{mult}", "0".repeat((exp.unsigned_abs() - 1) as usize))
-    };
-    format!("{digits} {unit}")
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = (v * 10f64.powi(-exp)).round() as u32;
+    figure(n, exp)
 }
 
 fn latitude_note(lat: f64) -> String {
@@ -911,108 +1012,246 @@ fn latitude_note(lat: f64) -> String {
     )
 }
 
+/// The size of the lines under the map.
 const LEGEND_SIZE: f64 = 8.0;
-const CREDIT_SIZE: f64 = 7.0;
-const NOTE_SIZE: f64 = 6.5;
-const FOOTER_GAP: f64 = 12.0;
-/// Distance between the baselines of the credit lines, in points.
-const CREDIT_LEADING: f64 = 8.0;
 
-/// The footer, measured before anything is drawn: a left column (photo count, scale bar, the
-/// latitude note) and the credits, wrapped to the width left beside it.
-struct Footer {
-    bar: (u32, i32),
-    bar_len: f64,
-    note: String,
-    credit_x: f64,
-    credits: Vec<String>,
+const FOOT_M: f64 = 0.3048;
+const MILE_M: f64 = 1609.344;
+/// The divisions of a 1, 2 or 5 long bar, in hundredths of it, as survey drawings cut them.
+fn divisions(mult: u32) -> [u32; 5] {
+    match mult {
+        1 => [0, 10, 20, 50, 100],
+        2 => [0, 10, 25, 50, 100],
+        _ => [0, 10, 20, 40, 100],
+    }
 }
 
-/// Lays out the footer, or refuses when the credits cannot all be printed in full.
-fn footer(scene: &Scene, v: &View, page_w: f64) -> Result<Footer, PrintError> {
+/// The graphic scale, measured before anything is drawn.
+struct Bar {
+    /// The bar's length on the ground, in metres.
+    ground: f64,
+    points: f64,
+    ticks: Vec<(f64, String)>,
+    caption: String,
+}
+
+impl Bar {
+    fn new(scene: &Scene, v: &View) -> Bar {
+        let usable = scene.page.size().0 - 2.0 * scene.page.margin_pt;
+        let mpp = metres_per_point(v, v.mid_lat);
+        // A very tall area makes a map far narrower than the page; the bar has to fit on the map.
+        let map_w = v.map_box[2];
+        let room = (map_w - 60.0).max(map_w * 0.2);
+        let max = 144f64.min(usable * 0.3).min(room) * mpp;
+        // A sheet at a metric scale is read in metres; anything else in feet, as North American
+        // survey drawings are (owner rule, 2026-12-27), and in miles from a mile up.
+        let metric = metric_scale(mpp);
+        let (unit, suffix) = match metric {
+            Some(_) => (1.0, " m"),
+            None if max >= MILE_M => (MILE_M, " MI"),
+            None => (FOOT_M, ""),
+        };
+        let (mult, exp) = nice_length(max / unit);
+        let ticks = divisions(mult)
+            .into_iter()
+            .map(|d| {
+                let mut label = figure(d * mult, exp - 2);
+                if d == 100 {
+                    label.push_str(suffix);
+                }
+                (f64::from(d) / 100.0, label)
+            })
+            .collect();
+        let ground = metres((mult, exp)) * unit;
+        // A written scale is given only where one holds over the whole map and its true value is
+        // round; the map is never resized to reach one (owner rule, 2026-12-27).
+        let feet_per_inch = mpp * 72.0 / FOOT_M;
+        let exact = |n: u32| (mpp / (0.0254 / 72.0) / f64::from(n) - 1.0).abs() < 1e-4;
+        let caption = match metric {
+            _ if !scale_holds(v) => latitude_note(v.mid_lat),
+            Some(n) if exact(n) => format!("SCALE: 1:{}", figure(n, 0)),
+            None if is_round_scale(feet_per_inch) => {
+                format!("SCALE: 1\" = {}'", feet(feet_per_inch))
+            }
+            _ => String::new(),
+        };
+        Bar {
+            ground,
+            points: ground / mpp,
+            ticks,
+            caption,
+        }
+    }
+
+    fn scale(&self) -> furniture::Scale<'_> {
+        furniture::Scale {
+            bar_len: self.points,
+            ticks: &self.ticks,
+            caption: &self.caption,
+        }
+    }
+}
+
+/// Places the credits and the scale bar on the map, or refuses when the credits cannot all be
+/// printed in full.
+fn place(scene: &Scene, v: &View, bar: &Bar) -> Result<furniture::Layout, PrintError> {
+    let mut layout = furniture::layout(
+        v.map_box,
+        &scene.attribution,
+        scene.map_credit.as_ref(),
+        &bar.scale(),
+    )?;
+    let width = furniture::caption_width(v.map_box);
+    let lines = scene
+        .items
+        .caption_lines(width)
+        .ok_or_else(|| invalid("the caption does not fit on this page; shorten it"))?;
+    if let (Some(caption), Some(lines)) = (&scene.items.caption, lines) {
+        layout.place_caption(v.map_box, caption.corner, lines)?;
+    }
+    // Checked here too, so a page that cannot take them is refused before any download.
+    let shown: Vec<i64> = marker_points(v, &scene.photos)
+        .into_iter()
+        .map(|p| p.0)
+        .collect();
+    footer_lines(
+        &scene.items.footer_parts(&shown),
+        !scene.items.hide_count,
+        footer_room(scene).1,
+    )?;
+    Ok(layout)
+}
+
+/// Tallest the logo is printed, and widest, in points.
+const LOGO_MAX_W: f64 = 180.0;
+/// How near the page's edge the logo may reach into the margin: a quarter inch.
+const LOGO_EDGE: f64 = 18.0;
+
+/// The box the logo takes at its bottom corner of the sheet: up to the foot of the map, and
+/// down into the margin where the margin is wider than a quarter inch.
+fn logo_box(page: Page, side: Side, logo: &Jpeg) -> [f64; 4] {
+    let (w, _) = page.size();
+    let m = page.margin_pt;
+    let bottom = (m - LOGO_EDGE).max(LOGO_EDGE).min(m);
+    let mut height = m + FOOTER_PT - 2.0 - bottom;
+    let shape = f64::from(logo.width.max(1)) / f64::from(logo.height.max(1));
+    let mut width = height * shape;
+    let most = LOGO_MAX_W.min((w - 2.0 * m) / 2.0);
+    if width > most {
+        width = most;
+        height = width / shape;
+    }
+    let x = match side {
+        Side::Left => m,
+        Side::Right => w - m - width,
+    };
+    [x, bottom, width, height]
+}
+
+/// Where the line under the map starts and how wide it may be: the page between its margins,
+/// less the logo's corner.
+fn footer_room(scene: &Scene) -> (f64, f64) {
     let m = scene.page.margin_pt;
-    let usable = page_w - 2.0 * m;
-    let mpp = metres_per_point(v, v.mid_lat);
-    let bar = nice_length(144f64.min(usable * 0.3) * mpp);
-    let bar_len = metres(bar) / mpp;
-    let note = latitude_note(v.mid_lat);
-    // The count is measured at its widest so the layout does not depend on it.
-    let legend_w = 10.0 + text_width(&format!("{MAX_PHOTOS} photos"), LEGEND_SIZE);
-    let left_w = (bar_len + 4.0 + text_width(&distance_label(bar), LEGEND_SIZE))
-        .max(text_width(&note, NOTE_SIZE))
-        .max(legend_w);
-    let credit_x = m + left_w + FOOTER_GAP;
-    let credit_w = page_w - m - credit_x;
-    let mut credits = Vec::new();
-    for line in &scene.attribution {
-        let wrapped = (credit_w > 0.0)
-            .then(|| wrap(line, CREDIT_SIZE, credit_w))
-            .flatten();
-        credits.extend(wrapped.ok_or_else(|| {
-            invalid("the attribution does not fit beside the scale bar on this page")
-        })?);
+    let (mut left, mut width) = (m, scene.page.size().0 - 2.0 * m);
+    if let Some((side, logo)) = &scene.items.logo {
+        let taken = logo_box(scene.page, *side, logo)[2] + 8.0;
+        width -= taken;
+        if *side == Side::Left {
+            left += taken;
+        }
     }
-    if credits.len() > MAX_ATTRIBUTION_LINES {
-        return Err(invalid(format!(
-            "the attribution needs more than {MAX_ATTRIBUTION_LINES} lines on this page"
-        )));
-    }
-    Ok(Footer {
-        bar,
-        bar_len,
-        note,
-        credit_x,
-        credits,
-    })
+    (left, width)
 }
 
-fn draw_footer(c: &mut Canvas, f: &Footer, photos: usize, m: f64, page_w: f64) {
-    // Photo count, top of the left column.
-    c.fill_rgb(MARKER_COLOUR);
-    c.stroke_rgb([255, 255, 255]);
-    c.line_width(0.75);
-    c.circle([m + 3.0, m + 20.0], 3.0);
-    c.fill_nonzero(true);
-    c.fill_rgb(TEXT_BLACK);
-    let noun = if photos == 1 { "photo" } else { "photos" };
-    c.text(m + 10.0, m + 17.0, LEGEND_SIZE, &format!("{photos} {noun}"));
-    // Scale bar with a middle tick, then its label and the latitude it holds at.
-    let (x, y, len) = (m, m + 9.0, f.bar_len);
-    c.stroke_rgb(TEXT_BLACK);
-    c.line_width(1.0);
-    c.subpath(
-        &[[x, y + 4.0], [x, y], [x + len, y], [x + len, y + 4.0]],
-        false,
-    );
-    c.subpath(&[[x + len / 2.0, y], [x + len / 2.0, y + 3.0]], false);
-    c.stroke();
-    c.text(x + len + 4.0, y - 1.0, LEGEND_SIZE, &distance_label(f.bar));
-    c.text(x, m + 1.0, NOTE_SIZE, &f.note);
-    // Credits, right-aligned in their own column, bottom line on the margin.
-    for (i, line) in f.credits.iter().enumerate() {
-        let y = m + 1.0 + CREDIT_LEADING * (f.credits.len() - 1 - i) as f64;
-        // Wrapping keeps each line inside the column, so this never moves a line left of it.
-        let x = (page_w - m - text_width(line, CREDIT_SIZE)).max(f.credit_x);
-        c.text(x, y, CREDIT_SIZE, line);
-    }
+/// The details under the map as drawn: offsets from the left of the room they have.
+struct Footer {
+    /// Where the legend dot's space starts, when the photo count is shown.
+    dot: Option<f64>,
+    /// Each line's offset, row (0 or 1) and text.
+    lines: Vec<(f64, usize, String)>,
 }
 
-/// A north arrow at the right of the title band, outside the map so it never covers anything.
-/// The map is always drawn north-up.
-fn draw_north_arrow(c: &mut Canvas, page_w: f64, top: f64, m: f64) {
-    let cx = page_w - m - 6.0;
+/// Fits the details into `width` points, up to two lines at the left, the centre and the right.
+/// The page is refused rather than leave out, cut or overprint anything the person asked for.
+fn footer_lines(parts: &[(Slot, String)], legend: bool, width: f64) -> Result<Footer, PrintError> {
+    let refused = || {
+        invalid(
+            "the details under the map do not fit on this page; move or turn some off, \
+             or use a wider paper",
+        )
+    };
+    let mut footer = Footer {
+        dot: None,
+        lines: Vec::new(),
+    };
+    // The room each row has in use, so that two places never print over each other.
+    let mut used: [Vec<(f64, f64)>; 2] = [Vec::new(), Vec::new()];
+    for slot in [Slot::Left, Slot::Centre, Slot::Right] {
+        // The count comes first in the parts, and its place carries the legend dot.
+        let indent = match parts.first() {
+            Some(first) if legend && first.0 == slot => 10.0,
+            _ => 0.0,
+        };
+        let room = width - indent;
+        let mut lines: Vec<String> = Vec::new();
+        for (_, part) in parts.iter().filter(|p| p.0 == slot) {
+            match lines.last_mut() {
+                Some(line)
+                    if text_width(&format!("{line}   \u{b7}   {part}"), LEGEND_SIZE) <= room =>
+                {
+                    line.push_str("   \u{b7}   ");
+                    line.push_str(part);
+                }
+                _ => lines.push(part.clone()),
+            }
+        }
+        if lines.is_empty() {
+            continue;
+        }
+        let widest = lines
+            .iter()
+            .map(|l| text_width(l, LEGEND_SIZE))
+            .fold(0.0, f64::max);
+        if lines.len() > 2 || widest > room {
+            return Err(refused());
+        }
+        for (row, line) in lines.into_iter().enumerate() {
+            let w = text_width(&line, LEGEND_SIZE);
+            let start = match slot {
+                Slot::Left => 0.0,
+                Slot::Centre => (width - w - indent) / 2.0,
+                Slot::Right => width - w - indent,
+            };
+            let end = start + indent + w;
+            if used[row]
+                .iter()
+                .any(|&(a, b)| start < b + 8.0 && a < end + 8.0)
+            {
+                return Err(refused());
+            }
+            used[row].push((start, end));
+            if indent > 0.0 && row == 0 {
+                footer.dot = Some(start);
+            }
+            footer.lines.push((start + indent, row, line));
+        }
+    }
+    Ok(footer)
+}
+
+/// What the person asked to have about the photos and the page, under the map.
+fn draw_footer(c: &mut Canvas, footer: &Footer, left: f64, m: f64) {
+    if let Some(dot) = footer.dot {
+        c.fill_rgb(MARKER_COLOUR);
+        c.stroke_rgb([255, 255, 255]);
+        c.line_width(0.75);
+        c.circle([left + dot + 3.0, m + 17.0], 3.0);
+        c.fill_nonzero(true);
+    }
     c.fill_rgb(TEXT_BLACK);
-    c.subpath(
-        &[
-            [cx, top - 2.0],
-            [cx + 5.0, top - 16.0],
-            [cx, top - 12.0],
-            [cx - 5.0, top - 16.0],
-        ],
-        true,
-    );
-    c.fill_nonzero(false);
-    c.text(cx - text_width("N", 8.0) / 2.0, top - 26.0, 8.0, "N");
+    for (x, row, line) in &footer.lines {
+        c.text(left + x, m + 14.0 - 10.0 * *row as f64, LEGEND_SIZE, line);
+    }
 }
 
 /// Composes a one-page file. The PDF and the summary depend only on the scene.
@@ -1030,6 +1269,7 @@ where
 {
     let mut pages = Vec::new();
     let mut summaries = Vec::new();
+    let mut keys = Vec::new();
     let mut bytes = 0usize;
     for scene in scenes {
         if pages.len() == MAX_PAGES {
@@ -1037,7 +1277,8 @@ where
                 "a file can hold at most {MAX_PAGES} pages"
             )));
         }
-        let (size, canvas, summary) = compose(std::borrow::Borrow::borrow(&scene))?;
+        let scene = std::borrow::Borrow::borrow(&scene);
+        let (size, canvas, summary, names) = compose(scene)?;
         bytes = bytes.saturating_add(canvas.byte_len());
         if bytes > MAX_DOCUMENT_BYTES {
             return Err(invalid(
@@ -1047,34 +1288,73 @@ where
         }
         pages.push((size, canvas));
         summaries.push(summary);
+        if !names.is_empty() {
+            let heading = [scene.title.as_str(), scene.subtitle.as_str()]
+                .into_iter()
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            keys.extend(callouts::key_pages(
+                size,
+                scene.page.margin_pt,
+                &heading,
+                &names,
+            ));
+            if keys.len() > MAX_KEY_PAGES {
+                return Err(invalid(format!(
+                    "the photo key would run past {MAX_KEY_PAGES} pages; print fewer photos or \
+                     areas"
+                )));
+            }
+        }
     }
     if pages.is_empty() {
         return Err(invalid("there is no page to make"));
+    }
+    // After every map, so a map page keeps its place in the file.
+    for (size, canvas, summary) in keys {
+        bytes = bytes.saturating_add(canvas.byte_len());
+        pages.push((size, canvas));
+        summaries.push(summary);
+    }
+    if bytes > MAX_DOCUMENT_BYTES {
+        return Err(invalid(
+            "the pages hold too much to save in one file; print fewer areas",
+        ));
     }
     Ok((pdf::document_pages(&pages), summaries))
 }
 
 /// One page's size, drawing and summary.
-/// Runs the checks `compose` makes before it draws anything: the text, the scale and the footer
-/// layout with every credit. Lets a caller refuse a page before it downloads imagery for it.
+/// Runs the checks `compose` makes before it draws anything: the text, the scale and the room
+/// for every credit. Lets a caller refuse a page before it downloads imagery for it.
 pub fn check_layout(scene: &Scene) -> Result<(), PrintError> {
     validate(scene)?;
-    let (w, _) = scene.page.size();
-    let v = View::new(map_frame(scene.page), scene.extent);
+    let v = View::new(map_frame(scene.page), scene.extent, scene.bearing);
     if !finite(&v.map_box) || !v.k.is_finite() || v.k <= 0.0 {
         return Err(invalid("the area cannot be scaled onto this page"));
     }
     if v.map_box[2] < 1.0 || v.map_box[3] < 1.0 {
         return Err(invalid("the area is too narrow to show on this page"));
     }
-    footer(scene, &v, w).map(|_| ())
+    place(scene, &v, &Bar::new(scene, &v)).map(|_| ())
 }
 
-fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
+/// The ids of those of `photos` that show on the scene's map, once each, by the test that draws
+/// their dots.
+pub(crate) fn ids_on_page(scene: &Scene, photos: &[Marker]) -> Vec<i64> {
+    let v = View::new(map_frame(scene.page), scene.extent, scene.bearing);
+    marker_points(&v, photos).into_iter().map(|p| p.0).collect()
+}
+
+type Composed = ((f64, f64), Canvas, Summary, Vec<String>);
+
+/// One page, and the names its key lists when its photos are numbered.
+fn compose(scene: &Scene) -> Result<Composed, PrintError> {
     validate(scene)?;
     let (w, h) = scene.page.size();
     let m = scene.page.margin_pt;
-    let v = View::new(map_frame(scene.page), scene.extent);
+    let v = View::new(map_frame(scene.page), scene.extent, scene.bearing);
     if !finite(&v.map_box) || !v.k.is_finite() || v.k <= 0.0 {
         return Err(invalid("the area cannot be scaled onto this page"));
     }
@@ -1082,7 +1362,8 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
     if v.map_box[2] < 1.0 || v.map_box[3] < 1.0 {
         return Err(invalid("the area is too narrow to show on this page"));
     }
-    let footer = footer(scene, &v, w)?;
+    let bar = Bar::new(scene, &v);
+    let layout = place(scene, &v, &bar)?;
     let mut c = Canvas::default();
 
     let [bx, by, bw, bh] = v.map_box;
@@ -1090,22 +1371,56 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
     c.rect(bx, by, bw, bh);
     c.clip();
     if let Some(image) = &scene.backdrop {
-        c.image(image.clone(), bx, by, bw, bh);
+        if scene.bearing == 0.0 {
+            c.image(image.clone(), bx, by, bw, bh);
+        } else {
+            let ([x, y, w, h], _, _) = map_placement(scene);
+            c.image_turned(
+                image.clone(),
+                [x + w / 2.0, y + h / 2.0],
+                [w, h],
+                scene.bearing,
+            );
+        }
     }
     let paths = draw_drawings(&mut c, &v, &scene.drawings);
-    let photos = draw_markers(&mut c, &v, &scene.photos);
-    draw_outlines(&mut c, &v, &scene.outlines);
-    if let Some(credit) = &scene.map_credit {
-        draw_map_credit(&mut c, v.map_box, credit);
+    let (shown, points): (Vec<i64>, Vec<[f64; 2]>) =
+        marker_points(&v, &scene.photos).into_iter().unzip();
+    let photos = points.len();
+    let north = furniture::north_spot(v.map_box, &layout, &points);
+    // The page that shows where the sheets are keeps plain dots.
+    let pictures = scene
+        .items
+        .pictures
+        .as_ref()
+        .filter(|_| !scene.items.plain_dots);
+    let marks = pictures.map(|pictures| {
+        let dots: Vec<(i64, [f64; 2])> = shown.iter().copied().zip(points.clone()).collect();
+        let mut avoid = layout.taken();
+        avoid.push(furniture::north_box(north));
+        callouts::plan(v.map_box, &dots, pictures, &avoid)
+    });
+    if let Some(marks) = &marks {
+        callouts::draw(&mut c, marks);
     }
+    draw_markers(&mut c, &points);
+    draw_outlines(&mut c, &v, &scene.outlines);
     c.restore();
     c.stroke_rgb(FRAME_GREY);
     c.line_width(0.5);
     c.rect(bx, by, bw, bh);
     c.stroke();
 
+    furniture::draw(
+        &mut c,
+        &layout,
+        &bar.scale(),
+        scene.map_credit.as_ref(),
+        north,
+        scene.bearing,
+    );
+
     let top = h - m;
-    draw_north_arrow(&mut c, w, top, m);
     c.fill_rgb(TEXT_BLACK);
     let title_w = subtitle_room(scene.page);
     if !scene.title.is_empty() {
@@ -1119,48 +1434,36 @@ fn compose(scene: &Scene) -> Result<((f64, f64), Canvas, Summary), PrintError> {
             &fit_text(&scene.subtitle, SUBTITLE_PT, title_w),
         );
     }
-    draw_footer(&mut c, &footer, photos, m, w);
+    if let Some((side, logo)) = &scene.items.logo {
+        let [x, y, lw, lh] = logo_box(scene.page, *side, logo);
+        c.image(logo.clone(), x, y, lw, lh);
+    }
+    let legend = !scene.items.hide_count;
+    let (left, room) = footer_room(scene);
+    let lines = footer_lines(&scene.items.footer_parts(&shown), legend, room)?;
+    draw_footer(&mut c, &lines, left, m);
 
     let summary = Summary {
         photos,
         paths,
         map_box: v.map_box,
-        scale_bar_m: metres(footer.bar),
+        scale_bar_m: bar.ground,
     };
-    Ok(((w, h), c, summary))
+    let names = match marks {
+        Some(callouts::Marks::Numbers { names, .. }) => names,
+        _ => Vec::new(),
+    };
+    Ok(((w, h), c, summary, names))
 }
 
-/// Size of the name typed beside a map credit, in points.
-const MAP_CREDIT_NAME_PT: f64 = 7.0;
-/// Space between the name and the credit line, in points.
-const MAP_CREDIT_GAP: f64 = 3.0;
-/// The name's shadow, so white text reads over pale imagery as well as dark.
-const MAP_CREDIT_SHADOW: [u8; 3] = [40, 40, 40];
-const MAP_CREDIT_TEXT: [u8; 3] = [255, 255, 255];
-
-/// The map's credit at the bottom right of the map, over the imagery and anything drawn on it:
-/// the captured line in the corner (made smaller only where the map is narrower or shorter), the
-/// name to its left, or above it when the map has no room beside it. The map keeps its size.
-fn draw_map_credit(c: &mut Canvas, map_box: [f64; 4], credit: &MapCredit) {
-    let [bx, by, bw, bh] = map_box;
-    let [w, h] = credit.size;
-    let fit = (bw / w).min(bh / h).min(1.0);
-    let (w, h) = (w * fit, h * fit);
-    let x = bx + bw - w;
-    c.image(credit.strip.clone(), x, by, w, h);
-    let name_w = text_width(&credit.name, MAP_CREDIT_NAME_PT);
-    let (nx, ny) = if x - MAP_CREDIT_GAP - name_w >= bx {
-        (
-            x - MAP_CREDIT_GAP - name_w,
-            by + (h - MAP_CREDIT_NAME_PT * 0.7) / 2.0,
-        )
+/// Adds an outline to the path: a rectangle when it is upright on the page.
+fn trace(c: &mut Canvas, corners: &[[f64; 2]; 4]) {
+    let [a, b, d, e] = *corners;
+    if a[1] == b[1] && b[0] == d[0] && d[1] == e[1] {
+        c.rect(a[0], a[1], d[0] - a[0], d[1] - a[1]);
     } else {
-        (bx + bw - name_w - MAP_CREDIT_GAP, by + h + MAP_CREDIT_GAP)
-    };
-    c.fill_rgb(MAP_CREDIT_SHADOW);
-    c.text(nx + 0.4, ny - 0.4, MAP_CREDIT_NAME_PT, &credit.name);
-    c.fill_rgb(MAP_CREDIT_TEXT);
-    c.text(nx, ny, MAP_CREDIT_NAME_PT, &credit.name);
+        c.subpath(corners, true);
+    }
 }
 
 /// Each outline as a blue rectangle with its number, and its name where the name fits, inside
@@ -1174,23 +1477,33 @@ fn draw_outlines(c: &mut Canvas, v: &View, outlines: &[Outline]) {
         return;
     }
     let [bx, by, bw, bh] = v.map_box;
-    let mut rects = Vec::new();
+    let mut shapes = Vec::new();
     let mut labels = Vec::with_capacity(outlines.len());
     for o in outlines {
         let e = o.extent;
         let nearest = v.wrap((e.west + e.east) / 2.0);
+        let (sin, cos) = o.bearing.to_radians().sin_cos();
         // Visible left, right and top of the widest part drawn.
         let mut widest: Option<(f64, f64, f64)> = None;
         for turn in [-360.0, 0.0, 360.0] {
-            let lo = v.page(e.west + nearest + turn, e.south);
-            let hi = v.page(e.east + nearest + turn, e.north);
-            let (left, right) = (lo[0].max(bx), hi[0].min(bx + bw));
+            let at = |lon: f64, lat: f64| v.north_up(lon + nearest + turn, lat);
+            let (lo, hi) = (at(e.west, e.south), at(e.east, e.north));
+            let (cx, cy) = ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0);
+            // The area turns clockwise by its bearing on the ground; then the page turns it back.
+            let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]].map(|p| {
+                let (dx, dy) = (p[0] - cx, p[1] - cy);
+                v.turned([cx + dx * cos + dy * sin, cy - dx * sin + dy * cos])
+            });
+            let reach = |axis: usize, pick: fn(f64, f64) -> f64| {
+                corners.iter().map(|p| p[axis]).reduce(pick).unwrap_or(0.0)
+            };
+            let (left, right) = (reach(0, f64::min).max(bx), reach(0, f64::max).min(bx + bw));
             if right <= left {
                 continue;
             }
-            rects.push([lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]]);
+            shapes.push(corners);
             if widest.is_none_or(|(l, r, _)| right - left > r - l) {
-                widest = Some((left, right, hi[1].min(by + bh)));
+                widest = Some((left, right, reach(1, f64::max).min(by + bh)));
             }
         }
         if let Some((left, right, top)) = widest {
@@ -1210,14 +1523,14 @@ fn draw_outlines(c: &mut Canvas, v: &View, outlines: &[Outline]) {
     // frame of an overlapping sheet never crosses a label, and the blue text goes last.
     c.stroke_rgb(OUTLINE_CASING);
     c.line_width(OUTLINE_CASING_WIDTH);
-    for [x, y, w, h] in &rects {
-        c.rect(*x, *y, *w, *h);
+    for corners in &shapes {
+        trace(c, corners);
         c.stroke();
     }
     c.stroke_rgb(OUTLINE_BLUE);
     c.line_width(OUTLINE_WIDTH);
-    for [x, y, w, h] in &rects {
-        c.rect(*x, *y, *w, *h);
+    for corners in &shapes {
+        trace(c, corners);
         c.stroke();
     }
     c.fill_rgb(OUTLINE_CASING);
@@ -1233,6 +1546,7 @@ fn draw_outlines(c: &mut Canvas, v: &View, outlines: &[Outline]) {
 
 #[cfg(test)]
 mod tests {
+    use super::furniture::{INSET, MAP_CREDIT_GAP, MAP_CREDIT_NAME_PT, NORTH_R};
     use super::*;
 
     const INCH: f64 = 72.0;
@@ -1247,6 +1561,7 @@ mod tests {
                 landscape: true,
                 margin_pt: 0.5 * INCH,
             },
+            bearing: 0.0,
             extent: Extent {
                 west: -1.0,
                 south: -1.0,
@@ -1258,6 +1573,7 @@ mod tests {
             backdrop: None,
             map_credit: None,
             outlines: vec![],
+            items: Default::default(),
         }
     }
 
@@ -1287,8 +1603,9 @@ mod tests {
     #[test]
     fn the_layout_reference_letterboxes_without_cropping() {
         // #103, with the bands and margins of PR 247: tabloid landscape, quarter-inch margins,
-        // a 30 pt title band and a 26 pt footer give a 1188 x 700 pt frame; 2:1, 1:2 and
-        // 1188:700 extents fill 1188 x 594, 350 x 700 and all of it.
+        // a 30 pt title band and a 26 pt footer leave 1188 x 700 pt, and the window is the whole
+        // eighths of an inch in it, 1188 x 693; 2:1, 1:2 and 1188:693 extents fill 1188 x 594,
+        // 346.5 x 693 and all of it.
         let page = Page {
             paper: Paper::Tabloid,
             landscape: true,
@@ -1296,12 +1613,13 @@ mod tests {
         };
         let (w, h) = page.size();
         let frame = map_frame(page);
-        assert_eq!(frame, [18.0, 18.0 + 26.0, w - 36.0, h - 36.0 - 30.0 - 26.0]);
-        assert_eq!((frame[2], frame[3]), (1188.0, 700.0));
+        assert_eq!(frame, [18.0, 18.0 + 26.0 + 3.5, w - 36.0, 693.0]);
+        assert_eq!((frame[2], frame[3]), (w - 36.0, 693.0));
+        assert!(h - 36.0 - 30.0 - 26.0 - 693.0 < 9.0);
         for (ew, eh, want) in [
             (2.0, 1.0, (1188.0, 594.0)),
-            (1.0, 2.0, (350.0, 700.0)),
-            (1188.0, 700.0, (1188.0, 700.0)),
+            (1.0, 2.0, (346.5, 693.0)),
+            (1188.0, 693.0, (1188.0, 693.0)),
         ] {
             let ([x, y, bw, bh], _) = fit(frame, ew, eh);
             assert!((bw - want.0).abs() < 1e-9 && (bh - want.1).abs() < 1e-9);
@@ -1415,6 +1733,7 @@ mod tests {
         assert!((e.south + MAX_LAT).abs() < 1e-9 && (e.north - MAX_LAT).abs() < 1e-9);
         assert!(render(&Scene {
             extent: e,
+            bearing: 0.0,
             page: letter(false),
             ..scene()
         })
@@ -1453,35 +1772,23 @@ mod tests {
 
     #[test]
     fn the_bands_hold_their_text_inside_them() {
-        // The tallest footer (three credit lines) and both title lines stay out of the map box.
+        // The title, subtitle and photo count stay out of the map box; the rest is on the map.
         let mut s = scene();
         s.page = letter(true);
-        s.attribution = vec![
-            "First credit line for a synthetic test page".into(),
-            "Second credit line for a synthetic test page".into(),
-            "Third credit line for a synthetic test page".into(),
-        ];
         let (pdf, summary) = pdf_text(&s);
         let [_, by, _, bh] = summary.map_box;
         let (_, h) = s.page.size();
-        // Text baselines written by the composer: "x y Td" after "BT".
-        let ys: Vec<f64> = pdf
-            .split("BT")
-            .skip(1)
-            .filter_map(|t| {
-                let td = t.find(" Td")?;
-                t[..td].split_whitespace().nth_back(0)?.parse().ok()
-            })
-            .collect();
-        assert!(ys.len() >= 6, "{ys:?}");
-        for y in ys {
+        for text in ["(Site walk)", "(Synthetic test page)", "(0 photos)"] {
+            let end = pdf.find(&format!(" Td {text} Tj")).unwrap();
+            let y: f64 = pdf[..end]
+                .split_whitespace()
+                .last()
+                .unwrap()
+                .parse()
+                .unwrap();
             let below = y + 8.0 <= by;
             let above = y - 3.0 >= by + bh && y + 12.0 <= h - 18.0;
-            assert!(
-                below || above,
-                "text at {y} meets the map box {by}..{}",
-                by + bh
-            );
+            assert!(below || above, "{text} at {y} meets {by}..{}", by + bh);
         }
     }
 
@@ -1552,12 +1859,13 @@ mod tests {
         s.map_credit = Some(google_credit([67.5, 7.875]));
         let (text, summary) = pdf_text(&s);
         let [x, y, w, _] = summary.map_box;
+        let strip_x = x + w - INSET - 67.5;
         let place = format!(
             "{} 0 0 {} {} {} cm\n/Im1 Do",
             pdf::num_for_test(67.5),
             pdf::num_for_test(7.875),
-            pdf::num_for_test(x + w - 67.5),
-            pdf::num_for_test(y)
+            pdf::num_for_test(strip_x),
+            pdf::num_for_test(y + INSET)
         );
         let at = text.find(&place).expect("the credit is in the corner");
         // Over the imagery and the photo's marker, inside the map's clip.
@@ -1568,11 +1876,9 @@ mod tests {
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
         assert_eq!(name.len(), 2, "shadow and name");
-        // Before the clip ends and the map's frame is drawn.
-        let frame = at + text[at..].find(" re\nS").unwrap();
-        assert!(name.iter().all(|&i| at < i && i < frame));
-        // Typed just left of the line, never in the footer.
-        let name_x = x + w - 67.5 - MAP_CREDIT_GAP - text_width("Google", MAP_CREDIT_NAME_PT);
+        assert!(name.iter().all(|&i| at < i));
+        // Typed just left of the line, inside the map.
+        let name_x = strip_x - MAP_CREDIT_GAP - text_width("Google", MAP_CREDIT_NAME_PT);
         assert!(text.contains(&format!("Tf {} ", pdf::num_for_test(name_x))));
         assert!(s.attribution.iter().all(|a| !a.contains("Google")));
     }
@@ -1585,15 +1891,17 @@ mod tests {
         s.map_credit = Some(google_credit([w * 2.0, 16.0]));
         let (text, summary) = pdf_text(&s);
         assert_eq!(summary.map_box, [x, y, w, summary.map_box[3]]);
+        let full = w - 2.0 * INSET;
+        let tall = 16.0 * full / (2.0 * w);
         let place = format!(
             "{} 0 0 {} {} {} cm",
-            pdf::num_for_test(w),
-            pdf::num_for_test(8.0),
-            pdf::num_for_test(x),
-            pdf::num_for_test(y)
+            pdf::num_for_test(full),
+            pdf::num_for_test(tall),
+            pdf::num_for_test(x + INSET),
+            pdf::num_for_test(y + INSET)
         );
         assert!(text.contains(&place), "made to fit the map's width");
-        let above = pdf::num_for_test(y + 8.0 + MAP_CREDIT_GAP);
+        let above = pdf::num_for_test(y + INSET + tall + MAP_CREDIT_GAP);
         assert!(text.contains(&format!(" {above} Td (Google) Tj")));
     }
 
@@ -1606,12 +1914,13 @@ mod tests {
         let [x, y, w, _] = summary.map_box;
         s.map_credit = Some(google_credit([w * 3.0, 7.875]));
         let (text, _) = pdf_text(&s);
+        let full = w - 2.0 * INSET;
         let place = format!(
             "{} 0 0 {} {} {} cm",
-            pdf::num_for_test(w),
-            pdf::num_for_test(7.875 / 3.0),
-            pdf::num_for_test(x),
-            pdf::num_for_test(y)
+            pdf::num_for_test(full),
+            pdf::num_for_test(7.875 * full / (3.0 * w)),
+            pdf::num_for_test(x + INSET),
+            pdf::num_for_test(y + INSET)
         );
         assert!(text.contains(&place), "{place}");
     }
@@ -1697,6 +2006,48 @@ mod tests {
     }
 
     #[test]
+    fn the_scale_is_a_survey_graphic_scale_in_feet_with_no_box() {
+        let mut s = scene();
+        // About 1,100 by 1,100 feet at the equator.
+        s.extent = Extent {
+            west: 0.0,
+            south: 0.0,
+            east: 0.003,
+            north: 0.003,
+        };
+        let bar = Bar::new(&s, &View::new(map_frame(s.page), s.extent, 0.0));
+        let figures: Vec<&str> = bar.ticks.iter().map(|t| t.1.as_str()).collect();
+        assert_eq!(figures, ["0", "20", "50", "100", "200"]);
+        assert!((bar.ground - 200.0 * 0.3048).abs() < 1e-9);
+        // The map stays as asked, about 1" = 114', which is not round, so none is written.
+        assert_eq!(bar.caption, "");
+        // Each figure is outlined in white and then lettered; nothing is boxed behind them.
+        let text = pdf_text(&s).0;
+        assert_eq!(text.matches("(200) Tj 0 Tr ET").count(), 1);
+        assert_eq!(text.matches("(200) Tj ET").count(), 1);
+        assert!(!text.contains("latitude"));
+        assert!(!text.contains("SCALE"));
+        // A fixed scale is round, and written.
+        s.extent = fixed_extent(0.0015, 0.0015, s.page, 240).unwrap();
+        let fixed = Bar::new(&s, &View::new(map_frame(s.page), s.extent, 0.0));
+        assert_eq!(fixed.caption, "SCALE: 1\" = 20'");
+    }
+
+    #[test]
+    fn a_map_of_a_wide_region_states_no_single_written_scale() {
+        let mut s = scene();
+        s.extent = Extent {
+            west: -10.0,
+            south: 30.0,
+            east: 10.0,
+            north: 45.0,
+        };
+        let bar = Bar::new(&s, &View::new(map_frame(s.page), s.extent, 0.0));
+        assert!(bar.caption.starts_with("Scale true at latitude"));
+        assert!(bar.ticks.last().unwrap().1.ends_with(" MI"));
+    }
+
+    #[test]
     fn holes_are_filled_with_the_even_odd_rule() {
         let mut s = scene();
         let outer = ring(
@@ -1769,14 +2120,30 @@ mod tests {
     #[test]
     fn the_scale_bar_uses_ground_distance_at_the_middle_latitude() {
         assert_eq!(nice_length(1234.0), (1, 3));
-        assert_eq!(nice_length(4.9), (2, 0));
+        assert_eq!(nice_length(4.9), (25, -1));
+        assert_eq!(nice_length(2.4), (2, 0));
         assert_eq!(nice_length(0.6), (5, -1));
         assert_eq!(nice_length(1000.0), (1, 3));
-        assert_eq!(distance_label((2, 3)), "2 km");
-        assert_eq!(distance_label((5, 2)), "500 m");
-        assert_eq!(distance_label((2, -1)), "0.2 m");
-        assert_eq!(distance_label((5, -4)), "0.0005 m");
-        assert_eq!(distance_label((1, 5)), "100 km");
+        assert_eq!(figure(0, -2), "0");
+        assert_eq!(figure(500, 0), "500");
+        assert_eq!(figure(100, 1), "1,000");
+        assert_eq!(figure(20, -2), "0.2");
+        assert_eq!(figure(50, -6), "0.00005");
+        assert_eq!(
+            (feet(9.96), feet(9.44), feet(1234.4)),
+            ("9.96".into(), "9.44".into(), "1,234".into())
+        );
+        // Rounding to the whole foot would put 12.4 three percent out.
+        assert_eq!(
+            (feet(12.4), feet(10.49), feet(40.0), feet(114.4)),
+            ("12.4".into(), "10.5".into(), "40".into(), "114".into())
+        );
+        assert!([10.0, 20.0, 40.0, 125.0, 20_000.0]
+            .into_iter()
+            .all(is_round_scale));
+        assert!(![12.4, 20.04, 114.0, 12.5, 19_016.0]
+            .into_iter()
+            .any(is_round_scale));
         assert_eq!(latitude_note(-0.01), "Scale true at latitude 0.0\u{b0}");
         assert_eq!(latitude_note(37.76), "Scale true at latitude 37.8\u{b0} N");
         // A wide page further north gets a shorter bar for the same width of longitude.
@@ -1805,6 +2172,7 @@ mod tests {
                 east: 1.0,
                 north: 80.0,
             },
+            0.0,
         );
         assert!(v.mid_lat > 50.0 && v.mid_lat < 70.0, "{}", v.mid_lat);
         let v = View::new(
@@ -1815,6 +2183,7 @@ mod tests {
                 east: 1.0,
                 north: 1.0,
             },
+            0.0,
         );
         // One degree of longitude at the equator is about 111.32 km on WGS 84.
         let one_degree = metres_per_point(&v, 0.0) * v.k * 1f64.to_radians();
@@ -1877,7 +2246,7 @@ mod tests {
     }
 
     #[test]
-    fn long_credits_wrap_in_full_beside_the_scale_bar() {
+    fn long_credits_wrap_in_full_on_the_map() {
         let mut s = scene();
         let credit = "Drawing: synthetic fixture prepared for this test, shown with permission";
         s.attribution = vec![credit.into()];
@@ -1887,28 +2256,129 @@ mod tests {
             landscape: false,
             margin_pt: 595.28 / 4.0,
         };
-        let v = View::new([0.0, 0.0, 297.0, 200.0], s.extent);
-        let f = footer(&s, &v, 595.28).unwrap();
-        assert!(f.credits.len() > 1);
-        assert_eq!(f.credits.join(" "), credit);
-        let m = s.page.margin_pt;
-        let legend_right = m + 10.0 + text_width(&format!("{MAX_PHOTOS} photos"), LEGEND_SIZE);
-        let bar_right = m + f.bar_len + 4.0 + text_width(&distance_label(f.bar), LEGEND_SIZE);
-        let note_right = m + text_width(&f.note, NOTE_SIZE);
-        for line in &f.credits {
-            let x = 595.28 - m - text_width(line, CREDIT_SIZE);
-            assert!(x >= f.credit_x);
-            assert!(x > legend_right && x > bar_right && x > note_right);
-        }
+        let v = View::new(map_frame(s.page), s.extent, 0.0);
+        let at = place(&s, &v, &Bar::new(&s, &v)).unwrap();
+        let (r, lines) = at.credits.unwrap();
+        assert_eq!(lines.join(" "), credit);
+        let [x, y, w, h] = v.map_box;
+        assert!(r.x >= x + INSET - 1e-9 && r.x + r.w <= x + w - INSET + 1e-9);
+        assert!(r.y >= y && r.y + r.h <= y + h);
+        assert!(at.scale.y >= r.y + r.h, "the scale bar is above the credit");
         let (text, _) = pdf_text(&s);
-        for line in &f.credits {
+        for line in &lines {
             assert!(text.contains(&format!("({line}) Tj")), "{line}");
         }
         // A credit that cannot be printed in full is refused, never cut.
-        s.attribution = vec!["word ".repeat(60)];
-        assert!(render(&s).unwrap_err().to_string().contains("attribution"));
-        s.attribution = vec!["Map data: ".to_string() + &"x".repeat(80)];
-        assert!(render(&s).unwrap_err().to_string().contains("attribution"));
+        s.attribution = vec!["word ".repeat(55), "word ".repeat(55)];
+        assert!(render(&s).unwrap_err().to_string().contains("credit"));
+        s.attribution = vec!["Map data: ".to_string() + &"x".repeat(150)];
+        assert!(render(&s).unwrap_err().to_string().contains("credit"));
+    }
+
+    #[test]
+    fn the_north_arrow_is_on_the_map_clear_of_its_photos() {
+        let mut s = scene();
+        let (text, summary) = pdf_text(&s);
+        let [x, y, w, h] = summary.map_box;
+        let n = |cx: f64| {
+            format!(
+                " Tf {} ",
+                pdf::num_for_test(cx - text_width("N", 7.0) / 2.0)
+            )
+        };
+        let (right, left) = (x + w - INSET - NORTH_R, x + INSET + NORTH_R);
+        let top = y + h - INSET - NORTH_R;
+        let label = |cx: f64| format!("{}{} Td (N) Tj", n(cx), pdf::num_for_test(top - 9.0));
+        assert!(text.contains(&label(right)), "top right by default");
+        // A photo in the map's top right corner sends it to the top left.
+        s.photos = vec![Marker {
+            id: 1,
+            lon: s.extent.east - 0.055,
+            lat: s.extent.north - 0.055,
+        }];
+        assert!(pdf_text(&s).0.contains(&label(left)));
+    }
+
+    #[test]
+    fn the_asked_items_are_printed_and_the_caption_stays_off_the_arrow() {
+        let mut s = scene();
+        s.items = Items::new(
+            &PageItems {
+                printed: Some("2026-12-25".into()),
+                caption: Some(Caption {
+                    text: "North lot".into(),
+                    corner: Corner::TopRight,
+                }),
+                ..PageItems::default()
+            },
+            Default::default(),
+        )
+        .unwrap();
+        let (text, summary) = pdf_text(&s);
+        assert!(
+            text.contains("(0 photos   \\267   Printed Dec 25, 2026) Tj"),
+            "{text}"
+        );
+        assert!(text.contains("(North lot) Tj"));
+        // The arrow leaves the top right corner to the caption.
+        let [x, _, _, _] = summary.map_box;
+        let n = x + INSET + NORTH_R - text_width("N", 7.0) / 2.0;
+        assert!(text.contains(&format!(" Tf {} ", pdf::num_for_test(n))));
+        // Nothing asked for leaves the band under the map empty.
+        s.items.hide_count = true;
+        s.items.printed = None;
+        assert!(!pdf_text(&s).0.contains("photos"));
+    }
+
+    #[test]
+    fn the_logo_takes_a_bottom_corner_of_the_sheet_and_the_line_keeps_clear() {
+        let logo = Jpeg {
+            bytes: vec![0xff, 0xd8, 0xff, 0xd9],
+            width: 300,
+            height: 100,
+        };
+        let mut s = scene();
+        s.page = letter(true);
+        s.page.margin_pt = 36.0;
+        let right = logo_box(s.page, Side::Right, &logo);
+        assert_eq!(right, [792.0 - 36.0 - 126.0, 18.0, 126.0, 42.0]);
+        // A quarter-inch margin is not reached into.
+        let tight = Page {
+            margin_pt: 18.0,
+            ..s.page
+        };
+        assert_eq!(logo_box(tight, Side::Left, &logo), [18.0, 18.0, 72.0, 24.0]);
+        s.items.logo = Some((Side::Left, logo));
+        let (text, summary) = pdf_text(&s);
+        assert!(text.contains("q\n126 0 0 42 36 18 cm\n/Im0 Do"));
+        assert!(summary.map_box[1] >= 18.0 + 42.0);
+        // The photo count starts to the logo's right.
+        assert!(text.contains(&format!(" {} 50 Td (0 photos) Tj", 36 + 126 + 8 + 10)));
+        assert!(preview::preview(&render(&s).unwrap().0).is_ok());
+    }
+
+    #[test]
+    fn a_logo_on_the_narrowest_sheet_never_drops_details_under_the_map() {
+        let mut s = scene();
+        s.page = Page {
+            paper: Paper::parse("custom:4x8in").unwrap(),
+            landscape: false,
+            margin_pt: 18.0,
+        };
+        s.items.printed = items::Day::parse("2026-12-25");
+        s.items.revised = items::Day::parse("2026-12-24");
+        assert!(render(&s).is_ok(), "they fit without a logo");
+        s.items.logo = Some((
+            Side::Right,
+            Jpeg {
+                bytes: vec![0xff, 0xd8, 0xff, 0xd9],
+                width: 900,
+                height: 100,
+            },
+        ));
+        let err = render(&s).unwrap_err().to_string();
+        assert!(err.contains("do not fit"), "{err}");
+        assert!(check_layout(&s).is_err());
     }
 
     #[test]
@@ -1989,7 +2459,8 @@ mod tests {
         };
         let (text, summary) = pdf_text(&s);
         assert!(summary.scale_bar_m > 0.0 && summary.scale_bar_m < 1.0);
-        assert!(text.contains(" m) Tj") && !text.contains("(0 m) Tj"));
+        // Zero is the bar's first figure alone: its far end never reads as zero.
+        assert_eq!(text.matches("(0) Tj ET").count(), 1);
     }
 
     #[test]
@@ -2124,7 +2595,7 @@ mod tests {
             let (lon, mid) = centre(e);
             assert!((lon - -73.9).abs() < 1e-9 && (mid - lat).abs() < 1e-9);
             let frame = map_frame(page);
-            let v = View::new(frame, e);
+            let v = View::new(frame, e, 0.0);
             for (got, want) in v.map_box.iter().zip(frame) {
                 assert!((got - want).abs() < 1e-6, "{scale} {:?}", v.map_box);
             }
@@ -2151,6 +2622,7 @@ mod tests {
         let mut key = scene();
         key.title = "Second".into();
         key.outlines = vec![Outline {
+            bearing: 0.0,
             number: 1,
             name: "North".into(),
             extent: Extent {
@@ -2180,6 +2652,36 @@ mod tests {
     }
 
     #[test]
+    fn photo_key_pages_count_towards_their_own_limit_on_top_of_a_full_set() {
+        let numbered = |photos: i64| {
+            let mut s = scene();
+            s.page.paper = Paper::Letter;
+            s.photos = (0..photos)
+                .map(|id| Marker {
+                    id,
+                    lon: 0.0,
+                    lat: 0.0,
+                })
+                .collect();
+            let names = (0..photos).map(|id| {
+                let name = format!("{id}.jpg");
+                (id, Picture { jpeg: None, name })
+            });
+            s.items.pictures = Some(std::sync::Arc::new(names.collect()));
+            s
+        };
+        // One key page a map: every map page and as many key pages still make a file.
+        let one = numbered(61);
+        let (_, summaries) = render_pages(std::iter::repeat_n(&one, MAX_PAGES)).unwrap();
+        assert_eq!(summaries.len(), MAX_PAGES + MAX_KEY_PAGES);
+        // Two key pages a map run past the key's own limit.
+        let two = numbered(200);
+        assert_eq!(render_pages([&two]).unwrap().1.len(), 3);
+        let err = render_pages(std::iter::repeat_n(&two, MAX_PAGES)).unwrap_err();
+        assert!(err.to_string().contains("photo key"), "{err}");
+    }
+
+    #[test]
     fn a_file_holds_a_limited_number_of_pages_and_at_least_one() {
         let s = scene();
         assert!(render_pages(std::iter::repeat_n(&s, MAX_PAGES)).is_ok());
@@ -2188,10 +2690,98 @@ mod tests {
         assert!(render_pages(Vec::<Scene>::new()).is_err());
         let mut bad = scene();
         bad.outlines = vec![Outline {
+            bearing: 0.0,
             number: 1,
             name: "x".repeat(MAX_TEXT_CHARS + 1),
             extent: s.extent,
         }];
         assert!(render(&bad).is_err());
+    }
+
+    #[test]
+    fn details_that_do_not_fit_under_the_map_are_refused_not_dropped() {
+        let at = |slot: Slot| {
+            [
+                "Photos taken Dec 25, 2025 to Dec 25, 2026",
+                "Printed Dec 25, 2026",
+                "Last revised Dec 25, 2026",
+            ]
+            .map(|p| (slot, p.to_string()))
+            .to_vec()
+        };
+        let parts = at(Slot::Left);
+        assert_eq!(footer_lines(&parts, true, 600.0).unwrap().lines.len(), 1);
+        assert_eq!(footer_lines(&parts, true, 300.0).unwrap().lines.len(), 2);
+        for width in [180.0, 100.0] {
+            let err = footer_lines(&parts, true, width).err().unwrap().to_string();
+            assert!(err.contains("do not fit"), "{err}");
+        }
+    }
+
+    #[test]
+    fn each_detail_stands_where_it_was_put_and_none_overprints_another() {
+        let parts = [
+            (Slot::Right, "14 photos".to_string()),
+            (Slot::Left, "Printed Dec 25, 2026".to_string()),
+            (Slot::Centre, "Last revised Dec 24, 2026".to_string()),
+        ];
+        let footer = footer_lines(&parts, true, 700.0).unwrap();
+        let w = |s: &str| text_width(s, LEGEND_SIZE);
+        assert_eq!(footer.lines[0].0, 0.0);
+        assert_eq!(footer.lines[1].0, (700.0 - w(&parts[2].1)) / 2.0);
+        assert_eq!(footer.lines[2].0, 700.0 - w("14 photos"));
+        assert_eq!(footer.dot, Some(700.0 - w("14 photos") - 10.0));
+        assert!(footer_lines(&parts, true, 200.0).is_err());
+    }
+
+    #[test]
+    fn a_turned_page_turns_the_places_the_north_arrow_and_the_imagery() {
+        let mut s = scene();
+        let north_of_middle = Marker {
+            id: 1,
+            lon: 0.0,
+            lat: 0.5,
+        };
+        s.photos = vec![north_of_middle];
+        let upright = View::new(map_frame(s.page), s.extent, 0.0);
+        let [x, y, w, h] = upright.map_box;
+        let middle = [x + w / 2.0, y + h / 2.0];
+        let up = upright.page(0.0, 0.5);
+        assert!(up[1] > middle[1] && (up[0] - middle[0]).abs() < 1e-6);
+        // East at the top puts north on the left.
+        let turned = View::new(map_frame(s.page), s.extent, 90.0);
+        let left = turned.page(0.0, 0.5);
+        assert!(left[0] < middle[0] && (left[1] - middle[1]).abs() < 1e-6);
+        assert!((middle[0] - left[0] - (up[1] - middle[1])).abs() < 1e-6);
+
+        // The picture under a turned map is the upright box round it.
+        s.bearing = 30.0;
+        let (around, sw, ne) = map_placement(&s);
+        assert!(around[2] > w && around[3] > h);
+        let v = View::new(map_frame(s.page), s.extent, 30.0);
+        for corner in [[x, y], [x + w, y], [x, y + h], [x + w, y + h]] {
+            // Turning a corner of the map back lands inside that box.
+            let back = View::new(map_frame(s.page), s.extent, -30.0).turned(corner);
+            assert!(back[0] >= around[0] - 1e-6 && back[0] <= around[0] + around[2] + 1e-6);
+            assert!(back[1] >= around[1] - 1e-6 && back[1] <= around[1] + around[3] + 1e-6);
+        }
+        assert!(((ne[0] - sw[0]) * v.k - around[2]).abs() < 1e-6);
+
+        s.backdrop = Some(imagery::encode(&image::RgbImage::new(8, 8)).unwrap());
+        let (pdf, _) = render(&s).unwrap();
+        let svg = preview::preview(&pdf).unwrap().svg;
+        let image = &svg[svg.find("<image transform=\"matrix(").unwrap()..];
+        let numbers: Vec<f64> = image["<image transform=\"matrix(".len()..]
+            .split(')')
+            .next()
+            .unwrap()
+            .split(' ')
+            .map(|n| n.parse().unwrap())
+            .collect();
+        // Turned 30 degrees: the picture's width now climbs as it goes right.
+        assert!((numbers[1] / numbers[0] - 30f64.to_radians().tan()).abs() < 1e-3);
+
+        s.bearing = f64::NAN;
+        assert!(render(&s).is_err());
     }
 }

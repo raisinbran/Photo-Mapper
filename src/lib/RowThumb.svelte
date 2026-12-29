@@ -2,7 +2,13 @@
   import { loadPreview, type ThumbCache } from './thumbCache';
 
   // The small picture beside a list row. A row that is only scrolled past asks for nothing.
-  let { cache, id, rev, fill = false }: { cache: ThumbCache; id: number; rev: string | null; fill?: boolean } = $props();
+  let {
+    cache,
+    id,
+    rev,
+    fill = false,
+    size,
+  }: { cache: ThumbCache; id: number; rev: string | null; fill?: boolean; size?: number } = $props();
 
   const DELAY_MS = 80;
   /** A read that fails may be a passing fault, so a row that stays in sight asks once more. */
@@ -29,7 +35,7 @@
   });
 </script>
 
-<span class="thumb" class:fill>
+<span class="thumb" class:fill style:width={size ? `${size}px` : null} style:height={size ? `${size}px` : null}>
   {#if url}<img src={url} alt="" />{/if}
 </span>
 

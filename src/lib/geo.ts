@@ -5,34 +5,75 @@ export type Located = Point & { lon: number; lat: number };
 
 export const isLocated = (p: Point): p is Located => p.lat !== null && p.lon !== null;
 
-export type Bounds = { west: number; south: number; east: number; north: number };
-
-export function toFeatureCollection(anchors: Located[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
-  return {
-    type: 'FeatureCollection',
-    features: anchors.map((a) => ({
-      type: 'Feature',
-      id: a.id,
-      properties: { id: a.id },
-      geometry: { type: 'Point', coordinates: [a.lon, a.lat] },
-    })),
-  };
-}
+export type Bounds = {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+  /** The view's corners as [lon, lat] while the map is turned; the box above is then larger than the view. */
+  quad?: [number, number][];
+};
 
 const wrap = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180;
 
+const mercatorY = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (Math.max(-89.9, Math.min(89.9, lat)) * Math.PI) / 360));
+
+/** Whether the point is inside the turned view's corners, on the flat map, in any world copy. */
+function inQuad(a: Located, quad: [number, number][]): boolean {
+  const ys = mercatorY(a.lat);
+  // The corners can be any number of worlds from the point's stored longitude, after long pans.
+  const mid = quad.reduce((sum, [x]) => sum + x, 0) / quad.length;
+  const near = 360 * Math.round((mid - a.lon) / 360);
+  return [near - 360, near, near + 360].some((world) => {
+    const x = a.lon + world;
+    let inside = false;
+    for (let i = 0, j = quad.length - 1; i < quad.length; j = i++) {
+      const [xi, yi] = [quad[i][0], mercatorY(quad[i][1])];
+      const [xj, yj] = [quad[j][0], mercatorY(quad[j][1])];
+      if (yi > ys !== yj > ys && x < ((xj - xi) * (ys - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  });
+}
+
 /**
- * Bounding-box membership for a north-up, unpitched camera (MapView locks rotation and pitch).
- * Point and view longitudes are both normalised to [-180, 180), so +180 and -180 are the same
+ * Whether a point is in an unpitched view or a box. Point and view longitudes are both normalised to [-180, 180), so +180 and -180 are the same
  * meridian and a view across the antimeridian still matches.
  */
 export function inBounds(a: Located, b: Bounds): boolean {
+  if (b.quad) return inQuad(a, b.quad);
   if (a.lat < b.south || a.lat > b.north) return false;
   if (b.east - b.west >= 360) return true;
   const lon = wrap(a.lon);
   const west = wrap(b.west);
   const east = wrap(b.east);
   return west <= east ? lon >= west && lon <= east : lon >= west || lon <= east;
+}
+
+/**
+ * The smallest box holding every point, as `[[west, south], [east, north]]`. Longitude runs round
+ * the world, so the box is the world less its widest empty stretch: photos either side of the 180°
+ * meridian get a narrow box whose `east` is past 180, which MapLibre takes. `list` is not empty.
+ */
+export function pointBounds(list: Located[]): [[number, number], [number, number]] {
+  const lons = list.map((a) => (a.lon === 180 ? -180 : a.lon)).sort((x, y) => x - y);
+  const lats = list.map((a) => a.lat);
+  let west = lons[0];
+  let east = lons[lons.length - 1];
+  let widest = west + 360 - east;
+  for (let i = 1; i < lons.length; i++) {
+    const gap = lons[i] - lons[i - 1];
+    // On a tie the box that stays clear of the meridian is kept.
+    if (gap > widest) {
+      widest = gap;
+      west = lons[i];
+      east = lons[i - 1] + 360;
+    }
+  }
+  return [
+    [west, lats.reduce((a, b) => Math.min(a, b))],
+    [east, lats.reduce((a, b) => Math.max(a, b))],
+  ];
 }
 
 /**
@@ -57,36 +98,4 @@ export function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((x, y) => x - y);
   const rank = Math.ceil((p / 100) * sorted.length) - 1;
   return sorted[Math.min(sorted.length - 1, Math.max(0, rank))];
-}
-
-/**
- * Every located point at exactly the same coordinates as (lon, lat), in the order given. The
- * map draws these on top of one another, so this is how all of them stay reachable. Coordinates
- * are never altered; +180 and -180 are the same meridian.
- */
-export function coLocated(points: Located[], lon: number, lat: number): Located[] {
-  const w = wrap(lon);
-  return points.filter((p) => p.lat === lat && wrap(p.lon) === w);
-}
-
-/**
- * Ids of photos that share their exact location with another photo (same latitude, same meridian
- * once wrapped), found in one pass. Such a stack has no single photo to picture.
- */
-export function stackedIds(points: Located[]): Set<number> {
-  const groups = new Map<string, number[]>();
-  for (const p of points) {
-    const key = `${wrap(p.lon)}|${p.lat}`;
-    const g = groups.get(key);
-    if (g) g.push(p.id);
-    else groups.set(key, [p.id]);
-  }
-  const out = new Set<number>();
-  for (const g of groups.values()) if (g.length > 1) for (const id of g) out.add(id);
-  return out;
-}
-
-/** True when every coordinate pair is identical, so the group can never split by zooming. */
-export function shareOneSpot(coords: number[][]): boolean {
-  return coords.length > 0 && coords.every((c) => c[0] === coords[0][0] && c[1] === coords[0][1]);
 }

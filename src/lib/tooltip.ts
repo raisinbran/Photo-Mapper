@@ -92,3 +92,6 @@ export function tooltip(node: HTMLElement, text: string, side: 'below' | 'right'
     },
   };
 }
+
+/** For a control in a column: `use:tooltipRight={'Text'}`. */
+export const tooltipRight = (node: HTMLElement, text: string) => tooltip(node, text, 'right');

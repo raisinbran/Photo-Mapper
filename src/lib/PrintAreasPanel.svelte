@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount, type Snippet } from 'svelte';
-  import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type PublishRequest } from './api';
+  import { onMount, type Snippet, untrack } from 'svelte';
+  import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type SetView, type PublishRequest } from './api';
   import AreaOverlay from './AreaOverlay.svelte';
-  import {
+  import { metricPaper } from './paper';
+  import { halfTurn,
     buildPublishRequest,
     DEFAULT_PAGE,
     includedAreas,
@@ -13,16 +14,27 @@
     newSetName,
     pageName,
     newAreaPage,
+    atScale,
+    scaleOf,
+    shapedExtent,
+    shapeOf,
     pageOf,
     publishBlocked,
-    SCALES,
     withChanges,
     type AreaHost,
     type PageSettings,
   } from './printAreas';
-  import { canSavePreview, checkPagesLine, DEFAULT_MARGIN, inTurn, MARGINS, PAPERS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
+  import { canSavePreview, DEFAULT_MARGIN, inTurn, MARGINS, PRINT_TEXT_MAX, printArea, printExtent, savedLines, type CameraState, type PreviewImage } from './printJob';
   import { formatBytes } from './exportJob';
   import ImageryOption from './ImageryOption.svelte';
+  import PageItemsFields from './PageItemsFields.svelte';
+  import { noFilters, type Filters } from './filters';
+  import { captureView, viewFilters, viewItems } from './sheetView';
+  import { captureProgress, nextProgress, pagesProgress, type JobProgress } from './jobProgress';
+  import { PAUSED } from './googleCapture';
+  import JobProgressRow from './JobProgressRow.svelte';
+  import { defaultItems, pageItems, type ItemSettings } from './pageItems';
+  import PaperPicker from './PaperPicker.svelte';
   import type { PrintableMap } from './online';
 
   let {
@@ -32,7 +44,13 @@
     map,
     imagery = $bindable(),
     planPrints = $bindable(),
+    items = $bindable(defaultItems()),
+    projects = [],
+    filters = noFilters,
+    basemap = '',
+    onrestore,
     before,
+    captureNote = null,
     onshow,
     ondismiss,
     onsingle,
@@ -51,8 +69,22 @@
     imagery: boolean;
     /** The person's word that their MapTiler plan includes printing. */
     planPrints: boolean;
-    /** Work done before the pages are made, such as capturing Google's map; throws why it failed. */
-    before?: (r: PublishRequest) => Promise<void>;
+    /** What is added to every page. */
+    items?: ItemSettings;
+    /** The projects a sheet set can belong to. */
+    projects?: { id: number; name: string }[];
+    /** The photo filters and map as they are now, which the chosen set remembers. */
+    filters?: Filters;
+    basemap?: string;
+    /** Puts a set's filters and map back. */
+    onrestore?: (filters: Filters, basemap: string | null) => void;
+    /**
+     * Work done before the pages are made, such as capturing Google's map; throws why it failed.
+     * `onpicture` hears how many of the capture's pictures are taken.
+     */
+    before?: (r: PublishRequest, onpicture: (done: number, total: number) => void) => Promise<void>;
+    /** What is being captured of Google's map, which leaving Publish stops; null when nothing is. */
+    captureNote?: string | null;
     /** Frames the map on an area. */
     onshow: (e: Extent) => void;
     ondismiss: () => void;
@@ -68,7 +100,8 @@
 
   /** Whether the view can be left now; a save or a change under way keeps it open. */
   export function idle(): boolean {
-    return !(working);
+    // Leaving stops a capture of Google's map, so it does not keep the view open.
+    return !working || capturing;
   }
 
   let sets = $state.raw<PrintSet[]>([]);
@@ -92,6 +125,10 @@
 
   let title = $state('');
   let titleFor = $state<number | null>(null);
+  /** The view last kept for the chosen set, and one waiting to be. */
+  let lastView = '';
+  let pending: { id: number; view: SetView } | null = null;
+  let viewTimer: ReturnType<typeof setTimeout> | undefined;
   let keyPage = $state(true);
   /** Brings a note that appears below the fold of the settings column into sight. */
   const reveal = (node: HTMLElement) => void node.scrollIntoView?.({ block: 'nearest' });
@@ -100,6 +137,10 @@
   let keyMargin = $state<Margin>(DEFAULT_MARGIN);
 
   let stage = $state<'edit' | 'preparing' | 'preview' | 'saving' | 'done'>('edit');
+  /** How far the pages being made are, and when their work began. */
+  let progress = $state.raw<JobProgress | null>(null);
+  let startedAt = $state<number | null>(null);
+  const capturing = $derived(captureNote !== null);
   let preview = $state.raw<PrintPreview | null>(null);
   /** The areas the previewed file was made from, to name its pages. */
   let previewAreas = $state.raw<PrintArea[]>([]);
@@ -125,13 +166,62 @@
   const why = $derived(publishBlocked(set));
   const sheets = $derived(set ? includedAreas(set).length : 0);
 
-  // The title starts as the set's name each time another set is chosen.
+  // Choosing a set brings back what it remembers; a set with nothing saved takes its name as the
+  // title and keeps the screen as it is, but for its project.
   $effect(() => {
-    if (set && titleFor !== set.id) {
-      title = set.name;
-      titleFor = set.id;
-    }
+    const s = set;
+    if (!s || titleFor === s.id) return;
+    untrack(() => {
+      flushView();
+      const view = s.view ?? null;
+      const project = s.project ?? null;
+      title = view ? view.title : s.name;
+      if (view) {
+        items = viewItems(view, items);
+        imagery = view.imagery;
+      }
+      lastView = view ? JSON.stringify(view) : '';
+      onrestore?.(viewFilters(view, project, filters), view?.basemap ?? null);
+      titleFor = s.id;
+    });
   });
+
+  // What the chosen set remembers is kept a moment after it changes.
+  $effect(() => {
+    const view = captureView(title, filters, basemap, imagery, items);
+    const id = titleFor;
+    if (id === null || id !== setId) return;
+    const text = JSON.stringify(view);
+    untrack(() => {
+      if (text === (pending ? JSON.stringify(pending.view) : lastView)) return;
+      clearTimeout(viewTimer);
+      pending = { id, view };
+      viewTimer = setTimeout(flushView, 600);
+    });
+  });
+
+  function flushView() {
+    clearTimeout(viewTimer);
+    const next = pending;
+    if (!next) return;
+    pending = null;
+    lastView = JSON.stringify(next.view);
+    sets = sets.map((s) => (s.id === next.id ? { ...s, view: next.view } : s));
+    void (async () => {
+      try {
+        await api.savePrintSetView(next.id, next.view);
+      } catch (e) {
+        error = `The sheet set's filters and text could not be kept: ${e}`;
+      }
+    })();
+  }
+
+  const moveSet = (project: number | null) =>
+    run(async () => {
+      if (!set) return;
+      await api.setPrintSetProject(set.id, project);
+      onrestore?.({ ...filters, project }, null);
+    });
 
   $effect(() => {
     if (!pageSvg) return;
@@ -199,7 +289,10 @@
 
   onMount(() => {
     void retryLoad();
-    return () => dropThumbs();
+    return () => {
+      flushView();
+      dropThumbs();
+    };
   });
 
   function choose(a: PrintArea) {
@@ -219,6 +312,7 @@
       if (set && name.trim() !== set.name) await api.renamePrintSet(set.id, name);
     });
 
+  /** A new area is fitted to its page, so its size is set on the map, and takes its own shape's orientation. */
   function add(extent: Extent) {
     drawing = false;
     return run(async () => {
@@ -228,7 +322,7 @@
         setId = s.id;
       }
       if (s.areas.length >= MAX_AREAS) throw new Error(`A sheet set can hold at most ${MAX_AREAS} areas.`);
-      const a = await api.addPrintArea(s.id, { name: newAreaName(s.areas), extent, ...newAreaPage(nextPage, extent), included: true });
+      const a = await api.addPrintArea(s.id, { name: newAreaName(s.areas), extent, ...newAreaPage({ ...nextPage, scale: null }, extent), bearing: 0, included: true });
       areaId = a.id;
     });
   }
@@ -239,14 +333,34 @@
       error = b;
       return;
     }
-    void add(printExtent(b));
+    // The largest box of the page's shape inside the view, so nothing outside it is taken in.
+    const view = printExtent(b);
+    const page = newAreaPage({ ...nextPage, scale: null }, view);
+    void add(shapedExtent(view, shapeOf(page), 'inside'));
   }
 
   const update = (a: PrintArea, changes: Parameters<typeof withChanges>[1]) =>
     run(async () => {
-      const stored = await api.updatePrintArea(a.id, withChanges(a, changes));
+      const next = withChanges(a, changes);
+      // A new page size changes the map window's shape, and the area's with it, about its middle.
+      const reshaped = ['paper', 'landscape', 'margin'].some((k) => k in changes) && next.scale === null;
+      if (reshaped) next.extent = shapedExtent(next.extent, shapeOf(next), 'area');
+      const stored = await api.updatePrintArea(a.id, next);
       if (stored.id === areaId) nextPage = pageOf(stored);
     });
+
+  /** Feet to the inch on inch paper, the `n` of 1:n on metric, to a tenth. */
+  const perUnit = (a: PrintArea) => (metricPaper(a.paper) ? 1 : 12);
+  const shownScale = (a: PrintArea) => Math.round((scaleOf(a.extent, a) / perUnit(a)) * 10) / 10;
+
+  function setScale(a: PrintArea, field: HTMLInputElement) {
+    const n = field.valueAsNumber * perUnit(a);
+    const extent = n > 0 ? atScale(a.extent, a, n) : null;
+    // Past the map's limit, or no number: the field goes back to what the area is.
+    if (extent && extent.south > -85.0511 && extent.north < 85.0511 && extent.east - extent.west <= 360)
+      void update(a, { extent, scale: null });
+    else field.value = String(shownScale(a));
+  }
 
   const reorder = (index: number, delta: number) =>
     run(async () => {
@@ -290,13 +404,21 @@
     drawing = false;
     confirming = null;
     prepared = JSON.stringify(c);
+    progress = null;
+    startedAt = null;
     stage = 'preparing';
     const key = keyPage ? { paper: keyPaper, landscape: keyLandscape, margin: keyMargin } : null;
-    const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery);
+    const request = buildPublishRequest(set, title, key, c.photos, c.drawings, c.imagery, pageItems(items));
     try {
       const p = await inTurn(async () => {
-        if (before) await before(request);
-        return api.preparePublish(request);
+        startedAt = Date.now();
+        let captured = false;
+        const report = (p: JobProgress) => (progress = nextProgress(progress, p));
+        await before?.(request, (done, total) => {
+          captured = true;
+          report(captureProgress(done, total));
+        });
+        return api.preparePublish(request, (p) => report(pagesProgress(p, captured)));
       });
       preview = p;
       previewAreas = includedAreas(set);
@@ -402,7 +524,7 @@
     </div>
     <p class="pub-summary">{preview && stage !== 'edit' ? `${preview.pages} pages. ${formatBytes(preview.bytes)} PDF.` : ''}</p>
     {@render extra?.()}
-    <button class="btn" onclick={ondismiss} disabled={working}>{stage === 'done' ? 'Close' : 'Cancel'}</button>
+    <button class="btn" onclick={ondismiss} disabled={working && !capturing}>{stage === 'done' ? 'Close' : 'Cancel'}</button>
     {#if stage !== 'done'}
       <button class="btn primary" onclick={save} disabled={stage !== 'preview' || working || !canSavePreview(image)}>Save PDF…</button>
     {/if}
@@ -438,6 +560,17 @@
           disabled={locked}>Delete set</button
         >
       </div>
+      {#if projects.length > 0}
+        <label class="field">
+          <span>Project</span>
+          <select value={set.project ?? ''} onchange={(e) => moveSet(e.currentTarget.value === '' ? null : Number(e.currentTarget.value))} disabled={locked}>
+            <option value="">No project</option>
+            {#each projects as p (p.id)}
+              <option value={p.id}>{p.name}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
     {/if}
     {/key}
     {#if confirming?.kind === 'set'}
@@ -455,7 +588,11 @@
       <button class="btn" onclick={addView} disabled={locked}>Add current view</button>
     </div>
     {#if drawing}
-      <p class="muted">Drag a box on the map. Press Esc to stop.</p>
+      <fieldset class="settings" disabled={locked}>
+        <legend>New area</legend>
+        <PaperPicker label="New area paper" value={nextPage.paper} onchange={(paper) => (nextPage = { ...nextPage, paper })} />
+      </fieldset>
+      <p class="muted">Click the map to place the frame on the pointer, or drag to size it. Then pull its corners or edges, as with a crop box. Press Esc to stop.</p>
     {/if}
 
     {#key refused}
@@ -496,15 +633,8 @@
           <span>Name</span>
           <input type="text" maxlength={NAME_MAX} value={area.name} onchange={(e) => update(area, { name: e.currentTarget.value })} />
         </label>
+        <PaperPicker value={area.paper} onchange={(paper) => update(area, { paper })} />
         <div class="row">
-          <label class="field grow">
-            <span>Paper</span>
-            <select value={area.paper} onchange={(e) => update(area, { paper: e.currentTarget.value as Paper })}>
-              {#each PAPERS as p (p.value)}
-                <option value={p.value}>{p.label}</option>
-              {/each}
-            </select>
-          </label>
           <label class="field">
             <span>Orientation</span>
             <select value={area.landscape ? 'landscape' : 'portrait'} onchange={(e) => update(area, { landscape: e.currentTarget.value === 'landscape' })}>
@@ -515,13 +645,15 @@
         </div>
         <div class="row">
           <label class="field grow">
-            <span>Scale</span>
-            <select value={area.scale ?? 'fit'} onchange={(e) => update(area, { scale: e.currentTarget.value === 'fit' ? null : Number(e.currentTarget.value) })}>
-              <option value="fit">Fit to page</option>
-              {#each SCALES as s (s.value)}
-                <option value={s.value}>{s.label}</option>
-              {/each}
-            </select>
+            <!-- The scale the area prints at; a number typed here sizes the area about its middle. -->
+            <span>{metricPaper(area.paper) ? 'Scale 1:' : 'Scale: 1 inch in feet'}</span>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={shownScale(area)}
+              onchange={(e) => setScale(area, e.currentTarget)}
+            />
           </label>
           <label class="field">
             <span>Margins</span>
@@ -532,8 +664,23 @@
             </select>
           </label>
         </div>
+        <label class="field">
+          <span>Turn (degrees)</span>
+          <input
+            type="number"
+            min="-180"
+            max="180"
+            step="any"
+            value={area.bearing}
+            onchange={(e) => {
+              const deg = e.currentTarget.valueAsNumber;
+              if (Number.isFinite(deg) && Math.abs(deg) <= 360) void update(area, { bearing: halfTurn(deg) });
+              else e.currentTarget.value = String(area.bearing);
+            }}
+          />
+        </label>
         <p class="muted">
-          {area.scale === null ? 'Drag the frame on the map to move or resize it.' : 'Drag the frame on the map to move it.'}
+          Drag inside the frame to move it, its edges or corners to resize it.
         </p>
         <button class="btn" onclick={() => onshow(area.extent)}>Show on map</button>
       </fieldset>
@@ -549,15 +696,8 @@
         </label>
         <label class="opt"><input type="checkbox" bind:checked={keyPage} /> Key page</label>
         {#if keyPage}
+          <PaperPicker label="Key page paper" value={keyPaper} onchange={(paper) => (keyPaper = paper)} />
           <div class="row">
-            <label class="field grow">
-              <span>Key page paper</span>
-              <select bind:value={keyPaper}>
-                {#each PAPERS as p (p.value)}
-                  <option value={p.value}>{p.label}</option>
-                {/each}
-              </select>
-            </label>
             <label class="field">
               <span>Orientation</span>
               <select bind:value={keyLandscape}>
@@ -575,6 +715,7 @@
             </label>
           </div>
         {/if}
+        <PageItemsFields bind:items />
         {@render picker?.()}
         <ImageryOption {map} bind:use={imagery} bind:planPrints />
         {#if why}<p class="muted">{why}</p>{/if}
@@ -595,12 +736,14 @@
       areas={set?.areas ?? []}
       selectedId={areaId}
       {drawing}
+      next={nextPage}
       busy={locked}
       onselect={(id) => {
         const a = set?.areas.find((x) => x.id === id);
         if (a) choose(a);
       }}
-      onchange={(a, extent) => update(a, { extent })}
+      onchange={(a, extent, sized) => update(a, sized ? { extent, scale: null } : { extent })}
+      onturn={(a, bearing) => update(a, { bearing })}
       ondraw={add}
       oncanceldraw={() => (drawing = false)}
     />
@@ -612,7 +755,13 @@
       </button>
     </div>
     {#if stage === 'preparing'}
-      <div class="sheets"><p>Making the pages…</p></div>
+      <div class="sheets"><div class="pub-updating"><JobProgressRow
+          name="Making the pages"
+          {progress}
+          {startedAt}
+          detail={captureNote}
+          paused={captureNote === PAUSED}
+        /></div></div>
     {:else if (stage === 'preview' || stage === 'saving') && preview && pageSvg}
       <div class="sheets">
         {#key imageUrl}
@@ -637,9 +786,6 @@
           </p>
           <button class="btn" onclick={() => showPage(pageIndex + 1)} disabled={working || pageIndex >= preview.pages - 1}>Next</button>
         </div>
-        {#if checkPagesLine(preview.checkPages)}
-          <p class="error" role="alert">{checkPagesLine(preview.checkPages)}</p>
-        {/if}
         {#if image === 'failed'}
           <p class="error" role="alert">
             This page could not be shown.

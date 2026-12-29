@@ -8,8 +8,6 @@
   grid-template-areas:
     'top top top'
     'settings stage side';
-  gap: 0;
-  padding: 0;
 }
 .pub {
   display: contents;
@@ -19,9 +17,9 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-card-pad);
+  border-radius: var(--radius);
   background: var(--color-card);
-  border-bottom: 1px solid var(--color-border);
 }
 .pub-top h2 {
   margin: 0;
@@ -72,8 +70,8 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
+  border-radius: var(--radius);
   background: var(--color-card);
-  border-right: 1px solid var(--color-border);
 }
 .pub-settings > * {
   flex: none;
@@ -88,18 +86,17 @@
   position: relative;
   min-height: 0;
   overflow: hidden;
+  border-radius: var(--radius);
   pointer-events: none;
 }
+/* Over the middle of the page while it is remade. */
 .pub-updating {
   position: absolute;
-  top: var(--space-1);
-  left: 50%;
-  transform: translateX(-50%);
+  inset: 0;
   z-index: 2;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-control);
-  background: var(--color-surface-raised);
-  font-size: var(--text-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .pub-tools {
   position: absolute;

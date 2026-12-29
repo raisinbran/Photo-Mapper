@@ -7,6 +7,11 @@ import {
   moved,
   newAreaName,
   newAreaPage,
+  atScale,
+  scaleOf,
+  DEFAULT_PAGE,
+  shapedExtent,
+  shapeOf,
   newSetName,
   pageName,
   publishBlocked,
@@ -16,6 +21,8 @@ import {
   SCALES,
   withChanges,
   type Projector,
+  halfTurn,
+  resizedTurned,
 } from './printAreas';
 
 const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
@@ -27,11 +34,12 @@ const area = (id: number, over: Partial<PrintArea> = {}): PrintArea => ({
   landscape: true,
   margin: '0.5in',
   scale: null,
+  bearing: 0,
   included: true,
   revision: id * 10,
   ...over,
 });
-const set = (areas: PrintArea[]): PrintSet => ({ id: 1, name: 'Site', areas });
+const set = (areas: PrintArea[]): PrintSet => ({ id: 1, name: 'Site', project: null, view: null, areas });
 
 /** A flat map: 100 pixels a degree, x from longitude 0, y from latitude 0 downwards, centred at `c`. */
 const flat = (c = 0): Projector => ({
@@ -66,6 +74,7 @@ describe('editing areas', () => {
       landscape: true,
       margin: '0.5in',
       scale: 480,
+      bearing: 0,
       included: false,
     });
   });
@@ -149,7 +158,7 @@ describe('publishing a set', () => {
     expect(pageName(0, areas, true)).toBe('Key page');
     expect(pageName(2, areas, true)).toBe('Sheet 2: South');
     expect(pageName(0, areas, false)).toBe('Sheet 1: North');
-    expect(pageName(5, areas, false)).toBe('Page 6');
+    expect(pageName(5, areas, false)).toBe('Photo key');
   });
 });
 
@@ -164,5 +173,72 @@ describe('newAreaPage', () => {
   it('keeps the orientation chosen last for a fixed-scale area, whose box is made in its page’s shape', () => {
     const next = { paper: 'letter' as const, landscape: false, margin: '1in' as const, scale: 240 };
     expect(newAreaPage(next, wide)).toEqual(next);
+  });
+});
+
+describe('a turned box', () => {
+  it('is resized along its own sides with the opposite corner held', () => {
+    // A quarter turn: the box's own right is screen down, and its own down is screen left.
+    const r = { x: 0, y: 0, w: 100, h: 40 };
+    const out = resizedTurned(r, 'se', -10, 20, 90);
+    expect([out.w, out.h]).toEqual([120, 50]);
+    // The own north-west corner shows at the middle turned: (cx + h/2, cy - w/2).
+    const corner = (b: typeof r) => [b.x + b.w / 2 + b.h / 2, b.y + b.h / 2 - b.w / 2];
+    corner(out).forEach((v, i) => expect(v).toBeCloseTo(corner(r)[i], 9));
+  });
+  it('keeps turns within half a turn', () => {
+    expect([halfTurn(270), halfTurn(-180), halfTurn(180), halfTurn(15)]).toEqual([-90, 180, 180, 15]);
+  });
+});
+
+describe('page-shaped areas', () => {
+  const page = { ...DEFAULT_PAGE };
+  const shape = (e: { west: number; south: number; east: number; north: number }) => {
+    const y = (lat: number) => Math.asinh(Math.tan((lat * Math.PI) / 180));
+    return (((e.east - e.west) * Math.PI) / 180) / (y(e.north) - y(e.south));
+  };
+  const view = { west: 10, south: 40, east: 10.02, north: 40.01 };
+
+  it('takes the largest box inside a view, or keeps the ground area through a change of page', () => {
+    const inner = shapedExtent(view, shapeOf(page), 'inside');
+    expect(shape(inner)).toBeCloseTo(shapeOf(page), 9);
+    expect(inner.west).toBeGreaterThanOrEqual(view.west);
+    expect(inner.south).toBeGreaterThanOrEqual(view.south - 1e-9);
+    const tall = shapedExtent(inner, shapeOf({ ...page, landscape: false }), 'area');
+    expect(shape(tall)).toBeCloseTo(shapeOf({ ...page, landscape: false }), 9);
+    // Turning back gives the box it started as.
+    const back = shapedExtent(tall, shapeOf(page), 'area');
+    expect(back.west).toBeCloseTo(inner.west, 7);
+    expect(back.north).toBeCloseTo(inner.north, 7);
+    expect(shapedExtent(inner, shapeOf(page), 'area')).toBe(inner);
+  });
+});
+
+describe('resized, holding a shape', () => {
+  const box = { x: 100, y: 100, w: 200, h: 100 };
+
+  it('keeps the opposite corner for a corner, and the opposite edge, centred, for an edge', () => {
+    expect(resized(box, 'se', 100, 0, 8, 2)).toEqual({ x: 100, y: 100, w: 300, h: 150 });
+    expect(resized(box, 'nw', -100, 0, 8, 2)).toEqual({ x: 0, y: 50, w: 300, h: 150 });
+    expect(resized(box, 'e', 100, 40, 8, 2)).toEqual({ x: 100, y: 75, w: 300, h: 150 });
+    expect(resized(box, 'n', 40, -50, 8, 2)).toEqual({ x: 50, y: 50, w: 300, h: 150 });
+    // Inwards as well, one way only.
+    expect(resized(box, 'w', 100, 0, 8, 2)).toEqual({ x: 200, y: 125, w: 100, h: 50 });
+    expect(resized(box, 's', 0, -50, 8, 2)).toEqual({ x: 150, y: 100, w: 100, h: 50 });
+  });
+});
+
+describe('a typed scale', () => {
+  const e = { west: 10, south: 40, east: 10.02, north: 40.01 };
+
+  it('sizes the area in its page’s shape about its middle, and reads back', () => {
+    const at = atScale(e, DEFAULT_PAGE, 480);
+    expect(scaleOf(at, DEFAULT_PAGE)).toBeCloseTo(480, 6);
+    expect((at.west + at.east) / 2).toBeCloseTo(10.01, 9);
+    const mid = (x: { south: number; north: number }) => Math.asinh(Math.tan((x.south * Math.PI) / 180)) + Math.asinh(Math.tan((x.north * Math.PI) / 180));
+    expect(mid(at)).toBeCloseTo(mid(e), 12);
+    // 10 inches of map window at 1 inch to 40 feet: 400 feet across.
+    const metres = ((at.east - at.west) * Math.PI) / 180 * 6_378_137 * Math.cos((40.005 * Math.PI) / 180);
+    expect(metres / 0.3048).toBeCloseTo(400, -1);
   });
 });
