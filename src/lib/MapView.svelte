@@ -314,7 +314,7 @@
   let embedShown: GoogleMap | null = null;
   /** Degrees the map is turned, for the compass. */
   let bearing = $state(0);
-  const GOOGLE_NO_TURN = "Nonfunctional: Google's map can't be turned.";
+  const GOOGLE_NO_TURN = "Nonfunctional: to turn the map, pick one that isn't Google's.";
   const PUBLISH_NO_TURN = 'Nonfunctional: sheet areas are placed north up; turn each area instead.';
   /** Why the map can't be turned now, or null. Google's page under the map only moves and scales. */
   const turnLocked = $derived(online && credit.embed ? GOOGLE_NO_TURN : turnable ? null : PUBLISH_NO_TURN);
