@@ -418,15 +418,7 @@
     background: var(--color-card-inset);
     color: var(--color-text);
   }
-  .button:hover:not(:disabled) {
-    background: var(--color-surface-hover);
-  }
-  .button.primary,
-  .button.primary:hover:not(:disabled) {
-    background: var(--color-accent);
-    color: var(--color-on-accent);
-  }
-  .button.primary:hover:not(:disabled) {
+  .button.primary {
     filter: brightness(1.1);
   }
   .button:disabled {

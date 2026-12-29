@@ -14,12 +14,16 @@ const middle = async (l: Locator) => {
 
 test('a tooltip points at the middle of its control, also next to the window edge', async ({ page }) => {
   await openApp(page);
-  const publish = page.getByRole('button', { name: 'Publish' });
-  await publish.hover();
+  await page.getByRole('listbox', { name: 'Photos' }).getByRole('option').first().click();
+  const flag = page.getByRole('button', { name: 'Flag', exact: true });
+  await flag.hover();
   const tip = page.getByRole('tooltip');
   await expect(tip).toBeVisible();
   await expect(tip).toHaveAttribute('data-side', 'below');
-  expect(Math.abs(await offCentre(tip, await middle(publish)))).toBeLessThan(1);
+  // The bubble had to slide in from the window's edge, or this would not test that.
+  const box = (await tip.boundingBox())!;
+  expect(box.x + box.width / 2).toBeLessThan((await middle(flag)) - 1);
+  expect(Math.abs(await offCentre(tip, await middle(flag)))).toBeLessThan(1);
 });
 
 test('the zoom buttons use the app tooltip, beside them', async ({ page }) => {

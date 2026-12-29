@@ -3,7 +3,7 @@ import type { Locator } from '@playwright/test';
 
 // The Windows V1 run at 1000 x 720 found the date boxes cut to "mm/dd/y" and the import result
 // covering the map's zoom buttons. Chromium is not WebView2, so these check the layout rules, not
-// how a native date box draws.
+// how a native calendar draws.
 test.use({ viewport: { width: 1000, height: 720 } });
 
 async function box(l: Locator) {
