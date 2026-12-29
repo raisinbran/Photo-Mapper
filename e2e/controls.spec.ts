@@ -26,7 +26,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.mouse.up();
     }
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    const online = page.getByRole('switch', { name: 'Show an online map under my photos' });
+    const online = page.getByRole('switch', { name: 'Enable online maps' });
     await expect(online).toHaveCSS('appearance', 'none');
     await expect(online).toHaveCSS('width', '34px');
     await page.screenshot({ path: `test-results/controls-settings-${theme}.png` });
