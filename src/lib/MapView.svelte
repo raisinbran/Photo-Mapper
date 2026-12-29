@@ -26,7 +26,7 @@
   import { drawingBounds, drawingsKey, shouldFrameDrawings,
     nextFrameState, type FrameState, type MapDrawing } from './drawings';
   import { createStartGuard } from './mapStart';
-  import { basemapChoices, basemapInfo, embedLat, embedCorner, EMBED_GRID, embedView, embedViewAt, googleMaxZoom, keyedService, labelsUrl, layerIsCurrent, parseTileUrl, permits, shownBasemap as shownFor,
+  import { basemapGroups, basemapInfo, embedLat, embedCorner, EMBED_GRID, embedView, embedViewAt, googleMaxZoom, keyedService, labelsUrl, layerIsCurrent, parseTileUrl, permits, shownBasemap as shownFor,
     tileTrouble, TILE_SCHEME, tileUrl, type Basemap, type CustomImagery, type GoogleMap, type MapKeys, type OnlineScope } from './online';
   import type { CameraState } from './printJob';
   import { frameFor, uprightBounds } from './printJob';
@@ -1244,9 +1244,12 @@
     value={shown}
     onchange={(e) => onbasemap(e.currentTarget.value as Basemap)}
   >
-    {#each basemapChoices(custom, keys) as b (b.id)}
-      {@const allowed = permits(scope, b.id)}
-      <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
+    {#each basemapGroups(custom, keys) as group, i (group[0].id)}
+      {#if i}<hr />{/if}
+      {#each group as b (b.id)}
+        {@const allowed = permits(scope, b.id)}
+        <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
+      {/each}
     {/each}
   </select>
   <!-- Google's own credit is on its map, so the app adds none of its own over it. -->

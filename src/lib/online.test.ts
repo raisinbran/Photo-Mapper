@@ -6,6 +6,7 @@ import {
   BASEMAPS,
   DEFAULT_BASEMAP,
   basemapChoices,
+  basemapGroups,
   basemapInfo,
   layerIsCurrent,
   embedLat,
@@ -95,14 +96,26 @@ describe('basemap choice', () => {
       ['google', 19],
       ['esri', 19],
       ['esri-hybrid', 19],
-      ['esri-outdoor', 19],
       ['maptiler', 19],
       ['maptiler-hybrid', 19],
-      ['maptiler-topo', 19],
-      ['maptiler-outdoor', 19],
       ['osm', 19],
       ['google-map', 19],
       ['google-terrain', 12],
+      ['esri-outdoor', 19],
+      ['maptiler-topo', 19],
+      ['maptiler-outdoor', 19],
+    ]);
+  });
+});
+
+describe('basemapGroups', () => {
+  it('parts aerial, street and terrain maps, the own source last', () => {
+    const own = { host: 'tiles.example.com', credit: 'Synthetic', id: 'x' };
+    expect(basemapGroups(own as never).map((g) => g.map((b) => b.id))).toEqual([
+      ['usgs', 'eox2016', 'google'],
+      ['osm', 'google-map'],
+      ['google-terrain'],
+      ['custom'],
     ]);
   });
 });
@@ -210,14 +223,14 @@ describe('services with your own key', () => {
       'google',
       'esri',
       'esri-hybrid',
-      'esri-outdoor',
       'maptiler',
       'maptiler-hybrid',
-      'maptiler-topo',
-      'maptiler-outdoor',
       'osm',
       'google-map',
       'google-terrain',
+      'esri-outdoor',
+      'maptiler-topo',
+      'maptiler-outdoor',
     ]);
     const maptilerOnly = basemapChoices(null, { esri: false, maptiler: true }).map((b) => b.id);
     expect(maptilerOnly.filter((id) => id.startsWith('esri'))).toEqual([]);
@@ -230,9 +243,9 @@ describe('services with your own key', () => {
     expect(BASEMAPS.filter((b) => b.needsKey).map((b) => b.id)).toEqual([
       'esri',
       'esri-hybrid',
-      'esri-outdoor',
       'maptiler',
       'maptiler-hybrid',
+      'esri-outdoor',
       'maptiler-topo',
       'maptiler-outdoor',
     ]);
@@ -298,7 +311,7 @@ describe('Google embed', () => {
 describe('printableMap', () => {
   const own = { host: 'tiles.example.org', credit: 'Example', id: 'a'.repeat(32) };
   it('names the shown tile map the way its layer fetches tiles', () => {
-    expect(printableMap('usgs', null)).toEqual({ source: 'usgs', label: 'Aerial photos (US)', maptiler: false, google: false });
+    expect(printableMap('usgs', null)).toEqual({ source: 'usgs', label: 'Aerial photos (USGS, detailed in US only)', maptiler: false, google: false });
     expect(printableMap('esri', null)?.source).toBe('esri');
     expect(printableMap('maptiler', null)?.maptiler).toBe(true);
     expect(printableMap('maptiler-topo', null)).toMatchObject({ source: 'maptiler-topo', maptiler: true });
