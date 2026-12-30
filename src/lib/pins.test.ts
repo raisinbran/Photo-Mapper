@@ -150,6 +150,16 @@ describe('splitZoom', () => {
     expect(layoutPins(near, { ...view, zoom })).toHaveLength(2);
     expect(splitZoom([at(1, 5, 5), at(2, 5, 5)], view, 22)).toBeNull();
   });
+
+  it('gives a zoom the pins are split at on the map, from any starting zoom', () => {
+    for (let gap = 2; gap <= 26; gap += 3) {
+      for (let from = 10; from < 11; from += 0.07) {
+        const pair = [at(1, 0, 0), at(2, deg(gap), 0)];
+        const zoom = splitZoom(pair, { ...view, zoom: from }, 22)!;
+        expect(layoutPins(pair, { ...view, ...pinStep(zoom, 0) }), `${gap} px from ${from}`).toHaveLength(2);
+      }
+    }
+  });
 });
 
 describe('pinStep', () => {

@@ -438,7 +438,8 @@
     personMoves();
     map.easeTo({
       center: [(Math.min(...lons) + Math.max(...lons)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2],
-      zoom: split ?? Math.min(map.getMaxZoom(), Math.max(map.getZoom() + 2, 17)),
+      // A hair past the split, so a move that ends a rounding short of it still parts the pins.
+      zoom: split === null ? Math.min(map.getMaxZoom(), Math.max(map.getZoom() + 2, 17)) : Math.min(map.getMaxZoom(), split + 1e-6),
       duration: MOVE_MS,
     });
   }
@@ -1409,6 +1410,9 @@
   }
   .embed iframe {
     position: absolute;
+    /* Google's page is light. Under the dark theme a frame of a light page is painted on an opaque
+       white backing, which hides the map frame under the clear credit frame. */
+    color-scheme: light;
     /* Taller and wider than the map (sizes set on the element from embedCover): the top and left
        strips are clipped by .embed. The credit frame keeps the bottom and right edges exactly on
        the map's; the frame under it is moved and magnified (`placePages`). */
