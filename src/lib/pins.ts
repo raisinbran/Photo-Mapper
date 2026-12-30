@@ -155,9 +155,11 @@ export function restack(laid: Layout, inSight: Pin[], centreLon: number): boolea
 
 /** The zoom at which a pin's photos first need more than one pin, or null if they never do. */
 export function splitZoom(members: Located[], view: PinView, maxZoom: number): number | null {
-  for (let zoom = view.zoom + 0.5; zoom < maxZoom + 0.5; zoom += 0.5) {
-    const at = Math.min(zoom, maxZoom);
-    if (layoutPins(members, { ...view, zoom: at }).length > 1) return at;
+  // Only the views pins are laid out for are tried (see `pinStep`): a split found between two of
+  // them would not show on the map.
+  const step = pinStep(view.zoom, view.bearing);
+  for (let zoom = step.zoom + 0.25; zoom <= maxZoom; zoom += 0.25) {
+    if (layoutPins(members, { ...view, ...step, zoom }).length > 1) return zoom;
   }
   return null;
 }
