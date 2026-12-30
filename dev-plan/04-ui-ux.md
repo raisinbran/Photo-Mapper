@@ -85,7 +85,8 @@ have strong justification, should NOT move around and should NOT change size (on
 is the Collapse Menu button)."
 
 - A control that has nothing to do for now is disabled where it stands. Pointing at it says what to
-  do first ("Type a note first."). "Placeholder:" and "Nonfunctional:" stay for controls that no
+  do first, after one word saying why ("Empty: type a note first.", "Off:", "Full:", "Unset:",
+  "Fixed:", "Unused:"). "Placeholder:" and "Nonfunctional:" stay for controls that no
   step of the person's can turn on.
 - A control that needs setting up first is listed too. Asked about the MapTiler and Esri maps, the
   owner said: "They should be grayed out, with a tooltip upon hover saying why (1 short sentence or

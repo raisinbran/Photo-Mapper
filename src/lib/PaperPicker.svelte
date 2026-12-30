@@ -72,7 +72,7 @@
   </select>
 </label>
 <!-- Always there, so picking "Custom size…" moves nothing (owner, 2026-12-30). -->
-<div class="custom" use:tooltip={custom ? '' : 'Pick Custom size to change these.'}>
+<div class="custom" use:tooltip={custom ? '' : 'Fixed: pick Custom size to change these.'}>
   <label class="field">
     <span>Width</span>
     <input type="number" min={limits[0]} max={limits[1]} step="any" value={sheet.width} onchange={(e) => type({ width: e.currentTarget.valueAsNumber })} disabled={disabled || !custom} />

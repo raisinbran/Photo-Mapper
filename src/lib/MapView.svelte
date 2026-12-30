@@ -1263,7 +1263,7 @@
 <MapControls {bearing} locked={turnLocked} onzoom={zoomBy} onturn={turnTo} />
 {#if !online}
   <!-- Greyed rather than gone (owner, 2026-12-30). The wrapper says why, as the list can't. -->
-  <span class="basemap basemap-off" use:tooltip={'Turn on online maps in Settings.'}>
+  <span class="basemap basemap-off" use:tooltip={'Off: turn on online maps in Settings.'}>
     <select aria-label="Online map" disabled><option>Online maps are off</option></select>
   </span>
 {/if}
@@ -1278,7 +1278,7 @@
       {#if i}<hr />{/if}
       {#each group as b (b.id)}
         {@const allowed = permits(scope, b.id)}
-        <option value={b.id} disabled={!allowed || b.needs !== null} data-tip={b.needs ?? (allowed ? null : 'Allow it in Settings.')}>{allowed || b.needs ? b.label : `${b.label} (allow in Settings)`}</option>
+        <option value={b.id} disabled={!allowed || b.needs !== null} data-tip={b.needs ?? (allowed ? null : 'Off: allow it in Settings.')}>{allowed || b.needs ? b.label : `${b.label} (allow in Settings)`}</option>
       {/each}
     {/each}
   </select>

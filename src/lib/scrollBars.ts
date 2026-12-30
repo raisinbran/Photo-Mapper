@@ -9,6 +9,8 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
 /** Long enough for a smooth scroll to finish after its key. */
 const KEY_COUNTS_MS = 700;
 const KEY_SHOWS_MS = 1000;
+/** `--scrollbar-size` in tokens.css. */
+const BAR_PX = 8;
 
 const scrolls = (el: Element) => el.scrollHeight > el.clientHeight + 1;
 
@@ -18,13 +20,13 @@ export function installScrollBars(win: Window = window): () => void {
   let lastKeyAt = -Infinity;
   const stop = new AbortController();
 
-  /** Whether the pointer is over the strip of a scrolling area's own scroll bar. The app styles its
-   * bars, so WebKit gives them that strip even where the system's bars overlay the content. */
+  /** Whether the pointer is over the strip of a scrolling area's own scroll bar. */
   const onBar = (e: PointerEvent) => {
     const area = win.document.elementFromPoint?.(e.clientX, e.clientY);
     if (!area || !scrolls(area)) return false;
     const box = area.getBoundingClientRect();
-    return e.clientX >= box.left + area.clientLeft + area.clientWidth && e.clientX <= box.right;
+    // By the bar's own width, so it holds whether or not the bar takes room from the content.
+    return e.clientX >= box.right - BAR_PX && e.clientX <= box.right;
   };
 
   const mark = (area: Element) => area.toggleAttribute('data-scroll-bar', hovered.has(area) || keyed.has(area));

@@ -296,12 +296,12 @@ export function basemapGroups(custom: CustomImagery | null, keys: MapKeys = NO_K
   const list: PickerMap[] = BASEMAPS.map((b) => {
     const service = keyedService(b.id);
     const name = service === 'esri' ? 'Esri' : 'MapTiler';
-    return { ...b, needs: hasKey(b.id, keys) ? null : `Add your ${name} key in Settings.` };
+    return { ...b, needs: hasKey(b.id, keys) ? null : `Unset: add your ${name} key in Settings.` };
   });
   list.push(
     custom
       ? { ...basemapInfo('custom', custom), needs: null }
-      : { ...basemapInfo('usgs'), id: 'custom', kind: undefined, label: 'Own source', needs: 'Add your source in Settings.' },
+      : { ...basemapInfo('usgs'), id: 'custom', kind: undefined, label: 'Own source', needs: 'Unset: add your source in Settings.' },
   );
   return (['aerial', 'street', 'terrain', undefined] as const)
     .map((kind) => list.filter((b) => b.kind === kind))
