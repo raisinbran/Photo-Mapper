@@ -192,7 +192,6 @@ impl Draft {
         }
         let taken: HashMap<i64, String> = taken.into_iter().collect();
         let numbers = std::sync::Arc::new(photopages::number(&ids, &taken));
-        let days = self.scenes[0].items.days.clone();
         let mut ordered: Vec<(u32, i64)> = numbers.iter().map(|(id, n)| (*n, *id)).collect();
         ordered.sort_unstable();
         let date_format = self.scenes[0].items.date_format;
@@ -201,7 +200,8 @@ impl Draft {
             .map(|(number, id)| PhotoEntry {
                 number,
                 jpeg: picture(id),
-                day: days.get(&id).copied(),
+                // From the photos' own times, so it does not depend on the date range option.
+                day: taken.get(&id).and_then(|t| Day::parse(t)),
             })
             .collect();
         for scene in &mut self.scenes {
@@ -950,8 +950,14 @@ pub(crate) mod tests {
                 .bytes,
         )
         .unwrap();
+        // The test photos have no captured time; give them one, with the date range option off.
+        let dated: Vec<(i64, String)> = draft
+            .photo_ids()
+            .into_iter()
+            .map(|id| (id, "2026:12:25 10:00:00".to_string()))
+            .collect();
         draft
-            .set_photo_pages(taken.clone(), |_| Some(jpeg.clone()))
+            .set_photo_pages(dated, |_| Some(jpeg.clone()))
             .unwrap();
         let made = draft.clone().render().unwrap();
         assert_eq!(made.summaries.len(), 2, "the map, then one page of photos");
@@ -968,6 +974,10 @@ pub(crate) mod tests {
             .unwrap()
             .svg;
         assert_eq!(photos.matches("<image ").count(), 2);
+        assert!(
+            photos.contains("2026/12/25"),
+            "each photo's date is under it: {photos}"
+        );
         if let Ok(out) = std::env::var("PHOTO_PAGES_SAMPLE") {
             std::fs::write(out, &made.pdf).unwrap();
         }
