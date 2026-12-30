@@ -369,6 +369,12 @@
   }
   /** How long a move to a photo or a group takes. */
   const MOVE_MS = 500;
+  /** A double click on a pin never lands further out than this. */
+  const PIN_ZOOM_MIN = 16;
+  /** How near a pin's picture may come to the pointed-at ground before it turns see-through, in px. */
+  const SPOT_RADIUS = 6;
+  /** "Show on map" frames a photo at least this close. */
+  const SHOW_ZOOM_MIN = 18;
   // Room for a picture on every pin in sight.
   const thumbs = new ThumbCache((id) => api.thumbnail(id), 600);
   /** A pin's picture with its frame, in rem at size 1, and the pointer under it in px. */
@@ -406,8 +412,9 @@
     personMoves();
     map.easeTo({
       center: [(Math.min(...lons) + Math.max(...lons)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2],
-      // A hair past the split, so a move that ends a rounding short of it still parts the pins.
-      zoom: split === null ? Math.min(map.getMaxZoom(), Math.max(map.getZoom() + 2, 17)) : Math.min(map.getMaxZoom(), split + 1e-6),
+      // At least two steps in and street level, then a hair past the split so a move that ends a
+      // rounding short of it still parts the pins (owner, 2026-12-30: the zoom was too small).
+      zoom: Math.min(map.getMaxZoom(), Math.max(map.getZoom() + 2, PIN_ZOOM_MIN, split === null ? 0 : split + 1e-6)),
       duration: MOVE_MS,
     });
   }
@@ -551,7 +558,7 @@
       el.classList.toggle('target', pin === target);
       el.classList.toggle(
         'faded',
-        spot !== undefined && pin !== target && coversSpot(tipOf(pin), spot, size, pinTail(size), Math.max(24, size / 2)),
+        spot !== undefined && pin !== target && coversSpot(tipOf(pin), spot, size, pinTail(size), SPOT_RADIUS),
       );
     }
   }
@@ -988,7 +995,7 @@
     personMoves();
     const a = points.find((x) => x.id === id);
     // A set time, however far: MapLibre's own pace takes seconds across a state.
-    if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15), duration: MOVE_MS });
+    if (a && map) map.flyTo({ center: [a.lon, a.lat], zoom: Math.min(map.getMaxZoom(), Math.max(map.getZoom(), SHOW_ZOOM_MIN)), duration: MOVE_MS });
   }
 
   /** Frames a box without turning the map back to north. */
@@ -1513,7 +1520,7 @@
     z-index: 99999 !important;
   }
   :global(.pm-pin.faded .pm-pin-frame) {
-    opacity: 0.18;
+    opacity: 0.4;
   }
   /* The fade is on the child: MapLibre sets the marker element's own opacity inline. */
   :global(.pm-pin.leaving .pm-pin-frame) {

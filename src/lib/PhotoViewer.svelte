@@ -7,6 +7,7 @@
 
 <script lang="ts">
   import { api, type Point } from './api';
+  import { cubicOut } from 'svelte/easing';
   import { tooltip } from './tooltip';
 
   type Props = {
@@ -23,6 +24,72 @@
   let root: HTMLDivElement;
 
   $effect(() => root.focus());
+
+  // Opening and closing take a short ease, unless the person asked for less motion.
+  function pop(node: HTMLElement) {
+    // No motion under test either: the test DOM cancels a running one with an error.
+    const still = import.meta.env.MODE === 'test' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    return {
+      duration: still ? 0 : 180,
+      easing: cubicOut,
+      tick: (t: number) => {
+        node.style.opacity = String(t);
+        node.style.transform = `scale(${0.96 + 0.04 * t})`;
+      },
+    };
+  }
+
+  // A press anywhere else closes the view, except on what marks itself as working with it: the
+  // list, whose photos then replace this one, and the button that opens it, which toggles.
+  $effect(() => {
+    const away = (e: PointerEvent) => {
+      const at = e.target as Element | null;
+      if (!at || root.contains(at) || at.closest('[data-keep-viewer]')) return;
+      onclose();
+    };
+    document.addEventListener('pointerdown', away, true);
+    return () => document.removeEventListener('pointerdown', away, true);
+  });
+
+  // Zoom and pan of the picture; each photo starts whole.
+  const MAX_ZOOM = 8;
+  let zoom = $state(1);
+  let panX = $state(0);
+  let panY = $state(0);
+  let drag: { x: number; y: number; px: number; py: number } | null = null;
+  $effect(() => {
+    void photo.id;
+    zoom = 1;
+    panX = 0;
+    panY = 0;
+  });
+  function zoomBy(factor: number) {
+    zoom = Math.min(MAX_ZOOM, Math.max(1, zoom * factor));
+    if (zoom === 1) {
+      panX = 0;
+      panY = 0;
+    }
+  }
+  /** Not passive, so the wheel zooms the picture and does not also scroll the page. */
+  function wheel(node: HTMLElement) {
+    const on = (e: WheelEvent) => {
+      e.preventDefault();
+      zoomBy(Math.exp(-e.deltaY / 300));
+    };
+    node.addEventListener('wheel', on, { passive: false });
+    return { destroy: () => node.removeEventListener('wheel', on) };
+  }
+  function ondown(e: PointerEvent) {
+    if (zoom === 1) return;
+    drag = { x: e.clientX, y: e.clientY, px: panX, py: panY };
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  }
+  function onmove(e: PointerEvent) {
+    if (!drag) return;
+    panX = drag.px + e.clientX - drag.x;
+    panY = drag.py + e.clientY - drag.y;
+  }
+  const onup = () => (drag = null);
 
   // The small preview shows at once; the larger picture replaces it when it has been read.
   $effect(() => {
@@ -66,6 +133,9 @@
 
   function onkeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') onclose();
+    else if (e.key === '+' || e.key === '=') zoomBy(1.5);
+    else if (e.key === '-') zoomBy(1 / 1.5);
+    else if (e.key === '0') zoomBy(1 / zoom);
     else if (e.key === 'ArrowLeft') onstep(-1);
     else if (e.key === 'ArrowRight') onstep(1);
     else return;
@@ -75,16 +145,19 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="viewer" role="dialog" aria-label={photo.label} tabindex="-1" bind:this={root} {onkeydown}>
+<div class="viewer" transition:pop role="dialog" aria-label={photo.label} tabindex="-1" bind:this={root} {onkeydown}>
   <header>
     <strong>{photo.label}</strong>
     <button disabled={photo.lat === null || photo.lon === null} onclick={() => onshow(photo.id)}>Show on map</button>
+    <button class="icon" aria-label="Zoom out" use:tooltip={'Zoom out (−)'} disabled={zoom === 1} onclick={() => zoomBy(1 / 1.5)}>−</button>
+    <button class="icon" aria-label="Zoom in" use:tooltip={'Zoom in (+)'} disabled={zoom === MAX_ZOOM} onclick={() => zoomBy(1.5)}>+</button>
     <button class="icon" aria-label="Previous photo" use:tooltip={'Previous (←)'} onclick={() => onstep(-1)}>‹</button>
     <button class="icon" aria-label="Next photo" use:tooltip={'Next (→)'} onclick={() => onstep(1)}>›</button>
     <button class="icon" aria-label="Close" use:tooltip={'Close (Esc)'} onclick={onclose}>×</button>
   </header>
-  <div class="stage">
-    {#if url}<img src={url} alt={`Photo ${photo.label}`} />{/if}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="stage" class:zoomed={zoom > 1} use:wheel onpointerdown={ondown} onpointermove={onmove} onpointerup={onup} onpointercancel={onup}>
+    {#if url}<img src={url} alt={`Photo ${photo.label}`} style:transform="translate({panX}px, {panY}px) scale({zoom})" draggable="false" />{/if}
   </div>
   {#if problem}<p role="status">{problem}</p>{/if}
 </div>
@@ -140,6 +213,13 @@
     display: grid;
     /* One track the size of the box: WebKit ignores a percentage max-height in an automatic row. */
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .stage {
+    overflow: hidden;
+    touch-action: none;
+  }
+  .stage.zoomed {
+    cursor: grab;
   }
   img {
     width: 100%;

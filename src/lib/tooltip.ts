@@ -37,6 +37,7 @@ export function tooltip(node: HTMLElement, text: string, side: 'below' | 'right'
   // A wrapper's tooltip describes the button inside it.
   const described = () => node.querySelector('button') ?? node;
   const show = () => {
+    if (!current) return;
     const el = element();
     element();
     label.data = current;

@@ -12,14 +12,14 @@ test('clicking a pin lists its photos and leaves the map where it is', async ({ 
   // Points 4 and 5 share one spot, so their pin counts two.
   const two = (await page.locator('.pm-pin:not(.leaving)', { hasText: '2' }).boundingBox())!;
   await page.mouse.click(two.x + two.width / 2, two.y + 8);
-  await expect(page.getByText('2 photos at this pin')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'This pin' })).toHaveAttribute('aria-pressed', 'true');
   await expect(rows).toHaveCount(2);
   await expect(page.locator('.sel-label')).toHaveText(/SYN_000[45]/);
   await page.waitForTimeout(800);
   expect(await pins()).toEqual(before);
-  await page.getByRole('button', { name: 'All photos' }).click();
+  await page.getByRole('button', { name: 'All', exact: true }).click();
   await expect(rows).toHaveCount(6);
-  await expect(page.getByText('at this pin')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'This pin' })).toBeDisabled();
 });
 
 test('a click on the bare map brings the whole list back', async ({ page }) => {
@@ -42,7 +42,7 @@ test('the rows shrink away and grow back when a pin narrows the list', async ({ 
   await clickPhotoOnMap(page, /SYN_0004/);
   await expect.poll(running, { intervals: [20] }).toBeGreaterThan(0);
   await expect(rows).toHaveCount(2);
-  await page.getByRole('button', { name: 'All photos' }).click();
+  await page.getByRole('button', { name: 'All', exact: true }).click();
   await expect.poll(running, { intervals: [20] }).toBeGreaterThan(0);
   await expect(rows).toHaveCount(6);
 });
@@ -77,7 +77,7 @@ test('the preview opens the photo large over the map, and arrows and Escape work
   await expect(page.locator('.sel-label')).not.toHaveText(first!);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByText('2 photos at this pin')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'This pin' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('the pins work from the keyboard', async ({ page }) => {
@@ -172,4 +172,32 @@ test('a pin that goes while focused does not take focus back later', async ({ pa
     .toBeGreaterThan(0);
   await mapSettled(page);
   await expect(elsewhere).toBeFocused();
+});
+
+test('a click on bare ground puts the picked pin down', async ({ page }) => {
+  await openApp(page);
+  await clickPhotoOnMap(page, /SYN_0004/);
+  await expect(page.locator('.pm-pin.selected')).toHaveCount(1);
+  const map = (await page.locator('.maplibregl-canvas').boundingBox())!;
+  await page.mouse.click(map.x + 60, map.y + map.height - 90);
+  await expect(page.locator('.pm-pin.selected')).toHaveCount(0);
+});
+
+test('the preview toggles the large view, a click outside closes it and the list swaps its photo', async ({ page }) => {
+  await openApp(page);
+  await clickPhotoOnMap(page, /SYN_0004/);
+  const first = await page.locator('.sel-label').textContent();
+  const open = page.getByRole('button', { name: `View ${first} larger` });
+  await open.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  // Another photo in the list shows in the large view.
+  await page.getByRole('listbox', { name: 'Photos' }).getByRole('option').last().click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.locator('.sel-label')).not.toHaveText(first!);
+  await page.getByRole('button', { name: /^View .* larger$/ }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: /^View .* larger$/ }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('heading', { name: 'Photos' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
