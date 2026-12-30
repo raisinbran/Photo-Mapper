@@ -445,11 +445,12 @@ describe('known coordinate systems', () => {
 
   it('groups the list with US state systems first and nothing dropped', () => {
     const us = (code: string, name: string) => ({ ...crs(code, name), area: [-124, 46, -117, 49] as [number, number, number, number] });
-    const list = [crs('EPSG:32618', 'WGS 84 / UTM zone 18N'), us('EPSG:2926', 'NAD83(HARN) / Washington North (ftUS)'), us('EPSG:2927', 'NAD83(HARN) / Washington South (ftUS)'), crs('EPSG:2056', 'CH1903+ / LV95')];
+    const list = [crs('EPSG:32618', 'WGS 84 / UTM zone 18N'), us('EPSG:2926', 'NAD83(HARN) / Washington North (ftUS)'), us('EPSG:2927', 'NAD83(HARN) / Washington South (ftUS)'), crs('EPSG:2056', 'CH1903+ / LV95'), { ...us('EPSG:5070', 'NAD83 / Conus Albers'), area: [-124.79, 24.41, -66.91, 49.38] as [number, number, number, number] }];
     const g = groupCrs(list);
-    expect(g.map((x) => x.label)).toEqual(['US states (NAD83 State Plane)', 'UTM zones', 'Other systems']);
-    expect(g[0].items.map((c) => c.code)).toEqual(['EPSG:2926', 'EPSG:2927']);
-    expect(g.flatMap((x) => x.items).length).toBe(4);
+    expect(g.map((x) => x.label)).toEqual(['US systems (NAD83)', 'UTM zones', 'Other systems']);
+    // A national grid is honestly labelled as a US NAD83 system, not as State Plane.
+    expect(g[0].items.map((c) => c.code)).toEqual(['EPSG:5070', 'EPSG:2926', 'EPSG:2927']);
+    expect(g.flatMap((x) => x.items).length).toBe(5);
   });
 
   it('filters the catalog by code or name words', () => {

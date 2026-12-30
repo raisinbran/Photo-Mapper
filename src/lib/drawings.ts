@@ -500,8 +500,9 @@ export function filterCrs(list: CrsDef[], query: string): CrsDef[] {
 export type CrsGroup = { label: string; items: CrsDef[] };
 
 /**
- * The list split into the groups a person looks in. US state systems (NAD83 State Plane, the
- * usual choice for US civil drawings) come first, then UTM zones, then everything else; each group
+ * The list split into the groups a person looks in. US systems on NAD83 (the State Plane zones that
+ * US civil drawings usually use, and also national or statewide grids such as Conus Albers; the
+ * catalog has no flag that separates them, so the group does not claim to be State Plane only) come first, then UTM zones, then everything else; each group
  * is sorted by name so "Washington North" sits with its feet and metre versions.
  */
 export function groupCrs(list: CrsDef[]): CrsGroup[] {
@@ -516,7 +517,7 @@ export function groupCrs(list: CrsDef[]): CrsGroup[] {
   }
   const byName = (a: CrsDef, b: CrsDef) => a.name.localeCompare(b.name, 'en', { numeric: true });
   return [
-    { label: 'US states (NAD83 State Plane)', items: us.sort(byName) },
+    { label: 'US systems (NAD83)', items: us.sort(byName) },
     { label: 'UTM zones', items: utm.sort(byName) },
     { label: 'Other systems', items: other.sort(byName) },
   ].filter((g) => g.items.length > 0);
