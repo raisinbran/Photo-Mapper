@@ -126,3 +126,20 @@ describe('dropdown separators and greyed choices', () => {
     expect(document.querySelector('.pm-tooltip.open')).toBeNull();
   });
 });
+
+describe('greyed choices from the keyboard', () => {
+  it('reaches one that says why, and cannot pick it', () => {
+    document.body.innerHTML =
+      '<select aria-label="Map"><option>Aerial</option><option disabled data-tip="Add your key in Settings.">Street</option></select>';
+    const map = document.querySelector('select')!;
+    const press = (key: string) =>
+      (document.activeElement ?? map).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    map.focus();
+    press('Enter');
+    press('ArrowDown');
+    expect(document.activeElement?.textContent).toBe('Street');
+    press('Enter');
+    expect(map.selectedIndex).toBe(0);
+    remove();
+  });
+});

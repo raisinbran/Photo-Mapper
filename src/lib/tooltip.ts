@@ -35,8 +35,10 @@ export function tooltip(node: HTMLElement, text: string, side: 'below' | 'right'
   let current = text;
   const id = `pm-tip-${++seq}`;
   // A wrapper's tooltip describes the button inside it.
-  const described = () => node.querySelector('button') ?? node;
+  const described = () => node.querySelector('button, input, select') ?? node;
   const show = () => {
+    // No text, no bubble: a wrapper's tooltip is only for while its control is greyed.
+    if (!current) return;
     const el = element();
     element();
     label.data = current;
@@ -80,6 +82,7 @@ export function tooltip(node: HTMLElement, text: string, side: 'below' | 'right'
   return {
     update(next: string) {
       current = next;
+      if (!next) hide();
     },
     destroy() {
       hide();

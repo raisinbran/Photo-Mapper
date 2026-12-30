@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { Paper } from './api';
+  import { tooltip } from './tooltip';
   import { customLimits, customPaper, PAPER_GROUPS, paperLabel, paperPoints, parseCustom, type CustomSize } from './paper';
 
   let {
@@ -71,7 +72,7 @@
   </select>
 </label>
 <!-- Always there, so picking "Custom size…" moves nothing (owner, 2026-12-30). -->
-<div class="custom">
+<div class="custom" use:tooltip={custom ? '' : 'Pick Custom size to change these.'}>
   <label class="field">
     <span>Width</span>
     <input type="number" min={limits[0]} max={limits[1]} step="any" value={sheet.width} onchange={(e) => type({ width: e.currentTarget.valueAsNumber })} disabled={disabled || !custom} />
@@ -114,6 +115,9 @@
   select:disabled,
   input:disabled {
     opacity: 0.6;
+  }
+  .custom :disabled {
+    pointer-events: none;
   }
   .custom {
     display: grid;

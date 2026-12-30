@@ -84,7 +84,9 @@ the Note Position dropdown. Design guidebook is very clear that buttons, with ra
 have strong justification, should NOT move around and should NOT change size (one of these exceptions
 is the Collapse Menu button)."
 
-- A control that has nothing to do for now is disabled where it stands.
+- A control that has nothing to do for now is disabled where it stands. Pointing at it says what to
+  do first ("Type a note first."). "Placeholder:" and "Nonfunctional:" stay for controls that no
+  step of the person's can turn on.
 - A control that needs setting up first is listed too. Asked about the MapTiler and Esri maps, the
   owner said: "They should be grayed out, with a tooltip upon hover saying why (1 short sentence or
   phrase at most), instead of entirely hiding it--no one will know it's even an option otherwise."
@@ -144,7 +146,8 @@ for good reason otherwise." On the Google turn tooltip: it "is not a helpful mes
 
 - Every map control has a tooltip, using `src/lib/tooltip.ts`, never the `title` attribute.
 - A tooltip is a short phrase or one sentence. On a greyed control it says what to do instead, when
-  there is something. A greyed choice in a dropdown list can have one (`data-tip` on its option).
+  there is something. A greyed choice in a dropdown list can have one (`data-tip` on its option), and the
+  arrow keys reach it so that it can be heard.
 - The owner also said the rotate icons "are so small i couldn't even tell what they were".
 
 ## In-app text

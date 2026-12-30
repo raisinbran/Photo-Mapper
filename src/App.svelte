@@ -1040,7 +1040,7 @@
         {#if i}<hr />{/if}
         {#each group as b (b.id)}
           {@const allowed = permits(mapScope, b.id)}
-          <option value={b.id} disabled={!allowed || b.needs !== null} data-tip={b.needs}>{allowed || b.needs ? b.label : `${b.label} (allow in Settings)`}</option>
+          <option value={b.id} disabled={!allowed || b.needs !== null} data-tip={b.needs ?? (allowed ? null : 'Allow it in Settings.')}>{allowed || b.needs ? b.label : `${b.label} (allow in Settings)`}</option>
         {/each}
       {/each}
     </select>
@@ -1138,7 +1138,7 @@
         {/if}
         </div>
         {#if !publishing}
-          <label class="photo-size">
+          <label class="photo-size" use:tooltip={framed.length === 0 ? 'Add photos with a location first.' : ''}>
             Pin size
             <input
               type="range"
