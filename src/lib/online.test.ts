@@ -123,8 +123,8 @@ describe('basemapGroups', () => {
     const needs = (id: string) => all.find((b) => b.id === id)!.needs;
     expect(needs('esri')).toBeNull();
     expect(needs('usgs')).toBeNull();
-    expect(needs('maptiler')).toBe('Add your MapTiler key in Settings.');
-    expect(needs('custom')).toBe('Add your source in Settings.');
+    expect(needs('maptiler')).toBe('Unset: add your MapTiler key in Settings.');
+    expect(needs('custom')).toBe('Unset: add your source in Settings.');
   });
 });
 

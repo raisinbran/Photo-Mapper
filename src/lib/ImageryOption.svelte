@@ -31,11 +31,11 @@
   <h3>Map</h3>
   {@render picker?.()}
   <!-- The tooltip sits on a wrapper, so a greyed switch can still say why. -->
-  <span class="print-map" use:tooltip={map ? 'Print the map behind the photos.' : 'Turn on online maps to print one.'}>
+  <span class="print-map" use:tooltip={map ? 'Print the map behind the photos.' : 'Off: turn on online maps to print one.'}>
     <input type="checkbox" role="switch" aria-label="Include the map imagery" bind:checked={use} disabled={disabled || !map} />
   </span>
   {#if maptilerKey || map?.maptiler}
-    <label class="opt" use:tooltip={!map?.maptiler ? 'Pick a MapTiler map first.' : use ? '' : 'Turn on the map imagery first.'}>
+    <label class="opt" use:tooltip={!map?.maptiler ? 'Unused: pick a MapTiler map first.' : use ? '' : 'Off: turn on the map imagery first.'}>
       <input type="checkbox" role="switch" bind:checked={planPrints} disabled={disabled || !use || !map?.maptiler} />
       My MapTiler plan includes printing
     </label>

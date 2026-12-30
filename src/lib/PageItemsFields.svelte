@@ -87,7 +87,7 @@
   <!-- Takes effect when let go, so the page is not made again at every step of a drag. -->
   <label class="field">
     <span>Pin size</span>
-    <span class="tip-wrap" use:tooltip={items.pictures ? '' : 'Turn on Photo pins first.'}>
+    <span class="tip-wrap" use:tooltip={items.pictures ? '' : 'Off: turn on Photo pins first.'}>
       <input
         type="range"
         min={PHOTO_SIZE_MIN}
@@ -102,26 +102,26 @@
   </label>
   <div class="placed">
     <label class="opt"><input type="checkbox" role="switch" bind:checked={items.count} /> Photo count</label>
-    {@render place('count', 'photo count', items.count, 'Turn on Photo count first.')}
+    {@render place('count', 'photo count', items.count, 'Off: turn on Photo count first.')}
   </div>
   <div class="placed">
     <label class="opt"><input type="checkbox" role="switch" bind:checked={items.dateRange} /> Dates the photos were taken</label>
-    {@render place('dateRange', 'photo dates', items.dateRange, 'Turn on the photo dates first.')}
+    {@render place('dateRange', 'photo dates', items.dateRange, 'Off: turn on the photo dates first.')}
   </div>
   <div class="placed">
     <label class="opt"><input type="checkbox" role="switch" bind:checked={items.printDate} /> Print date</label>
-    {@render place('printed', 'print date', items.printDate, 'Turn on Print date first.')}
+    {@render place('printed', 'print date', items.printDate, 'Off: turn on Print date first.')}
   </div>
   <div class="field">
     <span aria-hidden="true">Last revised</span>
     <DateField label="Last revised" format={dateFormats.publish} bind:value={items.revised} />
-    {@render place('revised', 'last revised date', items.revised !== '', 'Pick a date first.')}
+    {@render place('revised', 'last revised date', items.revised !== '', 'Empty: pick a date first.')}
   </div>
   <div class="field" role="group" aria-label="Logos">
     <span>Logos</span>
     <!-- Above the logos, so it stays put as they are added. -->
     <div class="buttons">
-      <span class="tip-wrap" use:tooltip={free < 0 ? 'Remove a logo first.' : ''}>
+      <span class="tip-wrap" use:tooltip={free < 0 ? 'Full: remove a logo first.' : ''}>
         <button type="button" class="btn" onclick={() => choose(free)} disabled={disabled || choosing || free < 0}>Add a logo…</button>
       </span>
     </div>
@@ -149,7 +149,7 @@
   </div>
   <label class="field">
     <span>Logo size</span>
-    <span class="tip-wrap" use:tooltip={logos.some(Boolean) ? '' : 'Add a logo first.'}>
+    <span class="tip-wrap" use:tooltip={logos.some(Boolean) ? '' : 'Empty: add a logo first.'}>
       <select
         value={items.logoSize}
         disabled={!logos.some(Boolean)}
@@ -165,7 +165,7 @@
   <Counted label="Notes on the map" rows={3} max={NOTES_MAX} placeholder="Optional" bind:value={items.notes} />
   <label class="field">
     <span>Notes position</span>
-    <span class="tip-wrap" use:tooltip={items.notes.trim() ? '' : 'Type a note first.'}>
+    <span class="tip-wrap" use:tooltip={items.notes.trim() ? '' : 'Empty: type a note first.'}>
       <select
         value={items.corner}
         disabled={!items.notes.trim()}

@@ -22,11 +22,12 @@ describe('scroll bars', () => {
     expect(list.hasAttribute('data-scroll-bar')).toBe(false);
   });
 
-  it('stays when moving onto the scroll bar reports leaving for nothing', () => {
+  // 92 px of content beside a bar with its own room, and 100 px under a bar laid over it.
+  it.each([92, 100])('stays when moving onto the bar reports leaving for nothing (%i px)', (clientWidth) => {
     document.body.innerHTML = '<ul></ul>';
     const list = document.querySelector('ul')!;
     scroller(list);
-    Object.defineProperty(list, 'clientWidth', { value: 92 });
+    Object.defineProperty(list, 'clientWidth', { value: clientWidth });
     list.getBoundingClientRect = () => ({ left: 0, right: 100 }) as DOMRect;
     document.elementFromPoint = () => list;
     stop = installScrollBars();

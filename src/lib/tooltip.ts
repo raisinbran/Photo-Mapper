@@ -73,6 +73,26 @@ export function tooltip(node: HTMLElement, text: string, side: 'below' | 'right'
     described().removeAttribute('aria-describedby');
   };
   const onKey = (e: KeyboardEvent) => e.key === 'Escape' && hide();
+  // A greyed control takes no focus, so what wraps it does, and the reason is not hover-only.
+  const reach = () =>
+    queueMicrotask(() => {
+      if (node.matches('button, input, select')) return;
+      const greyed =
+        current !== '' &&
+        node.querySelector(':disabled') !== null &&
+        node.querySelector('button:enabled, input:enabled, select:enabled') === null;
+      if (greyed) {
+        node.tabIndex = 0;
+        node.setAttribute('role', 'group');
+        node.setAttribute('aria-label', current);
+      } else if (node.getAttribute('role') === 'group' && node.tabIndex === 0) {
+        for (const a of ['tabindex', 'role', 'aria-label']) node.removeAttribute(a);
+      }
+    });
+  reach();
+  // The control can be greyed or freed without the words changing.
+  const watch = new MutationObserver(reach);
+  watch.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled'] });
   node.addEventListener('pointerenter', show);
   node.addEventListener('pointerleave', hide);
   node.addEventListener('focusin', show);
@@ -92,8 +112,10 @@ export function tooltip(node: HTMLElement, text: string, side: 'below' | 'right'
       // An open bubble says the new text at once, and so does its description.
       if (!next) hide();
       else if (tip?.dataset.owner === id && tip.classList.contains('open')) show();
+      reach();
     },
     destroy() {
+      watch.disconnect();
       hide();
       node.removeEventListener('pointerenter', show);
       node.removeEventListener('pointerleave', hide);
