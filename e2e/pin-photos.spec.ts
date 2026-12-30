@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { test, expect, openApp, clickPhotoOnMap, mapSettled } from './app';
 
 test('clicking a pin lists its photos and leaves the map where it is', async ({ page }) => {
@@ -99,27 +100,51 @@ test('the pins work from the keyboard', async ({ page }) => {
   await expect.poll(pins).toBeLessThan(before);
 });
 
-test('Tab reaches no pin that is off screen', async ({ page }) => {
+async function panFocusedPinOffscreen(page: Page, edge: 'left' | 'right') {
   await openApp(page);
   await mapSettled(page);
   const stop = page.locator('.pm-pin[tabindex="0"]');
   await expect(stop).toHaveCount(1);
   const map = (await page.locator('.maplibregl-canvas').boundingBox())!;
-  const boxes = await page.locator('.pm-pin:not(.leaving)').evaluateAll((all) => all.map((e) => e.getBoundingClientRect().right));
-  const right = Math.max(...boxes);
-  // Drags every pin past the left edge, the last one by less than the margin that keeps it drawn.
+  const retained = await page.evaluateHandle((edge) => {
+    const pins = Array.from(document.querySelectorAll<HTMLElement>('.pm-pin:not(.leaving)'));
+    pins.sort((a, b) => a.getBoundingClientRect().right - b.getBoundingClientRect().right);
+    return pins[edge === 'left' ? 0 : pins.length - 1];
+  }, edge);
+  const right = await retained.evaluate((pin) => pin.getBoundingClientRect().right);
+  // Move the chosen pin just past the left edge, within the margin that keeps it drawn.
   let left = right - map.x + 4;
   while (left > 0) {
     const by = Math.min(left, map.width - 120);
     await page.mouse.move(map.x + map.width - 60, map.y + map.height - 90);
     await page.mouse.down();
+    // A mouse press can move focus to the canvas. Focus the pin before the final pan.
+    if (by === left) {
+      await retained.evaluate((pin) => pin.focus({ preventScroll: true }));
+      expect(await retained.evaluate((pin) => pin === document.activeElement)).toBe(true);
+    }
     await page.mouse.move(map.x + map.width - 60 - by, map.y + map.height - 90, { steps: 10 });
     await page.waitForTimeout(250);
     await page.mouse.up();
     left -= by;
   }
+  await mapSettled(page);
+  expect(await retained.evaluate((pin) => pin.isConnected && !pin.classList.contains('leaving'))).toBe(true);
+  expect(await retained.evaluate((pin) => pin.getBoundingClientRect().right)).toBeLessThan(map.x);
+  expect(await retained.evaluate((pin) => pin.tabIndex)).toBe(-1);
+  return stop;
+}
+
+test('Tab reaches no pin that is off screen and a retained pin loses focus', async ({ page }) => {
+  const stop = await panFocusedPinOffscreen(page, 'right');
   await expect(stop).toHaveCount(0);
-  expect(await page.locator('.pm-pin:not(.leaving)').count()).toBeGreaterThan(0);
+  await expect(page.locator('.pm-pin:focus')).toHaveCount(0);
+});
+
+test('a retained offscreen pin hands focus to the visible tab stop', async ({ page }) => {
+  const stop = await panFocusedPinOffscreen(page, 'left');
+  await expect(stop).toHaveCount(1);
+  await expect(stop).toBeFocused();
 });
 
 test('a pin that goes while focused does not take focus back later', async ({ page }) => {

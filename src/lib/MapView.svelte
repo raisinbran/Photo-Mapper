@@ -543,7 +543,10 @@
       order.find((p) => p.members.some((m) => m.id === selectedId)) ??
       order[0];
     // Settled now or not at all: focus must not be taken back once the user is elsewhere.
-    const takeFocus = refocus;
+    // A focused pin can leave the viewport while still drawn in the layout margin.
+    const takeFocus =
+      refocus ||
+      (tabStop !== null && tabStop !== next?.id && pinLayer.entry(tabStop)?.el === document.activeElement);
     refocus = false;
     if (!next) {
       // Every pin still drawn is off screen, so Tab reaches none, and a pin that has gone lets go.
