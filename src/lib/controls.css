@@ -4,10 +4,10 @@
  * so plain, accent, danger and see-through buttons all answer the pointer, new ones included.
  * The doubled :root keeps these above each component's own `background` shorthand.
  */
-:root:root button:enabled:not([aria-disabled='true'], [aria-current], .credit-link):hover {
+:root:root button:enabled:not([aria-disabled='true'], [aria-current], .credit-link, .enlarge):hover {
   background-image: linear-gradient(var(--color-hover-wash), var(--color-hover-wash));
 }
-:root:root button:enabled:not([aria-disabled='true'], [aria-current], .credit-link):active,
+:root:root button:enabled:not([aria-disabled='true'], [aria-current], .credit-link, .enlarge):active,
 :root:root button:enabled[aria-expanded='true'] {
   background-image: linear-gradient(var(--color-press-wash), var(--color-press-wash));
 }
