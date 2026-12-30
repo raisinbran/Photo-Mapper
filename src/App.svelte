@@ -1286,7 +1286,7 @@
               <button aria-pressed={!pinIds && scope === 'all'} onclick={() => { pinIds = null; scope = 'all'; }}>All</button>
               <button aria-pressed={!pinIds && scope === 'view'} onclick={() => { pinIds = null; scope = 'view'; }}>In current view</button>
               <!-- Always there, greyed until a pin is picked, so nothing moves. -->
-              <span class="seg-wrap" use:tooltip={pinIds ? 'Only the photos at the picked pin' : 'Pick a pin on the map first.'}>
+              <span class="seg-wrap" use:tooltip={pinIds ? 'Only the photos at the picked pin' : 'Unavailable: pick a pin on the map first.'}>
                 <button aria-pressed={pinIds !== null} disabled={pinIds === null}>This pin</button>
               </span>
             </div>
