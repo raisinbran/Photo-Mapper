@@ -210,3 +210,27 @@ test('the greyed This pin tab can be reached by keyboard and says why', async ({
   await expect(page.getByRole('tooltip')).toHaveText('Unavailable: pick a pin on the map first.');
   await expect(tab).toHaveAttribute('aria-describedby', 'pm-tooltip');
 });
+
+test('a viewer zoom button keeps its bubble and description current as it reaches its limit', async ({ page }) => {
+  await openApp(page);
+  await clickPhotoOnMap(page, /SYN_0004/);
+  await page.getByRole('button', { name: /^View .* larger$/ }).click();
+  const tip = page.getByRole('tooltip');
+  for (const [name, limit, action] of [
+    ['Zoom in', 'Unavailable: already at the largest zoom.', 'Zoom in (+)'],
+    ['Zoom out', 'Unavailable: the whole photo is already showing.', 'Zoom out (−)'],
+  ] as const) {
+    const button = page.getByRole('dialog').getByRole('button', { name });
+    await button.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(button).toBeFocused();
+    await expect(tip).toHaveText(action);
+    // Pressed from the keyboard until it can go no further, with focus staying on it.
+    for (let i = 0; i < 12 && (await button.getAttribute('aria-disabled')) !== 'true'; i++) await page.keyboard.press('Enter');
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute('aria-disabled', 'true');
+    await expect(tip).toHaveText(limit);
+    await expect(button).toHaveAttribute('aria-describedby', 'pm-tooltip');
+  }
+});
