@@ -1066,7 +1066,7 @@ enum PrintGrant {
 
 /// Whether a print names one of Google's embedded maps, which are captured from the window.
 fn is_google(source: &str) -> bool {
-    matches!(source, "google" | "google-map" | "google-terrain")
+    matches!(source, "google" | "google-map")
 }
 
 fn print_grant(
@@ -2474,7 +2474,7 @@ mod tests {
             PrintGrant::Google { .. } => panic!("a tile grant"),
         }
         assert!(matches!(
-            print_grant(&consent, &choice("google-terrain")).unwrap(),
+            print_grant(&consent, &choice("google-map")).unwrap(),
             PrintGrant::Google { .. }
         ));
         assert!(print_grant(&consent, &choice("esri-labels")).is_err());
