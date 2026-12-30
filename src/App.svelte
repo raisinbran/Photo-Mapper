@@ -1287,7 +1287,8 @@
               <button aria-pressed={!pinIds && scope === 'view'} onclick={() => { pinIds = null; scope = 'view'; }}>In current view</button>
               <!-- Always there, greyed until a pin is picked, so nothing moves. -->
               <span class="seg-wrap" use:tooltip={pinIds ? 'Only the photos at the picked pin' : 'Unavailable: pick a pin on the map first.'}>
-                <button aria-pressed={pinIds !== null} disabled={pinIds === null}>This pin</button>
+                <!-- Greyed but focusable (aria-disabled), so its reason can be reached by keyboard. -->
+                <button aria-pressed={pinIds !== null} aria-disabled={pinIds === null}>This pin</button>
               </span>
             </div>
             {#if !fixtures && points.length > 1}
@@ -1904,7 +1905,7 @@
   .seg-wrap button {
     flex: 1;
   }
-  .segmented button:disabled {
+  .segmented button[aria-disabled='true'] {
     opacity: 0.6;
     cursor: default;
   }

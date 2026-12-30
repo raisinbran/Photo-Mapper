@@ -19,7 +19,7 @@ test('clicking a pin lists its photos and leaves the map where it is', async ({ 
   expect(await pins()).toEqual(before);
   await page.getByRole('button', { name: 'All', exact: true }).click();
   await expect(rows).toHaveCount(6);
-  await expect(page.getByRole('button', { name: 'This pin' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'This pin' })).toHaveAttribute('aria-disabled', 'true');
 });
 
 test('a click on the bare map brings the whole list back', async ({ page }) => {
@@ -200,4 +200,13 @@ test('the preview toggles the large view, a click outside closes it and the list
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('heading', { name: 'Photos' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('the greyed This pin tab can be reached by keyboard and says why', async ({ page }) => {
+  await openApp(page);
+  const tab = page.getByRole('button', { name: 'This pin' });
+  await tab.focus();
+  await expect(tab).toBeFocused();
+  await expect(page.getByRole('tooltip')).toHaveText('Unavailable: pick a pin on the map first.');
+  await expect(tab).toHaveAttribute('aria-describedby', 'pm-tooltip');
 });

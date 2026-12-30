@@ -149,12 +149,12 @@
   <header>
     <strong>{photo.label}</strong>
     <button disabled={photo.lat === null || photo.lon === null} onclick={() => onshow(photo.id)}>Show on map</button>
-    <!-- Each tooltip sits on a wrapper, so a greyed-out button can still say why. -->
+    <!-- Greyed with aria-disabled, not disabled: the button stays focusable, so its reason can be reached by keyboard. -->
     <span class="tip" use:tooltip={zoom === 1 ? 'Unavailable: the whole photo is already showing.' : 'Zoom out (−)'}>
-      <button class="icon" aria-label="Zoom out" disabled={zoom === 1} onclick={() => zoomBy(1 / 1.5)}>−</button>
+      <button class="icon" aria-label="Zoom out" aria-disabled={zoom === 1} onclick={() => zoomBy(1 / 1.5)}>−</button>
     </span>
     <span class="tip" use:tooltip={zoom === MAX_ZOOM ? 'Unavailable: already at the largest zoom.' : 'Zoom in (+)'}>
-      <button class="icon" aria-label="Zoom in" disabled={zoom === MAX_ZOOM} onclick={() => zoomBy(1.5)}>+</button>
+      <button class="icon" aria-label="Zoom in" aria-disabled={zoom === MAX_ZOOM} onclick={() => zoomBy(1.5)}>+</button>
     </span>
     <button class="icon" aria-label="Previous photo" use:tooltip={'Previous (←)'} onclick={() => onstep(-1)}>‹</button>
     <button class="icon" aria-label="Next photo" use:tooltip={'Next (→)'} onclick={() => onstep(1)}>›</button>
@@ -211,7 +211,8 @@
     width: var(--control-height);
     padding: 0;
   }
-  button:disabled {
+  button:disabled,
+  button[aria-disabled='true'] {
     opacity: 0.6;
     cursor: default;
   }

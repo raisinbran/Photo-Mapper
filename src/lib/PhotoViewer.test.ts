@@ -64,7 +64,7 @@ it('zooms by wheel, buttons and keys within 1 and 8, pans by dragging, and start
   const zoomIn = box.querySelector('[aria-label="Zoom in"]') as HTMLButtonElement;
   const zoomOut = box.querySelector('[aria-label="Zoom out"]') as HTMLButtonElement;
   // Whole at first: nothing to zoom out of, and a drag moves nothing.
-  expect(zoomOut.disabled).toBe(true);
+  expect(zoomOut.getAttribute('aria-disabled')).toBe('true');
   stage.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 10, clientY: 10 }));
   stage.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 50, clientY: 50 }));
   flushSync();
@@ -73,7 +73,7 @@ it('zooms by wheel, buttons and keys within 1 and 8, pans by dragging, and start
   zoomIn.click();
   flushSync();
   expect(view(box).zoom).toBeCloseTo(1.5);
-  expect(zoomOut.disabled).toBe(false);
+  expect(zoomOut.getAttribute('aria-disabled')).toBe('false');
   // The wheel zooms in on a negative delta and out on a positive one, and keeps the page from scrolling.
   const wheel = new WheelEvent('wheel', { deltaY: -300, cancelable: true });
   stage.dispatchEvent(wheel);
@@ -101,7 +101,7 @@ it('zooms by wheel, buttons and keys within 1 and 8, pans by dragging, and start
   for (let i = 0; i < 12; i++) zoomIn.click();
   flushSync();
   expect(view(box).zoom).toBe(8);
-  expect(zoomIn.disabled).toBe(true);
+  expect(zoomIn.getAttribute('aria-disabled')).toBe('true');
   dialog.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true }));
   flushSync();
   expect(view(box).zoom).toBeCloseTo(8 / 1.5);
