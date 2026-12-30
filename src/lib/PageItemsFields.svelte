@@ -6,6 +6,7 @@
   import { CAPTION_MAX, CORNERS, LOGO_SIZES, NOTES_MAX, SLOTS, type ItemSettings, type LogoSide } from './pageItems';
   import { api, type CaptionCorner, type LogoSize, type PageItems, type Slot } from './api';
   import Counted from './Counted.svelte';
+  import { tooltip } from './tooltip';
 
   let {
     items = $bindable(),
@@ -63,18 +64,19 @@
   }
 </script>
 
-{#snippet place(key: keyof PageItems['places'], name: string, on: boolean)}
-  <select
-    class="place"
-    aria-label={`Place of the ${name}`}
-    disabled={!on}
-    value={items.places[key]}
-    onchange={(e) => (items.places[key] = e.currentTarget.value as Slot)}
-  >
-    {#each SLOTS as s (s.value)}
-      <option value={s.value}>{s.label}</option>
-    {/each}
-  </select>
+{#snippet place(key: keyof PageItems['places'], name: string, on: boolean, first: string)}
+  <span class="tip-wrap place" use:tooltip={on ? '' : first}>
+    <select
+      aria-label={`Place of the ${name}`}
+      disabled={!on}
+      value={items.places[key]}
+      onchange={(e) => (items.places[key] = e.currentTarget.value as Slot)}
+    >
+      {#each SLOTS as s (s.value)}
+        <option value={s.value}>{s.label}</option>
+      {/each}
+    </select>
+  </span>
 {/snippet}
 
 <!-- Always shown (owner, 2026-12-29); the panel scrolls where the window is small. A control that
@@ -85,39 +87,43 @@
   <!-- Takes effect when let go, so the page is not made again at every step of a drag. -->
   <label class="field">
     <span>Pin size</span>
-    <input
-      type="range"
-      min={PHOTO_SIZE_MIN}
-      max={PHOTO_SIZE_MAX}
-      step={PHOTO_SIZE_STEP}
-      value={pinSize}
-      aria-valuetext="{Math.round(pinSize * 100)}%"
-      disabled={!items.pictures}
-      onchange={(e) => onpinsize?.(Number(e.currentTarget.value))}
-    />
+    <span class="tip-wrap" use:tooltip={items.pictures ? '' : 'Turn on Photo pins first.'}>
+      <input
+        type="range"
+        min={PHOTO_SIZE_MIN}
+        max={PHOTO_SIZE_MAX}
+        step={PHOTO_SIZE_STEP}
+        value={pinSize}
+        aria-valuetext="{Math.round(pinSize * 100)}%"
+        disabled={!items.pictures}
+        onchange={(e) => onpinsize?.(Number(e.currentTarget.value))}
+      />
+    </span>
   </label>
   <div class="placed">
     <label class="opt"><input type="checkbox" role="switch" bind:checked={items.count} /> Photo count</label>
-    {@render place('count', 'photo count', items.count)}
+    {@render place('count', 'photo count', items.count, 'Turn on Photo count first.')}
   </div>
   <div class="placed">
     <label class="opt"><input type="checkbox" role="switch" bind:checked={items.dateRange} /> Dates the photos were taken</label>
-    {@render place('dateRange', 'photo dates', items.dateRange)}
+    {@render place('dateRange', 'photo dates', items.dateRange, 'Turn on the photo dates first.')}
   </div>
   <div class="placed">
     <label class="opt"><input type="checkbox" role="switch" bind:checked={items.printDate} /> Print date</label>
-    {@render place('printed', 'print date', items.printDate)}
+    {@render place('printed', 'print date', items.printDate, 'Turn on Print date first.')}
   </div>
   <div class="field">
     <span aria-hidden="true">Last revised</span>
     <DateField label="Last revised" format={dateFormats.publish} bind:value={items.revised} />
-    {@render place('revised', 'last revised date', items.revised !== '')}
+    {@render place('revised', 'last revised date', items.revised !== '', 'Pick a date first.')}
   </div>
   <div class="field" role="group" aria-label="Logos">
     <span>Logos</span>
     <!-- Above the logos, so it stays put as they are added. -->
     <div class="buttons">
-      <button type="button" class="btn" onclick={() => choose(free)} disabled={disabled || choosing || free < 0}>Add a logo…</button>
+      <span class="tip-wrap" use:tooltip={free < 0 ? 'Remove a logo first.' : ''}>
+        <button type="button" class="btn" onclick={() => choose(free)} disabled={disabled || choosing || free < 0}>Add a logo…</button>
+      </span>
     </div>
     {#each logos as logo, slot (slot)}
       {#if logo}
@@ -143,29 +149,33 @@
   </div>
   <label class="field">
     <span>Logo size</span>
-    <select
-      value={items.logoSize}
-      disabled={!logos.some(Boolean)}
-      onchange={(e) => (items.logoSize = e.currentTarget.value as LogoSize)}
-    >
-      {#each LOGO_SIZES as s (s.value)}
-        <option value={s.value}>{s.label}</option>
-      {/each}
-    </select>
+    <span class="tip-wrap" use:tooltip={logos.some(Boolean) ? '' : 'Add a logo first.'}>
+      <select
+        value={items.logoSize}
+        disabled={!logos.some(Boolean)}
+        onchange={(e) => (items.logoSize = e.currentTarget.value as LogoSize)}
+      >
+        {#each LOGO_SIZES as s (s.value)}
+          <option value={s.value}>{s.label}</option>
+        {/each}
+      </select>
+    </span>
   </label>
   <Counted label="Caption under the map" rows={2} max={CAPTION_MAX} placeholder="Optional" bind:value={items.caption} />
   <Counted label="Notes on the map" rows={3} max={NOTES_MAX} placeholder="Optional" bind:value={items.notes} />
   <label class="field">
     <span>Notes position</span>
-    <select
-      value={items.corner}
-      disabled={!items.notes.trim()}
-      onchange={(e) => (items.corner = e.currentTarget.value as CaptionCorner)}
-    >
-      {#each CORNERS as c (c.value)}
-        <option value={c.value}>{c.label}</option>
-      {/each}
-    </select>
+    <span class="tip-wrap" use:tooltip={items.notes.trim() ? '' : 'Type a note first.'}>
+      <select
+        value={items.corner}
+        disabled={!items.notes.trim()}
+        onchange={(e) => (items.corner = e.currentTarget.value as CaptionCorner)}
+      >
+        {#each CORNERS as c (c.value)}
+          <option value={c.value}>{c.label}</option>
+        {/each}
+      </select>
+    </span>
   </label>
 </fieldset>
 
@@ -192,7 +202,7 @@
     gap: var(--space-1);
     min-height: var(--control-height);
   }
-  select.place {
+  .place {
     align-self: flex-start;
     width: auto;
     margin-left: calc(var(--switch-width) + var(--space-1));

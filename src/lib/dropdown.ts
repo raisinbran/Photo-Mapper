@@ -57,7 +57,9 @@ export function installDropdowns(doc: Document = document): () => void {
     select.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  const usable = () => open!.rows.filter((r) => r.getAttribute('aria-disabled') !== 'true');
+  // A greyed choice that says why can be reached, to hear it, and still not picked.
+  const usable = () =>
+    open!.rows.filter((r) => r.getAttribute('aria-disabled') !== 'true' || r.hasAttribute('aria-description'));
 
   function show(select: HTMLSelectElement) {
     close(false);

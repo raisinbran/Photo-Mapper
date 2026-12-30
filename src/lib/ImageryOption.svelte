@@ -35,7 +35,7 @@
     <input type="checkbox" role="switch" aria-label="Include the map imagery" bind:checked={use} disabled={disabled || !map} />
   </span>
   {#if maptilerKey || map?.maptiler}
-    <label class="opt">
+    <label class="opt" use:tooltip={!map?.maptiler ? 'Pick a MapTiler map first.' : use ? '' : 'Turn on the map imagery first.'}>
       <input type="checkbox" role="switch" bind:checked={planPrints} disabled={disabled || !use || !map?.maptiler} />
       My MapTiler plan includes printing
     </label>

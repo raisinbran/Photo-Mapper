@@ -18,7 +18,8 @@ export function installScrollBars(win: Window = window): () => void {
   let lastKeyAt = -Infinity;
   const stop = new AbortController();
 
-  /** Whether the pointer is over the strip of a scrolling area's own scroll bar. */
+  /** Whether the pointer is over the strip of a scrolling area's own scroll bar. The app styles its
+   * bars, so WebKit gives them that strip even where the system's bars overlay the content. */
   const onBar = (e: PointerEvent) => {
     const area = win.document.elementFromPoint?.(e.clientX, e.clientY);
     if (!area || !scrolls(area)) return false;
