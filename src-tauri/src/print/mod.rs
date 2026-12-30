@@ -59,6 +59,7 @@ const FOOTER_PT: f64 = 44.0;
 const WGS84_A: f64 = 6_378_137.0;
 const WGS84_E2: f64 = 0.006_694_379_990_14;
 const MARKER_COLOUR: [u8; 3] = [200, 48, 48];
+const MARKER_RADIUS: f64 = 3.0;
 const FRAME_GREY: [u8; 3] = [140, 140, 140];
 const TEXT_BLACK: [u8; 3] = [0, 0, 0];
 
@@ -894,7 +895,7 @@ fn draw_markers(c: &mut Canvas, points: &[[f64; 2]]) {
     c.stroke_rgb([255, 255, 255]);
     c.line_width(0.75);
     for at in points {
-        c.circle(*at, 3.0);
+        c.circle(*at, MARKER_RADIUS);
         c.fill_nonzero(true);
     }
 }
@@ -1137,11 +1138,11 @@ const APART: f64 = 8.0;
 /// Space between the map and what is under it, and the height of a row of details.
 const UNDER: f64 = 2.0;
 const ROW: f64 = 10.0;
-/// The least width the title, and the caption, are given; and the width from which a caption is
-/// worth centring on the page.
+/// The least width the title, and the caption, are given.
 const MIN_TITLE_W: f64 = 72.0;
 const MIN_CAPTION_W: f64 = 72.0;
-const FAIR_CAPTION_W: f64 = 200.0;
+/// Clear space over a logo and beside its caption (owner, 2026-12-30).
+const LOGO_PAD: f64 = 6.0;
 
 /// The details of one place as drawn, from the left of the map's box.
 #[derive(Default)]
@@ -1346,7 +1347,7 @@ fn around(scene: &Scene, map: [f64; 4], shown: &[i64]) -> Result<Around, PrintEr
         if here.is_empty() {
             continue;
         }
-        let logo_top = top - rows(&columns[2 * k]) as f64 * ROW;
+        let logo_top = top - rows(&columns[2 * k]) as f64 * ROW - LOGO_PAD;
         let height = scene.items.logo_size.height().min(logo_top - m);
         let (sized, total) = corner_logos(&here, height, mw / 2.0 - APART);
         corners[k] = (total, logo_top);
@@ -1374,26 +1375,22 @@ fn around(scene: &Scene, map: [f64; 4], shown: &[i64]) -> Result<Around, PrintEr
 
     let mut caption = Vec::new();
     if let Some(text) = &scene.items.caption {
-        // The room between what the two corners hold.
+        // The room between what the two corners hold; the text starts at its left (owner,
+        // 2026-12-30: long text is never centred).
+        let beside = |logos: f64| if logos > 0.0 { logos + LOGO_PAD } else { 0.0 };
         let left = columns[0]
             .lines
             .iter()
             .map(|l| l.0 + text_width(&l.2, LEGEND_SIZE))
-            .fold(corners[0].0, f64::max);
+            .fold(beside(corners[0].0), f64::max);
         let right = columns[2]
             .lines
             .iter()
             .map(|l| l.0)
-            .fold(mw - corners[1].0, f64::min);
+            .fold(mw - beside(corners[1].0), f64::min);
         let left = if left > 0.0 { left + APART } else { 0.0 };
         let right = if right < mw { right - APART } else { mw };
-        // Centred on the page where that leaves a fair width.
-        let half = (mw / 2.0 - left).min(right - mw / 2.0);
-        let (centre, width) = if 2.0 * half >= FAIR_CAPTION_W {
-            (mw / 2.0, 2.0 * half)
-        } else {
-            ((left + right) / 2.0, right - left)
-        };
+        let width = right - left;
         let cap_top = top - rows(&columns[1]) as f64 * ROW;
         let lines = (width >= MIN_CAPTION_W)
             .then(|| items::lines_of(text, width))
@@ -1401,8 +1398,7 @@ fn around(scene: &Scene, map: [f64; 4], shown: &[i64]) -> Result<Around, PrintEr
             .filter(|l| l.len() as f64 * ROW <= cap_top - m + 1e-6)
             .ok_or_else(refused)?;
         for (i, line) in lines.into_iter().enumerate() {
-            let x = mx + centre - text_width(&line, items::CAPTION_SIZE) / 2.0;
-            caption.push((x, cap_top - (i + 1) as f64 * ROW + 2.5, line));
+            caption.push((mx + left, cap_top - (i + 1) as f64 * ROW + 2.5, line));
         }
     }
 
@@ -1551,13 +1547,19 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
         .pictures
         .as_ref()
         .filter(|_| !scene.items.plain_dots);
+    // Dots lie under the pins (owner, 2026-12-30: "Red dots should NOT appear on top of pins");
+    // each pin's own spot is marked again where no pin's picture is over it.
+    draw_markers(&mut c, &points);
     if let Some(pictures) = pictures {
         let dots: Vec<(i64, [f64; 2])> = shown.iter().copied().zip(points.clone()).collect();
         let side = pins::side(scene.items.pin_size);
         let laid = pins::lay(&dots, pictures, side);
         pins::draw(&mut c, v.map_box, &laid, pictures, side);
+        draw_markers(
+            &mut c,
+            &pins::clear_tips(v.map_box, &laid, side, MARKER_RADIUS),
+        );
     }
-    draw_markers(&mut c, &points);
     draw_outlines(&mut c, &v, &scene.outlines);
     c.restore();
     c.stroke_rgb(FRAME_GREY);
@@ -2511,10 +2513,10 @@ mod tests {
         s.items.places.count = Slot::Right;
         let a = placed(&s);
         let [left, right] = [a.logos[0].1, a.logos[1].1];
-        // Nothing over it on the left, so it starts right under the map.
-        assert_eq!(left, [mx, my - UNDER - 32.0, 96.0, 32.0]);
+        // Nothing over it on the left, so it starts under the map with its clear space.
+        assert_eq!(left, [mx, my - UNDER - LOGO_PAD - 32.0, 96.0, 32.0]);
         // The right one stands under the details, flush with the map's right side.
-        assert_eq!(right[1] + right[3], my - UNDER - ROW);
+        assert_eq!(right[1] + right[3], my - UNDER - ROW - LOGO_PAD);
         assert!((right[0] + right[2] - (mx + mw)).abs() < 1e-9);
         assert!(left[1] >= m && right[1] >= m);
         // The details end where the map does: no room is kept for the logo beside them.
@@ -2554,7 +2556,8 @@ mod tests {
         let a = placed(&s);
         assert!(a.caption.len() > 1);
         for (x, y, line) in &a.caption {
-            assert!(*x >= mx + 72.0 + APART - 1e-9);
+            // Left justified, beside the left logo and its clear space.
+            assert!((x - (mx + 72.0 + LOGO_PAD + APART)).abs() < 1e-9, "{x}");
             assert!(x + text_width(line, items::CAPTION_SIZE) <= mx + mw - 72.0 - APART + 1e-9);
             assert!(*y < my && *y > s.page.margin_pt);
         }

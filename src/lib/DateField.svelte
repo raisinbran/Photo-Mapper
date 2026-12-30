@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDate, parseDate, type DateFormat } from './dates.svelte';
+  import { formatDate, formatName, parseDate, type DateFormat } from './dates.svelte';
 
   /**
    * A date box written in the chosen format. The system's date box can't be: it follows the
@@ -45,7 +45,7 @@
       class="text"
       type="text"
       aria-label={label}
-      placeholder={format}
+      placeholder={formatName(format)}
       autocomplete="off"
       spellcheck="false"
       {disabled}
@@ -73,7 +73,7 @@
     </span>
   </span>
   {#if refused !== null}
-    <span class="error" id={`${uid}-error`} role="alert">Use {format === 'Mmm D, YYYY' ? 'a date like Dec 25, 2026' : format}.</span>
+    <span class="error" id={`${uid}-error`} role="alert">Use {format === 'Mmm D, YYYY' ? 'a date like Dec 05, 2026' : format}.</span>
   {/if}
 </div>
 

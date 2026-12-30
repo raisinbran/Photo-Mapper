@@ -102,3 +102,8 @@
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
+/* Parts the kinds of map in the picker. */
+.pm-separator {
+  margin: var(--space-1) 0;
+  border-top: 1px solid var(--color-border);
+}

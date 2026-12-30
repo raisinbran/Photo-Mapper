@@ -21,4 +21,19 @@ describe('scroll bars', () => {
     document.querySelector('p')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
     expect(list.hasAttribute('data-scroll-bar')).toBe(false);
   });
+
+  it('stays when moving onto the scroll bar reports leaving for nothing', () => {
+    document.body.innerHTML = '<ul></ul>';
+    const list = document.querySelector('ul')!;
+    scroller(list);
+    Object.defineProperty(list, 'clientWidth', { value: 92 });
+    list.getBoundingClientRect = () => ({ left: 0, right: 100 }) as DOMRect;
+    document.elementFromPoint = () => list;
+    stop = installScrollBars();
+    list.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+    list.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, clientX: 96 }));
+    expect(list.hasAttribute('data-scroll-bar')).toBe(true);
+    list.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, clientX: 140 }));
+    expect(list.hasAttribute('data-scroll-bar')).toBe(false);
+  });
 });

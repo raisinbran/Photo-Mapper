@@ -10,7 +10,7 @@ describe('date formats', () => {
       '03/05/2026',
       '03/05/26',
       '05/03/2026',
-      'Mar 5, 2026',
+      'Mar 05, 2026',
     ]);
     expect(formatDate('Not recorded', 'MM/DD/YY')).toBe('Not recorded');
   });

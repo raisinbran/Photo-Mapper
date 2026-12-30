@@ -47,7 +47,7 @@
 
   const TOP: { page: Page; label: string; icon: IconName; tip: string }[] = [
     { page: 'map', label: 'Map', icon: 'map', tip: 'See your photos on the map.' },
-    { page: 'photos', label: 'Photos', icon: 'photos', tip: 'Add, sort and export your photos.' },
+    { page: 'photos', label: 'Photos', icon: 'photos', tip: 'Manage photos.' },
     { page: 'drawings', label: 'Drawings', icon: 'drawing', tip: 'Add CAD drawings and place them.' },
     { page: 'publish', label: 'Publish', icon: 'publish', tip: 'Make a PDF of this map.' },
   ];

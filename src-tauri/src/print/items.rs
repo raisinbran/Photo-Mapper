@@ -68,7 +68,7 @@ impl Day {
             DateFormat::MonthFirst => format!("{month:02}/{day:02}/{year:04}"),
             DateFormat::MonthFirstShort => format!("{month:02}/{day:02}/{:02}", year % 100),
             DateFormat::DayFirst => format!("{day:02}/{month:02}/{year:04}"),
-            DateFormat::Words => format!("{} {day}, {year}", MONTHS[usize::from(month) - 1]),
+            DateFormat::Words => format!("{} {day:02}, {year}", MONTHS[usize::from(month) - 1]),
         }
     }
 }
@@ -378,7 +378,7 @@ mod tests {
                 "12/05/2026",
                 "12/05/26",
                 "05/12/2026",
-                "Dec 5, 2026"
+                "Dec 05, 2026"
             ]
         );
         assert_eq!(

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { EMBED_LEFT_CUT, LAYERS_BUTTON, LINKS_ROW_WIDTH, MIN_PANEL_WIDTH, TERMS_HINT, googleLinksRow, googleLogo, leftCut, pageWidth, termsLink, termsPlace } from './embedCover';
+import { EMBED_LEFT_CUT, LAYERS_BUTTON, LINKS_ROW_WIDTH, MIN_PANEL_WIDTH, googleLinksRow, googleLogo, leftCut, pageWidth } from './embedCover';
 
 describe('Google\'s dead buttons', () => {
   it('cuts the whole layers button off the map, shadow included', () => {
@@ -55,36 +55,5 @@ describe('Google\'s dead buttons', () => {
       expect(LAYERS_BUTTON.left + LAYERS_BUTTON.width - cut).toBeLessThanOrEqual(-4);
     }
     expect(leftCut(711)).toBe(69);
-  });
-});
-
-describe("the hint over Google's Terms link (review P231-INPUT-1)", () => {
-  // happy-dom has no layout or MapLibre, so the rule that lets drags through is checked in the
-  // component's own style: the hint boxes take no pointer events, and the map opens them by position.
-  const source = readFileSync(join(__dirname, 'MapView.svelte'), 'utf8');
-  it('lets a drag that starts on a hint reach the map', () => {
-    const rule = source.match(/\.dead-hints > div \{([^}]*)\}/)?.[1] ?? '';
-    expect(rule).toContain('pointer-events: none');
-    expect(source).not.toMatch(/\.dead-hints > div \{[^}]*pointer-events: auto/);
-  });
-  it('covers the whole link where Google\'s page says it is, in any language (reviews P231-HINT-1, P256-3)', () => {
-    // English and French at the right edge; Arabic after the report link's place at the left.
-    expect(termsLink(900, { right: 0, width: 40 })).toEqual({ left: 860, bottom: 0, width: 40, height: 14 });
-    expect(termsLink(900, { right: 0, width: 113 })).toEqual({ left: 787, bottom: 0, width: 113, height: 14 });
-    expect(termsLink(900, { right: 743, width: 34 })).toEqual({ left: 123, bottom: 0, width: 34, height: 14 });
-  });
-  it('takes only a usable place from a message', () => {
-    expect(termsPlace({ pmTerms: { right: 0, width: 113.4, more: 1 } })).toEqual({ right: 0, width: 113.4 });
-    for (const bad of [null, undefined, 'x', {}, { pmTerms: null }, { pmTerms: { right: 0 } }, { pmTerms: { right: '0', width: 9 } },
-      { pmTerms: { right: -1, width: 9 } }, { pmTerms: { right: 0, width: 0 } }, { pmTerms: { right: 0, width: Infinity } }]) {
-      expect(termsPlace(bad)).toBeNull();
-    }
-  });
-  it('is one sentence that starts with one word saying why', () => {
-    expect(TERMS_HINT).toMatch(/^[A-Z][a-z]+: [^.]*\.$/);
-  });
-  it('opens a hint from the map\'s own pointer moves', () => {
-    expect(source).toContain('onpointermove={hintPointer}');
-    expect(source).toContain('onpointerdown={hintPointer}');
   });
 });

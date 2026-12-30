@@ -18,6 +18,14 @@ export function installScrollBars(win: Window = window): () => void {
   let lastKeyAt = -Infinity;
   const stop = new AbortController();
 
+  /** Whether the pointer is over the strip of a scrolling area's own scroll bar. */
+  const onBar = (e: PointerEvent) => {
+    const area = win.document.elementFromPoint?.(e.clientX, e.clientY);
+    if (!area || !scrolls(area)) return false;
+    const box = area.getBoundingClientRect();
+    return e.clientX >= box.left + area.clientLeft + area.clientWidth && e.clientX <= box.right;
+  };
+
   const mark = (area: Element) => area.toggleAttribute('data-scroll-bar', hovered.has(area) || keyed.has(area));
 
   function hover(target: EventTarget | null) {
@@ -37,8 +45,9 @@ export function installScrollBars(win: Window = window): () => void {
   listen('pointerover', (e) => {
     if (e.buttons === 0) hover(e.target);
   });
+  // Moving onto a scroll bar can also report that the pointer left for nothing; the bar stays then.
   listen('pointerout', (e) => {
-    if (e.buttons === 0 && e.relatedTarget === null) hover(null);
+    if (e.buttons === 0 && e.relatedTarget === null && !onBar(e)) hover(null);
   });
   // Releasing a scroll bar can send only the mouse event.
   listen('mouseup', (e) => hover(win.document.elementFromPoint?.(e.clientX, e.clientY) ?? null));

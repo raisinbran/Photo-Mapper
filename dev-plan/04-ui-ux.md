@@ -74,7 +74,38 @@ All actions are keyboard reachable; focus returns after dialogs. Map markers hav
 
 ## Controls that do less than they seem
 
-Owner rule, 2026-12-19. A control that does much less than a user would expect, or nothing at all, is greyed out rather than left looking usable, and its tooltip is one sentence that starts with one word saying why, such as "Placeholder:" (it will work later) or "Nonfunctional:" (it cannot work here). A control with no plan to ever work is removed instead of greyed out. This covers controls drawn by others inside the app, such as the buttons and links on Google's embedded map page, which sit under the app's own map and so cannot be used: the live map hides them, except Google's "Terms", which stays with a tooltip. An ordinary control that is off only for a moment, such as Publish while an export runs, is not one of these and keeps its usual tooltip.
+Owner rule, 2026-12-19. A control that does much less than a user would expect, or nothing at all, is greyed out rather than left looking usable, and its tooltip is one sentence that starts with one word saying why, such as "Placeholder:" (it will work later) or "Nonfunctional:" (it cannot work here). A control with no plan to ever work is removed instead of greyed out. This covers controls drawn by others inside the app, such as the buttons and links on Google's embedded map page, which sit under the app's own map and so cannot be used: the live map hides them, except Google's "Terms", which stays, with no tooltip (the owner's one exception, under "Greyed, never gone" below). An ordinary control that is off only for a moment, such as Publish while an export runs, is not one of these and keeps its usual tooltip.
+
+## Greyed, never gone; nothing moves
+
+Owner, 2026-12-30: "As a general rule, nonfunctional buttons should be disabled (grayed out) per the
+design guidebook, not appearing and disappearing. Some of your buttons appear and disappear, such as
+the Note Position dropdown. Design guidebook is very clear that buttons, with rare exceptions that
+have strong justification, should NOT move around and should NOT change size (one of these exceptions
+is the Collapse Menu button)."
+
+- A control that has nothing to do for now is disabled where it stands.
+- A control that needs setting up first is listed too. Asked about the MapTiler and Esri maps, the
+  owner said: "They should be grayed out, with a tooltip upon hover saying why (1 short sentence or
+  phrase at most), instead of entirely hiding it--no one will know it's even an option otherwise."
+- Google's "Open in Maps" card is hidden on the live map: "It is a nonfunctional button and thus not
+  allowed." (owner, 2026-12-30). Google's terms require its logo, data credit and notices to stay
+  unaltered; the card is none of these.
+- "Remove tooltip when hovering over \"Terms\"." (owner, 2026-12-30).
+
+## Text alignment and settings rows
+
+Owner, 2026-12-30: "All long-form text (anything not titles) should always be assumed to be either
+left justified or right justified. Most situations will be left justified. Your caption box
+center-justifies; make it left justified."
+
+Owner, 2026-12-30: "The position dropdown forcing the \"Dates the photos were taken\" into 1 row per
+word, so 5 rows total, is hilariously visually bad. Don't do that. Design guidebook must cover this.
+Put the corresponding position dropdowns below each on/off toggle's text instead, left justified to
+the text's left side."
+
+- A dropdown that belongs to a switch stands under the switch's words, lined up with their left
+  edge, never beside them.
 
 ## CAD import and coordinate investigation
 
@@ -113,7 +144,7 @@ for good reason otherwise." On the Google turn tooltip: it "is not a helpful mes
 
 - Every map control has a tooltip, using `src/lib/tooltip.ts`, never the `title` attribute.
 - A tooltip is a short phrase or one sentence. On a greyed control it says what to do instead, when
-  there is something.
+  there is something. A greyed choice in a dropdown list can have one (`data-tip` on its option).
 - The owner also said the rotate icons "are so small i couldn't even tell what they were".
 
 ## In-app text

@@ -284,15 +284,31 @@ export function hasKey(id: Basemap, keys: MapKeys): boolean {
   return service ? keys[service] : true;
 }
 
-/** The picker's maps in the groups it divides them into: the kinds in turn, then the person's own. */
-export function basemapGroups(custom: CustomImagery | null, keys: MapKeys = NO_KEYS): BasemapInfo[][] {
-  const list = basemapChoices(custom, keys);
+/** A line of the picker: `needs` says what to do first, on a map that can't be picked yet. */
+export type PickerMap = BasemapInfo & { needs: string | null };
+
+/**
+ * The picker's maps in the groups it divides them into: the kinds in turn, then the person's own.
+ * A map that needs a key or a source is listed all the same, greyed out, so that people know it is
+ * there (owner, 2026-12-30).
+ */
+export function basemapGroups(custom: CustomImagery | null, keys: MapKeys = NO_KEYS): PickerMap[][] {
+  const list: PickerMap[] = BASEMAPS.map((b) => {
+    const service = keyedService(b.id);
+    const name = service === 'esri' ? 'Esri' : 'MapTiler';
+    return { ...b, needs: hasKey(b.id, keys) ? null : `Add your ${name} key in Settings.` };
+  });
+  list.push(
+    custom
+      ? { ...basemapInfo('custom', custom), needs: null }
+      : { ...basemapInfo('usgs'), id: 'custom', kind: undefined, label: 'Own source', needs: 'Add your source in Settings.' },
+  );
   return (['aerial', 'street', 'terrain', undefined] as const)
     .map((kind) => list.filter((b) => b.kind === kind))
     .filter((group) => group.length > 0);
 }
 
-/** Every map the picker offers: keyed services only once their key is saved, the person's own last. */
+/** Every map that can be shown: keyed services only once their key is saved, the person's own last. */
 export function basemapChoices(custom: CustomImagery | null, keys: MapKeys = NO_KEYS): BasemapInfo[] {
   const list = BASEMAPS.filter((b) => hasKey(b.id, keys));
   return custom ? [...list, basemapInfo('custom', custom)] : list;
