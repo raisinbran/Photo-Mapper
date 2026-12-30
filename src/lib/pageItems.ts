@@ -23,6 +23,8 @@ export type ItemSettings = {
   logoVersion: number;
   places: PageItems['places'];
   pictures: boolean;
+  /** Numbered markers on the map and numbered photo pages after it. */
+  photoPages: boolean;
 };
 
 export const defaultItems = (): ItemSettings => ({
@@ -38,6 +40,7 @@ export const defaultItems = (): ItemSettings => ({
   logoVersion: 0,
   places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' },
   pictures: true,
+  photoPages: false,
 });
 
 /** The composer's limits, in characters. */
@@ -82,6 +85,7 @@ export function pageItems(s: ItemSettings, now = new Date()): PageItems {
     logoSize: s.logoSize,
     places: { ...s.places },
     pictures: s.pictures,
+    photoPages: s.photoPages,
     dateFormat: dateFormats.publish,
   };
 }

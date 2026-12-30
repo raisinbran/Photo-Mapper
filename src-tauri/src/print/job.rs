@@ -12,10 +12,10 @@
 use super::imagery::ImageryChoice;
 use super::progress::{self, Meter, Stage};
 use super::{
-    filled_extent, ids_on_page, pin_ids, render_pages, turned_extent, Extent, Margin, Marker, Page,
-    Paper, Path as ScenePath, Scene, Summary,
+    filled_extent, ids_on_page, photopages, pin_ids, render_pages_and, turned_extent, Extent,
+    Margin, Marker, Page, Paper, Path as ScenePath, Scene, Summary,
 };
-use super::{Day, Items, Jpeg, PageItems, Picture, MAX_PINS};
+use super::{Day, Items, Jpeg, PageItems, PhotoEntry, PhotoPages, Picture, MAX_PAGES, MAX_PINS};
 use crate::cad::{Feature, Fill};
 use crate::db::Store;
 use crate::export::{
@@ -85,6 +85,8 @@ pub struct Draft {
     pub(super) content: Option<super::publish::Content>,
     pub(super) suggested_name: String,
     pub(super) binding: Option<super::publish::Binding>,
+    /// The numbered pictures that follow the maps, when the person asked for them.
+    pub(super) photo_pages: Option<PhotoPages>,
 }
 
 impl Draft {
@@ -159,6 +161,60 @@ impl Draft {
         Ok(())
     }
 
+    /// Numbers the photos the pages could show, oldest first, so the maps carry numbered markers,
+    /// and keeps each photo's picture for the pages that follow the maps. Refused, with no
+    /// picture read, when there are too many photos or the pages would pass the file's limit.
+    pub fn set_photo_pages(
+        &mut self,
+        taken: Vec<(i64, String)>,
+        picture: impl Fn(i64) -> Option<Jpeg>,
+    ) -> Result<(), String> {
+        let ids = self.photo_ids();
+        let Some(page) = self
+            .scenes
+            .iter()
+            .find(|scene| !scene.items.plain_dots)
+            .map(|scene| scene.page)
+        else {
+            return Ok(());
+        };
+        if ids.len() > photopages::MAX_NUMBERED {
+            return Err(format!(
+                "These pages would show more than {} photos. Show fewer photos or switch Photo pages off.",
+                photopages::MAX_NUMBERED
+            ));
+        }
+        if self.scenes.len() + PhotoPages::pages_for(page, ids.len()) > MAX_PAGES {
+            return Err(format!(
+                "The maps and the photo pages would pass the file's limit of {MAX_PAGES} pages. \
+                 Show fewer photos or switch Photo pages off."
+            ));
+        }
+        let taken: HashMap<i64, String> = taken.into_iter().collect();
+        let numbers = std::sync::Arc::new(photopages::number(&ids, &taken));
+        let days = self.scenes[0].items.days.clone();
+        let mut ordered: Vec<(u32, i64)> = numbers.iter().map(|(id, n)| (*n, *id)).collect();
+        ordered.sort_unstable();
+        let date_format = self.scenes[0].items.date_format;
+        let entries = ordered
+            .into_iter()
+            .map(|(number, id)| PhotoEntry {
+                number,
+                jpeg: picture(id),
+                day: days.get(&id).copied(),
+            })
+            .collect();
+        for scene in &mut self.scenes {
+            scene.items.numbers = Some(numbers.clone());
+        }
+        self.photo_pages = (!ids.is_empty()).then_some(PhotoPages {
+            page,
+            entries,
+            date_format,
+        });
+        Ok(())
+    }
+
     /// Draws every page into one file.
     pub fn render(self) -> Result<Prepared, String> {
         self.render_with(&Meter::silent())
@@ -178,7 +234,8 @@ impl Draft {
             scene
         });
         meter.begin(Stage::Pages);
-        let (pdf, summaries) = render_pages(pages).map_err(|e| e.to_string())?;
+        let (pdf, summaries) =
+            render_pages_and(pages, self.photo_pages.as_ref()).map_err(|e| e.to_string())?;
         meter.did(progress::PAGE);
         Ok(Prepared {
             pdf,
@@ -227,6 +284,7 @@ pub fn draft(store: &Store, request: &PrintRequest) -> Result<Draft, String> {
         scenes: vec![freeze(store, request, PAGE_BUDGET)?],
         suggested_name: suggested_name(&request.title),
         binding: None,
+        photo_pages: None,
     })
 }
 
@@ -878,6 +936,52 @@ pub(crate) mod tests {
         );
         let with_path = json.replace(r#""title":"T""#, r#""title":"T","path":"/tmp/x.pdf""#);
         assert!(serde_json::from_str::<PrintRequest>(&with_path).is_err());
+    }
+
+    #[test]
+    fn photo_pages_follow_the_maps_and_number_the_markers() {
+        let dir = Scratch::new("job-photo-pages");
+        let (s, ids, drawing) = library(&dir);
+        let mut draft = draft(&s, &request(&s, &ids[..2], drawing)).unwrap();
+        let taken = s.photo_walls(&draft.photo_ids()).unwrap();
+        let jpeg = Jpeg::from_bytes(
+            super::super::imagery::encode(&image::RgbImage::new(32, 24))
+                .unwrap()
+                .bytes,
+        )
+        .unwrap();
+        draft
+            .set_photo_pages(taken.clone(), |_| Some(jpeg.clone()))
+            .unwrap();
+        let made = draft.clone().render().unwrap();
+        assert_eq!(made.summaries.len(), 2, "the map, then one page of photos");
+        assert_eq!(made.summaries[1].photos, 2);
+        let map = crate::print::preview::preview_page(&made.pdf, 0)
+            .unwrap()
+            .svg;
+        assert_eq!(
+            map.matches("<image ").count(),
+            0,
+            "numbered markers, not pictures"
+        );
+        let photos = crate::print::preview::preview_page(&made.pdf, 1)
+            .unwrap()
+            .svg;
+        assert_eq!(photos.matches("<image ").count(), 2);
+        if let Ok(out) = std::env::var("PHOTO_PAGES_SAMPLE") {
+            std::fs::write(out, &made.pdf).unwrap();
+        }
+
+        // Too many photos are refused before any picture is read.
+        draft.scenes[0].photos = (0..=photopages::MAX_NUMBERED as i64)
+            .map(|i| Marker {
+                id: 1000 + i,
+                lon: -73.9,
+                lat: 40.7,
+            })
+            .collect();
+        let refused = draft.set_photo_pages(taken, |_| panic!("no picture is read"));
+        assert!(refused.unwrap_err().contains("Photo pages off"));
     }
 
     #[test]

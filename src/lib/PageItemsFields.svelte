@@ -6,6 +6,7 @@
   import { CAPTION_MAX, CORNERS, LOGO_SIZES, NOTES_MAX, SLOTS, type ItemSettings, type LogoSide } from './pageItems';
   import { api, type CaptionCorner, type LogoSize, type PageItems, type Slot } from './api';
   import Counted from './Counted.svelte';
+  import { tooltip } from './tooltip';
 
   let {
     items = $bindable(),
@@ -79,8 +80,13 @@
 <!-- Always shown (owner, 2026-12-29); the panel scrolls where the window is small. -->
 <h3>On the page</h3>
 <fieldset {disabled} aria-label="On the page">
-  <label class="opt"><input type="checkbox" role="switch" bind:checked={items.pictures} /> Photo pins</label>
-  {#if items.pictures}
+  <label class="opt" use:tooltip={items.photoPages ? 'Replaced: numbered markers mark the photos while Photo pages is on.' : 'A picture in a pin for each photo, shared where pins would overlap.'}>
+    <input type="checkbox" role="switch" bind:checked={items.pictures} disabled={items.photoPages} /> Photo pins
+  </label>
+  <label class="opt" use:tooltip={'Numbered markers on the map, and pages after the maps with each photo under its number.'}>
+    <input type="checkbox" role="switch" bind:checked={items.photoPages} /> Photo pages
+  </label>
+  {#if items.pictures || items.photoPages}
     <!-- Takes effect when let go, so the page is not made again at every step of a drag. -->
     <label class="field">
       <span>Pin size</span>
