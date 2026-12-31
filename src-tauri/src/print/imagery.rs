@@ -515,12 +515,20 @@ pub fn service_name(source: Source) -> &'static str {
     match source {
         Source::Osm => "street map",
         Source::UsgsImagery => "aerial photo",
+        Source::UsgsTopo => "topographic map",
         Source::Eox2016 => "satellite",
-        Source::Esri | Source::EsriOutdoor | Source::EsriLabels => "Esri",
+        Source::Esri
+        | Source::EsriOutdoor
+        | Source::EsriLabels
+        | Source::EsriStreets
+        | Source::EsriLightGray
+        | Source::EsriDarkGray => "Esri",
         Source::MapTiler
         | Source::MapTilerHybrid
         | Source::MapTilerTopo
-        | Source::MapTilerOutdoor => "MapTiler",
+        | Source::MapTilerOutdoor
+        | Source::MapTilerStreets
+        | Source::MapTilerDataviz => "MapTiler",
         Source::Custom => "own source's",
     }
 }
@@ -538,6 +546,7 @@ pub fn credit(source: Source) -> &'static str {
         // Printed works carry the full address, as OpenStreetMap's copyright page asks.
         Source::Osm => "\u{a9} OpenStreetMap contributors, openstreetmap.org/copyright",
         Source::UsgsImagery => USGS_CREDIT,
+        Source::UsgsTopo => USGS_TOPO_CREDIT,
         Source::Eox2016 => {
             "EOX cloudless.eox.at, modified Copernicus Sentinel data 2016-2017, CC BY 4.0"
         }
@@ -547,12 +556,24 @@ pub fn credit(source: Source) -> &'static str {
         Source::MapTiler
         | Source::MapTilerHybrid
         | Source::MapTilerTopo
-        | Source::MapTilerOutdoor => "\u{a9} MapTiler \u{a9} OpenStreetMap contributors",
+        | Source::MapTilerOutdoor
+        | Source::MapTilerStreets
+        | Source::MapTilerDataviz => "\u{a9} MapTiler \u{a9} OpenStreetMap contributors",
         Source::EsriOutdoor => ESRI_OUTDOOR_CREDIT,
+        Source::EsriStreets | Source::EsriLightGray | Source::EsriDarkGray => ESRI_STREETS_CREDIT,
         Source::EsriLabels => ESRI_HYBRID_CREDIT,
         Source::Custom => "",
     }
 }
+
+/// The USGS Topo layer's printed credit: the service's own copyright text names many sources, and
+/// the service is public domain, so the short form names the map and The National Map.
+pub const USGS_TOPO_CREDIT: &str = "USGS The National Map: USGS Topo";
+
+/// Esri's Streets, Light Gray and Dark Gray maps: "Powered by Esri" and the sources the Static
+/// Basemap Tiles service names for its street styles.
+pub const ESRI_STREETS_CREDIT: &str = "Powered by Esri | Esri, TomTom, Garmin, FAO, NOAA, USGS, \
+     \u{a9} OpenStreetMap contributors, GIS User Community";
 
 /// Esri's Outdoor map: "Powered by Esri" and the sources its service metadata names.
 pub const ESRI_OUTDOOR_CREDIT: &str = "Powered by Esri | Esri, TomTom, Garmin, FAO, NOAA, USGS, \
@@ -846,6 +867,18 @@ mod tests {
         assert_eq!(print_layers("esri-labels"), None);
         assert_eq!(print_layers("hybrid"), None);
         assert_eq!(credit(Source::MapTilerHybrid), credit(Source::MapTiler));
+        assert_eq!(credit(Source::MapTilerStreets), credit(Source::MapTiler));
+        assert_eq!(credit(Source::MapTilerDataviz), credit(Source::MapTiler));
+        assert_eq!(credit(Source::EsriLightGray), ESRI_STREETS_CREDIT);
+        assert!(credit(Source::EsriDarkGray).starts_with("Powered by Esri"));
+        assert_eq!(credit(Source::UsgsTopo), USGS_TOPO_CREDIT);
+        assert_eq!(
+            print_layers("maptiler-streets"),
+            Some((Source::MapTilerStreets, None))
+        );
+        assert_eq!(print_layers("usgs-topo"), Some((Source::UsgsTopo, None)));
+        assert_eq!(service_name(Source::EsriStreets), "Esri");
+        assert_eq!(service_name(Source::MapTilerDataviz), "MapTiler");
         assert_eq!(service_name(Source::EsriOutdoor), "Esri");
     }
 

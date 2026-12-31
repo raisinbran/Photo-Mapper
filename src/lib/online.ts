@@ -16,6 +16,12 @@ export type Basemap =
   | 'esri'
   | 'esri-hybrid'
   | 'esri-outdoor'
+  | 'esri-streets'
+  | 'esri-light-gray'
+  | 'esri-dark-gray'
+  | 'maptiler-streets'
+  | 'maptiler-dataviz'
+  | 'usgs-topo'
   | 'maptiler'
   | 'maptiler-hybrid'
   | 'maptiler-topo'
@@ -30,8 +36,8 @@ export type KeyedService = 'esri' | 'maptiler';
 
 /** The service whose key a map uses (Esri or MapTiler), or null for a map that needs none. */
 export function keyedService(id: Basemap | null): KeyedService | null {
-  if (id === 'esri' || id === 'esri-hybrid' || id === 'esri-outdoor') return 'esri';
-  if (id === 'maptiler' || id === 'maptiler-hybrid' || id === 'maptiler-topo' || id === 'maptiler-outdoor') return 'maptiler';
+  if (id && id.startsWith('esri')) return 'esri';
+  if (id && id.startsWith('maptiler')) return 'maptiler';
   return null;
 }
 
@@ -106,6 +112,7 @@ export function googleMaxZoom(id: GoogleMap): number {
 /** Esri's credit for its Outdoor map and its imagery labels, as its service metadata gives it. */
 const ESRI_MAP_SOURCES = 'Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community';
 const ESRI_IMAGERY = 'Esri, Vantor, Earthstar Geographics, and the GIS User Community';
+const ESRI_STREET_SOURCES = 'Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community';
 const MAPTILER_CREDIT = '© MapTiler © OpenStreetMap contributors';
 
 export const BASEMAPS: readonly BasemapInfo[] = [
@@ -214,6 +221,59 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     needsKey: false,
   },
   {
+    id: 'esri-streets',
+    kind: 'street',
+    label: 'Esri street map (your key)',
+    maxzoom: 19,
+    credit: `Powered by Esri | Sources: ${ESRI_STREET_SOURCES}`,
+    gaps: false,
+    embed: false,
+    needsKey: true,
+    tileSize: 512,
+  },
+  {
+    id: 'esri-light-gray',
+    kind: 'street',
+    label: 'Esri light gray map (your key)',
+    maxzoom: 19,
+    credit: `Powered by Esri | Sources: ${ESRI_STREET_SOURCES}`,
+    gaps: false,
+    embed: false,
+    needsKey: true,
+    tileSize: 512,
+  },
+  {
+    id: 'esri-dark-gray',
+    kind: 'street',
+    label: 'Esri dark gray map (your key)',
+    maxzoom: 19,
+    credit: `Powered by Esri | Sources: ${ESRI_STREET_SOURCES}`,
+    gaps: false,
+    embed: false,
+    needsKey: true,
+    tileSize: 512,
+  },
+  {
+    id: 'maptiler-streets',
+    kind: 'street',
+    label: 'MapTiler street map (your key)',
+    maxzoom: 19,
+    credit: MAPTILER_CREDIT,
+    gaps: true,
+    embed: false,
+    needsKey: true,
+  },
+  {
+    id: 'maptiler-dataviz',
+    kind: 'street',
+    label: 'MapTiler light map (your key)',
+    maxzoom: 19,
+    credit: MAPTILER_CREDIT,
+    gaps: true,
+    embed: false,
+    needsKey: true,
+  },
+  {
     id: 'google-terrain',
     kind: 'terrain',
     label: 'Google terrain',
@@ -233,6 +293,19 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     embed: false,
     needsKey: true,
     tileSize: 512,
+  },
+  {
+    id: 'usgs-topo',
+    kind: 'terrain',
+    label: 'USGS topographic map (detailed in US only)',
+    maxzoom: 16,
+    credit: 'USGS The National Map: USGS Topo. Map services and data available from U.S. Geological Survey, National Geospatial Program.',
+    short: 'USGS The National Map',
+    gaps: true,
+    // Abroad, zoom 9 and deeper come back as nothing; to zoom 8 the map shows everywhere.
+    floor: 8,
+    embed: false,
+    needsKey: false,
   },
   {
     id: 'maptiler-topo',
@@ -411,7 +484,7 @@ export const KEY_REFUSED = 'the service refused the key, or its free allowance i
 /** Source, z, x and y from a `pmtile://source/z/x/y` URL, or null for anything else. */
 export function parseTileUrl(url: string): { source: string; z: number; x: number; y: number } | null {
   const m =
-    /^pmtile:\/\/(usgs|eox2016|osm|esri|esri-outdoor|esri-labels|maptiler|maptiler-hybrid|maptiler-topo|maptiler-outdoor|custom-[0-9a-f]{32})\/(\d{1,2})\/(\d{1,10})\/(\d{1,10})$/.exec(url);
+    /^pmtile:\/\/(usgs|eox2016|osm|usgs-topo|esri|esri-outdoor|esri-streets|esri-light-gray|esri-dark-gray|esri-labels|maptiler|maptiler-hybrid|maptiler-topo|maptiler-outdoor|maptiler-streets|maptiler-dataviz|custom-[0-9a-f]{32})\/(\d{1,2})\/(\d{1,10})\/(\d{1,10})$/.exec(url);
   if (!m) return null;
   return { source: m[1], z: Number(m[2]), x: Number(m[3]), y: Number(m[4]) };
 }
@@ -428,6 +501,9 @@ export function tileTrouble(
   message: string,
 ): { kind: 'missing'; note: string } | { kind: 'key'; note: string } | { kind: 'unavailable' } | null {
   if (message.includes('AbortError') || message.includes('no longer wanted')) return null;
+  if (message.includes(MISSING_TILE) && shown === 'usgs-topo') {
+    return { kind: 'missing', note: 'No topographic map came back for part of this view. It covers the US only.' };
+  }
   if (message.includes(MISSING_TILE) && shown === 'usgs') {
     return {
       kind: 'missing',
@@ -441,7 +517,7 @@ export function tileTrouble(
   if (message.includes(KEY_REFUSED) && service) {
     // Esri's outdoor map and its labels come from its Static Basemap Tiles service, which the key
     // must be allowed to use as well.
-    if (shown === 'esri-outdoor' || shown === 'esri-hybrid') {
+    if (service === 'esri' && shown !== 'esri') {
       return {
         kind: 'key',
         note: 'Esri turned down your key, or its free allowance is used up. Check that Basemaps is turned on for the key in your Esri account.',
