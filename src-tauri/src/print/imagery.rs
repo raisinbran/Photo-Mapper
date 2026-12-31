@@ -565,10 +565,10 @@ pub fn credit(source: Source) -> &'static str {
 /// the service is public domain, so the short form names the map and The National Map.
 pub const USGS_TOPO_CREDIT: &str = "USGS The National Map: USGS Topo";
 
-/// Esri's Streets, Light Gray and Dark Gray maps: "Powered by Esri" and the sources the Static
-/// Basemap Tiles service names for its street styles.
-pub const ESRI_STREETS_CREDIT: &str = "Powered by Esri | Esri, TomTom, Garmin, FAO, NOAA, USGS, \
-     \u{a9} OpenStreetMap contributors, GIS User Community";
+/// Streets and both Gray Canvas items share this accessInformation (docs/b3-provider-evidence.md).
+pub const ESRI_STREETS_CREDIT: &str =
+    "Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, USGS, \
+     \u{a9} OpenStreetMap contributors, and the GIS User Community";
 
 /// Esri's Outdoor map: "Powered by Esri" and the sources its service metadata names.
 pub const ESRI_OUTDOOR_CREDIT: &str = "Powered by Esri | Esri, TomTom, Garmin, FAO, NOAA, USGS, \
@@ -842,8 +842,18 @@ mod tests {
         assert_eq!(credit(Source::MapTilerHybrid), credit(Source::MapTiler));
         assert_eq!(credit(Source::MapTilerStreets), credit(Source::MapTiler));
         assert_eq!(credit(Source::MapTilerDataviz), credit(Source::MapTiler));
-        assert_eq!(credit(Source::EsriLightGray), ESRI_STREETS_CREDIT);
-        assert!(credit(Source::EsriDarkGray).starts_with("Powered by Esri"));
+        for (id, source) in [
+            ("esri-streets", Source::EsriStreets),
+            ("esri-light-gray", Source::EsriLightGray),
+            ("esri-dark-gray", Source::EsriDarkGray),
+        ] {
+            assert_eq!(print_layers(id), Some((source, None)));
+            assert_eq!(
+                credit(source),
+                "Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, USGS, \
+                 © OpenStreetMap contributors, and the GIS User Community"
+            );
+        }
         assert_eq!(credit(Source::UsgsTopo), USGS_TOPO_CREDIT);
         assert_eq!(
             print_layers("maptiler-streets"),

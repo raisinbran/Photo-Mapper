@@ -104,7 +104,8 @@ export function googleMaxZoom(_id: GoogleMap): number {
 /** Esri's credit for its Outdoor map and its imagery labels, as its service metadata gives it. */
 const ESRI_MAP_SOURCES = 'Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community';
 const ESRI_IMAGERY = 'Esri, Vantor, Earthstar Geographics, and the GIS User Community';
-const ESRI_STREET_SOURCES = 'Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community';
+// Streets and both Gray Canvas items share this accessInformation (docs/b3-provider-evidence.md).
+const ESRI_STREET_CREDIT = 'Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community';
 const MAPTILER_CREDIT = '© MapTiler © OpenStreetMap contributors';
 
 export const BASEMAPS: readonly BasemapInfo[] = [
@@ -217,7 +218,7 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     kind: 'street',
     label: 'Esri street map (your key)',
     maxzoom: 19,
-    credit: `Powered by Esri | Sources: ${ESRI_STREET_SOURCES}`,
+    credit: ESRI_STREET_CREDIT,
     gaps: false,
     embed: false,
     needsKey: true,
@@ -228,7 +229,7 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     kind: 'street',
     label: 'Esri light gray map (your key)',
     maxzoom: 19,
-    credit: `Powered by Esri | Sources: ${ESRI_STREET_SOURCES}`,
+    credit: ESRI_STREET_CREDIT,
     gaps: false,
     embed: false,
     needsKey: true,
@@ -239,7 +240,7 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     kind: 'street',
     label: 'Esri dark gray map (your key)',
     maxzoom: 19,
-    credit: `Powered by Esri | Sources: ${ESRI_STREET_SOURCES}`,
+    credit: ESRI_STREET_CREDIT,
     gaps: false,
     embed: false,
     needsKey: true,

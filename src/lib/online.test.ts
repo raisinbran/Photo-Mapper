@@ -84,6 +84,11 @@ describe('basemap choice', () => {
     expect(basemapInfo('esri').credit).toMatch(/^Powered by Esri \| Esri, Vantor, Earthstar Geographics/);
     expect(basemapInfo('maptiler').credit).toBe('© MapTiler © OpenStreetMap contributors');
   });
+  it.each(['esri-streets', 'esri-light-gray', 'esri-dark-gray'] as const)('shows the full Esri item credit for %s', (id) => {
+    expect(basemapInfo(id).credit).toBe(
+      'Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community',
+    );
+  });
   it('shortens only the on-map line of the credits whose terms allow it', () => {
     expect(BASEMAPS.flatMap((b) => (b.short ? [[b.id, b.short]] : []))).toEqual([
       ['usgs', 'USDA, USGS The National Map'],
