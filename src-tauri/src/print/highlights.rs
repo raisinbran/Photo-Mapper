@@ -45,6 +45,8 @@ const GAP: f64 = 4.0;
 /// Room kept around a line, in points, so a highlight does not touch it.
 const LINE_CLEARANCE: f64 = 1.5;
 
+mod leader;
+
 /// What a highlight must keep clear of.
 #[derive(Debug, Default)]
 pub(super) struct Obstacles {
@@ -74,18 +76,6 @@ impl Obstacles {
                 .iter()
                 .filter(|s| any_beyond_spot(s.0, s.1, tip, |a, b| crosses(frame_end, tip, a, b)))
                 .count()
-    }
-
-    /// Whether that line touches nothing at all, stopping at the first thing it touches.
-    fn connector_clear(&self, frame_end: [f64; 2], tip: [f64; 2]) -> bool {
-        !self
-            .rects
-            .iter()
-            .any(|r| segment_in_rect(frame_end, tip, r))
-            && !self
-                .segments
-                .iter()
-                .any(|s| any_beyond_spot(s.0, s.1, tip, |a, b| crosses(frame_end, tip, a, b)))
     }
 
     /// The same for a pin's pointer, which is painted as a filled triangle from the spot to a base
@@ -460,51 +450,12 @@ fn card_for(
             .collect(),
     };
     let obstacles = &near;
-    // Every cost that depends on the card's own place changes only where the card begins or stops
-    // touching something, so those places are tried as well as the steady steps: a clear gap that
-    // is narrower than a step cannot be skipped.
-    let mut stops: Vec<f64> = Vec::new();
-    let mut a = along_lo;
-    while a <= along_hi + 0.01 {
-        stops.push(a);
-        a += 6.0;
-    }
-    let band = {
-        let r = rect(along_lo);
-        if vertical {
-            (r.x - LINE_CLEARANCE, r.x + r.w + LINE_CLEARANCE)
-        } else {
-            (r.y - LINE_CLEARANCE, r.y + r.h + LINE_CLEARANCE)
-        }
+    let band_lo = rect(along_lo);
+    let near_edge = if vertical {
+        tip[0].clamp(band_lo.x, band_lo.x + card)
+    } else {
+        tip[1].clamp(band_lo.y, band_lo.y + card)
     };
-    let mut edges: Vec<(f64, f64)> = Vec::new();
-    for o in &obstacles.rects {
-        edges.push(if vertical {
-            (o.y, o.y + o.h)
-        } else {
-            (o.x, o.x + o.w)
-        });
-    }
-    for p in placed {
-        edges.push(if vertical {
-            (p.frame.y - GAP, p.frame.y + p.frame.h + GAP)
-        } else {
-            (p.frame.x - GAP, p.frame.x + p.frame.w + GAP)
-        });
-    }
-    for s in &obstacles.segments {
-        if let Some(span) = along_span(s.0, s.1, band, vertical) {
-            edges.push((span.0 - LINE_CLEARANCE, span.1 + LINE_CLEARANCE));
-        }
-    }
-    for (lo, hi) in edges {
-        // The card touches this from `lo - card` to `hi`: just before and just after are tried.
-        for e in [lo - card - 0.05, hi + 0.05] {
-            if e >= along_lo && e <= along_hi {
-                stops.push(e);
-            }
-        }
-    }
     let try_at = |a: f64| {
         let r = rect(a);
         let crowd = placed
@@ -515,93 +466,30 @@ fn card_for(
         let c = obstacles.cost(&r) + CROWDED * crowd + obstacles.connector_cost(joins, tip);
         (c, (a - wanted).abs(), a)
     };
-    let mut best: Option<(usize, f64, f64)> = None;
-    let consider = |best: &mut Option<(usize, f64, f64)>, t: (usize, f64, f64)| {
-        if best.is_none_or(|b| (t.0, t.1) < (b.0, b.1)) {
-            *best = Some(t);
-        }
+    // A place where nothing at all is in the way, if there is one: every thing in the way blocks
+    // an interval of places, so the unblocked places are found exactly, however many things.
+    let strip = leader::Strip {
+        obstacles,
+        placed,
+        tip,
+        card,
+        vertical,
+        across: if vertical { band_lo.x } else { band_lo.y },
+        near_edge,
+        lo: along_lo,
+        hi: along_hi,
+        wanted,
     };
-    for a in stops {
-        consider(&mut best, try_at(a));
-    }
-    if best.is_none_or(|b| b.0 > 0) {
-        // Nothing was clear yet. The line from the spot to the card changes what it touches only
-        // where it passes just clear of an end of a drawn line or a corner of an item, so those
-        // places are tried too, on both sides of each: a clear line is found if there is one.
-        let near_edge = if vertical {
-            tip[0].clamp(rect(along_lo).x, rect(along_lo).x + card)
-        } else {
-            tip[1].clamp(rect(along_lo).y, rect(along_lo).y + card)
-        };
-        // Where a drawn line is cut by the exempt disc, its ends there are corners too.
-        let mut points: Vec<[f64; 2]> = Vec::new();
-        for s in &obstacles.segments {
-            points.extend([s.0, s.1]);
-            if let Some((t0, t1)) = spot_cut(s.0, s.1, tip) {
-                for t in [t0, t1] {
-                    if (0.0..=1.0).contains(&t) {
-                        points.push([
-                            s.0[0] + t * (s.1[0] - s.0[0]),
-                            s.0[1] + t * (s.1[1] - s.0[1]),
-                        ]);
-                    }
-                }
+    let mut best: Option<(usize, f64, f64)> = strip.clear_place().map(try_at).filter(|t| t.0 == 0);
+    if best.is_none() {
+        // None is clear, so the place that covers least is wanted, found among steady steps.
+        let mut a = along_lo;
+        while a <= along_hi + 0.01 {
+            let t = try_at(a);
+            if best.is_none_or(|b| (t.0, t.1) < (b.0, b.1)) {
+                best = Some(t);
             }
-        }
-        for o in &obstacles.rects {
-            points.extend([
-                [o.x, o.y],
-                [o.x + o.w, o.y],
-                [o.x, o.y + o.h],
-                [o.x + o.w, o.y + o.h],
-            ]);
-        }
-        let mut more: Vec<f64> = Vec::new();
-        for e in points {
-            let (dx, dy) = (e[0] - tip[0], e[1] - tip[1]);
-            let len = dx.hypot(dy);
-            if len == 0.0 {
-                continue;
-            }
-            // A line from the spot passes at the clearance, plus a hair, from the corner when it
-            // runs through a point that far to the side of the corner, scaled for the distance.
-            let reach_clear = LINE_CLEARANCE + 1e-4;
-            if len <= reach_clear {
-                continue;
-            }
-            let side = reach_clear * len / (len * len - reach_clear * reach_clear).sqrt();
-            for off in [-side, side] {
-                let q = [e[0] - dy / len * off, e[1] + dx / len * off];
-                let (qa, qc, ta) = if vertical {
-                    (q[0] - tip[0], q[1] - tip[1], near_edge - tip[0])
-                } else {
-                    (q[1] - tip[1], q[0] - tip[0], near_edge - tip[1])
-                };
-                if qa == 0.0 || ta / qa <= 0.0 {
-                    continue;
-                }
-                let reach = (if vertical { tip[1] } else { tip[0] }) + ta / qa * qc;
-                more.extend([reach, reach - card]);
-            }
-        }
-        more.retain(|a| *a >= along_lo && *a <= along_hi);
-        // Nearest the spot's own level first. Only a place with nothing at all in the way helps
-        // now, so each is checked until something is found in the way.
-        more.sort_by(|a, b| (*a - wanted).abs().total_cmp(&(*b - wanted).abs()));
-        if let Some(a) = more.into_iter().find(|a| {
-            let r = rect(*a);
-            !placed.iter().any(|p| grown(&p.frame, GAP).overlaps(&r))
-                && !obstacles.rects.iter().any(|o| o.overlaps(&r))
-                && !obstacles
-                    .segments
-                    .iter()
-                    .any(|s| segment_in_rect(s.0, s.1, &r))
-                && obstacles.connector_clear(
-                    [tip[0].clamp(r.x, r.x + r.w), tip[1].clamp(r.y, r.y + r.h)],
-                    tip,
-                )
-        }) {
-            consider(&mut best, try_at(a));
+            a += 6.0;
         }
     }
     let (c, _, a) = best.unwrap_or((0, 0.0, along_lo));
@@ -1115,6 +1003,108 @@ mod tests {
             !p[0].covers,
             "the leader that clears the cut point was found"
         );
+    }
+
+    /// A small deterministic random source for the checks below.
+    fn rnd(state: &mut u64) -> f64 {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((*state >> 33) as f64) / f64::from(1u32 << 31)
+    }
+
+    #[test]
+    fn a_card_is_reported_covering_only_when_no_place_is_clear() {
+        // Whenever a fine search over the card's places finds one where nothing is in the way,
+        // the card must be placed clear.
+        let mut state = 7u64;
+        let card = 88.0;
+        for _ in 0..300 {
+            let mut segments = Vec::new();
+            for _ in 0..(rnd(&mut state) * 7.0) as usize {
+                let (x, y) = (
+                    rnd(&mut state) * 480.0 + 60.0,
+                    rnd(&mut state) * 360.0 + 20.0,
+                );
+                segments.push((
+                    [x, y],
+                    [
+                        x + rnd(&mut state) * 120.0 - 60.0,
+                        y + rnd(&mut state) * 120.0 - 60.0,
+                    ],
+                ));
+            }
+            let mut rects = Vec::new();
+            for _ in 0..(rnd(&mut state) * 3.0) as usize {
+                rects.push(Rect {
+                    x: 480.0 + rnd(&mut state) * 60.0,
+                    y: rnd(&mut state) * 300.0,
+                    w: 30.0 + rnd(&mut state) * 60.0,
+                    h: 10.0 + rnd(&mut state) * 90.0,
+                });
+            }
+            let o = Obstacles { rects, segments };
+            let tip = [
+                60.0 + rnd(&mut state) * 300.0,
+                20.0 + rnd(&mut state) * 360.0,
+            ];
+            let placed = place(
+                MapSide::Right,
+                MAP,
+                &[want(1, tip, HighlightStyle::Cards)],
+                40.0,
+                &o,
+            );
+            let across = 600.0 - EDGE - card;
+            let mut found = false;
+            let mut a = EDGE;
+            while a <= 400.0 - EDGE - card {
+                let r = Rect {
+                    x: across,
+                    y: a,
+                    w: card,
+                    h: card,
+                };
+                let joins = [tip[0].clamp(r.x, r.x + r.w), tip[1].clamp(r.y, r.y + r.h)];
+                if o.cost(&r) + o.connector_cost(joins, tip) == 0 {
+                    found = true;
+                    break;
+                }
+                a += 0.05;
+            }
+            assert!(
+                !found || !placed[0].covers,
+                "a clear place exists but the card was placed covering: tip {tip:?} {o:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_very_dense_drawing_with_no_clear_place_is_still_placed() {
+        // Many thousands of lines in the way: the search must not look at every place against
+        // every line.
+        let segments: Vec<_> = (0..120_000)
+            .map(|i| {
+                let x = f64::from(i % 400) * 1.5;
+                let y = f64::from(i / 400) * 1.3;
+                ([x, y], [x + 1.4, y + 1.2])
+            })
+            .collect();
+        let o = Obstacles {
+            rects: Vec::new(),
+            segments,
+        };
+        let wants: Vec<Want> = (0..12)
+            .map(|i| {
+                want(
+                    i,
+                    [50.0 + f64::from(i as i32) * 40.0, 200.0],
+                    HighlightStyle::Cards,
+                )
+            })
+            .collect();
+        let p = place(MapSide::Right, MAP, &wants, 40.0, &o);
+        assert_eq!(p.len(), 12);
     }
 
     #[test]
