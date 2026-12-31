@@ -38,7 +38,7 @@ const WORLD = 512;
 
 /** Whether a page's imagery is Google's map, which has to be captured before the page is made. */
 export function needsCapture(choice: ImageryChoice | null): boolean {
-  return choice?.source === 'google' || choice?.source === 'google-map' || choice?.source === 'google-terrain';
+  return choice?.source === 'google' || choice?.source === 'google-map';
 }
 
 const mercX = (lng: number) => (lng + 180) / 360;

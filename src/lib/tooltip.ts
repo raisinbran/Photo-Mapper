@@ -97,12 +97,21 @@ export function tooltip(node: HTMLElement, text: string, side: 'below' | 'right'
   node.addEventListener('pointerleave', hide);
   node.addEventListener('focusin', show);
   node.addEventListener('focusout', hide);
-  node.addEventListener('click', hide);
+  // A keyboard press on a focused control keeps the bubble, so a change in what it says shows.
+  const onClick = () => {
+    hide();
+    setTimeout(() => {
+      if (node.isConnected && described().matches(':focus-visible')) show();
+    }, 0);
+  };
+  node.addEventListener('click', onClick);
   node.addEventListener('keydown', onKey);
   return {
     update(next: string) {
       current = next;
+      // An open bubble says the new text at once, and so does its description.
       if (!next) hide();
+      else if (tip?.dataset.owner === id && tip.classList.contains('open')) show();
       reach();
     },
     destroy() {
@@ -112,7 +121,7 @@ export function tooltip(node: HTMLElement, text: string, side: 'below' | 'right'
       node.removeEventListener('pointerleave', hide);
       node.removeEventListener('focusin', show);
       node.removeEventListener('focusout', hide);
-      node.removeEventListener('click', hide);
+      node.removeEventListener('click', onClick);
       node.removeEventListener('keydown', onKey);
     },
   };
