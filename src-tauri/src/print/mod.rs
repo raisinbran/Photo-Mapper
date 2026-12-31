@@ -1153,8 +1153,6 @@ fn place(scene: &Scene, v: &View, bar: &Bar) -> Result<furniture::Layout, PrintE
     Ok(layout)
 }
 
-/// Widest a logo is printed, in points.
-const LOGO_MAX_W: f64 = 180.0;
 /// Space between two logos, and between anything else that shares a row.
 const APART: f64 = 8.0;
 /// Space between the map and what is under it, and the height of a row of details.
@@ -1200,7 +1198,7 @@ fn corner_logos<'a>(
         .iter()
         .map(|l| {
             let shape = f64::from(l.width.max(1)) / f64::from(l.height.max(1));
-            let width = (height * shape).min(LOGO_MAX_W);
+            let width = height * shape;
             [width, width / shape]
         })
         .collect();
@@ -1372,14 +1370,16 @@ fn around(scene: &Scene, map: [f64; 4], shown: &[i64]) -> Result<Around, PrintEr
         let logo_top = top - rows(&columns[2 * k]) as f64 * ROW - LOGO_PAD;
         let height = scene.items.logo_size.height().min(logo_top - m);
         let (sized, total) = corner_logos(&here, height, mw / 2.0 - APART);
-        corners[k] = (total, logo_top);
+        // Logos stand on the margin line, bottom justified (owner, 2026-12-31).
+        let tallest = sized.iter().map(|s| s.1[1]).fold(0.0, f64::max);
+        corners[k] = (total, m + tallest);
         let mut x = if side == Side::Left {
             mx
         } else {
             mx + mw - total
         };
         for (logo, [width, height]) in sized {
-            logos.push((logo.clone(), [x, logo_top - height, width, height]));
+            logos.push((logo.clone(), [x, m, width, height]));
             x += width + APART;
         }
     }
@@ -2573,10 +2573,11 @@ mod tests {
         s.items.places.count = Slot::Right;
         let a = placed(&s);
         let [left, right] = [a.logos[0].1, a.logos[1].1];
-        // Nothing over it on the left, so it starts under the map with its clear space.
-        assert_eq!(left, [mx, my - UNDER - LOGO_PAD - 32.0, 96.0, 32.0]);
-        // The right one stands under the details, flush with the map's right side.
-        assert_eq!(right[1] + right[3], my - UNDER - ROW - LOGO_PAD);
+        // Both stand on the margin line, bottom justified.
+        assert_eq!(left, [mx, m, 96.0, 32.0]);
+        // The right one stays under the details, flush with the map's right side.
+        assert_eq!(right[1], m);
+        assert!(right[1] + right[3] <= my - UNDER - ROW - LOGO_PAD + 1e-9);
         assert!((right[0] + right[2] - (mx + mw)).abs() < 1e-9);
         assert!(left[1] >= m && right[1] >= m);
         // The details end where the map does: no room is kept for the logo beside them.
@@ -2597,13 +2598,16 @@ mod tests {
         let end = a.logos[2].1[0] + a.logos[2].1[2] - a.logos[0].1[0];
         assert!(end <= mw / 2.0 - APART + 1e-9, "{end}");
         assert!(a.logos[1].1[0] >= a.logos[0].1[0] + a.logos[0].1[2] + APART - 1e-9);
-        // Made to fit the corner, and over the widest a logo prints, they keep their shape.
+        // Made to fit the corner, they keep their shape.
         for (_, [_, _, w, h]) in &a.logos {
             assert!((w / h - 6.0).abs() < 1e-9, "{w} x {h}");
         }
+        // A very wide logo is not capped in width: it keeps the chosen height (owner, 2026-12-31).
         s.items.logos = vec![(Side::Left, logo(1000, 100))];
         let [_, _, w, h] = placed(&s).logos[0].1;
-        assert!((w - LOGO_MAX_W).abs() < 1e-9 && (w / h - 10.0).abs() < 1e-9);
+        // Only the corner's room limits it, so it prints wider than the old 180 pt cap.
+        assert!(w > 180.0 && w <= mw / 2.0 - APART + 1e-9, "{w} x {h}");
+        assert!((w / h - 10.0).abs() < 1e-9);
     }
 
     #[test]
