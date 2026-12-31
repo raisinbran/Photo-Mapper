@@ -1,7 +1,7 @@
 //! The only route for map tiles to leave the app. It fetches tiles for a validated z/x/y from one
 //! of a fixed list of keyless services (OpenStreetMap streets, USGS aerial photos, EOX satellite
 //! 2016), from two optional services that work only with the person's own key (Esri: World
-//! Imagery, Outdoor and imagery labels; MapTiler: Satellite, Streets, Hybrid, Topo and Outdoor), or from the person's own source, each from its own fixed host over HTTPS, with no redirects, a bounded response, a
+//! Imagery, Outdoor and imagery labels; MapTiler: Satellite, Hybrid, Topo and Outdoor), or from the person's own source, each from its own fixed host over HTTPS, with no redirects, a bounded response, a
 //! conservative two requests at once per service, a pause after a service refuses us, and a disk
 //! cache per service that honours `Cache-Control` and revalidates stale tiles with
 //! `ETag`/`Last-Modified`. Callers pass a source name and numbers only; no URL, path or
@@ -65,6 +65,9 @@ pub enum Source {
     /// EOX Sentinel-2 cloudless 2016 worldwide satellite mosaic (JPEG), about 10 m per pixel.
     /// CC BY 4.0. EOX names 2018 onward as non-commercial or paid; only 2016 is used.
     Eox2016,
+    /// USGS Topo from The National Map: a topographic map with contours and shaded relief for the
+    /// US (JPEG). Public domain; no key.
+    UsgsTopo,
     /// Esri World Imagery through ArcGIS Location Platform, with the person's own API key. Off
     /// until they save a key; the free tier has no charges while pay-as-you-go stays off.
     Esri,
@@ -72,8 +75,6 @@ pub enum Source {
     MapTiler,
     /// MapTiler's Satellite Hybrid: its imagery with labels, roads and borders. MapTiler key.
     MapTilerHybrid,
-    /// MapTiler Streets raster tiles.
-    MapTilerStreets,
     /// MapTiler's Topo map, with contour lines and shaded relief. MapTiler key.
     MapTilerTopo,
     /// MapTiler's Outdoor map, with terrain and contour lines. MapTiler key.
@@ -84,6 +85,16 @@ pub enum Source {
     /// Esri's imagery labels from the same service: place names and roads on a clear background,
     /// drawn over Esri World Imagery for the Esri hybrid map. Esri key, same privilege.
     EsriLabels,
+    /// Esri's Streets map from the Static Basemap Tiles service (512-pixel PNG). Esri key.
+    EsriStreets,
+    /// Esri's Light Gray Canvas: a quiet grey street map, good under pins. Esri key.
+    EsriLightGray,
+    /// Esri's Dark Gray Canvas, the same in dark colours. Esri key.
+    EsriDarkGray,
+    /// MapTiler's Streets map. MapTiler key (Free plan: no printing).
+    MapTilerStreets,
+    /// MapTiler's Dataviz map: a quiet light street map. MapTiler key (Free plan: no printing).
+    MapTilerDataviz,
     /// The one imagery source the person added in Settings. Its template and host live in a
     /// `CustomSource`, not here; every limit below still applies to it.
     Custom,
@@ -91,17 +102,26 @@ pub enum Source {
 
 impl Source {
     /// The keyless sources with a fixed, built-in host.
-    pub const ALL: [Source; 3] = [Source::Osm, Source::UsgsImagery, Source::Eox2016];
+    pub const ALL: [Source; 4] = [
+        Source::Osm,
+        Source::UsgsImagery,
+        Source::Eox2016,
+        Source::UsgsTopo,
+    ];
     /// The sources with a fixed host that are used only with the person's own key.
-    pub const KEYED: [Source; 8] = [
+    pub const KEYED: [Source; 12] = [
         Source::Esri,
         Source::MapTiler,
-        Source::MapTilerStreets,
         Source::MapTilerHybrid,
         Source::MapTilerTopo,
         Source::MapTilerOutdoor,
         Source::EsriOutdoor,
         Source::EsriLabels,
+        Source::EsriStreets,
+        Source::EsriLightGray,
+        Source::EsriDarkGray,
+        Source::MapTilerStreets,
+        Source::MapTilerDataviz,
     ];
     /// The services a key is saved for: each keyed source uses its service's key.
     pub const KEY_OWNERS: [Source; 2] = [Source::Esri, Source::MapTiler];
@@ -114,12 +134,17 @@ impl Source {
             "eox2016" => Some(Source::Eox2016),
             "esri" => Some(Source::Esri),
             "maptiler" => Some(Source::MapTiler),
-            "maptiler-streets" => Some(Source::MapTilerStreets),
             "maptiler-hybrid" => Some(Source::MapTilerHybrid),
             "maptiler-topo" => Some(Source::MapTilerTopo),
             "maptiler-outdoor" => Some(Source::MapTilerOutdoor),
             "esri-outdoor" => Some(Source::EsriOutdoor),
             "esri-labels" => Some(Source::EsriLabels),
+            "usgs-topo" => Some(Source::UsgsTopo),
+            "esri-streets" => Some(Source::EsriStreets),
+            "esri-light-gray" => Some(Source::EsriLightGray),
+            "esri-dark-gray" => Some(Source::EsriDarkGray),
+            "maptiler-streets" => Some(Source::MapTilerStreets),
+            "maptiler-dataviz" => Some(Source::MapTilerDataviz),
             _ => None,
         }
     }
@@ -136,12 +161,17 @@ impl Source {
             Source::Eox2016 => "tiles-eox-2016",
             Source::Esri => "tiles-esri-imagery",
             Source::MapTiler => "tiles-maptiler-satellite",
-            Source::MapTilerStreets => "tiles-maptiler-streets",
             Source::MapTilerHybrid => "tiles-maptiler-hybrid",
             Source::MapTilerTopo => "tiles-maptiler-topo",
             Source::MapTilerOutdoor => "tiles-maptiler-outdoor",
             Source::EsriOutdoor => "tiles-esri-outdoor",
             Source::EsriLabels => "tiles-esri-labels",
+            Source::UsgsTopo => "tiles-usgs-topo",
+            Source::EsriStreets => "tiles-esri-streets",
+            Source::EsriLightGray => "tiles-esri-light-gray",
+            Source::EsriDarkGray => "tiles-esri-dark-gray",
+            Source::MapTilerStreets => "tiles-maptiler-streets",
+            Source::MapTilerDataviz => "tiles-maptiler-dataviz",
             // Only the shared prefix: each configuration has its own folder (`custom_dir_name`).
             Source::Custom => "tiles-custom",
         }
@@ -150,15 +180,20 @@ impl Source {
     fn base(self) -> &'static str {
         match self {
             Source::Osm => "https://tile.openstreetmap.org",
-            Source::UsgsImagery => "https://basemap.nationalmap.gov",
+            Source::UsgsImagery | Source::UsgsTopo => "https://basemap.nationalmap.gov",
             Source::Eox2016 => "https://tiles.maps.eox.at",
             Source::Esri => "https://ibasemaps-api.arcgis.com",
             Source::MapTiler
-            | Source::MapTilerStreets
             | Source::MapTilerHybrid
             | Source::MapTilerTopo
-            | Source::MapTilerOutdoor => "https://api.maptiler.com",
-            Source::EsriOutdoor | Source::EsriLabels => "https://static-map-tiles-api.arcgis.com",
+            | Source::MapTilerOutdoor
+            | Source::MapTilerStreets
+            | Source::MapTilerDataviz => "https://api.maptiler.com",
+            Source::EsriOutdoor
+            | Source::EsriLabels
+            | Source::EsriStreets
+            | Source::EsriLightGray
+            | Source::EsriDarkGray => "https://static-map-tiles-api.arcgis.com",
             // Never used: a custom client builds its address from its own template.
             Source::Custom => "",
         }
@@ -170,7 +205,7 @@ impl Source {
     pub fn max_zoom(self) -> u32 {
         match self {
             Source::Osm => 19,
-            Source::UsgsImagery => 16,
+            Source::UsgsImagery | Source::UsgsTopo => 16,
             Source::Eox2016 => 14,
             // Esri, MapTiler and the person's own source: the app's deepest zoom.
             _ => 19,
@@ -181,7 +216,7 @@ impl Source {
     /// aerial photos from zoom 9 on are see-through or absent offshore and abroad (seen on
     /// 2026-12-25); to zoom 8 they show land and sea everywhere.
     pub fn world_zoom(self) -> Option<u32> {
-        (self == Source::UsgsImagery).then_some(8)
+        matches!(self, Source::UsgsImagery | Source::UsgsTopo).then_some(8)
     }
 
     /// The request path for a tile; numbers only.
@@ -195,6 +230,9 @@ impl Source {
             Source::Eox2016 => {
                 format!("/wmts/1.0.0/s2cloudless_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg")
             }
+            Source::UsgsTopo => {
+                format!("/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}")
+            }
             // Esri's documented raster path for MapLibre (rows before columns).
             Source::Esri => {
                 format!("/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}")
@@ -202,7 +240,6 @@ impl Source {
             // MapTiler's raster rendering of its Satellite map at 256 pixels, to match the layer.
             Source::MapTiler => format!("/maps/satellite/256/{z}/{x}/{y}.jpg"),
             // The same raster path for MapTiler's other maps, by the map's id in its catalog.
-            Source::MapTilerStreets => format!("/maps/streets-v4/256/{z}/{x}/{y}.png"),
             Source::MapTilerHybrid => format!("/maps/hybrid-v4/256/{z}/{x}/{y}.jpg"),
             Source::MapTilerTopo => format!("/maps/topo-v4/256/{z}/{x}/{y}.png"),
             Source::MapTilerOutdoor => format!("/maps/outdoor-v4/256/{z}/{x}/{y}.png"),
@@ -211,6 +248,15 @@ impl Source {
             Source::EsriLabels => {
                 format!("{ESRI_STATIC}/arcgis/imagery/labels/static/tile/{z}/{y}/{x}")
             }
+            Source::EsriStreets => format!("{ESRI_STATIC}/arcgis/streets/static/tile/{z}/{y}/{x}"),
+            Source::EsriLightGray => {
+                format!("{ESRI_STATIC}/arcgis/light-gray/static/tile/{z}/{y}/{x}")
+            }
+            Source::EsriDarkGray => {
+                format!("{ESRI_STATIC}/arcgis/dark-gray/static/tile/{z}/{y}/{x}")
+            }
+            Source::MapTilerStreets => format!("/maps/streets-v4/256/{z}/{x}/{y}.png"),
+            Source::MapTilerDataviz => format!("/maps/dataviz-v4/256/{z}/{x}/{y}.png"),
             Source::Custom => String::new(),
         }
     }
@@ -223,12 +269,18 @@ impl Source {
     /// The service whose saved key this source uses: Esri or MapTiler.
     pub fn key_owner(self) -> Option<Source> {
         match self {
-            Source::Esri | Source::EsriOutdoor | Source::EsriLabels => Some(Source::Esri),
+            Source::Esri
+            | Source::EsriOutdoor
+            | Source::EsriLabels
+            | Source::EsriStreets
+            | Source::EsriLightGray
+            | Source::EsriDarkGray => Some(Source::Esri),
             Source::MapTiler
-            | Source::MapTilerStreets
             | Source::MapTilerHybrid
             | Source::MapTilerTopo
-            | Source::MapTilerOutdoor => Some(Source::MapTiler),
+            | Source::MapTilerOutdoor
+            | Source::MapTilerStreets
+            | Source::MapTilerDataviz => Some(Source::MapTiler),
             _ => None,
         }
     }
@@ -248,12 +300,13 @@ impl Source {
     /// rather than hidden as a gap. The person's own source is not assumed to have gaps.
     fn missing_status(self, status: u16) -> bool {
         match self {
-            Source::UsgsImagery => status == 404,
+            Source::UsgsImagery | Source::UsgsTopo => status == 404,
             Source::MapTiler
-            | Source::MapTilerStreets
             | Source::MapTilerHybrid
             | Source::MapTilerTopo
-            | Source::MapTilerOutdoor => status == 204,
+            | Source::MapTilerOutdoor
+            | Source::MapTilerStreets
+            | Source::MapTilerDataviz => status == 204,
             _ => false,
         }
     }
@@ -1426,7 +1479,7 @@ struct CustomEntry {
 
 struct ClientState {
     /// One slot per built-in source, keyless and keyed, by `Source::index`.
-    fixed: [Option<Arc<TileClient>>; Source::ALL.len() + Source::KEYED.len()],
+    fixed: [Option<Arc<TileClient>>; 16],
     custom: Option<CustomEntry>,
     keys: MapKeys,
 }
@@ -2437,11 +2490,16 @@ mod tests {
         for source in [
             Source::UsgsImagery,
             Source::Eox2016,
+            Source::UsgsTopo,
+            Source::EsriStreets,
+            Source::EsriLightGray,
+            Source::EsriDarkGray,
+            Source::MapTilerStreets,
+            Source::MapTilerDataviz,
             Source::Esri,
             Source::EsriOutdoor,
             Source::EsriLabels,
             Source::MapTiler,
-            Source::MapTilerStreets,
             Source::MapTilerHybrid,
             Source::MapTilerTopo,
             Source::MapTilerOutdoor,
@@ -2545,7 +2603,20 @@ mod tests {
             Err(TileError::BadCoordinates)
         );
         let dirs: std::collections::HashSet<_> = Source::ALL.iter().map(|s| s.dir_name()).collect();
-        assert_eq!(dirs.len(), 3);
+        assert_eq!(dirs.len(), 4);
+        let key = TileKey::new(Source::UsgsTopo, 5, 3, 7).unwrap();
+        assert_eq!(Source::parse("usgs-topo"), Some(Source::UsgsTopo));
+        assert_eq!(
+            Source::UsgsTopo.path(key),
+            "/arcgis/rest/services/USGSTopo/MapServer/tile/5/7/3"
+        );
+        assert_eq!(Source::UsgsTopo.base(), "https://basemap.nationalmap.gov");
+        assert!(Source::UsgsTopo.missing_status(404) && !Source::UsgsTopo.needs_key());
+        assert_eq!(Source::UsgsTopo.world_zoom(), Some(8));
+        assert_eq!(
+            TileKey::new(Source::UsgsTopo, 17, 0, 0),
+            Err(TileError::BadCoordinates)
+        );
     }
 
     /// A source for a plain-http loopback test server; `CustomSource::new` refuses those on purpose.
@@ -2798,10 +2869,7 @@ mod tests {
         );
         // The window names its own source `custom-<id>`; the bare word is not a source.
         assert_eq!(Source::parse("custom"), None);
-        assert_eq!(
-            Source::Custom.index(),
-            Source::ALL.len() + Source::KEYED.len()
-        );
+        assert_eq!(Source::Custom.index(), 16);
         assert_eq!(Source::Custom.dir_name(), "tiles-custom");
     }
 
@@ -3888,7 +3956,7 @@ mod tests {
                 wait_until("request sent", || arrived.load(Ordering::SeqCst) == 1);
             })
             .unwrap();
-        assert_eq!(cleared.files, 3);
+        assert_eq!(cleared.files, 4);
         release.store(true, Ordering::SeqCst);
         assert!(
             job.unwrap().join().unwrap().is_ok(),
@@ -3936,7 +4004,7 @@ mod tests {
             .map(|s| s.dir_name())
             .chain([Source::Custom.dir_name()])
             .collect();
-        assert_eq!(dirs.len(), Source::ALL.len() + Source::KEYED.len() + 1);
+        assert_eq!(dirs.len(), 17);
         assert!(Scope::All.permits(Source::Esri) && Scope::All.permits(Source::MapTiler));
         assert!(!Scope::Street.permits(Source::Esri) && !Scope::Street.permits(Source::MapTiler));
     }
@@ -3945,10 +4013,32 @@ mod tests {
     fn the_other_esri_and_maptiler_maps_use_their_service_key_host_and_path() {
         let key = TileKey::new(Source::EsriOutdoor, 3, 1, 2).unwrap();
         for (name, source, owner, base, path) in [
-            ("maptiler-streets", Source::MapTilerStreets, Source::MapTiler, "https://api.maptiler.com", "/maps/streets-v4/256/3/1/2.png"),
             ("maptiler-hybrid", Source::MapTilerHybrid, Source::MapTiler, "https://api.maptiler.com", "/maps/hybrid-v4/256/3/1/2.jpg"),
             ("maptiler-topo", Source::MapTilerTopo, Source::MapTiler, "https://api.maptiler.com", "/maps/topo-v4/256/3/1/2.png"),
             ("maptiler-outdoor", Source::MapTilerOutdoor, Source::MapTiler, "https://api.maptiler.com", "/maps/outdoor-v4/256/3/1/2.png"),
+            ("maptiler-streets", Source::MapTilerStreets, Source::MapTiler, "https://api.maptiler.com", "/maps/streets-v4/256/3/1/2.png"),
+            ("maptiler-dataviz", Source::MapTilerDataviz, Source::MapTiler, "https://api.maptiler.com", "/maps/dataviz-v4/256/3/1/2.png"),
+            (
+                "esri-streets",
+                Source::EsriStreets,
+                Source::Esri,
+                "https://static-map-tiles-api.arcgis.com",
+                "/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/streets/static/tile/3/2/1",
+            ),
+            (
+                "esri-light-gray",
+                Source::EsriLightGray,
+                Source::Esri,
+                "https://static-map-tiles-api.arcgis.com",
+                "/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/light-gray/static/tile/3/2/1",
+            ),
+            (
+                "esri-dark-gray",
+                Source::EsriDarkGray,
+                Source::Esri,
+                "https://static-map-tiles-api.arcgis.com",
+                "/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/dark-gray/static/tile/3/2/1",
+            ),
             (
                 "esri-outdoor",
                 Source::EsriOutdoor,

@@ -87,6 +87,7 @@ describe('basemap choice', () => {
     expect(BASEMAPS.flatMap((b) => (b.short ? [[b.id, b.short]] : []))).toEqual([
       ['usgs', 'USDA, USGS The National Map'],
       ['eox2016', 'EOxCloudless by EOX (Copernicus Sentinel data 2016 & 2017), CC BY 4.0'],
+      ['usgs-topo', 'USGS The National Map'],
     ]);
   });
   it('matches the native zoom limits', () => {
@@ -100,9 +101,14 @@ describe('basemap choice', () => {
       ['maptiler-hybrid', 19],
       ['osm', 19],
       ['google-map', 19],
+      ['esri-streets', 19],
+      ['esri-light-gray', 19],
+      ['esri-dark-gray', 19],
       ['maptiler-streets', 19],
+      ['maptiler-dataviz', 19],
       ['google-terrain', 12],
       ['esri-outdoor', 19],
+      ['usgs-topo', 16],
       ['maptiler-topo', 19],
       ['maptiler-outdoor', 19],
     ]);
@@ -114,8 +120,8 @@ describe('basemapGroups', () => {
     const own = { host: 'tiles.example.com', credit: 'Synthetic', id: 'x' };
     expect(basemapGroups(own as never).map((g) => g.map((b) => b.id))).toEqual([
       ['usgs', 'eox2016', 'google', 'esri', 'esri-hybrid', 'maptiler', 'maptiler-hybrid'],
-      ['osm', 'google-map', 'maptiler-streets'],
-      ['google-terrain', 'esri-outdoor', 'maptiler-topo', 'maptiler-outdoor'],
+      ['osm', 'google-map', 'esri-streets', 'esri-light-gray', 'esri-dark-gray', 'maptiler-streets', 'maptiler-dataviz'],
+      ['google-terrain', 'esri-outdoor', 'usgs-topo', 'maptiler-topo', 'maptiler-outdoor'],
       ['custom'],
     ]);
   });
@@ -160,6 +166,8 @@ describe('tile trouble', () => {
       'maptiler',
       'maptiler-hybrid',
       'maptiler-streets',
+      'maptiler-dataviz',
+      'usgs-topo',
       'maptiler-topo',
       'maptiler-outdoor',
     ]);
@@ -187,6 +195,13 @@ describe('tile trouble', () => {
     expect(tileTrouble('osm', missing)).toEqual({ kind: 'unavailable' });
     expect(tileTrouble('eox2016', missing)).toEqual({ kind: 'unavailable' });
   });
+  it('words a missing USGS topo tile as a US-only map and sends an Esri street map key problem to Basemaps', () => {
+    expect(tileTrouble('usgs-topo', missing)).toMatchObject({ kind: 'missing', note: expect.stringMatching(/US only/) });
+    expect(tileTrouble('esri-light-gray', KEY_REFUSED)).toMatchObject({ kind: 'key', note: expect.stringMatching(/Basemaps/) });
+    expect(parseTileUrl('pmtile://esri-dark-gray/3/1/2')).toEqual({ source: 'esri-dark-gray', z: 3, x: 1, y: 2 });
+    expect(printableMap('maptiler-streets', null)).toMatchObject({ source: 'maptiler-streets', maptiler: true });
+    expect(printableMap('esri-streets', null)).toMatchObject({ maptiler: false });
+  });
   it('ignores tiles the map stopped wanting', () => {
     expect(tileTrouble('usgs', 'AbortError: Tile no longer wanted.')).toBeNull();
   });
@@ -198,10 +213,10 @@ describe('own imagery source', () => {
   });
   const own = { host: 'tiles.example.com', credit: 'Example Imagery Co.', id: 'a'.repeat(32) };
   it('is offered only while one is saved, labelled by host, with the credit the person entered', () => {
-    expect(basemapChoices(null).map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'google-terrain']);
+    expect(basemapChoices(null).map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'google-terrain', 'usgs-topo']);
     const choices = basemapChoices(own);
-    expect(choices.map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'google-terrain', 'custom']);
-    expect(choices[6]).toMatchObject({ label: 'Own source (tiles.example.com)', maxzoom: 19, credit: own.credit });
+    expect(choices.map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'google-terrain', 'usgs-topo', 'custom']);
+    expect(choices[7]).toMatchObject({ label: 'Own source (tiles.example.com)', maxzoom: 19, credit: own.credit });
     expect(basemapInfo('custom', null).id).toBe('usgs');
   });
   it('addresses tiles by name only, never by a template or host', () => {
@@ -238,9 +253,14 @@ describe('services with your own key', () => {
       'maptiler-hybrid',
       'osm',
       'google-map',
+      'esri-streets',
+      'esri-light-gray',
+      'esri-dark-gray',
       'maptiler-streets',
+      'maptiler-dataviz',
       'google-terrain',
       'esri-outdoor',
+      'usgs-topo',
       'maptiler-topo',
       'maptiler-outdoor',
     ]);
@@ -257,7 +277,11 @@ describe('services with your own key', () => {
       'esri-hybrid',
       'maptiler',
       'maptiler-hybrid',
+      'esri-streets',
+      'esri-light-gray',
+      'esri-dark-gray',
       'maptiler-streets',
+      'maptiler-dataviz',
       'esri-outdoor',
       'maptiler-topo',
       'maptiler-outdoor',
