@@ -23,6 +23,8 @@ The recommended initial feature set includes street, satellite and terrain choic
 
 ## Provider implementation
 
+For the Esri attribution correction in #333, keep every working map available (owner, 2026-12-31, “Disabling maps that are functional is forbidden.”). See [per-style credit evidence](../docs/b3-provider-evidence.md).
+
 - Use documented APIs only. No undocumented tile endpoints, browser scraping, credential sharing, or bypassing quotas.
 - Define provider ID, supported layer IDs, bounds/zoom, attribution, auth, required network origins and cache rules. Switch styles without reimporting photos; reattach local overlay and selection.
 - Google Map Tiles API supports documented 2D roadmap, satellite and terrain for custom renderers. It requires authentication, a map session, required attribution and compliance with terms. Use only permitted cache behavior; no offline or bulk storage of Google content. Azure's tile service requires appropriate attribution calls and credentials. Use an approved service or locally licensed OSM data, not a production dependency on free community infrastructure.

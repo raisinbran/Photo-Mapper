@@ -22,10 +22,10 @@ const town: GooglePagePlan = { west: -73.91, south: 40.69, east: -73.89, north: 
 
 describe('needsCapture', () => {
   it("is true only for Google's embedded maps", () => {
-    expect(needsCapture({ source: 'google', planPrints: false })).toBe(true);
-    expect(needsCapture({ source: 'google-map', planPrints: false })).toBe(true);
-    expect(needsCapture({ source: 'esri-hybrid', planPrints: false })).toBe(false);
-    expect(needsCapture({ source: 'usgs', planPrints: false })).toBe(false);
+    expect(needsCapture({ source: 'google' })).toBe(true);
+    expect(needsCapture({ source: 'google-map' })).toBe(true);
+    expect(needsCapture({ source: 'esri-hybrid' })).toBe(false);
+    expect(needsCapture({ source: 'usgs' })).toBe(false);
     expect(needsCapture(null)).toBe(false);
   });
 });
@@ -157,7 +157,7 @@ describe('withSpare', () => {
 });
 
 describe('captureGoogle', () => {
-  const req = () => ({ title: 'T', imagery: { source: 'google', planPrints: false } }) as unknown as PrintRequest;
+  const req = () => ({ title: 'T', imagery: { source: 'google' } }) as unknown as PrintRequest;
   const started = (pages: GooglePagePlan[]) => ({ session: 9, pages, usable: [12, 100, 924, 552] as [number, number, number, number] });
   /** An app window 1000 by 700 CSS pixels whose view loads every page, unless told otherwise. */
   function host() {

@@ -5,7 +5,7 @@
 //! credit is printed with the page's other credits. The window never sends an address or a key.
 
 use super::progress::{self, Meter, Stage};
-use super::{map_placement, Jpeg, Paper, Scene};
+use super::{map_placement, Jpeg, Scene};
 use crate::tiles::Source;
 use image::{RgbImage, RgbaImage};
 use serde::Deserialize;
@@ -27,22 +27,17 @@ pub const MAX_FILE_TILES: usize = 3_000;
 pub const OSM_FILE_TILES: usize = 250;
 /// Longest side of a page's image, in pixels.
 pub const MAX_SIDE_PX: u32 = 4_000;
-/// MapTiler's print allowance: "a maximum size of A4 at 300 DPI" (Cloud terms 5.3).
-pub const MAPTILER_MAX_DPI: f64 = 300.0;
 const JPEG_QUALITY: u8 = 85;
 /// Downloads at once; the tile client admits two at a time anyway.
 const WORKERS: usize = 2;
 const WHITE: [u8; 3] = [255, 255, 255];
 
 /// The online map the window asks to print under the pages: the name its map layer uses
-/// (`usgs`, `esri`, `custom-<id>` ...), and, for MapTiler, whether the person says their plan
-/// includes printing.
+/// (`usgs`, `esri`, `custom-<id>` ...).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImageryChoice {
     pub source: String,
-    #[serde(default)]
-    pub plan_prints: bool,
     /// For Google's map, the number of the capture made for this print (`plan_google_print`).
     #[serde(default)]
     pub capture: Option<u64>,
@@ -515,12 +510,20 @@ pub fn service_name(source: Source) -> &'static str {
     match source {
         Source::Osm => "street map",
         Source::UsgsImagery => "aerial photo",
+        Source::UsgsTopo => "topographic map",
         Source::Eox2016 => "satellite",
-        Source::Esri | Source::EsriOutdoor | Source::EsriLabels => "Esri",
+        Source::Esri
+        | Source::EsriOutdoor
+        | Source::EsriLabels
+        | Source::EsriStreets
+        | Source::EsriLightGray
+        | Source::EsriDarkGray => "Esri",
         Source::MapTiler
+        | Source::MapTilerStreets
         | Source::MapTilerHybrid
         | Source::MapTilerTopo
-        | Source::MapTilerOutdoor => "MapTiler",
+        | Source::MapTilerOutdoor
+        | Source::MapTilerDataviz => "MapTiler",
         Source::Custom => "own source's",
     }
 }
@@ -538,6 +541,7 @@ pub fn credit(source: Source) -> &'static str {
         // Printed works carry the full address, as OpenStreetMap's copyright page asks.
         Source::Osm => "\u{a9} OpenStreetMap contributors, openstreetmap.org/copyright",
         Source::UsgsImagery => USGS_CREDIT,
+        Source::UsgsTopo => USGS_TOPO_CREDIT,
         Source::Eox2016 => {
             "EOX cloudless.eox.at, modified Copernicus Sentinel data 2016-2017, CC BY 4.0"
         }
@@ -545,14 +549,26 @@ pub fn credit(source: Source) -> &'static str {
             "Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community"
         }
         Source::MapTiler
+        | Source::MapTilerStreets
         | Source::MapTilerHybrid
         | Source::MapTilerTopo
-        | Source::MapTilerOutdoor => "\u{a9} MapTiler \u{a9} OpenStreetMap contributors",
+        | Source::MapTilerOutdoor
+        | Source::MapTilerDataviz => "\u{a9} MapTiler \u{a9} OpenStreetMap contributors",
         Source::EsriOutdoor => ESRI_OUTDOOR_CREDIT,
+        Source::EsriStreets | Source::EsriLightGray | Source::EsriDarkGray => ESRI_STREETS_CREDIT,
         Source::EsriLabels => ESRI_HYBRID_CREDIT,
         Source::Custom => "",
     }
 }
+
+/// The USGS Topo layer's printed credit: the service's own copyright text names many sources, and
+/// the service is public domain, so the short form names the map and The National Map.
+pub const USGS_TOPO_CREDIT: &str = "USGS The National Map: USGS Topo";
+
+/// Streets and both Gray Canvas items share this accessInformation (docs/b3-provider-evidence.md).
+pub const ESRI_STREETS_CREDIT: &str =
+    "Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, USGS, \
+     \u{a9} OpenStreetMap contributors, and the GIS User Community";
 
 /// Esri's Outdoor map: "Powered by Esri" and the sources its service metadata names.
 pub const ESRI_OUTDOOR_CREDIT: &str = "Powered by Esri | Esri, TomTom, Garmin, FAO, NOAA, USGS, \
@@ -572,40 +588,10 @@ pub fn print_layers(name: &str) -> Option<(Source, Option<Source>)> {
     }
 }
 
-/// MapTiler's print allowance (Cloud terms 5.3): only on a plan that includes printing, which the
-/// person says theirs does, and at most A4 at 300 DPI. Letter is refused: it is 6 mm wider than
-/// A4, so not within "a maximum size of A4".
-pub fn maptiler_allows(scenes: &[Scene], plan_prints: bool, dpi: f64) -> Result<(), String> {
-    if !plan_prints {
-        return Err(
-            "MapTiler's Free plan does not include printing its maps. If your MapTiler plan \
-             includes map printing (Flex or Custom), tick that box and make the page again; \
-             otherwise pick another map to print over."
-                .into(),
-        );
-    }
-    if dpi > MAPTILER_MAX_DPI {
-        return Err("MapTiler allows printing at up to 300 DPI.".into());
-    }
-    let a4 = Paper::A4.size();
-    let over_a4 = |p: Paper| {
-        let (w, h) = p.size();
-        w > a4.0 + 0.5 || h > a4.1 + 0.5
-    };
-    if scenes.iter().any(|s| over_a4(s.page.paper)) {
-        return Err(
-            "MapTiler allows printed maps up to A4 size (Letter is slightly wider). Choose A4 \
-             paper, or pick another map to print over."
-                .into(),
-        );
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::print::{Extent, Page};
+    use crate::print::{Extent, Page, Paper};
     use std::sync::atomic::AtomicUsize;
 
     fn scene(extent: Extent, paper: Paper) -> Scene {
@@ -845,7 +831,37 @@ mod tests {
         // The labels alone are not a map to print over.
         assert_eq!(print_layers("esri-labels"), None);
         assert_eq!(print_layers("hybrid"), None);
+        for (id, source) in [
+            ("maptiler", Source::MapTiler),
+            ("maptiler-streets", Source::MapTilerStreets),
+        ] {
+            assert_eq!(print_layers(id), Some((source, None)));
+            assert_eq!(source.key_owner(), Some(Source::MapTiler));
+            assert_eq!(credit(source), credit(Source::MapTiler));
+        }
         assert_eq!(credit(Source::MapTilerHybrid), credit(Source::MapTiler));
+        assert_eq!(credit(Source::MapTilerStreets), credit(Source::MapTiler));
+        assert_eq!(credit(Source::MapTilerDataviz), credit(Source::MapTiler));
+        for (id, source) in [
+            ("esri-streets", Source::EsriStreets),
+            ("esri-light-gray", Source::EsriLightGray),
+            ("esri-dark-gray", Source::EsriDarkGray),
+        ] {
+            assert_eq!(print_layers(id), Some((source, None)));
+            assert_eq!(
+                credit(source),
+                "Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, USGS, \
+                 © OpenStreetMap contributors, and the GIS User Community"
+            );
+        }
+        assert_eq!(credit(Source::UsgsTopo), USGS_TOPO_CREDIT);
+        assert_eq!(
+            print_layers("maptiler-streets"),
+            Some((Source::MapTilerStreets, None))
+        );
+        assert_eq!(print_layers("usgs-topo"), Some((Source::UsgsTopo, None)));
+        assert_eq!(service_name(Source::EsriStreets), "Esri");
+        assert_eq!(service_name(Source::MapTilerDataviz), "MapTiler");
         assert_eq!(service_name(Source::EsriOutdoor), "Esri");
     }
 
@@ -1113,35 +1129,15 @@ mod tests {
     }
 
     #[test]
-    fn maptiler_prints_only_on_a_plan_that_allows_it_up_to_a4() {
-        let a4 = [scene(town(), Paper::A4), scene(town(), Paper::A4)];
-        assert!(maptiler_allows(&a4, false, PRINT_DPI)
-            .unwrap_err()
-            .contains("Free plan"));
-        assert!(maptiler_allows(&a4, true, PRINT_DPI).is_ok());
-        assert!(maptiler_allows(&a4, true, 301.0).is_err());
-        // Letter is 6 mm wider than A4, so it is not within "a maximum size of A4".
-        let letter = [scene(town(), Paper::A4), scene(town(), Paper::Letter)];
-        assert!(maptiler_allows(&letter, true, PRINT_DPI)
-            .unwrap_err()
-            .contains("Letter is slightly wider"));
-        let big = [scene(town(), Paper::A4), scene(town(), Paper::Tabloid)];
-        assert!(maptiler_allows(&big, true, PRINT_DPI)
-            .unwrap_err()
-            .contains("A4"));
-    }
-
-    #[test]
     fn the_window_names_a_map_and_nothing_else() {
         let c: ImageryChoice = serde_json::from_str(r#"{"source":"esri"}"#).unwrap();
-        assert_eq!((c.source.as_str(), c.plan_prints), ("esri", false));
-        let c: ImageryChoice =
-            serde_json::from_str(r#"{"source":"maptiler","planPrints":true}"#).unwrap();
-        assert!(c.plan_prints);
+        assert_eq!(c.source.as_str(), "esri");
+        let c: ImageryChoice = serde_json::from_str(r#"{"source":"maptiler"}"#).unwrap();
+        assert_eq!(c.source.as_str(), "maptiler");
         for bad in [
             r#"{"source":"esri","url":"https://example.com/{z}/{x}/{y}"}"#,
             r#"{"source":"esri","key":"x"}"#,
-            r#"{"planPrints":true}"#,
+            r#"{"source":"esri","planPrints":true}"#,
         ] {
             assert!(serde_json::from_str::<ImageryChoice>(bad).is_err(), "{bad}");
         }

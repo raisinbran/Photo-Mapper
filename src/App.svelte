@@ -114,9 +114,8 @@
   const online = $derived(onlineScope !== 'off');
   /** The saved setting has been read, so "off" is known rather than assumed. */
   let onlineRead = $state(false);
-  /** Whether to print the shown map under a page, and the person's word on their MapTiler plan. */
+  /** Whether to print the shown map under a page. */
   let printImagery = $state(true);
-  let maptilerPrints = $state(localStorage.getItem('pm.maptilerPrints') === 'yes');
   let onlineError = $state<string | null>(null);
   /** The person's own imagery source (host and credit only), once known. */
   let custom = $state<CustomImagery | null>(null);
@@ -307,7 +306,6 @@
   $effect(() => localStorage.setItem('pm.sort', sort));
   $effect(() => localStorage.setItem('pm.showMissing', String(showMissing)));
   $effect(() => localStorage.setItem('pm.basemap', basemap));
-  $effect(() => localStorage.setItem('pm.maptilerPrints', maptilerPrints ? 'yes' : 'no'));
   // A photo hidden by the toggle or a filter can't stay selected: its header and preview would linger.
   $effect(() => {
     if (selectedId !== null && !shown.some((p) => p.id === selectedId)) selectedId = null;
@@ -614,7 +612,7 @@
     const camera = mapView?.camera() ?? null;
     const area = printArea(camera);
     if (typeof area === 'string') return area;
-    const r = buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery, maptilerPrints), pageOnlyTurn ? pageTurn : camera?.bearing);
+    const r = buildPrintRequest(printSettings, area, onPage, mapLayers, imageryChoice(printMap, printImagery), pageOnlyTurn ? pageTurn : camera?.bearing);
     return { ...r, items: { ...r.items!, pinSize: photoSize } };
   }
 
@@ -625,7 +623,7 @@
     return {
       photos: onPage.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
       drawings: mapLayers.map((d) => ({ id: d.id, display: d.display })),
-      imagery: imageryChoice(printMap, printImagery, maptilerPrints),
+      imagery: imageryChoice(printMap, printImagery),
     };
   }
 
@@ -1194,8 +1192,6 @@
               bind:orientationPicked={printOrientationPicked}
               map={printMap}
               bind:imagery={printImagery}
-              bind:planPrints={maptilerPrints}
-              maptilerKey={mapKeys.maptiler}
               request={printRequest}
               pinSize={photoSize}
               onpinsize={(v) => (photoSize = applyPhotoSize(v))}
@@ -1222,8 +1218,6 @@
               content={printContent}
               map={printMap}
               bind:imagery={printImagery}
-              bind:planPrints={maptilerPrints}
-              maptilerKey={mapKeys.maptiler}
               bind:items={printSettings.items}
               pinSize={photoSize}
               onpinsize={(v) => (photoSize = applyPhotoSize(v))}

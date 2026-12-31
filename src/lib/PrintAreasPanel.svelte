@@ -44,8 +44,6 @@
     content,
     map,
     imagery = $bindable(),
-    planPrints = $bindable(),
-    maptilerKey = false,
     items = $bindable(defaultItems()),
     projects = [],
     filters = noFilters,
@@ -72,9 +70,6 @@
     map: PrintableMap | null;
     /** Whether to print that map under every page. */
     imagery: boolean;
-    /** The person's word that their MapTiler plan includes printing. */
-    planPrints: boolean;
-    maptilerKey?: boolean;
     /** What is added to every page. */
     items?: ItemSettings;
     /** The projects a sheet set can belong to. */
@@ -718,7 +713,7 @@
             </label>
           </div>
         {/if}
-        <ImageryOption {picker} {map} {maptilerKey} bind:use={imagery} bind:planPrints />
+        <ImageryOption {picker} {map} bind:use={imagery} />
         <PageItemsFields bind:items {pinSize} {onpinsize} />
         {#if why}<p class="muted">{why}</p>{/if}
       </fieldset>

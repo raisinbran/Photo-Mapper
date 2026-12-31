@@ -1119,9 +1119,6 @@ fn add_imagery(
         } => (source, labels, custom_id, epoch),
     };
     let dpi = imagery::PRINT_DPI;
-    if source.key_owner() == Some(tiles::Source::MapTiler) {
-        imagery::maptiler_allows(&draft.scenes, choice.plan_prints, dpi)?;
-    }
     if !state.consent.allows(source, epoch) {
         return Err(tiles::TileError::NotPermitted.to_string());
     }
@@ -2422,7 +2419,6 @@ mod tests {
         let consent = tiles::Consent::new(tiles::Scope::All);
         let choice = print::imagery::ImageryChoice {
             source: "osm".into(),
-            plan_prints: false,
             capture: None,
         };
         // Taken when the command arrives, before it waits for the library or another print.
@@ -2457,11 +2453,10 @@ mod tests {
     }
 
     #[test]
-    fn a_print_over_esri_hybrid_takes_the_imagery_and_its_labels_and_terrain_is_googles() {
+    fn print_grants_distinguish_esri_hybrid_maptiler_topo_and_google_street() {
         let consent = tiles::Consent::new(tiles::Scope::All);
         let choice = |source: &str| print::imagery::ImageryChoice {
             source: source.into(),
-            plan_prints: false,
             capture: None,
         };
         match print_grant(&consent, &choice("esri-hybrid")).unwrap() {
@@ -2555,7 +2550,6 @@ mod tests {
         let session = google_session(5, epoch);
         let choice = |source: &str, capture| print::imagery::ImageryChoice {
             source: source.into(),
-            plan_prints: false,
             capture,
         };
         let grant = match print_grant(&consent, &choice("google", Some(5))).unwrap() {
