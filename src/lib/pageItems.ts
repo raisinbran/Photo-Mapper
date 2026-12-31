@@ -1,5 +1,5 @@
 /** What a person can add to every page, each optional, as the Publish view holds it. */
-import type { CaptionCorner, LogoSize, PageItems, Slot } from './api';
+import type { CaptionCorner, HighlightSpot, HighlightStyle, LogoSize, MapSide, PageItems, Slot } from './api';
 import { dateFormats } from './dates.svelte';
 
 /** Where a kept logo goes, or empty to leave it off. */
@@ -25,6 +25,13 @@ export type ItemSettings = {
   pictures: boolean;
   /** Numbered markers on the map and numbered photo pages after it. */
   photoPages: boolean;
+  /** The photos starred in the list for this print, kept for the session. */
+  highlights: number[];
+  highlightStyle: HighlightStyle;
+  highlightSide: MapSide;
+  keepClear: boolean;
+  /** A photo's own style and the place the person dragged it to. */
+  highlightSpots: HighlightSpot[];
 };
 
 export const defaultItems = (): ItemSettings => ({
@@ -41,7 +48,15 @@ export const defaultItems = (): ItemSettings => ({
   places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' },
   pictures: true,
   photoPages: false,
+  highlights: [],
+  highlightStyle: 'off',
+  highlightSide: 'right',
+  keepClear: true,
+  highlightSpots: [],
 });
+
+/** Most photos a page highlights; the composer refuses more. */
+export const MAX_HIGHLIGHTS = 12;
 
 /** The composer's limits, in characters. */
 export const CAPTION_MAX = 250;
@@ -86,6 +101,11 @@ export function pageItems(s: ItemSettings, now = new Date()): PageItems {
     places: { ...s.places },
     pictures: s.pictures,
     photoPages: s.photoPages,
+    highlights: [...s.highlights],
+    highlightStyle: s.highlightStyle,
+    highlightSide: s.highlightSide,
+    keepClear: s.keepClear,
+    highlightSpots: s.highlightSpots.map((x) => ({ ...x })),
     dateFormat: dateFormats.publish,
   };
 }

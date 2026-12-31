@@ -281,6 +281,12 @@ export type CaptionCorner = 'topLeft' | 'topRight' | 'bottomLeft';
 /** What is added to every page besides the title and the map. Dates are "2026-12-25". */
 export type Slot = 'left' | 'centre' | 'right' | 'topCentre' | 'topRight';
 export type LogoSize = 'small' | 'medium' | 'large';
+export type HighlightStyle = 'off' | 'pins' | 'cards';
+/** A photo's own style and the place its frame was dragged to, as shares of the map window from its left and top. */
+export type HighlightSpot = { id: number; style?: Exclude<HighlightStyle, 'off'>; at?: [number, number] };
+/** A highlight's frame on the previewed page: left, bottom, width, height in points. */
+export type HighlightFrame = { id: number; rect: [number, number, number, number]; byHand: boolean };
+export type MapSide = 'left' | 'right' | 'top' | 'bottom';
 export type PageItems = {
   count: boolean;
   dateRange: boolean;
@@ -297,6 +303,13 @@ export type PageItems = {
   pictures: boolean;
   /** Small numbered markers on the map, and pages after the maps showing each photo by number. */
   photoPages: boolean;
+  /** Photos shown larger than the rest on the map: big pins, or cards along one side. */
+  highlights: number[];
+  highlightStyle: HighlightStyle;
+  highlightSide: MapSide;
+  /** Whether a highlight keeps clear of the drawings' lines. */
+  keepClear: boolean;
+  highlightSpots: HighlightSpot[];
   /** The Pin size setting, the same one as the Map page's. */
   pinSize?: number;
   /** How the dates under the map are written. */
@@ -329,7 +342,7 @@ export type ImageryChoice = {
   /** For Google's map, the number of the capture made for this print (`planGooglePrint`). */
   capture?: number;
 };
-export type PrintSummary = { photos: number; paths: number; mapBox: [number, number, number, number]; scaleBarM: number };
+export type PrintSummary = { photos: number; paths: number; mapBox: [number, number, number, number]; scaleBarM: number; highlightsCovering: number; highlightFrames: HighlightFrame[] };
 /** A composed page: an SVG drawn from the PDF that saving writes, and the number that names it. */
 export type PrintPreview = {
   token: number;
@@ -399,6 +412,11 @@ export type SetView = {
     places: PageItems['places'];
     pictures: boolean;
     photoPages?: boolean;
+    highlightStyle?: HighlightStyle;
+    highlightSide?: MapSide;
+    keepClear?: boolean;
+    highlights?: number[];
+    highlightSpots?: HighlightSpot[];
   };
 };
 /** Every setting of an area. A fixed-scale box is sized for its page around the box's centre. */

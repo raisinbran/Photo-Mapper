@@ -3,7 +3,8 @@
   import { dateFormats } from './dates.svelte';
   import { onMount } from 'svelte';
   import { PHOTO_SIZE_MAX, PHOTO_SIZE_MIN, PHOTO_SIZE_STEP } from './photoSize';
-  import { CAPTION_MAX, CORNERS, LOGO_SIZES, NOTES_MAX, SLOTS, type ItemSettings, type LogoSide } from './pageItems';
+  import { resetSpot, styleSpot } from './highlightSpots';
+  import { CAPTION_MAX, CORNERS, MAX_HIGHLIGHTS, LOGO_SIZES, NOTES_MAX, SLOTS, type ItemSettings, type LogoSide } from './pageItems';
   import { api, type CaptionCorner, type LogoSize, type PageItems, type Slot } from './api';
   import Counted from './Counted.svelte';
   import { tooltip } from './tooltip';
@@ -13,8 +14,11 @@
     disabled = false,
     pinSize = 1,
     onpinsize,
+    names,
   }: {
     items: ItemSettings;
+    /** The photos' names, for the highlights' list. */
+    names?: Map<number, string>;
     disabled?: boolean;
     /** The pins' size, shared with the Map page. */
     pinSize?: number;
@@ -89,6 +93,50 @@
   <label class="opt" use:tooltip={'Numbered markers on the map, and pages after the maps with each photo under its number.'}>
     <input type="checkbox" role="switch" bind:checked={items.photoPages} /> Photo pages
   </label>
+  <div class="field" role="group" aria-label="Highlighted photos">
+    <span>Highlighted photos</span>
+    <select aria-label="How highlighted photos show" bind:value={items.highlightStyle}>
+      <option value="off">Off</option>
+      <option value="pins">Large pins</option>
+      <option value="cards">Cards along a side</option>
+    </select>
+    <span class="tip-wrap" use:tooltip={items.highlightStyle === 'cards' ? '' : 'Off: choose Cards along a side first.'}>
+      <select aria-label="Side of the map for the cards" bind:value={items.highlightSide} disabled={items.highlightStyle !== 'cards'}>
+        <option value="left">Left side</option>
+        <option value="right">Right side</option>
+        <option value="top">Top side</option>
+        <option value="bottom">Bottom side</option>
+      </select>
+    </span>
+    <span class="tip-wrap" use:tooltip={items.highlightStyle === 'off' ? 'Off: choose how highlights show first.' : ''}>
+      <label class="opt">
+        <input type="checkbox" role="switch" bind:checked={items.keepClear} disabled={items.highlightStyle === 'off'} /> Keep clear of drawing lines
+      </label>
+    </span>
+    <span class="hint">{items.highlights.length} of {MAX_HIGHLIGHTS} chosen. Star photos in the list, then drag a frame on the preview to put it where you like.</span>
+    {#each items.highlights as id (id)}
+      {@const own = items.highlightSpots.find((s) => s.id === id)}
+      <div class="highlight-row">
+        <span class="name">{names?.get(id) ?? `Photo ${id}`}</span>
+        <select
+          aria-label="Style of {names?.get(id) ?? `photo ${id}`}"
+          disabled={items.highlightStyle === 'off'}
+          value={own?.style ?? ''}
+          onchange={(e) => {
+            const v = e.currentTarget.value;
+            items.highlightSpots = styleSpot(items.highlightSpots, id, v === 'pins' || v === 'cards' ? v : null);
+          }}
+        >
+          <option value="">Same as the rest</option>
+          <option value="pins">Large pin</option>
+          <option value="cards">Card</option>
+        </select>
+        <span class="tip-wrap" use:tooltip={own?.at ? '' : 'Placed automatically: drag its frame on the preview to place it yourself.'}>
+          <button type="button" class="btn" disabled={!own?.at} onclick={() => (items.highlightSpots = resetSpot(items.highlightSpots, id))}>Reset place</button>
+        </span>
+      </div>
+    {/each}
+  </div>
   <!-- Takes effect when let go, so the page is not made again at every step of a drag. -->
   <label class="field">
     <span>Pin size</span>
@@ -185,6 +233,22 @@
 </fieldset>
 
 <style>
+  .highlight-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .highlight-row .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hint {
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+  }
   fieldset {
     display: flex;
     flex-direction: column;

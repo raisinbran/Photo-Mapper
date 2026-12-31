@@ -210,7 +210,9 @@ export function previewLine(p: PrintPreview): string {
   const { photos, paths } = p.summary;
   const parts = [plural(photos, 'photo', 'photos')];
   if (paths > 0) parts.push(plural(paths, 'drawing line or area', 'drawing lines and areas'));
-  return `${parts.join(', ')}.`;
+  const left = p.summary.highlightsCovering ?? 0;
+  const note = left > 0 ? ` ${plural(left, 'highlighted photo covers or crosses', 'highlighted photos cover or cross')} a line or another item; drag ${left === 1 ? 'it' : 'them'} on the preview to move.` : '';
+  return `${parts.join(', ')}.${note}`;
 }
 
 /** What saving did, in a sentence, and a note when a temporary copy was left behind. */

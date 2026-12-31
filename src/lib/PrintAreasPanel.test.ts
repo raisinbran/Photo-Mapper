@@ -47,7 +47,7 @@ const file: PrintPreview = {
   svg: '<svg xmlns="http://www.w3.org/2000/svg"/>',
   widthPt: 792,
   heightPt: 612,
-  summary: { photos: 1, paths: 0, mapBox: [0, 0, 1, 1], scaleBarM: 10 },
+  summary: { photos: 1, paths: 0, mapBox: [0, 0, 1, 1], scaleBarM: 10, highlightsCovering: 0, highlightFrames: [] },
   suggestedName: 'Site.pdf',
   bytes: 4096,
   pages: 3,
@@ -193,7 +193,7 @@ describe('PrintAreasPanel', () => {
       photos: [{ id: 5, lon: 0.5, lat: 0.5 }],
       drawings: [],
       imagery: { source: 'usgs' },
-      items: { count: true, dateRange: false, printed: null, revised: null, notes: null, caption: null, logos: [], logoSize: 'medium', places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' }, pictures: true, photoPages: false, pinSize: 1, dateFormat: 'YYYY/MM/DD' },
+      items: { count: true, dateRange: false, printed: null, revised: null, notes: null, caption: null, logos: [], logoSize: 'medium', places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' }, pictures: true, photoPages: false, highlights: [], highlightStyle: 'off', highlightSide: 'right', keepClear: true, highlightSpots: [], pinSize: 1, dateFormat: 'YYYY/MM/DD' },
     }, expect.any(Function));
     expect(text()).toContain('Page 1 of 3: Key page');
     expect(text()).toContain('Viewed 0 of 3 pages.');

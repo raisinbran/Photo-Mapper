@@ -215,6 +215,27 @@ impl Draft {
         Ok(())
     }
 
+    /// Reads the pictures of the highlighted photos that some page shows, for the pages to draw.
+    pub fn set_highlights(&mut self, picture: impl Fn(i64) -> Option<Jpeg>) {
+        let on_pages: HashSet<i64> = self.photo_ids().into_iter().collect();
+        let wanted: Vec<i64> = self
+            .scenes
+            .iter()
+            .flat_map(|s| s.items.highlights.iter().copied())
+            .filter(|id| on_pages.contains(id))
+            .collect::<HashSet<i64>>()
+            .into_iter()
+            .collect();
+        let pictures: HashMap<i64, Jpeg> = wanted
+            .into_iter()
+            .filter_map(|id| picture(id).map(|j| (id, j)))
+            .collect();
+        let pictures = std::sync::Arc::new(pictures);
+        for scene in &mut self.scenes {
+            scene.items.highlight_pictures = Some(pictures.clone());
+        }
+    }
+
     /// Draws every page into one file.
     pub fn render(self) -> Result<Prepared, String> {
         self.render_with(&Meter::silent())
@@ -992,6 +1013,72 @@ pub(crate) mod tests {
             .collect();
         let refused = draft.set_photo_pages(taken, |_| panic!("no picture is read"));
         assert!(refused.unwrap_err().contains("Photo pages off"));
+    }
+
+    #[test]
+    fn highlighted_photos_are_drawn_large_as_pins_or_as_cards() {
+        use super::super::{HighlightStyle, MapSide};
+        let dir = Scratch::new("job-highlights");
+        let (s, ids, drawing) = library(&dir);
+        let mut draft = draft(&s, &request(&s, &ids[..2], drawing)).unwrap();
+        let jpeg = Jpeg::from_bytes(
+            super::super::imagery::encode(&image::RgbImage::new(32, 24))
+                .unwrap()
+                .bytes,
+        )
+        .unwrap();
+        let first = draft.photo_ids()[0];
+        for (style, side) in [
+            (HighlightStyle::Pins, MapSide::Right),
+            (HighlightStyle::Cards, MapSide::Left),
+            (HighlightStyle::Cards, MapSide::Top),
+        ] {
+            for scene in &mut draft.scenes {
+                scene.items.highlights = vec![first];
+                scene.items.highlight_style = style;
+                scene.items.highlight_side = side;
+                // The photo stands inside the fixture's outline, so any line to it crosses the
+                // outline; with the rule off nothing is counted as covered.
+                scene.items.keep_clear = false;
+            }
+            draft.set_highlights(|_| Some(jpeg.clone()));
+            let made = draft.clone().render().unwrap();
+            assert_eq!(
+                made.summaries[0].highlights_covering, 0,
+                "{style:?} {side:?}"
+            );
+            let svg = crate::print::preview::preview_page(&made.pdf, 0)
+                .unwrap()
+                .svg;
+            assert_eq!(svg.matches("<image ").count(), 1, "{style:?} {side:?}");
+            assert_eq!(made.summaries[0].highlight_frames.len(), 1);
+            if let Ok(out) = std::env::var("HIGHLIGHT_SAMPLE") {
+                std::fs::write(format!("{out}-{style:?}-{side:?}.pdf"), &made.pdf).unwrap();
+            }
+        }
+        // With the rule on, the line from a frame to a photo inside an outline crosses it, and
+        // the summary says so.
+        for scene in &mut draft.scenes {
+            scene.items.keep_clear = true;
+            scene.items.highlight_style = HighlightStyle::Cards;
+        }
+        let made = draft.clone().render().unwrap();
+        assert_eq!(made.summaries[0].highlights_covering, 1);
+        // Dragged to a place, it stays there: the frame's centre is the share asked for.
+        for scene in &mut draft.scenes {
+            scene.items.highlight_style = HighlightStyle::Pins;
+            scene.items.highlight_spots = vec![super::super::HighlightSpot {
+                id: first,
+                style: None,
+                at: Some([0.25, 0.75]),
+            }];
+        }
+        let made = draft.clone().render().unwrap();
+        let frame = &made.summaries[0].highlight_frames[0];
+        let map = made.summaries[0].map_box;
+        assert!(frame.by_hand);
+        assert!((frame.rect[0] + frame.rect[2] / 2.0 - (map[0] + 0.25 * map[2])).abs() < 0.5);
+        assert!((frame.rect[1] + frame.rect[3] / 2.0 - (map[1] + 0.25 * map[3])).abs() < 0.5);
     }
 
     #[test]

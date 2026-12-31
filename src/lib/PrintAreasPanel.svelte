@@ -1,8 +1,10 @@
 <script lang="ts">
   import Counted from './Counted.svelte';
   import { onMount, type Snippet, untrack } from 'svelte';
-  import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type SetView, type PublishRequest } from './api';
+  import { api, type Extent, type Margin, type Paper, type PrintArea, type PrintPreview, type PrintRequest, type PrintSaved, type PrintSet, type PrintSummary, type SetView, type PublishRequest } from './api';
   import AreaOverlay from './AreaOverlay.svelte';
+  import HighlightHandles from './HighlightHandles.svelte';
+  import { moveSpot, resetSpot } from './highlightSpots';
   import { metricPaper } from './paper';
   import { halfTurn,
     buildPublishRequest,
@@ -59,6 +61,7 @@
     tools,
     extra,
     pinSize = 1,
+    names,
     onpinsize,
   }: {
     host: AreaHost | null;
@@ -101,6 +104,8 @@
     extra?: Snippet;
     /** The pins' size, shared with the Map page. */
     pinSize?: number;
+    /** The photos' names, for the highlights' list. */
+    names?: Map<number, string>;
     onpinsize?: (size: number) => void;
   } = $props();
 
@@ -152,7 +157,8 @@
   let previewAreas = $state.raw<PrintArea[]>([]);
   let previewKey = $state(false);
   let pageIndex = $state(0);
-  let pageSvg = $state<{ svg: string; widthPt: number; heightPt: number } | null>(null);
+  let pageSvg = $state<{ svg: string; widthPt: number; heightPt: number; summary: PrintSummary } | null>(null);
+  let pageImg = $state<HTMLImageElement | null>(null);
   let seen = $state(new Set<number>());
   let imageUrl = $state<string | null>(null);
   let image = $state<PreviewImage>('loading');
@@ -432,7 +438,7 @@
       dropThumbs();
       pageIndex = 0;
       seen = new Set();
-      pageSvg = { svg: p.svg, widthPt: p.widthPt, heightPt: p.heightPt };
+      pageSvg = { svg: p.svg, widthPt: p.widthPt, heightPt: p.heightPt, summary: p.summary };
       stage = 'preview';
     } catch (e) {
       const refusal = `${e}`;
@@ -714,7 +720,7 @@
           </div>
         {/if}
         <ImageryOption {picker} {map} bind:use={imagery} />
-        <PageItemsFields bind:items {pinSize} {onpinsize} />
+        <PageItemsFields bind:items {pinSize} {onpinsize} {names} />
         {#if why}<p class="muted">{why}</p>{/if}
       </fieldset>
     {/if}
@@ -767,6 +773,7 @@
         {#key imageUrl}
           {#if imageUrl}
             <img
+              bind:this={pageImg}
               class="page"
               class:hidden={image === 'failed'}
               src={imageUrl}
@@ -779,6 +786,18 @@
             />
           {/if}
         {/key}
+        {#if stage === 'preview' && imageUrl && image !== 'failed' && pageSvg.summary.highlightFrames?.length}
+          <HighlightHandles
+            img={pageImg}
+            frames={pageSvg.summary.highlightFrames}
+            mapBox={pageSvg.summary.mapBox}
+            widthPt={pageSvg.widthPt}
+            heightPt={pageSvg.heightPt}
+            {names}
+            onmove={(id, at) => (items.highlightSpots = moveSpot(items.highlightSpots, id, at))}
+            onreset={(id) => (items.highlightSpots = resetSpot(items.highlightSpots, id))}
+          />
+        {/if}
         <div class="row">
           <button class="btn" onclick={() => showPage(pageIndex - 1)} disabled={working || pageIndex === 0}>Previous</button>
           <p class="center" aria-live="polite">

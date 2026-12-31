@@ -223,6 +223,8 @@ impl PhotoPages {
                     paths: 0,
                     map_box: [m, m, w - 2.0 * m, h - 2.0 * m],
                     scale_bar_m: 0.0,
+                    highlights_covering: 0,
+                    highlight_frames: Vec::new(),
                 };
                 ((w, h), c, summary)
             })
