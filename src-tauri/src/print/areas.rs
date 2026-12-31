@@ -891,6 +891,45 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_project_delete_changes_no_set() {
+        let snapshot = |s: &Store| -> Vec<(i64, String, Option<i64>)> {
+            s.print_sets()
+                .unwrap()
+                .into_iter()
+                .map(|x| (x.id, x.name, x.project))
+                .collect()
+        };
+        for trigger in [
+            // A later set's change fails.
+            "CREATE TRIGGER t BEFORE UPDATE ON print_set WHEN NEW.name = 'Final (3)'
+                 BEGIN SELECT RAISE(ABORT, 'no'); END",
+            // The project's own delete fails.
+            "CREATE TRIGGER t BEFORE DELETE ON photo_group BEGIN SELECT RAISE(ABORT, 'no'); END",
+        ] {
+            let dir = Scratch::new("areas-delete-fails");
+            let s = store(&dir);
+            let p = s
+                .create_group(crate::organize::GroupKind::Project, "P")
+                .unwrap()
+                .id;
+            s.create_print_set("Plan", Some(p)).unwrap();
+            s.create_print_set("Final", Some(p)).unwrap();
+            s.create_print_set("Final", None).unwrap();
+            s.create_print_set("Final (2)", None).unwrap();
+            let before = snapshot(&s);
+            s.conn().execute_batch(trigger).unwrap();
+            assert!(s
+                .delete_group(crate::organize::GroupKind::Project, p)
+                .is_err());
+            assert_eq!(snapshot(&s), before, "no set was renamed or detached");
+            assert!(
+                s.groups().unwrap().iter().any(|g| g.id == p),
+                "the project stays"
+            );
+        }
+    }
+
+    #[test]
     fn sets_are_named_once_whatever_the_case_and_stay_apart() {
         let dir = Scratch::new("areas-sets");
         let mut s = store(&dir);

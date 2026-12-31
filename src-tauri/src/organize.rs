@@ -163,16 +163,19 @@ impl Store {
 
     /// Removes the group and its links. Its photos stay in the library.
     pub fn delete_group(&self, kind: GroupKind, id: i64) -> Result<()> {
+        // The renames of a project's sets and the delete stand or fall together.
+        let tx = self.conn().unchecked_transaction()?;
         if kind == GroupKind::Project {
             self.free_set_names_for(id)?;
         }
-        let changed = self.conn().execute(
+        let changed = tx.execute(
             "DELETE FROM photo_group WHERE id = ?1 AND kind = ?2",
             params![id, kind.as_str()],
         )?;
         if changed == 0 {
             return Err(StoreError::UnknownId(id));
         }
+        tx.commit()?;
         Ok(())
     }
 
