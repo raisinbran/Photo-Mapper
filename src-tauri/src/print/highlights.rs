@@ -59,30 +59,56 @@ impl Obstacles {
     }
 
     /// What the line joining a frame to its photo's spot covers: a large number for each item and
-    /// one for each drawing line it crosses, touches or runs along.
+    /// one for each drawing line it crosses, touches or runs along, along its whole length. A line
+    /// that passes within the clearance of the spot itself is left out, since a photo that lies on
+    /// a drawn line is touched there whatever is done.
     fn connector_cost(&self, frame_end: [f64; 2], tip: [f64; 2]) -> usize {
-        // The last few points at the spot are left out: a photo that lies on a drawn line or
-        // point is touched there whatever is done.
-        let (dx, dy) = (frame_end[0] - tip[0], frame_end[1] - tip[1]);
-        let len = dx.hypot(dy);
-        let start = if len > 2.0 * SPOT_REACH {
-            [
-                tip[0] + dx / len * SPOT_REACH,
-                tip[1] + dy / len * SPOT_REACH,
-            ]
-        } else {
-            tip
+        CROWDED
+            * self
+                .rects
+                .iter()
+                .filter(|r| segment_in_rect(frame_end, tip, r))
+                .count()
+            + self
+                .segments
+                .iter()
+                .filter(|s| {
+                    point_to_segment(tip, s.0, s.1) > LINE_CLEARANCE
+                        && crosses(frame_end, tip, s.0, s.1)
+                })
+                .count()
+    }
+
+    /// The same for a pin's pointer, which is painted as a filled triangle from the spot to a base
+    /// as wide as the pointer is long: any item or line it touches, apart from lines at the spot.
+    fn tail_cost(&self, tri: [[f64; 2]; 3], tip: [f64; 2]) -> usize {
+        let edges = [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])];
+        let inside = |p: [f64; 2]| {
+            let side = |a: [f64; 2], b: [f64; 2]| {
+                (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+            };
+            let (d0, d1, d2) = (
+                side(tri[0], tri[1]),
+                side(tri[1], tri[2]),
+                side(tri[2], tri[0]),
+            );
+            !((d0 < 0.0 || d1 < 0.0 || d2 < 0.0) && (d0 > 0.0 || d1 > 0.0 || d2 > 0.0))
         };
         CROWDED
             * self
                 .rects
                 .iter()
-                .filter(|r| segment_in_rect(frame_end, start, r))
+                .filter(|r| edges.iter().any(|e| segment_in_rect(e.0, e.1, r)))
                 .count()
             + self
                 .segments
                 .iter()
-                .filter(|s| crosses(frame_end, start, s.0, s.1))
+                .filter(|s| {
+                    point_to_segment(tip, s.0, s.1) > LINE_CLEARANCE
+                        && (inside(s.0)
+                            || inside(s.1)
+                            || edges.iter().any(|e| crosses(e.0, e.1, s.0, s.1)))
+                })
                 .count()
     }
 
@@ -203,8 +229,6 @@ pub struct Frame {
 }
 
 const CROWDED: usize = 1000;
-/// How far from its spot a line to a photo is left out of the count, in points.
-const SPOT_REACH: f64 = 3.0;
 /// A frame lying over a line weighs more than the thin line to a photo's spot crossing one.
 const FRAME_LINE: usize = 8;
 
@@ -229,6 +253,14 @@ fn pin_side(map: [f64; 4], base: f64) -> f64 {
 /// line, and a large number for lying over another highlight.
 fn cost(obstacles: &Obstacles, placed: &[Placed], r: &Rect) -> usize {
     obstacles.cost(r) + CROWDED * placed.iter().filter(|p| p.frame.overlaps(r)).count()
+}
+
+/// The corners of the pointer a pin is painted with, as `pins::shape` draws it.
+fn pin_tail(r: &Rect, tip: [f64; 2], tail: f64) -> [[f64; 2]; 3] {
+    let base = tip[1] + tail + tail.signum();
+    let half = tail.abs() + 1.0;
+    let middle = tip[0].clamp(r.x + half, (r.x + r.w - half).max(r.x + half));
+    [tip, [middle - half, base], [middle + half, base]]
 }
 
 /// The large pin for one spot: above it or below, slid sideways and on a longer pointer if need
@@ -261,8 +293,9 @@ fn pin_for(
                 // The pointer runs from the spot to the frame's near edge middle. It is thin, so it
                 // may cross a line (a spot inside an outline must), but that counts against the
                 // place, and a place where it does is reported as covering.
-                let edge = [x + side / 2.0, if above { y } else { y + side }];
-                let c = cost(obstacles, placed, &frame) + obstacles.connector_cost(edge, tip);
+                let signed = if above { t } else { -t };
+                let c = cost(obstacles, placed, &frame)
+                    + obstacles.tail_cost(pin_tail(&frame, tip, signed), tip);
                 let here = Placed {
                     id: want.id,
                     tip,
@@ -346,9 +379,53 @@ fn card_for(
     };
     let tip = want.tip;
     let wanted = if vertical { tip[1] } else { tip[0] } - card / 2.0;
-    let mut best: Option<(usize, f64, f64)> = None;
+    // Every cost that depends on the card's own place changes only where the card begins or stops
+    // touching something, so those places are tried as well as the steady steps: a clear gap that
+    // is narrower than a step cannot be skipped.
+    let mut stops: Vec<f64> = Vec::new();
     let mut a = along_lo;
     while a <= along_hi + 0.01 {
+        stops.push(a);
+        a += 6.0;
+    }
+    let band = {
+        let r = rect(along_lo);
+        if vertical {
+            (r.x - LINE_CLEARANCE, r.x + r.w + LINE_CLEARANCE)
+        } else {
+            (r.y - LINE_CLEARANCE, r.y + r.h + LINE_CLEARANCE)
+        }
+    };
+    let mut edges: Vec<(f64, f64)> = Vec::new();
+    for o in &obstacles.rects {
+        edges.push(if vertical {
+            (o.y, o.y + o.h)
+        } else {
+            (o.x, o.x + o.w)
+        });
+    }
+    for p in placed {
+        edges.push(if vertical {
+            (p.frame.y - GAP, p.frame.y + p.frame.h + GAP)
+        } else {
+            (p.frame.x - GAP, p.frame.x + p.frame.w + GAP)
+        });
+    }
+    for s in &obstacles.segments {
+        if let Some(span) = along_span(s.0, s.1, band, vertical) {
+            edges.push((span.0 - LINE_CLEARANCE, span.1 + LINE_CLEARANCE));
+        }
+    }
+    for (lo, hi) in edges {
+        // The card touches this from `lo - card` to `hi`: just before and just after are tried.
+        for e in [lo - card - 0.05, hi + 0.05] {
+            if e >= along_lo && e <= along_hi {
+                stops.push(e);
+            }
+        }
+    }
+    let mut best: Option<(usize, f64, f64)> = None;
+    for a in stops {
         let r = rect(a);
         let crowd = placed
             .iter()
@@ -360,7 +437,6 @@ fn card_for(
         if best.is_none_or(|b| (c, miss) < (b.0, b.1)) {
             best = Some((c, miss, a));
         }
-        a += 6.0;
     }
     let (c, _, a) = best.unwrap_or((0, 0.0, along_lo));
     Placed {
@@ -371,6 +447,32 @@ fn card_for(
         pointer: false,
         covers: c > 0,
     }
+}
+
+/// The least and greatest along-the-side coordinate of the part of a segment that lies within the
+/// band `(lo, hi)` across the side, if any.
+fn along_span(a: [f64; 2], b: [f64; 2], band: (f64, f64), vertical: bool) -> Option<(f64, f64)> {
+    let (ac, bc, aa, ba) = if vertical {
+        (a[0], b[0], a[1], b[1])
+    } else {
+        (a[1], b[1], a[0], b[0])
+    };
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    let d = bc - ac;
+    if d == 0.0 {
+        if ac < band.0 || ac > band.1 {
+            return None;
+        }
+    } else {
+        let (u, v) = ((band.0 - ac) / d, (band.1 - ac) / d);
+        t0 = t0.max(u.min(v));
+        t1 = t1.min(u.max(v));
+        if t0 > t1 {
+            return None;
+        }
+    }
+    let (p, q) = (aa + (ba - aa) * t0, aa + (ba - aa) * t1);
+    Some((p.min(q), p.max(q)))
 }
 
 fn grown(r: &Rect, by: f64) -> Rect {
@@ -633,6 +735,74 @@ mod tests {
         ));
         assert!(crosses([0.0, 0.0], [10.0, 0.0], [10.0, 0.0], [10.0, 9.0]));
         assert!(!crosses([0.0, 0.0], [10.0, 0.0], [0.0, 5.0], [10.0, 5.0]));
+    }
+
+    #[test]
+    fn the_whole_leader_and_the_whole_painted_pointer_count() {
+        // A short line crossing a card's leader 2.5 pt from the spot, which is past the clearance
+        // at the spot itself, so it is no overlap the spot makes unavoidable.
+        let near = Obstacles {
+            rects: Vec::new(),
+            segments: vec![([102.5, 190.0], [102.5, 210.0])],
+        };
+        assert!(near.connector_cost([500.0, 200.0], [100.0, 200.0]) > 0);
+        // A line through the spot itself is left out.
+        let at = Obstacles {
+            rects: Vec::new(),
+            segments: vec![([101.0, 190.0], [101.0, 210.0])],
+        };
+        assert_eq!(at.connector_cost([500.0, 200.0], [100.0, 200.0]), 0);
+        // A short line inside a pin's pointer, well off its centreline and clear of its frame.
+        let off = Obstacles {
+            rects: Vec::new(),
+            segments: vec![([303.0, 204.0], [303.0, 208.0])],
+        };
+        let tip = [300.0, 200.0];
+        let frame = Rect {
+            x: 252.0,
+            y: 212.0,
+            w: 96.0,
+            h: 96.0,
+        };
+        assert!(!off.hits(&frame));
+        assert!(off.tail_cost(pin_tail(&frame, tip, 11.5), tip) > 0);
+        let p = place(
+            MapSide::Right,
+            MAP,
+            &[want(2, tip, HighlightStyle::Pins)],
+            40.0,
+            &off,
+        );
+        assert!(
+            p[0].covers || off.tail_cost(pin_tail(&p[0].frame, tip, p[0].tail), tip) == 0,
+            "a pin whose pointer meets a line is moved or reported"
+        );
+    }
+
+    #[test]
+    fn a_card_finds_a_clear_slot_narrower_than_a_step() {
+        // Two blocks leave a gap of one point for the card's top edge, between the 6 pt steps.
+        let blocks = Obstacles {
+            rects: vec![
+                Rect {
+                    x: 504.0,
+                    y: 0.0,
+                    w: 88.0,
+                    h: 150.0,
+                },
+                Rect {
+                    x: 504.0,
+                    y: 239.5,
+                    w: 88.0,
+                    h: 100.0,
+                },
+            ],
+            segments: Vec::new(),
+        };
+        let card = want(1, [100.0, 200.0], HighlightStyle::Cards);
+        let p = place(MapSide::Right, MAP, &[card], 40.0, &blocks);
+        assert!(!p[0].covers, "the clear slot was found");
+        assert!(!blocks.hits(&p[0].frame));
     }
 
     #[test]
