@@ -608,8 +608,8 @@ mod tests {
         let pin = want(2, [300.0, 200.0], HighlightStyle::Pins);
         let p = place(MapSide::Right, MAP, &[pin], 40.0, &touching);
         assert!(
-            p[0].covers || p[0].tail < 0.0,
-            "a pointer up the line is reported"
+            p[0].tail < 0.0 && !p[0].covers,
+            "the pointer moves to the clear side"
         );
         assert!(crosses(
             [300.0, 200.0],
