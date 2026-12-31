@@ -7,6 +7,7 @@
     fitText,
     crsHintText,
     filterCrs,
+    groupCrs,
     MAX_REGION_DEG,
     parseControl,
     parseRegion,
@@ -52,6 +53,7 @@
   const pool = $derived(offeredSystems(catalog, suggestion, how, key));
   const narrowed = $derived(pool !== catalog);
   const matches = $derived(filterCrs(pool, query));
+  const groups = $derived(groupCrs(matches));
   const picked = $derived(catalog.find((c) => c.code === chosen) ?? null);
   const current = $derived(drawing.knownCrs);
   const hint = $derived(crsHintText(drawing.crsHint));
@@ -298,16 +300,27 @@
       Coordinate system
       <input
         aria-label="Search coordinate systems"
-        placeholder="Search, such as UTM 18N or 26918"
+        placeholder="Search, such as Washington North, UTM 18N or 26918"
         bind:value={query}
       />
     </label>
     {#if loadFailed}
       <p class="problem" role="alert">The list of coordinate systems could not be loaded.</p>
     {/if}
+    {#if !loadFailed && catalog.length > 0}
+      <p class="muted">
+        {matches.length} of {catalog.length} systems shown. US drawings usually use a State Plane
+        system: search for the state and zone, such as Washington North. Check which unit your survey
+        states, feet or metres.
+      </p>
+    {/if}
     <select aria-label="Coordinate system" size="6" bind:value={chosen}>
-      {#each matches.slice(0, 200) as c (c.code)}
-        <option value={c.code}>{c.code} · {c.name}</option>
+      {#each groups as g (g.label)}
+        <optgroup label={g.label}>
+          {#each g.items as c (c.code)}
+            <option value={c.code}>{c.name} · {c.code}</option>
+          {/each}
+        </optgroup>
       {/each}
     </select>
     {#if matches.length === 0 && !loadFailed}

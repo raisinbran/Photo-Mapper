@@ -497,6 +497,32 @@ export function filterCrs(list: CrsDef[], query: string): CrsDef[] {
   });
 }
 
+export type CrsGroup = { label: string; items: CrsDef[] };
+
+/**
+ * The list split into the groups a person looks in. US systems on NAD83 (the State Plane zones that
+ * US civil drawings usually use, and also national or statewide grids such as Conus Albers; the
+ * catalog has no flag that separates them, so the group does not claim to be State Plane only) come first, then UTM zones, then everything else; each group
+ * is sorted by name so "Washington North" sits with its feet and metre versions.
+ */
+export function groupCrs(list: CrsDef[]): CrsGroup[] {
+  const us: CrsDef[] = [];
+  const utm: CrsDef[] = [];
+  const other: CrsDef[] = [];
+  for (const c of list) {
+    const [w, s, e, n] = c.area;
+    if (/\bUTM zone\b/i.test(c.name)) utm.push(c);
+    else if (/^NAD83/i.test(c.name) && w >= -180 && e <= -65 && s >= 17 && n <= 72) us.push(c);
+    else other.push(c);
+  }
+  const byName = (a: CrsDef, b: CrsDef) => a.name.localeCompare(b.name, 'en', { numeric: true });
+  return [
+    { label: 'US systems (NAD83)', items: us.sort(byName) },
+    { label: 'UTM zones', items: utm.sort(byName) },
+    { label: 'Other systems', items: other.sort(byName) },
+  ].filter((g) => g.items.length > 0);
+}
+
 /** "NAD83(HARN) / Florida East (US survey feet)" is "NAD83(HARN)". */
 export function datumLabel(name: string): string {
   const i = name.indexOf(' / ');
