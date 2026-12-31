@@ -86,14 +86,35 @@ impl Obstacles {
     }
 }
 
-/// Whether the segment `a`-`b` crosses the segment `c`-`d`.
+/// The distance from point `p` to the segment `a`-`b`.
+fn point_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 == 0.0 {
+        0.0
+    } else {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+    };
+    (p[0] - (a[0] + t * dx)).hypot(p[1] - (a[1] + t * dy))
+}
+
+/// Whether the segment `a`-`b` crosses the segment `c`-`d`, touches it, runs along it or comes
+/// within `LINE_CLEARANCE` of it: any of which paints one stroke over the other.
 fn crosses(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     let side = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
         (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
     };
-    let (d1, d2) = (side(a, b, c), side(a, b, d));
-    let (d3, d4) = (side(c, d, a), side(c, d, b));
-    d1 * d2 < 0.0 && d3 * d4 < 0.0
+    if side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0 {
+        return true;
+    }
+    [
+        point_to_segment(a, c, d),
+        point_to_segment(b, c, d),
+        point_to_segment(c, a, b),
+        point_to_segment(d, a, b),
+    ]
+    .into_iter()
+    .any(|d| d <= LINE_CLEARANCE)
 }
 
 /// Whether the segment touches the rectangle grown by the line clearance.
@@ -563,6 +584,41 @@ mod tests {
         let pin = want(3, [296.0, 200.0], HighlightStyle::Pins);
         let p = place(MapSide::Right, MAP, &[pin], 40.0, &wall);
         assert!(!p[0].covers || !wall.hits(&p[0].frame));
+    }
+
+    #[test]
+    fn a_connector_lying_along_or_touching_a_line_counts_too() {
+        // A horizontal line at the spot's own level: the card's line to the spot runs along it.
+        let along = Obstacles {
+            rects: Vec::new(),
+            segments: vec![([0.0, 200.0], [600.0, 200.0])],
+        };
+        let card = want(1, [100.0, 200.0], HighlightStyle::Cards);
+        let placed = place(MapSide::Right, MAP, &[card], 40.0, &along);
+        assert!(!along.hits(&placed[0].frame));
+        let frame = placed[0].frame;
+        // The frame only stays on that level if it is clear, and then its line is along the line.
+        let on_level = frame.y <= 200.0 && 200.0 <= frame.y + frame.h;
+        assert!(!on_level || placed[0].covers);
+        // A line ending exactly on the spot, vertical, with a pin pointing up at it.
+        let touching = Obstacles {
+            rects: Vec::new(),
+            segments: vec![([300.0, 200.0], [300.0, 380.0])],
+        };
+        let pin = want(2, [300.0, 200.0], HighlightStyle::Pins);
+        let p = place(MapSide::Right, MAP, &[pin], 40.0, &touching);
+        assert!(
+            p[0].covers || p[0].tail < 0.0,
+            "a pointer up the line is reported"
+        );
+        assert!(crosses(
+            [300.0, 200.0],
+            [300.0, 250.0],
+            [300.0, 210.0],
+            [300.0, 380.0]
+        ));
+        assert!(crosses([0.0, 0.0], [10.0, 0.0], [10.0, 0.0], [10.0, 9.0]));
+        assert!(!crosses([0.0, 0.0], [10.0, 0.0], [0.0, 5.0], [10.0, 5.0]));
     }
 
     #[test]
