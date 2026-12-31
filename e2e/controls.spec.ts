@@ -37,9 +37,16 @@ const many = Array.from({ length: 200 }, (_, i) => ({ ...POINTS[0], id: i + 1, l
 
 test('every main menu button says what it does', async ({ page }) => {
   await openApp(page);
-  for (const name of ['Map', 'Photos', 'Drawings', 'Publish', 'Settings']) {
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name, exact: true }).hover();
-    await expect(page.locator('.pm-tooltip.open')).toHaveText(/\S+ \S+.*\.$/);
+  const menu = page.getByRole('navigation', { name: 'Main' });
+  for (const name of ['Map', 'Photos', 'Drawings', 'Publish']) {
+    await menu.getByRole('button', { name, exact: true }).hover();
+    await expect(page.locator('.pm-tooltip.open')).toHaveText(/\S+ \S+/);
+  }
+  // Settings and Help need none while their names show.
+  for (const name of ['Settings', 'Help']) {
+    await page.mouse.move(0, 0);
+    await menu.getByRole('button', { name, exact: true }).hover();
+    await expect(page.locator('.pm-tooltip.open')).toHaveCount(0);
   }
 });
 

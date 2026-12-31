@@ -86,6 +86,9 @@ pub struct SavedItems {
     /// Sets saved before pictures existed show them, as a new set does.
     #[serde(default = "yes")]
     pub pictures: bool,
+    /// Sets saved before photo pages existed have none.
+    #[serde(default)]
+    pub photo_pages: bool,
 }
 
 fn yes() -> bool {

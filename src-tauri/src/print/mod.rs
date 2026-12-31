@@ -16,6 +16,7 @@ pub mod job;
 pub mod logo;
 mod paper;
 mod pdf;
+mod photopages;
 mod pins;
 pub mod preview;
 pub mod progress;
@@ -27,6 +28,7 @@ pub use items::{Corner, Day, Items, LogoSize, Notes, PageItems, Places, Side, Sl
 pub use paper::Paper;
 pub use pdf::Jpeg;
 use pdf::{encodable, fit_text, text_width, Canvas};
+pub use photopages::{Entry as PhotoEntry, PhotoPages};
 pub use pins::Picture;
 use pins::MAX_PINS;
 use serde::{Deserialize, Serialize};
@@ -1439,6 +1441,18 @@ where
     I: IntoIterator,
     I::Item: std::borrow::Borrow<Scene>,
 {
+    render_pages_and(scenes, None)
+}
+
+/// As `render_pages`, with the photo pages after the maps.
+pub fn render_pages_and<I>(
+    scenes: I,
+    photo_pages: Option<&PhotoPages>,
+) -> Result<(Vec<u8>, Vec<Summary>), PrintError>
+where
+    I: IntoIterator,
+    I::Item: std::borrow::Borrow<Scene>,
+{
     let mut pages = Vec::new();
     let mut summaries = Vec::new();
     let mut bytes = 0usize;
@@ -1462,6 +1476,19 @@ where
     }
     if pages.is_empty() {
         return Err(invalid("there is no page to make"));
+    }
+    for (size, canvas, summary) in photo_pages.map(PhotoPages::compose).unwrap_or_default() {
+        if pages.len() == MAX_PAGES {
+            return Err(invalid(format!(
+                "a file can hold at most {MAX_PAGES} pages, photo pages included"
+            )));
+        }
+        bytes = bytes.saturating_add(canvas.byte_len());
+        if bytes > MAX_DOCUMENT_BYTES {
+            return Err(invalid("the photo pages hold too much to save in one file"));
+        }
+        pages.push((size, canvas));
+        summaries.push(summary);
     }
     Ok((pdf::document_pages(&pages), summaries))
 }
@@ -1550,7 +1577,17 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
     // Dots lie under the pins (owner, 2026-12-30: "Red dots should NOT appear on top of pins");
     // each pin's own spot is marked again where no pin's picture is over it.
     draw_markers(&mut c, &points);
-    if let Some(pictures) = pictures {
+    if let Some(numbers) = scene
+        .items
+        .numbers
+        .as_ref()
+        .filter(|_| !scene.items.plain_dots)
+    {
+        let dots: Vec<(i64, [f64; 2])> = shown.iter().copied().zip(points.clone()).collect();
+        let unit = photopages::unit(scene.items.pin_size);
+        let laid = photopages::lay(&dots, unit);
+        photopages::draw(&mut c, v.map_box, &laid, numbers, unit);
+    } else if let Some(pictures) = pictures {
         let dots: Vec<(i64, [f64; 2])> = shown.iter().copied().zip(points.clone()).collect();
         let side = pins::side(scene.items.pin_size);
         let laid = pins::lay(&dots, pictures, side);
