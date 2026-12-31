@@ -165,7 +165,7 @@ describe('print text', () => {
     svg: '<svg/>',
     widthPt: 792,
     heightPt: 612,
-    summary: { photos, paths, mapBox: [0, 0, 1, 1], scaleBarM: 100 },
+    summary: { photos, paths, mapBox: [0, 0, 1, 1], scaleBarM: 100, highlightsCovering: 0, highlightFrames: [] },
     suggestedName: 'Photo map.pdf',
     bytes: 2048,
     pages: 1,

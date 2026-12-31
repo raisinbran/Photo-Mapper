@@ -53,9 +53,19 @@ pub(super) struct Obstacles {
 }
 
 impl Obstacles {
+    #[cfg(test)]
     fn hits(&self, r: &Rect) -> bool {
-        self.rects.iter().any(|o| o.overlaps(r))
-            || self.segments.iter().any(|s| segment_in_rect(s.0, s.1, r))
+        self.cost(r) > 0
+    }
+
+    /// A large number for each item the frame covers and one for each line.
+    fn cost(&self, r: &Rect) -> usize {
+        CROWDED * self.rects.iter().filter(|o| o.overlaps(r)).count()
+            + self
+                .segments
+                .iter()
+                .filter(|s| segment_in_rect(s.0, s.1, r))
+                .count()
     }
 }
 
@@ -95,18 +105,55 @@ fn segment_in_rect(a: [f64; 2], b: [f64; 2], r: &Rect) -> bool {
     t0 <= t1
 }
 
+/// What the person asked for one highlighted photo.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Want {
+    pub id: i64,
+    /// The photo's spot on the page.
+    pub tip: [f64; 2],
+    /// Big pin or card.
+    pub style: HighlightStyle,
+    /// Where the person dragged it to, as the centre of its frame on the page; it stays there.
+    pub at: Option<[f64; 2]>,
+}
+
 /// Where one highlight goes.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Placed {
     pub id: i64,
     pub tip: [f64; 2],
     pub frame: Rect,
-    /// A pin's pointer height, negative when it points up; zero for a card.
+    /// A pin's pointer height, negative when it points up; zero where a line joins it instead.
     pub tail: f64,
+    /// Whether it is drawn as a pin with a pointer, rather than a card with a line.
+    pub pointer: bool,
+    /// Whether the best place found still covers a line or other item. A highlight the person
+    /// placed is never counted: where they put it is their choice.
+    pub covers: bool,
 }
+
+/// A highlight's frame on the page, for the window to put a handle over it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Frame {
+    pub id: i64,
+    /// The frame's left, bottom, width and height in points, from the page's bottom left.
+    pub rect: [f64; 4],
+    /// Whether the person placed it by hand.
+    pub by_hand: bool,
+}
+
+const CROWDED: usize = 1000;
 
 fn inside(map: [f64; 4], r: &Rect) -> bool {
     r.x >= map[0] && r.y >= map[1] && r.x + r.w <= map[0] + map[2] && r.y + r.h <= map[1] + map[3]
+}
+
+fn keep_inside(map: [f64; 4], r: Rect) -> Rect {
+    Rect {
+        x: r.x.min(map[0] + map[2] - r.w).max(map[0]),
+        y: r.y.min(map[1] + map[3] - r.h).max(map[1]),
+        ..r
+    }
 }
 
 /// The pin's frame side for the window's pin size, limited to a share of the map.
@@ -114,83 +161,116 @@ fn pin_side(map: [f64; 4], base: f64) -> f64 {
     (base * PIN_GROWTH).min(map[2].min(map[3]) * 0.3).max(base)
 }
 
-/// Puts a large pin for each spot: above it or below, slid sideways and on a longer pointer if
-/// need be, at the first place that is clear. Spots that fit nowhere come back as unplaced.
-fn place_pins(
+/// How much of what must stay clear the frame covers: a large number for each item, one for each
+/// line, and a large number for lying over another highlight.
+fn cost(obstacles: &Obstacles, placed: &[Placed], r: &Rect) -> usize {
+    obstacles.cost(r) + CROWDED * placed.iter().filter(|p| p.frame.overlaps(r)).count()
+}
+
+/// The large pin for one spot: above it or below, slid sideways and on a longer pointer if need
+/// be, at the first place that is clear, else where least is covered.
+fn pin_for(
     map: [f64; 4],
-    spots: &[(i64, [f64; 2])],
-    base: f64,
+    want: &Want,
+    side: f64,
     obstacles: &Obstacles,
-) -> (Vec<Placed>, Vec<i64>) {
-    let side = pin_side(map, base);
+    placed: &[Placed],
+) -> Placed {
+    let tip = want.tip;
     let tail = side * TAIL;
-    let mut placed: Vec<Placed> = Vec::new();
-    let mut unplaced = Vec::new();
-    for &(id, tip) in spots {
-        let mut found = None;
-        'search: for reach in [1.0, 2.5, 4.5] {
-            for above in [true, false] {
-                for shift in [0.0, -0.3, 0.3, -0.6, 0.6] {
-                    let t = tail * reach;
-                    let x = tip[0] - side / 2.0 + shift * side;
-                    let y = if above { tip[1] + t } else { tip[1] - t - side };
-                    let frame = Rect {
-                        x,
-                        y,
-                        w: side,
-                        h: side,
-                    };
-                    // The pointer, as the box from the spot to the frame's near edge. It is thin, so it may
-                    // cross a line (a spot inside an outline must), but not a scale bar or a credit.
-                    let (py0, py1) = if above {
-                        (tip[1], y)
-                    } else {
-                        (y + side, tip[1])
-                    };
-                    let pointer = Rect {
-                        x: tip[0].min(x + side / 2.0) - 1.0,
-                        y: py0,
-                        w: (tip[0] - (x + side / 2.0)).abs() + 2.0,
-                        h: (py1 - py0).max(0.0),
-                    };
-                    let ok = inside(map, &frame)
-                        && !obstacles.hits(&frame)
-                        && !obstacles.rects.iter().any(|o| o.overlaps(&pointer))
-                        && !placed.iter().any(|p| p.frame.overlaps(&frame));
-                    if ok {
-                        found = Some(Placed {
-                            id,
-                            tip,
-                            frame,
-                            tail: if above { t } else { -t },
-                        });
-                        break 'search;
-                    }
+    let mut best: Option<(usize, Placed)> = None;
+    for reach in [1.0, 2.5, 4.5] {
+        for above in [true, false] {
+            for shift in [0.0, -0.3, 0.3, -0.6, 0.6] {
+                let t = tail * reach;
+                let x = tip[0] - side / 2.0 + shift * side;
+                let y = if above { tip[1] + t } else { tip[1] - t - side };
+                let frame = Rect {
+                    x,
+                    y,
+                    w: side,
+                    h: side,
+                };
+                if !inside(map, &frame) {
+                    continue;
+                }
+                // The pointer, as the box from the spot to the frame's near edge. It is thin, so
+                // it may cross a line (a spot inside an outline must), but not a scale bar.
+                let (py0, py1) = if above {
+                    (tip[1], y)
+                } else {
+                    (y + side, tip[1])
+                };
+                let pointer = Rect {
+                    x: tip[0].min(x + side / 2.0) - 1.0,
+                    y: py0,
+                    w: (tip[0] - (x + side / 2.0)).abs() + 2.0,
+                    h: (py1 - py0).max(0.0),
+                };
+                let c = cost(obstacles, placed, &frame)
+                    + CROWDED
+                        * obstacles
+                            .rects
+                            .iter()
+                            .filter(|o| o.overlaps(&pointer))
+                            .count();
+                let here = Placed {
+                    id: want.id,
+                    tip,
+                    frame,
+                    tail: if above { t } else { -t },
+                    pointer: true,
+                    covers: c > 0,
+                };
+                if c == 0 {
+                    return here;
+                }
+                if best.as_ref().is_none_or(|b| c < b.0) {
+                    best = Some((c, here));
                 }
             }
         }
-        match found {
-            Some(p) => placed.push(p),
-            None => unplaced.push(id),
-        }
     }
-    (placed, unplaced)
+    best.map(|b| b.1).unwrap_or_else(|| {
+        let frame = keep_inside(
+            map,
+            Rect {
+                x: tip[0] - side / 2.0,
+                y: tip[1] + tail,
+                w: side,
+                h: side,
+            },
+        );
+        Placed {
+            id: want.id,
+            tip,
+            frame,
+            tail: 0.0,
+            pointer: false,
+            covers: cost(obstacles, placed, &frame) > 0,
+        }
+    })
 }
 
-/// Puts a card for each spot along `side` of the map, as near the spot's own level as is clear.
-fn place_cards(
+/// The card for one spot along `side` of the map, as near the spot's own level as is clear, else
+/// where least is covered.
+fn card_for(
     map: [f64; 4],
     side: MapSide,
-    spots: &[(i64, [f64; 2])],
+    want: &Want,
     base: f64,
     obstacles: &Obstacles,
-) -> (Vec<Placed>, Vec<i64>) {
-    let card = (map[2].min(map[3]) * 0.22).clamp(70.0, 140.0).max(base);
+    placed: &[Placed],
+) -> Placed {
+    let card = (map[2].min(map[3]) * 0.22)
+        .clamp(70.0, 140.0)
+        .max(base)
+        .min(map[2].min(map[3]));
     let vertical = matches!(side, MapSide::Left | MapSide::Right);
     let (along_lo, along_hi) = if vertical {
-        (map[1] + EDGE, map[1] + map[3] - EDGE - card)
+        (map[1] + EDGE, (map[1] + map[3] - EDGE - card).max(map[1]))
     } else {
-        (map[0] + EDGE, map[0] + map[2] - EDGE - card)
+        (map[0] + EDGE, (map[0] + map[2] - EDGE - card).max(map[0]))
     };
     let across = match side {
         MapSide::Left => map[0] + EDGE,
@@ -215,34 +295,32 @@ fn place_cards(
             }
         }
     };
-    let mut placed: Vec<Placed> = Vec::new();
-    let mut unplaced = Vec::new();
-    for &(id, tip) in spots {
-        let want = if vertical { tip[1] } else { tip[0] } - card / 2.0;
-        let mut best: Option<(f64, f64)> = None;
-        let mut a = along_lo;
-        while a <= along_hi + 0.01 {
-            let r = rect(a);
-            let apart = placed.iter().all(|p| !grown(&p.frame, GAP).overlaps(&r));
-            if apart && !obstacles.hits(&r) {
-                let miss = (a - want).abs();
-                if best.is_none_or(|b| miss < b.0) {
-                    best = Some((miss, a));
-                }
-            }
-            a += 6.0;
+    let tip = want.tip;
+    let wanted = if vertical { tip[1] } else { tip[0] } - card / 2.0;
+    let mut best: Option<(usize, f64, f64)> = None;
+    let mut a = along_lo;
+    while a <= along_hi + 0.01 {
+        let r = rect(a);
+        let crowd = placed
+            .iter()
+            .filter(|p| grown(&p.frame, GAP).overlaps(&r))
+            .count();
+        let c = obstacles.cost(&r) + CROWDED * crowd;
+        let miss = (a - wanted).abs();
+        if best.is_none_or(|b| (c, miss) < (b.0, b.1)) {
+            best = Some((c, miss, a));
         }
-        match best {
-            Some((_, a)) => placed.push(Placed {
-                id,
-                tip,
-                frame: rect(a),
-                tail: 0.0,
-            }),
-            None => unplaced.push(id),
-        }
+        a += 6.0;
     }
-    (placed, unplaced)
+    let (c, _, a) = best.unwrap_or((0, 0.0, along_lo));
+    Placed {
+        id: want.id,
+        tip,
+        frame: keep_inside(map, rect(a)),
+        tail: 0.0,
+        pointer: false,
+        covers: c > 0,
+    }
 }
 
 fn grown(r: &Rect, by: f64) -> Rect {
@@ -254,20 +332,53 @@ fn grown(r: &Rect, by: f64) -> Rect {
     }
 }
 
-/// Places every highlight the style asks for: those that fit, and the ids of those that do not.
+/// Places every highlight. Those the person dragged keep exactly where they were put; the rest go
+/// where they cover nothing that must stay clear, or where they cover least. Every highlight is
+/// placed, and those that still cover something are marked so the window can say so.
 pub(super) fn place(
-    style: HighlightStyle,
     side: MapSide,
     map: [f64; 4],
-    spots: &[(i64, [f64; 2])],
+    wants: &[Want],
     base: f64,
     obstacles: &Obstacles,
-) -> (Vec<Placed>, Vec<i64>) {
-    match style {
-        HighlightStyle::Off => (Vec::new(), Vec::new()),
-        HighlightStyle::Pins => place_pins(map, spots, base, obstacles),
-        HighlightStyle::Cards => place_cards(map, side, spots, base, obstacles),
+) -> Vec<Placed> {
+    let pin_size = pin_side(map, base);
+    let card_size = (map[2].min(map[3]) * 0.22).clamp(70.0, 140.0).max(base);
+    let mut placed: Vec<Placed> = Vec::new();
+    for w in wants.iter().filter(|w| w.at.is_some()) {
+        let at = w.at.unwrap_or(w.tip);
+        let size = if w.style == HighlightStyle::Cards {
+            card_size
+        } else {
+            pin_size
+        };
+        let frame = keep_inside(
+            map,
+            Rect {
+                x: at[0] - size / 2.0,
+                y: at[1] - size / 2.0,
+                w: size,
+                h: size,
+            },
+        );
+        placed.push(Placed {
+            id: w.id,
+            tip: w.tip,
+            frame,
+            tail: 0.0,
+            pointer: false,
+            covers: false,
+        });
     }
+    for w in wants.iter().filter(|w| w.at.is_none()) {
+        let one = if w.style == HighlightStyle::Cards {
+            card_for(map, side, w, base, obstacles, &placed)
+        } else {
+            pin_for(map, w, pin_size, obstacles, &placed)
+        };
+        placed.push(one);
+    }
+    placed
 }
 
 fn picture(c: &mut Canvas, jpeg: Option<&Jpeg>, r: Rect, radius: f64) {
@@ -318,7 +429,6 @@ fn badge(c: &mut Canvas, r: Rect, number: u32) {
 
 pub(super) fn draw(
     c: &mut Canvas,
-    style: HighlightStyle,
     placed: &[Placed],
     pictures: &HashMap<i64, Jpeg>,
     numbers: Option<&HashMap<i64, u32>>,
@@ -331,15 +441,15 @@ pub(super) fn draw(
             w: p.frame.w - 2.0 * pad,
             h: p.frame.h - 2.0 * pad,
         };
-        match style {
-            HighlightStyle::Pins => {
+        match p.pointer {
+            true => {
                 c.save();
                 c.see_through();
                 pins::shape(c, p.frame, p.tip, p.tail, 1.2, BLACK);
                 c.restore();
                 pins::shape(c, p.frame, p.tip, p.tail, 0.0, WHITE);
             }
-            _ => {
+            false => {
                 // A hairline from the card to the spot, with white under it so it reads on any map.
                 let from = [
                     p.tip[0].clamp(p.frame.x, p.frame.x + p.frame.w),
@@ -373,80 +483,83 @@ mod tests {
 
     const MAP: [f64; 4] = [0.0, 0.0, 600.0, 400.0];
 
-    #[test]
-    fn a_pin_goes_above_its_spot_unless_a_line_is_there_and_then_below() {
-        let spot = [(1, [300.0, 200.0])];
-        let (placed, none) = place(
-            HighlightStyle::Pins,
-            MapSide::Right,
-            MAP,
-            &spot,
-            40.0,
-            &Obstacles::default(),
-        );
-        assert!(none.is_empty());
-        assert!(placed[0].tail > 0.0, "above");
-        let line = Obstacles {
+    fn want(id: i64, tip: [f64; 2], style: HighlightStyle) -> Want {
+        Want {
+            id,
+            tip,
+            style,
+            at: None,
+        }
+    }
+
+    fn lines(ys: impl Iterator<Item = f64>) -> Obstacles {
+        Obstacles {
             rects: Vec::new(),
-            segments: vec![([250.0, 230.0], [350.0, 230.0])],
-        };
-        let (placed, none) = place(
-            HighlightStyle::Pins,
-            MapSide::Right,
-            MAP,
-            &spot,
-            40.0,
-            &line,
-        );
-        assert!(none.is_empty());
-        assert!(
-            placed[0].tail < 0.0
-                || placed[0].frame.x + placed[0].frame.w < 250.0
-                || placed[0].frame.x > 350.0
-                || placed[0].frame.y > 230.0 + LINE_CLEARANCE
-        );
-        assert!(!line.hits(&placed[0].frame));
+            segments: ys.map(|y| ([0.0, y], [600.0, y])).collect(),
+        }
     }
 
     #[test]
-    fn a_highlight_that_fits_nowhere_is_returned_not_forced() {
-        // Lines every few points all over the map leave no clear place.
-        let segments = (0..200)
-            .map(|i| ([0.0, f64::from(i) * 2.0], [600.0, f64::from(i) * 2.0]))
-            .collect();
-        let all = Obstacles {
-            rects: Vec::new(),
-            segments,
-        };
-        let (placed, none) = place(
-            HighlightStyle::Pins,
-            MapSide::Right,
-            MAP,
-            &[(7, [300.0, 200.0])],
-            40.0,
-            &all,
+    fn a_pin_goes_above_its_spot_unless_a_line_is_there_and_then_clear_of_it() {
+        let spot = [want(1, [300.0, 200.0], HighlightStyle::Pins)];
+        let none = Obstacles::default();
+        let placed = place(MapSide::Right, MAP, &spot, 40.0, &none);
+        assert!(placed[0].tail > 0.0 && !placed[0].covers, "above");
+        let line = lines([230.0].into_iter());
+        let placed = place(MapSide::Right, MAP, &spot, 40.0, &line);
+        assert!(!placed[0].covers && !line.hits(&placed[0].frame));
+    }
+
+    #[test]
+    fn a_highlight_that_fits_nowhere_clear_is_still_placed_where_it_covers_least() {
+        // Lines every two points leave no clear place; the frame still goes somewhere, marked.
+        let all = lines((0..200).map(|i| f64::from(i) * 2.0));
+        for style in [HighlightStyle::Pins, HighlightStyle::Cards] {
+            let placed = place(
+                MapSide::Right,
+                MAP,
+                &[want(7, [300.0, 200.0], style)],
+                40.0,
+                &all,
+            );
+            assert_eq!(placed.len(), 1, "{style:?}");
+            assert!(
+                placed[0].covers && inside(MAP, &placed[0].frame),
+                "{style:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_highlight_the_person_dragged_stays_exactly_there_over_anything() {
+        let all = lines((0..200).map(|i| f64::from(i) * 2.0));
+        let mut w = want(3, [300.0, 200.0], HighlightStyle::Pins);
+        w.at = Some([100.0, 100.0]);
+        let placed = place(MapSide::Right, MAP, &[w], 40.0, &all);
+        let r = placed[0].frame;
+        assert!(
+            ((r.x + r.w / 2.0) - 100.0).abs() < 1e-9 && ((r.y + r.h / 2.0) - 100.0).abs() < 1e-9
         );
-        assert!(placed.is_empty());
-        assert_eq!(none, [7]);
+        assert!(!placed[0].pointer && !placed[0].covers);
     }
 
     #[test]
     fn cards_stand_along_the_chosen_side_clear_of_each_other_and_of_lines() {
-        let spots = [
-            (1, [100.0, 100.0]),
-            (2, [120.0, 110.0]),
-            (3, [300.0, 300.0]),
+        let wants = [
+            want(1, [100.0, 100.0], HighlightStyle::Cards),
+            want(2, [120.0, 110.0], HighlightStyle::Cards),
+            want(3, [300.0, 300.0], HighlightStyle::Cards),
         ];
-        let line = Obstacles {
-            rects: Vec::new(),
-            segments: vec![([0.0, 150.0], [600.0, 150.0])],
-        };
+        let line = lines([150.0].into_iter());
         for side in [MapSide::Left, MapSide::Right, MapSide::Top, MapSide::Bottom] {
-            let (placed, _) = place(HighlightStyle::Cards, side, MAP, &spots, 40.0, &line);
-            assert!(!placed.is_empty(), "{side:?}");
+            let placed = place(side, MAP, &wants, 40.0, &line);
+            assert_eq!(placed.len(), 3, "{side:?}");
             for (i, a) in placed.iter().enumerate() {
                 assert!(inside(MAP, &a.frame));
-                assert!(!line.hits(&a.frame), "{side:?} covers the line");
+                assert!(
+                    !line.hits(&a.frame) && !a.covers,
+                    "{side:?} covers the line"
+                );
                 for b in &placed[i + 1..] {
                     assert!(!a.frame.overlaps(&b.frame));
                 }

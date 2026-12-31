@@ -1,5 +1,5 @@
 /** What a person can add to every page, each optional, as the Publish view holds it. */
-import type { CaptionCorner, HighlightStyle, LogoSize, MapSide, PageItems, Slot } from './api';
+import type { CaptionCorner, HighlightSpot, HighlightStyle, LogoSize, MapSide, PageItems, Slot } from './api';
 import { dateFormats } from './dates.svelte';
 
 /** Where a kept logo goes, or empty to leave it off. */
@@ -30,6 +30,8 @@ export type ItemSettings = {
   highlightStyle: HighlightStyle;
   highlightSide: MapSide;
   keepClear: boolean;
+  /** A photo's own style and the place the person dragged it to. */
+  highlightSpots: HighlightSpot[];
 };
 
 export const defaultItems = (): ItemSettings => ({
@@ -50,6 +52,7 @@ export const defaultItems = (): ItemSettings => ({
   highlightStyle: 'off',
   highlightSide: 'right',
   keepClear: true,
+  highlightSpots: [],
 });
 
 /** Most photos a page highlights; the composer refuses more. */
@@ -102,6 +105,7 @@ export function pageItems(s: ItemSettings, now = new Date()): PageItems {
     highlightStyle: s.highlightStyle,
     highlightSide: s.highlightSide,
     keepClear: s.keepClear,
+    highlightSpots: s.highlightSpots.map((x) => ({ ...x })),
     dateFormat: dateFormats.publish,
   };
 }

@@ -24,6 +24,8 @@
   import { PAUSED } from './googleCapture';
   import JobProgressRow from './JobProgressRow.svelte';
   import { captureProgress, nextProgress, pagesProgress, type JobProgress } from './jobProgress';
+  import HighlightHandles from './HighlightHandles.svelte';
+  import { moveSpot, resetSpot } from './highlightSpots';
   import PaperPicker from './PaperPicker.svelte';
   import type { PrintableMap } from './online';
   import { boxStyle, type PageLayout } from './publishView';
@@ -48,6 +50,7 @@
     extra,
     pinSize = 1,
     onpinsize,
+    names,
   }: {
     settings: PrintSettings;
     /** Whether the person has picked the orientation; until then it follows the map's view. */
@@ -90,6 +93,8 @@
     /** The pins' size, shared with the Map page. */
     pinSize?: number;
     onpinsize?: (size: number) => void;
+    /** The photos' names, for the highlights' list. */
+    names?: Map<number, string>;
   } = $props();
 
   /** Whether the view can be left now; a save or a change under way keeps it open. */
@@ -100,6 +105,7 @@
   let panel: HTMLElement;
   let stage = $state<'edit' | 'saving'>('edit');
   let preview = $state.raw<PrintPreview | null>(null);
+  let pageImg = $state<HTMLImageElement | null>(null);
   /** The preview is not (yet) of the settings and the map as they are now. */
   let stale = $state(true);
   let making = $state(false);
@@ -412,7 +418,7 @@
         </label>
       </fieldset>
       <ImageryOption {picker} {map} {maptilerKey} bind:use={imagery} bind:planPrints disabled={busy} />
-      <PageItemsFields bind:items={settings.items} disabled={busy} {pinSize} {onpinsize} />
+      <PageItemsFields bind:items={settings.items} disabled={busy} {pinSize} {onpinsize} {names} />
       {#if error ?? (image === 'failed' && preview)}
         <p class="error" role="alert">{error ?? PREVIEW_FAILED}</p>
         <button class="btn" onclick={retry} disabled={busy || making}>Try again</button>
@@ -424,6 +430,7 @@
   <div class="pub-stage" aria-busy={error === null && (stale || making || job !== null)}>
     {#if imageUrl && preview}
       <img
+        bind:this={pageImg}
         class="page"
         class:hidden={!covers}
         src={imageUrl}
@@ -431,6 +438,18 @@
         style={layout ? boxStyle(layout.sheet) : ''}
         onload={() => (image = 'shown')}
         onerror={() => (image = 'failed')}
+      />
+    {/if}
+    {#if imageUrl && preview && covers && !stale && !making && error === null && preview.summary.highlightFrames?.length}
+      <HighlightHandles
+        img={pageImg}
+        frames={preview.summary.highlightFrames}
+        mapBox={preview.summary.mapBox}
+        widthPt={preview.widthPt}
+        heightPt={preview.heightPt}
+        {names}
+        onmove={(id, at) => (settings.items.highlightSpots = moveSpot(settings.items.highlightSpots, id, at))}
+        onreset={(id) => (settings.items.highlightSpots = resetSpot(settings.items.highlightSpots, id))}
       />
     {/if}
     {#if error === null && (stale || making || job) && (!sameMap || slow || captureNote !== null)}

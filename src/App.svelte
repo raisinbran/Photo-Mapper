@@ -53,6 +53,7 @@
   import PrintAreasPanel from './lib/PrintAreasPanel.svelte';
   import { boxStyle, pageLayout } from './lib/publishView';
   import { MAX_HIGHLIGHTS } from './lib/pageItems';
+  import { keepSpots } from './lib/highlightSpots';
   import { buildPrintRequest, defaultPrintSettings, imageryChoice, landscapeFor, printArea, printBlocked } from './lib/printJob';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
   import { createPlacementGuards, drawingFrame, holdsMap, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
@@ -243,7 +244,10 @@
   function toggleHighlight(id: number) {
     const now = printSettings.items.highlights;
     printSettings.items.highlights = now.includes(id) ? now.filter((x) => x !== id) : now.length < MAX_HIGHLIGHTS ? [...now, id] : now;
+    printSettings.items.highlightSpots = keepSpots(printSettings.items.highlightSpots, printSettings.items.highlights);
   }
+  /** The photos' names, for the highlights' list. */
+  const photoNames = $derived(new Map(plottable.map((p) => [p.id, p.label])));
   const onPage = $derived(publishing ? plottable.filter((p) => !offPage.has(p.id)) : plottable);
   const offCount = $derived(plottable.filter((p) => offPage.has(p.id)).length);
   const hasContent = $derived(framed.length > 0 || mapLayers.length > 0 || holdsMap(drawings));
@@ -1205,6 +1209,7 @@
               request={printRequest}
               pinSize={photoSize}
               onpinsize={(v) => (photoSize = applyPhotoSize(v))}
+              names={photoNames}
               before={(r, draft, onpicture) => beforePrint({ print: r }, draft, onpicture)}
               {captureNote}
               onareas={() => {
@@ -1233,6 +1238,7 @@
               bind:items={printSettings.items}
               pinSize={photoSize}
               onpinsize={(v) => (photoSize = applyPhotoSize(v))}
+              names={photoNames}
               projects={groups.filter((g) => g.kind === 'project')}
               {filters}
               {basemap}

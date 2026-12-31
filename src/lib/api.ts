@@ -282,6 +282,10 @@ export type CaptionCorner = 'topLeft' | 'topRight' | 'bottomLeft';
 export type Slot = 'left' | 'centre' | 'right' | 'topCentre' | 'topRight';
 export type LogoSize = 'small' | 'medium' | 'large';
 export type HighlightStyle = 'off' | 'pins' | 'cards';
+/** A photo's own style and the place its frame was dragged to, as shares of the map window from its left and top. */
+export type HighlightSpot = { id: number; style?: Exclude<HighlightStyle, 'off'>; at?: [number, number] };
+/** A highlight's frame on the previewed page: left, bottom, width, height in points. */
+export type HighlightFrame = { id: number; rect: [number, number, number, number]; byHand: boolean };
 export type MapSide = 'left' | 'right' | 'top' | 'bottom';
 export type PageItems = {
   count: boolean;
@@ -305,6 +309,7 @@ export type PageItems = {
   highlightSide: MapSide;
   /** Whether a highlight keeps clear of the drawings' lines. */
   keepClear: boolean;
+  highlightSpots: HighlightSpot[];
   /** The Pin size setting, the same one as the Map page's. */
   pinSize?: number;
   /** How the dates under the map are written. */
@@ -339,7 +344,7 @@ export type ImageryChoice = {
   /** For Google's map, the number of the capture made for this print (`planGooglePrint`). */
   capture?: number;
 };
-export type PrintSummary = { photos: number; paths: number; mapBox: [number, number, number, number]; scaleBarM: number; highlightsUnplaced: number };
+export type PrintSummary = { photos: number; paths: number; mapBox: [number, number, number, number]; scaleBarM: number; highlightsCovering: number; highlightFrames: HighlightFrame[] };
 /** A composed page: an SVG drawn from the PDF that saving writes, and the number that names it. */
 export type PrintPreview = {
   token: number;

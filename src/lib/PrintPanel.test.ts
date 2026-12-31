@@ -31,7 +31,7 @@ const page: PrintPreview = {
   svg: '<svg xmlns="http://www.w3.org/2000/svg"/>',
   widthPt: 792,
   heightPt: 612,
-  summary: { photos: 3, paths: 0, mapBox: [0, 0, 1, 1], scaleBarM: 100 },
+  summary: { photos: 3, paths: 0, mapBox: [0, 0, 1, 1], scaleBarM: 100, highlightsCovering: 0, highlightFrames: [] },
   suggestedName: 'map.pdf',
   bytes: 2048,
   pages: 1,

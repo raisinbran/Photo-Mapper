@@ -210,8 +210,8 @@ export function previewLine(p: PrintPreview): string {
   const { photos, paths } = p.summary;
   const parts = [plural(photos, 'photo', 'photos')];
   if (paths > 0) parts.push(plural(paths, 'drawing line or area', 'drawing lines and areas'));
-  const left = p.summary.highlightsUnplaced ?? 0;
-  const note = left > 0 ? ` ${plural(left, 'highlighted photo fits', 'highlighted photos fit')} nowhere clear and shows as an ordinary marker.` : '';
+  const left = p.summary.highlightsCovering ?? 0;
+  const note = left > 0 ? ` ${plural(left, 'highlighted photo covers', 'highlighted photos cover')} a line or another item; drag ${left === 1 ? 'it' : 'them'} on the preview to move.` : '';
   return `${parts.join(', ')}.${note}`;
 }
 

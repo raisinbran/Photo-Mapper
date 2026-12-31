@@ -1,2 +1,2 @@
 Kind: minor
-Change: The PDF can show photos you star as large pins or as cards along any side of the map, kept clear of drawing lines, the scale bar and credits, and a highlight that cannot fit stays an ordinary marker (#333).
+Change: The PDF can show photos you star as large pins or as cards on any side of the map, placed clear of drawing lines and credits where possible, and you can drag any highlight to where you want it on the preview (#333).

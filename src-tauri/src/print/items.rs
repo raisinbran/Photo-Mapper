@@ -170,6 +170,18 @@ pub struct Places {
     pub revised: Slot,
 }
 
+/// What the person set for one highlighted photo: its own style, and where they dragged it to.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HighlightSpot {
+    pub id: i64,
+    #[serde(default)]
+    pub style: Option<HighlightStyle>,
+    /// The centre of its frame as shares of the map window: from its left, and from its top.
+    #[serde(default)]
+    pub at: Option<[f64; 2]>,
+}
+
 /// What the window asks for.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
@@ -197,6 +209,8 @@ pub struct PageItems {
     pub highlight_side: MapSide,
     /// Whether a highlight keeps clear of the drawings' lines.
     pub keep_clear: bool,
+    /// Highlights with a style of their own or a place the person dragged them to.
+    pub highlight_spots: Vec<HighlightSpot>,
     /// The window's Pin size setting; the composer keeps it within its limits.
     pub pin_size: Option<f64>,
     /// How the dates under the map are written.
@@ -221,6 +235,7 @@ impl Default for PageItems {
             highlight_style: HighlightStyle::Off,
             highlight_side: MapSide::Right,
             keep_clear: true,
+            highlight_spots: Vec::new(),
             pin_size: None,
             date_format: DateFormat::default(),
         }
@@ -251,6 +266,7 @@ pub struct Items {
     pub highlight_style: HighlightStyle,
     pub highlight_side: MapSide,
     pub keep_clear: bool,
+    pub highlight_spots: Vec<HighlightSpot>,
     /// The highlighted photos' pictures, put here by the command that reads them.
     pub highlight_pictures: Option<Arc<HashMap<i64, Jpeg>>>,
     /// The page that only shows where the sheets are, so its dots stay plain.
@@ -291,6 +307,14 @@ impl Items {
                 "A page highlights at most {MAX_HIGHLIGHTS} photos."
             ));
         }
+        if asked.highlight_spots.len() > MAX_HIGHLIGHTS
+            || asked
+                .highlight_spots
+                .iter()
+                .any(|s| s.at.is_some_and(|a| a.iter().any(|v| !v.is_finite())))
+        {
+            return Err("The highlighted photos' places are not valid.".into());
+        }
         if asked.logos.len() > MAX_LOGOS {
             return Err(format!("A page takes at most {MAX_LOGOS} logos."));
         }
@@ -312,6 +336,7 @@ impl Items {
             highlight_style: asked.highlight_style,
             highlight_side: asked.highlight_side,
             keep_clear: asked.keep_clear,
+            highlight_spots: asked.highlight_spots.clone(),
             highlight_pictures: None,
             plain_dots: false,
             days: Arc::new(days),

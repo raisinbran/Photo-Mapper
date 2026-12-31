@@ -25,8 +25,10 @@ pub mod publish;
 pub mod setview;
 
 use crate::cad::Fill;
-pub use highlights::{HighlightStyle, MapSide, MAX_HIGHLIGHTS};
-pub use items::{Corner, Day, Items, LogoSize, Notes, PageItems, Places, Side, Slot};
+pub use highlights::{Frame as HighlightFrame, HighlightStyle, MapSide, MAX_HIGHLIGHTS};
+pub use items::{
+    Corner, Day, HighlightSpot, Items, LogoSize, Notes, PageItems, Places, Side, Slot,
+};
 pub use paper::Paper;
 pub use pdf::Jpeg;
 use pdf::{encodable, fit_text, text_width, Canvas};
@@ -268,8 +270,11 @@ pub struct Summary {
     pub map_box: [f64; 4],
     /// The scale bar's length on the ground, in metres.
     pub scale_bar_m: f64,
-    /// Highlighted photos on the page that fitted nowhere clear and show as ordinary markers.
-    pub highlights_unplaced: usize,
+    /// Highlighted photos that, placed as well as they could be, still cover a line or other
+    /// item. The person can drag them elsewhere.
+    pub highlights_covering: usize,
+    /// Each highlight's frame, for the window's drag handles.
+    pub highlight_frames: Vec<HighlightFrame>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -896,9 +901,10 @@ fn drawing_segments(v: &View, drawings: &[Path]) -> Vec<([f64; 2], [f64; 2])> {
     out
 }
 
-/// Where the page's highlighted photos go, and which of them fitted nowhere clear. The photos
-/// are taken in the order of their spots along the side the cards stand on, so their lines to the
-/// cards do not cross one another.
+/// Where the page's highlighted photos go. Each is placed, by hand where the person dragged it,
+/// else clear of the drawings' lines and the page's furniture, else where it covers least. The
+/// photos are taken in the order of their spots along the side the cards stand on, so their lines
+/// to the cards do not cross one another.
 fn place_highlights(
     scene: &Scene,
     v: &View,
@@ -906,22 +912,40 @@ fn place_highlights(
     north: [f64; 2],
     shown: &[i64],
     points: &[[f64; 2]],
-) -> (Vec<highlights::Placed>, Vec<i64>) {
+) -> Vec<highlights::Placed> {
     let items = &scene.items;
     if items.highlight_style == HighlightStyle::Off || items.plain_dots {
-        return (Vec::new(), Vec::new());
+        return Vec::new();
     }
-    let mut spots: Vec<(i64, [f64; 2])> = shown
+    let [bx, by, bw, bh] = v.map_box;
+    let mut wants: Vec<highlights::Want> = shown
         .iter()
         .copied()
         .zip(points.iter().copied())
         .filter(|(id, _)| items.highlights.contains(id))
+        .map(|(id, tip)| {
+            let own = items.highlight_spots.iter().find(|s| s.id == id);
+            highlights::Want {
+                id,
+                tip,
+                style: own
+                    .and_then(|s| s.style)
+                    .filter(|s| *s != HighlightStyle::Off)
+                    .unwrap_or(items.highlight_style),
+                at: own.and_then(|s| s.at).map(|a| {
+                    [
+                        bx + a[0].clamp(0.0, 1.0) * bw,
+                        by + (1.0 - a[1].clamp(0.0, 1.0)) * bh,
+                    ]
+                }),
+            }
+        })
         .collect();
-    let vertical = matches!(items.highlight_side, MapSide::Left | MapSide::Right);
-    spots.sort_by(|a, b| {
-        let axis = usize::from(vertical);
-        a.1[axis].total_cmp(&b.1[axis])
-    });
+    let axis = usize::from(matches!(
+        items.highlight_side,
+        MapSide::Left | MapSide::Right
+    ));
+    wants.sort_by(|a, b| a.tip[axis].total_cmp(&b.tip[axis]));
     let mut obstacles = highlights::Obstacles {
         rects: layout.taken(),
         segments: Vec::new(),
@@ -937,10 +961,9 @@ fn place_highlights(
         obstacles.segments = drawing_segments(v, &scene.drawings);
     }
     highlights::place(
-        items.highlight_style,
         items.highlight_side,
         v.map_box,
-        &spots,
+        &wants,
         pins::side(items.pin_size),
         &obstacles,
     )
@@ -1641,7 +1664,7 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
     let photos = points.len();
     let north = furniture::north_spot(v.map_box, &layout, &points);
     // Highlights go first, so the other photos are laid out without them.
-    let (highlighted, unplaced) = place_highlights(scene, &v, &layout, north, &shown, &points);
+    let highlighted = place_highlights(scene, &v, &layout, north, &shown, &points);
     // The page that shows where the sheets are keeps plain dots.
     let pictures = scene
         .items
@@ -1685,7 +1708,6 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
         let none = HashMap::new();
         highlights::draw(
             &mut c,
-            scene.items.highlight_style,
             &highlighted,
             scene.items.highlight_pictures.as_deref().unwrap_or(&none),
             scene.items.numbers.as_deref(),
@@ -1733,7 +1755,19 @@ fn compose(scene: &Scene) -> Result<Composed, PrintError> {
         paths,
         map_box: v.map_box,
         scale_bar_m: bar.ground,
-        highlights_unplaced: unplaced.len(),
+        highlights_covering: highlighted.iter().filter(|p| p.covers).count(),
+        highlight_frames: highlighted
+            .iter()
+            .map(|p| HighlightFrame {
+                id: p.id,
+                rect: [p.frame.x, p.frame.y, p.frame.w, p.frame.h],
+                by_hand: scene
+                    .items
+                    .highlight_spots
+                    .iter()
+                    .any(|s| s.id == p.id && s.at.is_some()),
+            })
+            .collect(),
     };
     Ok(((w, h), c, summary))
 }

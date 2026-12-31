@@ -1042,17 +1042,33 @@ pub(crate) mod tests {
             draft.set_highlights(|_| Some(jpeg.clone()));
             let made = draft.clone().render().unwrap();
             assert_eq!(
-                made.summaries[0].highlights_unplaced, 0,
+                made.summaries[0].highlights_covering, 0,
                 "{style:?} {side:?}"
             );
             let svg = crate::print::preview::preview_page(&made.pdf, 0)
                 .unwrap()
                 .svg;
             assert_eq!(svg.matches("<image ").count(), 1, "{style:?} {side:?}");
+            assert_eq!(made.summaries[0].highlight_frames.len(), 1);
             if let Ok(out) = std::env::var("HIGHLIGHT_SAMPLE") {
                 std::fs::write(format!("{out}-{style:?}-{side:?}.pdf"), &made.pdf).unwrap();
             }
         }
+        // Dragged to a place, it stays there: the frame's centre is the share asked for.
+        for scene in &mut draft.scenes {
+            scene.items.highlight_style = HighlightStyle::Pins;
+            scene.items.highlight_spots = vec![super::super::HighlightSpot {
+                id: first,
+                style: None,
+                at: Some([0.25, 0.75]),
+            }];
+        }
+        let made = draft.clone().render().unwrap();
+        let frame = &made.summaries[0].highlight_frames[0];
+        let map = made.summaries[0].map_box;
+        assert!(frame.by_hand);
+        assert!((frame.rect[0] + frame.rect[2] / 2.0 - (map[0] + 0.25 * map[2])).abs() < 0.5);
+        assert!((frame.rect[1] + frame.rect[3] / 2.0 - (map[1] + 0.25 * map[3])).abs() < 0.5);
     }
 
     #[test]
