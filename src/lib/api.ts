@@ -567,7 +567,7 @@ export const api = {
   /** Every sheet set with its areas in sheet order, sets in name order. */
   listPrintSets: () => invoke<PrintSet[]>('list_print_sets'),
   /** Rejects an empty, over-long or already used name (letter case ignored). */
-  createPrintSet: (name: string) => invoke<PrintSet>('create_print_set', { name }),
+  createPrintSet: (name: string, project: number | null = null) => invoke<PrintSet>('create_print_set', { name, project }),
   renamePrintSet: (id: number, name: string) => invoke<string>('rename_print_set', { id, name }),
   setPrintSetProject: (id: number, project: number | null) => invoke<void>('set_print_set_project', { id, project }),
   savePrintSetView: (id: number, view: SetView) => invoke<void>('save_print_set_view', { id, view }),

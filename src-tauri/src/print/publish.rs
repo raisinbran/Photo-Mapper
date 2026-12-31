@@ -478,7 +478,7 @@ pub(crate) mod tests {
     /// that shows it.
     pub(crate) fn set_up(dir: &Scratch) -> (Store, PublishRequest) {
         let (mut s, ids, drawing) = library(dir);
-        let set = s.create_print_set("Site sheets").unwrap().id;
+        let set = s.create_print_set("Site sheets", None).unwrap().id;
         s.add_print_area(set, &input("North", None, true)).unwrap();
         s.add_print_area(set, &input("Skipped", None, false))
             .unwrap();
@@ -891,7 +891,7 @@ pub(crate) mod tests {
     fn key_page_for(sheets: &[Extent]) -> (Vec<u8>, [f64; 4]) {
         let dir = Scratch::new("publish-key");
         let (mut s, _, _) = library(&dir);
-        let set = s.create_print_set("Key test").unwrap().id;
+        let set = s.create_print_set("Key test", None).unwrap().id;
         for (i, e) in sheets.iter().enumerate() {
             let mut a = input(&format!("Area {}", i + 1), None, true);
             a.extent = *e;

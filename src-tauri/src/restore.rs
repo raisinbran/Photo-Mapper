@@ -1551,7 +1551,7 @@ mod tests {
             included: true,
         };
         let mut store = Store::open(&src.path().join(LIBRARY)).unwrap();
-        let set = store.create_print_set("Sheets").unwrap().id;
+        let set = store.create_print_set("Sheets", None).unwrap().id;
         let a = store.add_print_area(set, &area("A", 0.0)).unwrap().id;
         let b = store.add_print_area(set, &area("B", 1.0)).unwrap().id;
         let expected = store.print_sets().unwrap();

@@ -2043,9 +2043,10 @@ fn list_print_sets(state: tauri::State<'_, AppState>) -> CmdResult<Vec<print::ar
 fn create_print_set(
     state: tauri::State<'_, AppState>,
     name: String,
+    project: Option<i64>,
 ) -> CmdResult<print::areas::PrintSet> {
     lock(&state)?
-        .create_print_set(&name)
+        .create_print_set(&name, project)
         .map_err(|e| e.to_string())
 }
 
@@ -2701,7 +2702,7 @@ mod tests {
         use print::areas::AreaInput;
         let dir = Scratch::new("lib-publish-stale");
         let (mut s, r) = print::publish::tests::set_up(&dir);
-        let other = s.create_print_set("Other job").unwrap().id;
+        let other = s.create_print_set("Other job", None).unwrap().id;
         let mut slot = PrintSlot::default();
         let token = slot.keep(print::publish::prepare_publish(&s, &r).unwrap());
         assert!(slot.copy(token).unwrap().still_current(&s).is_ok());

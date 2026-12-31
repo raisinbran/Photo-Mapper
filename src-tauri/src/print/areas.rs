@@ -376,27 +376,27 @@ impl Store {
             .ok_or(StoreError::UnknownId(id))
     }
 
-    pub fn create_print_set(&self, raw_name: &str) -> Result<PrintSet> {
+    /// A new empty set, in a project or in none. Its name must be new among that project's sets.
+    pub fn create_print_set(&self, raw_name: &str, project: Option<i64>) -> Result<PrintSet> {
         let (name, key) = clean_name(raw_name)?;
-        if self.set_name_in_use(&key, None)? {
+        self.require_project(project)?;
+        if self.set_name_in_use(&key, project, None)? {
             return Err(set_taken());
         }
         self.conn().execute(
-            "INSERT INTO print_set (name, name_key) VALUES (?1, ?2)",
-            params![name, key],
+            "INSERT INTO print_set (name, name_key, project_id) VALUES (?1, ?2, ?3)",
+            params![name, key, project],
         )?;
         Ok(PrintSet {
             id: self.conn().last_insert_rowid(),
             name,
-            project: None,
+            project,
             view: None,
             areas: Vec::new(),
         })
     }
 
-    /// Puts the set in a project, or in none.
-    pub fn set_print_set_project(&self, id: i64, project: Option<i64>) -> Result<()> {
-        self.require_set(id)?;
+    fn require_project(&self, project: Option<i64>) -> Result<()> {
         if let Some(p) = project {
             let found: bool = self.conn().query_row(
                 "SELECT EXISTS (SELECT 1 FROM photo_group WHERE id = ?1 AND kind = 'project')",
@@ -406,6 +406,22 @@ impl Store {
             if !found {
                 return Err(StoreError::UnknownId(p));
             }
+        }
+        Ok(())
+    }
+
+    /// Puts the set in a project, or in none. Refused if that project already has a set of the
+    /// same name.
+    pub fn set_print_set_project(&self, id: i64, project: Option<i64>) -> Result<()> {
+        self.require_set(id)?;
+        self.require_project(project)?;
+        let key: String =
+            self.conn()
+                .query_row("SELECT name_key FROM print_set WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })?;
+        if self.set_name_in_use(&key, project, Some(id))? {
+            return Err(set_taken());
         }
         self.conn().execute(
             "UPDATE print_set SET project_id = ?2 WHERE id = ?1",
@@ -431,7 +447,12 @@ impl Store {
     pub fn rename_print_set(&self, id: i64, raw_name: &str) -> Result<String> {
         let (name, key) = clean_name(raw_name)?;
         self.require_set(id)?;
-        if self.set_name_in_use(&key, Some(id))? {
+        let project: Option<i64> = self.conn().query_row(
+            "SELECT project_id FROM print_set WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        if self.set_name_in_use(&key, project, Some(id))? {
             return Err(set_taken());
         }
         self.conn().execute(
@@ -609,11 +630,18 @@ impl Store {
         found.map(|_| ()).ok_or(StoreError::UnknownId(id))
     }
 
-    fn set_name_in_use(&self, key: &str, except: Option<i64>) -> Result<bool> {
+    fn set_name_in_use(
+        &self,
+        key: &str,
+        project: Option<i64>,
+        except: Option<i64>,
+    ) -> Result<bool> {
         Ok(self
             .conn()
-            .prepare("SELECT 1 FROM print_set WHERE name_key = ?1 AND id IS NOT ?2")?
-            .exists(params![key, except])?)
+            .prepare(
+                "SELECT 1 FROM print_set WHERE name_key = ?1 AND project_id IS ?2 AND id IS NOT ?3",
+            )?
+            .exists(params![key, project, except])?)
     }
 
     fn area_name_in_use(&self, set_id: i64, key: &str, except: Option<i64>) -> Result<bool> {
@@ -698,7 +726,7 @@ fn insert_area(
 }
 
 fn set_taken() -> StoreError {
-    StoreError::InvalidValue("A sheet set with that name already exists.")
+    StoreError::InvalidValue("A sheet set in that project already has that name.")
 }
 
 fn area_taken() -> StoreError {
@@ -767,20 +795,110 @@ mod tests {
         let mut s = Store::open(&path).unwrap();
         assert_eq!(s.schema_version().unwrap(), crate::db::SCHEMA_VERSION);
         assert!(s.print_sets().unwrap().is_empty());
-        let set = s.create_print_set("Site A").unwrap().id;
+        let set = s.create_print_set("Site A", None).unwrap().id;
         s.add_print_area(set, &area("North", -73.9)).unwrap();
         assert_eq!(names(&s, set), ["North"]);
+    }
+
+    #[test]
+    fn a_v17_library_keeps_its_sets_and_areas_and_lets_projects_reuse_names() {
+        let dir = Scratch::new("areas-v17");
+        let path = dir.path().join("library.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "foreign_keys", true).unwrap();
+            for step in &MIGRATIONS[..17] {
+                conn.execute_batch(step).unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO photo_group (id, kind, name, name_key) VALUES (1, 'project', 'P', 'p'),
+                     (2, 'project', 'Q', 'q');
+                 INSERT INTO print_set (id, name, name_key, project_id, view)
+                     VALUES (5, 'Final', 'final', 1, NULL), (6, 'Other', 'other', NULL, NULL);",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 17).unwrap();
+            conn.execute(
+                "INSERT INTO print_area (set_id, position, name, name_key, west, south, east, north,
+                     paper, landscape, scale, included, revision, margin, bearing)
+                 VALUES (5, 0, 'North', 'north', -74, 40, -73, 41, 'letter', 1, NULL, 1, 1, '0.5in', 0)",
+                [],
+            )
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.schema_version().unwrap(), crate::db::SCHEMA_VERSION);
+        let sets = s.print_sets().unwrap();
+        assert_eq!(sets.len(), 2);
+        let five = sets.iter().find(|x| x.id == 5).unwrap();
+        assert_eq!(five.project, Some(1));
+        assert_eq!(five.areas.len(), 1, "the upgrade must not delete areas");
+        // The same name in another project, and none, now works; in the same project it does not.
+        assert!(s.create_print_set("Final", Some(2)).is_ok());
+        assert!(s.create_print_set("final", None).is_ok());
+        assert!(s.create_print_set("FINAL", Some(1)).is_err());
+        assert!(s.create_print_set("Nobody", Some(99)).is_err());
+    }
+
+    #[test]
+    fn a_set_moves_or_is_renamed_only_to_a_free_name_in_its_project() {
+        let dir = Scratch::new("areas-scope");
+        let s = store(&dir);
+        let p = s
+            .create_group(crate::organize::GroupKind::Project, "P")
+            .unwrap()
+            .id;
+        let q = s
+            .create_group(crate::organize::GroupKind::Project, "Q")
+            .unwrap()
+            .id;
+        let a = s.create_print_set("Final", Some(p)).unwrap().id;
+        let b = s.create_print_set("Final", Some(q)).unwrap().id;
+        let loose = s.create_print_set("Final", None).unwrap().id;
+        // Moving one into a project that has the name is refused, and nothing changes.
+        assert!(s.set_print_set_project(loose, Some(p)).is_err());
+        assert_eq!(s.print_set(loose).unwrap().project, None);
+        // A rename is checked against the set's own project only.
+        let c = s.create_print_set("Draft", Some(p)).unwrap().id;
+        assert!(s.rename_print_set(c, "final").is_err());
+        assert!(s.rename_print_set(b, "Draft").is_ok());
+        // Leaving a project for the unassigned sets is checked the same way.
+        assert!(s.set_print_set_project(a, None).is_err());
+        assert_eq!(s.print_set(a).unwrap().project, Some(p));
+    }
+
+    #[test]
+    fn deleting_a_project_keeps_its_sets_renaming_any_that_clash_with_an_unassigned_one() {
+        let dir = Scratch::new("areas-project-delete");
+        let s = store(&dir);
+        let p = s
+            .create_group(crate::organize::GroupKind::Project, "P")
+            .unwrap()
+            .id;
+        let mine = s.create_print_set("Final", Some(p)).unwrap().id;
+        let plain = s.create_print_set("Plan", Some(p)).unwrap().id;
+        let loose = s.create_print_set("Final", None).unwrap().id;
+        s.create_print_set("Final (2)", None).unwrap();
+        s.delete_group(crate::organize::GroupKind::Project, p)
+            .unwrap();
+        let sets = s.print_sets().unwrap();
+        assert_eq!(sets.len(), 4, "no set is lost");
+        assert!(sets.iter().all(|x| x.project.is_none()));
+        let name = |id: i64| sets.iter().find(|x| x.id == id).unwrap().name.clone();
+        assert_eq!(name(loose), "Final");
+        assert_eq!(name(mine), "Final (3)");
+        assert_eq!(name(plain), "Plan");
     }
 
     #[test]
     fn sets_are_named_once_whatever_the_case_and_stay_apart() {
         let dir = Scratch::new("areas-sets");
         let mut s = store(&dir);
-        let a = s.create_print_set("  Site A ").unwrap();
+        let a = s.create_print_set("  Site A ", None).unwrap();
         assert_eq!(a.name, "Site A");
-        assert!(s.create_print_set("site a").is_err());
-        assert!(s.create_print_set("").is_err());
-        let b = s.create_print_set("Site B").unwrap().id;
+        assert!(s.create_print_set("site a", None).is_err());
+        assert!(s.create_print_set("", None).is_err());
+        let b = s.create_print_set("Site B", None).unwrap().id;
         assert!(s.rename_print_set(b, "SITE A").is_err());
         assert_eq!(s.rename_print_set(a.id, "SITE A").unwrap(), "SITE A");
         // The same area name in two sets is two areas.
@@ -807,7 +925,7 @@ mod tests {
     fn areas_keep_their_order_through_every_change() {
         let dir = Scratch::new("areas-order");
         let mut s = store(&dir);
-        let set = s.create_print_set("Sheets").unwrap().id;
+        let set = s.create_print_set("Sheets", None).unwrap().id;
         let a = s.add_print_area(set, &area("A", 0.0)).unwrap();
         let b = s.add_print_area(set, &area("B", 1.0)).unwrap();
         let c = s.add_print_area(set, &area("C", 2.0)).unwrap();
@@ -849,7 +967,7 @@ mod tests {
     fn an_update_moves_the_revision_on_and_a_long_name_copies_within_the_limit() {
         let dir = Scratch::new("areas-update");
         let mut s = store(&dir);
-        let set = s.create_print_set("Sheets").unwrap().id;
+        let set = s.create_print_set("Sheets", None).unwrap().id;
         let long = "x".repeat(MAX_NAME_CHARS);
         let a = s.add_print_area(set, &area(&long, 0.0)).unwrap();
         assert_eq!(a.revision, 1);
@@ -899,7 +1017,7 @@ mod tests {
     fn a_fixed_scale_area_is_sized_for_its_page_around_its_centre() {
         let dir = Scratch::new("areas-scale");
         let mut s = store(&dir);
-        let set = s.create_print_set("Sheets").unwrap().id;
+        let set = s.create_print_set("Sheets", None).unwrap().id;
         let mut input = area("Scaled", -122.4);
         input.scale = Some(240);
         let a = s.add_print_area(set, &input).unwrap();
@@ -920,7 +1038,7 @@ mod tests {
     fn a_stored_value_the_app_would_not_write_is_refused_on_read() {
         let dir = Scratch::new("areas-bad");
         let mut s = store(&dir);
-        let set = s.create_print_set("Sheets").unwrap().id;
+        let set = s.create_print_set("Sheets", None).unwrap().id;
         let a = s.add_print_area(set, &area("A", 0.0)).unwrap();
         s.conn()
             .execute("UPDATE print_area SET name = ' A' WHERE id = ?1", [a.id])
@@ -956,7 +1074,7 @@ mod tests {
     fn every_paper_size_and_a_custom_one_can_be_saved() {
         let dir = Scratch::new("areas-paper");
         let mut s = store(&dir);
-        let set = s.create_print_set("Sheets").unwrap().id;
+        let set = s.create_print_set("Sheets", None).unwrap().id;
         let names = ["arch_e1", "jis_b3", "custom:30x100in"];
         for (i, name) in names.into_iter().enumerate() {
             let mut input = area(name, f64::from(i as u32));
@@ -977,7 +1095,7 @@ mod tests {
     fn a_set_holds_at_most_its_limit_of_areas() {
         let dir = Scratch::new("areas-limit");
         let mut s = store(&dir);
-        let set = s.create_print_set("Sheets").unwrap().id;
+        let set = s.create_print_set("Sheets", None).unwrap().id;
         for i in 0..MAX_AREAS_PER_SET {
             s.add_print_area(set, &area(&format!("A{i}"), 0.0)).unwrap();
         }
@@ -990,7 +1108,7 @@ mod tests {
     fn a_set_must_hold_its_areas_in_places_0_1_2_and_no_more_than_its_limit() {
         let dir = Scratch::new("areas-places");
         let mut s = store(&dir);
-        let set = s.create_print_set("Sheets").unwrap().id;
+        let set = s.create_print_set("Sheets", None).unwrap().id;
         let a = s.add_print_area(set, &area("A", 0.0)).unwrap().id;
         let b = s.add_print_area(set, &area("B", 1.0)).unwrap().id;
         let place = |s: &Store, id: i64, at: i64| {
@@ -1027,7 +1145,7 @@ mod tests {
     fn a_stored_fixed_scale_box_must_be_the_one_its_scale_gives() {
         let dir = Scratch::new("areas-scale-read");
         let mut s = store(&dir);
-        let set = s.create_print_set("Sheets").unwrap().id;
+        let set = s.create_print_set("Sheets", None).unwrap().id;
         let mut input = area("Scaled", 10.0);
         input.scale = Some(500);
         let a = s.add_print_area(set, &input).unwrap();
@@ -1138,7 +1256,7 @@ mod tests {
     fn each_area_keeps_its_margin_and_a_fixed_scale_box_is_sized_inside_it() {
         let dir = Scratch::new("areas-margin");
         let mut s = store(&dir);
-        let set = s.create_print_set("Sheets").unwrap().id;
+        let set = s.create_print_set("Sheets", None).unwrap().id;
         let mut input = area("Scaled", 10.0);
         input.scale = Some(500);
         let half = s.add_print_area(set, &input).unwrap();
@@ -1179,7 +1297,7 @@ mod tests {
     fn a_sheet_set_belongs_to_a_project_and_remembers_its_view() {
         let dir = Scratch::new("set-view");
         let s = store(&dir);
-        let set = s.create_print_set("Sheets").unwrap().id;
+        let set = s.create_print_set("Sheets", None).unwrap().id;
         let project = s.create_group(GroupKind::Project, "Site A").unwrap().id;
         let tag = s.create_group(GroupKind::Tag, "Roof").unwrap().id;
         assert!(s.set_print_set_project(set, Some(tag)).is_err());
@@ -1211,7 +1329,7 @@ mod tests {
     fn an_areas_turn_is_kept_within_half_a_turn_and_survives_a_copy() {
         let dir = Scratch::new("areas-turned");
         let mut s = store(&dir);
-        let set = s.create_print_set("Turned").unwrap().id;
+        let set = s.create_print_set("Turned", None).unwrap().id;
         let turned = AreaInput {
             bearing: 270.0,
             ..area("North", -73.9)

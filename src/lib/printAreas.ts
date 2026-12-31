@@ -63,6 +63,45 @@ export function newSetName(sets: { name: string }[]): string {
   }
 }
 
+/** Which sheet sets the picker lists: all, those in no project, or one project's. */
+export type SetScope = 'all' | 'none' | number;
+
+/** A scope as a form value and back. */
+export const scopeValue = (scope: SetScope): string => String(scope);
+export function scopeFrom(value: string): SetScope {
+  return value === 'all' || value === 'none' ? value : Number(value);
+}
+
+/** The scope the picker starts in: the project the photo filter is on, else every set. */
+export function startScope(project: number | 'none' | null): SetScope {
+  return project === null ? 'all' : project;
+}
+
+/**
+ * The sets the picker lists: those in the scope whose name has the search text in it (letter case
+ * ignored), and always the chosen one, so the picker never shows a set it is not on.
+ */
+export function visibleSets<T extends { id: number; name: string; project: number | null }>(
+  sets: T[],
+  scope: SetScope,
+  query: string,
+  chosen: number | null,
+): T[] {
+  const q = query.trim().toLowerCase();
+  return sets.filter(
+    (s) =>
+      s.id === chosen ||
+      ((scope === 'all' || (scope === 'none' ? s.project === null : s.project === scope)) &&
+        (q === '' || s.name.toLowerCase().includes(q))),
+  );
+}
+
+/** The project a new set goes in: the one the picker is on, else the one the filter is on, else none. */
+export function newSetProject(scope: SetScope, filterProject: number | 'none' | null): number | null {
+  if (typeof scope === 'number') return scope;
+  return scope === 'all' && typeof filterProject === 'number' ? filterProject : null;
+}
+
 /** The area's settings with some changed, ready to send back. */
 export function withChanges(a: PrintArea, changes: Partial<AreaInput>): AreaInput {
   return {

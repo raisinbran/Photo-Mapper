@@ -13,6 +13,11 @@ import {
   shapedExtent,
   shapeOf,
   newSetName,
+  newSetProject,
+  scopeFrom,
+  scopeValue,
+  startScope,
+  visibleSets,
   pageName,
   publishBlocked,
   rectOf,
@@ -240,5 +245,34 @@ describe('a typed scale', () => {
     // 10 inches of map window at 1 inch to 40 feet: 400 feet across.
     const metres = ((at.east - at.west) * Math.PI) / 180 * 6_378_137 * Math.cos((40.005 * Math.PI) / 180);
     expect(metres / 0.3048).toBeCloseTo(400, -1);
+  });
+});
+
+describe('the sheet set picker', () => {
+  const sets = [
+    { id: 1, name: 'Final', project: 4 },
+    { id: 2, name: 'Final', project: 5 },
+    { id: 3, name: 'Draft', project: null },
+  ];
+  it('lists a scope and keeps the chosen set', () => {
+    expect(visibleSets(sets, 'all', '', 1).map((s) => s.id)).toEqual([1, 2, 3]);
+    expect(visibleSets(sets, 5, '', null).map((s) => s.id)).toEqual([2]);
+    expect(visibleSets(sets, 'none', '', null).map((s) => s.id)).toEqual([3]);
+    expect(visibleSets(sets, 5, '', 3).map((s) => s.id)).toEqual([2, 3]);
+  });
+  it('searches by part of a name, ignoring letter case', () => {
+    expect(visibleSets(sets, 'all', ' FIN ', null).map((s) => s.id)).toEqual([1, 2]);
+    expect(visibleSets(sets, 'all', 'zzz', 2).map((s) => s.id)).toEqual([2]);
+  });
+  it('starts on the filter project and puts a new set there', () => {
+    expect(startScope(4)).toBe(4);
+    expect(startScope('none')).toBe('none');
+    expect(startScope(null)).toBe('all');
+    expect(scopeFrom(scopeValue(7))).toBe(7);
+    expect(scopeFrom('none')).toBe('none');
+    expect(newSetProject(5, null)).toBe(5);
+    expect(newSetProject('all', 4)).toBe(4);
+    expect(newSetProject('none', 4)).toBeNull();
+    expect(newSetProject('all', 'none')).toBeNull();
   });
 });
