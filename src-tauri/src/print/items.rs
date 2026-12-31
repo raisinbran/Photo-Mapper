@@ -187,6 +187,9 @@ pub struct PageItems {
     pub places: Places,
     /// Whether each photo has a pin with its picture.
     pub pictures: bool,
+    /// Whether the map carries small numbered markers instead, and pages after the maps show
+    /// each photo under its number.
+    pub photo_pages: bool,
     /// The window's Pin size setting; the composer keeps it within its limits.
     pub pin_size: Option<f64>,
     /// How the dates under the map are written.
@@ -206,6 +209,7 @@ impl Default for PageItems {
             logo_size: LogoSize::default(),
             places: Places::default(),
             pictures: true,
+            photo_pages: false,
             pin_size: None,
             date_format: DateFormat::default(),
         }
@@ -230,6 +234,8 @@ pub struct Items {
     /// page has plain dots.
     pub pictures: Option<Arc<HashMap<i64, super::Picture>>>,
     pub pin_size: Option<f64>,
+    /// Each photo's number, put here when photo pages are on: the map then shows numbered markers.
+    pub numbers: Option<Arc<HashMap<i64, u32>>>,
     /// The page that only shows where the sheets are, so its dots stay plain.
     pub plain_dots: bool,
     /// The day each photo was taken, for the photos that have one.
@@ -279,6 +285,7 @@ impl Items {
             logo_size: asked.logo_size,
             places: asked.places,
             pictures: None,
+            numbers: None,
             plain_dots: false,
             days: Arc::new(days),
         })

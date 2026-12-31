@@ -69,7 +69,7 @@ The owner reviewed the macOS V1 build and rejected it with these points. Each is
 | 28 | Focus outline is not cut off | built | Merged in [#280][p280]; not seen in the real app |
 | 29 | Publish uses the same card style as the rest of the app | V1 | Open [#286][p286], not merged |
 
-Also not built: photo thumbnails on the PDF with a pins-only option, and printing to a printer, both in the print plan. Confirmed by the owner for the PDF and not built: last revised date, caption box, on/off and position for each layout item, and custom paper size ([print plan][printreq]). GeoPackage import is deferred to after V1 (D18).
+Photo thumbnails on the PDF are built as the optional numbered photo pages ([D34][decisions]). Also not built: printing to a printer, both in the print plan. Confirmed by the owner for the PDF and not built: last revised date, caption box, on/off and position for each layout item, and custom paper size ([print plan][printreq]). GeoPackage import is deferred to after V1 (D18).
 
 ## What stands between main and the V1 release PR
 

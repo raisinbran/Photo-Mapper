@@ -442,6 +442,7 @@ pub fn draft_publish(store: &Store, request: &PublishRequest) -> Result<Draft, S
             set_id: request.set_id,
             areas: request.areas.clone(),
         }),
+        photo_pages: None,
     })
 }
 
