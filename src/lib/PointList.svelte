@@ -5,6 +5,7 @@
   import { api, type Point } from './api';
   import { inBackground } from './background';
   import Icon from './Icon.svelte';
+  import { tooltip } from './tooltip';
   import { activeDescendant, nextIndex } from './listnav';
   import RowThumb from './RowThumb.svelte';
   import { ThumbCache } from './thumbCache';
@@ -21,10 +22,15 @@
     /** Photos switched off the page; given with `ontoggle` while publishing. */
     off?: SvelteSet<number>;
     ontoggle?: (id: number) => void;
+    /** Photos starred as highlights for the page; given with `onhighlight` while publishing. */
+    highlighted?: Set<number>;
+    onhighlight?: (id: number) => void;
+    /** Why the stars are greyed, or empty while they work. */
+    highlightOff?: string;
     /** The pictures' side in pixels; rows grow with them. */
     pictureSize?: number;
   };
-  let { items, flagged, selectedId, onselect, onactivate, label, pictures = false, off, ontoggle, pictureSize = 36 }: Props = $props();
+  let { items, flagged, selectedId, onselect, onactivate, label, pictures = false, off, ontoggle, pictureSize = 36, highlighted, onhighlight, highlightOff = '' }: Props = $props();
 
   // Rows in sight and just outside it, one read at a time, taking turns with the map's pictures.
   const thumbs = new ThumbCache((id) => inBackground(() => api.thumbnail(id)), 200, 1, 40);
@@ -167,6 +173,23 @@
             {/if}
           </span>
         </span>
+        {#if onhighlight}
+          <!-- Always there while publishing and greyed when unusable, so nothing moves. -->
+          <span class="tip-wrap star" use:tooltip={highlightOff || (highlighted?.has(a.id) ? 'Highlighted. Click to remove.' : 'Highlight this photo on the page.')}>
+            <button
+              type="button"
+              tabindex="-1"
+              class:on={highlighted?.has(a.id)}
+              aria-pressed={highlighted?.has(a.id) ?? false}
+              aria-label="Highlight {a.label}"
+              disabled={highlightOff !== '' || !switchable(a)}
+              onclick={(e) => {
+                e.stopPropagation();
+                onhighlight(a.id);
+              }}><Icon name="star" /></button
+            >
+          </span>
+        {/if}
       </div>
     {/each}
   </div>
@@ -213,6 +236,28 @@
   }
   .dim {
     opacity: 0.5;
+  }
+  .star {
+    margin-left: auto;
+    flex: none;
+  }
+  .star button {
+    background: none;
+    border: 0;
+    padding: var(--space-1);
+    color: var(--color-text-muted);
+    cursor: pointer;
+    display: inline-flex;
+  }
+  .star button.on {
+    color: var(--color-accent);
+  }
+  .star button.on :global(svg) {
+    fill: currentColor;
+  }
+  .star button:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   .row:hover {
     background: var(--color-surface-hover);

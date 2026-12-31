@@ -210,7 +210,9 @@ export function previewLine(p: PrintPreview): string {
   const { photos, paths } = p.summary;
   const parts = [plural(photos, 'photo', 'photos')];
   if (paths > 0) parts.push(plural(paths, 'drawing line or area', 'drawing lines and areas'));
-  return `${parts.join(', ')}.`;
+  const left = p.summary.highlightsUnplaced ?? 0;
+  const note = left > 0 ? ` ${plural(left, 'highlighted photo fits', 'highlighted photos fit')} nowhere clear and shows as an ordinary marker.` : '';
+  return `${parts.join(', ')}.${note}`;
 }
 
 /** What saving did, in a sentence, and a note when a temporary copy was left behind. */

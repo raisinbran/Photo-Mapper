@@ -5,7 +5,7 @@ import type { ItemSettings } from './pageItems';
 
 export function captureView(title: string, filters: Filters, basemap: string, imagery: boolean, items: ItemSettings): SetView {
   const { camera, from, to, undated, tags, search, area } = filters;
-  const { count, dateRange, printDate, revised, caption, notes, corner, logos, logoSize, places, pictures, photoPages } = items;
+  const { count, dateRange, printDate, revised, caption, notes, corner, logos, logoSize, places, pictures, photoPages, highlightStyle, highlightSide, keepClear } = items;
   return {
     title,
     basemap,
@@ -24,6 +24,9 @@ export function captureView(title: string, filters: Filters, basemap: string, im
       places: { ...places },
       pictures,
       photoPages,
+      highlightStyle,
+      highlightSide,
+      keepClear,
     },
   };
 }

@@ -1477,7 +1477,8 @@ fn set_pictures(
     draft: &mut print::job::Draft,
     asked: &print::PageItems,
 ) -> CmdResult<()> {
-    if !asked.pictures && !asked.photo_pages {
+    if !asked.pictures && !asked.photo_pages && asked.highlight_style == print::HighlightStyle::Off
+    {
         return Ok(());
     }
     let taken = lock(state)?
@@ -1488,10 +1489,15 @@ fn set_pictures(
             .ok()
             .and_then(print::Jpeg::from_bytes)
     };
+    if asked.highlight_style != print::HighlightStyle::Off {
+        draft.set_highlights(read);
+    }
     if asked.photo_pages {
         draft.set_photo_pages(taken, read)
-    } else {
+    } else if asked.pictures {
         draft.set_pictures(taken, read)
+    } else {
+        Ok(())
     }
 }
 
@@ -2608,6 +2614,7 @@ mod tests {
                 paths: 0,
                 map_box: [0.0; 4],
                 scale_bar_m: 1.0,
+                highlights_unplaced: 0,
             }],
             suggested_name: "map.pdf".into(),
             binding: None,

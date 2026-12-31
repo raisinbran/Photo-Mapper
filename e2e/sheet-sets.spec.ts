@@ -18,6 +18,9 @@ const view = {
     places: { count: 'left', dateRange: 'left', printed: 'right', revised: 'left' },
     pictures: true,
     photoPages: false,
+    highlightStyle: 'off',
+    highlightSide: 'right',
+    keepClear: true,
   },
 };
 

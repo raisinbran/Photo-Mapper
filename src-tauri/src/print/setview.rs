@@ -1,6 +1,7 @@
 //! What a sheet set remembers besides its areas: the filters, the map, the title and what is added
 //! to every page. The window sends it whole; every field is typed and bounded.
 
+use super::highlights::{HighlightStyle, MapSide};
 use super::logo::MAX_LOGOS;
 use super::{Corner, LogoSize, Places};
 use serde::{Deserialize, Serialize};
@@ -89,6 +90,14 @@ pub struct SavedItems {
     /// Sets saved before photo pages existed have none.
     #[serde(default)]
     pub photo_pages: bool,
+    /// How highlighted photos show; the photos themselves are chosen for one session.
+    #[serde(default)]
+    pub highlight_style: HighlightStyle,
+    #[serde(default)]
+    pub highlight_side: MapSide,
+    /// Sets saved before highlights keep clear of drawings, as a new one does.
+    #[serde(default = "yes")]
+    pub keep_clear: bool,
 }
 
 fn yes() -> bool {

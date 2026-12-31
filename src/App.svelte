@@ -52,6 +52,7 @@
   import PrintPanel from './lib/PrintPanel.svelte';
   import PrintAreasPanel from './lib/PrintAreasPanel.svelte';
   import { boxStyle, pageLayout } from './lib/publishView';
+  import { MAX_HIGHLIGHTS } from './lib/pageItems';
   import { buildPrintRequest, defaultPrintSettings, imageryChoice, landscapeFor, printArea, printBlocked } from './lib/printJob';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
   import { createPlacementGuards, drawingFrame, holdsMap, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
@@ -238,6 +239,11 @@
   const framed = $derived(unfiltered.filter(isLocated));
   /** Photos the person switched off the page, one by one. Filters are the main way to choose. */
   const offPage = new SvelteSet<number>();
+  /** Stars a photo for the page, or takes the star off. A page highlights only a few. */
+  function toggleHighlight(id: number) {
+    const now = printSettings.items.highlights;
+    printSettings.items.highlights = now.includes(id) ? now.filter((x) => x !== id) : now.length < MAX_HIGHLIGHTS ? [...now, id] : now;
+  }
   const onPage = $derived(publishing ? plottable.filter((p) => !offPage.has(p.id)) : plottable);
   const offCount = $derived(plottable.filter((p) => offPage.has(p.id)).length);
   const hasContent = $derived(framed.length > 0 || mapLayers.length > 0 || holdsMap(drawings));
@@ -1361,6 +1367,9 @@
             pictureSize={publishing ? pictureSize : undefined}
             off={publishing ? offPage : undefined}
             ontoggle={publishing ? (id) => (offPage.has(id) ? offPage.delete(id) : offPage.add(id)) : undefined}
+            highlighted={publishing ? new Set(printSettings.items.highlights) : undefined}
+            onhighlight={publishing ? toggleHighlight : undefined}
+            highlightOff={printSettings.items.highlightStyle === 'off' ? 'Off: choose Large pins or Cards under Highlighted photos first.' : ''}
           />
         {:else}
           <p class="empty">
