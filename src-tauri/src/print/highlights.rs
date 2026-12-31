@@ -72,10 +72,7 @@ impl Obstacles {
             + self
                 .segments
                 .iter()
-                .filter(|s| {
-                    point_to_segment(tip, s.0, s.1) > LINE_CLEARANCE
-                        && crosses(frame_end, tip, s.0, s.1)
-                })
+                .filter(|s| any_beyond_spot(s.0, s.1, tip, |a, b| crosses(frame_end, tip, a, b)))
                 .count()
     }
 
@@ -104,10 +101,9 @@ impl Obstacles {
                 .segments
                 .iter()
                 .filter(|s| {
-                    point_to_segment(tip, s.0, s.1) > LINE_CLEARANCE
-                        && (inside(s.0)
-                            || inside(s.1)
-                            || edges.iter().any(|e| crosses(e.0, e.1, s.0, s.1)))
+                    any_beyond_spot(s.0, s.1, tip, |a, b| {
+                        inside(a) || inside(b) || edges.iter().any(|e| crosses(e.0, e.1, a, b))
+                    })
                 })
                 .count()
     }
@@ -122,6 +118,43 @@ impl Obstacles {
                     .filter(|s| segment_in_rect(s.0, s.1, r))
                     .count()
     }
+}
+
+/// How far from a photo's spot a drawn line that passes through the spot is left out of the
+/// count: a photo that lies on a line touches it there whatever is done, but the rest of that line
+/// still counts, and so does any line that does not pass through the spot.
+const SPOT_EXEMPT: f64 = 4.0;
+/// The most leader places tried for one card once the steady steps found nothing clear.
+const MAX_LEADER_TRIES: usize = 300;
+
+/// Whether `test` holds for the segment `a`-`b` or, when it passes through the spot `tip`, for
+/// what is left of it outside the exempt disc around the spot.
+fn any_beyond_spot(
+    a: [f64; 2],
+    b: [f64; 2],
+    tip: [f64; 2],
+    test: impl Fn([f64; 2], [f64; 2]) -> bool,
+) -> bool {
+    if point_to_segment(tip, a, b) > LINE_CLEARANCE {
+        return test(a, b);
+    }
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let (fx, fy) = (a[0] - tip[0], a[1] - tip[1]);
+    let (qa, qb, qc) = (
+        dx * dx + dy * dy,
+        2.0 * (fx * dx + fy * dy),
+        fx * fx + fy * fy - SPOT_EXEMPT * SPOT_EXEMPT,
+    );
+    let disc = qb * qb - 4.0 * qa * qc;
+    if qa == 0.0 || disc <= 0.0 {
+        return false;
+    }
+    let (t0, t1) = (
+        (-qb - disc.sqrt()) / (2.0 * qa),
+        (-qb + disc.sqrt()) / (2.0 * qa),
+    );
+    let at = |t: f64| [a[0] + t * dx, a[1] + t * dy];
+    (t0 > 0.0 && test(a, at(t0.min(1.0)))) || (t1 < 1.0 && test(at(t1.max(0.0)), b))
 }
 
 /// The distance from point `p` to the segment `a`-`b`.
@@ -379,6 +412,32 @@ fn card_for(
     };
     let tip = want.tip;
     let wanted = if vertical { tip[1] } else { tip[0] } - card / 2.0;
+    // Only what lies in the box from the spot to the whole strip the card may stand in can touch
+    // the card or its line.
+    let zone = {
+        let (lo, hi) = (rect(along_lo), rect(along_hi));
+        let (x0, y0) = (lo.x.min(hi.x).min(tip[0]), lo.y.min(hi.y).min(tip[1]));
+        let (x1, y1) = (
+            (lo.x + lo.w).max(hi.x + hi.w).max(tip[0]),
+            (lo.y + lo.h).max(hi.y + hi.h).max(tip[1]),
+        );
+        Rect {
+            x: x0 - LINE_CLEARANCE,
+            y: y0 - LINE_CLEARANCE,
+            w: x1 - x0 + 2.0 * LINE_CLEARANCE,
+            h: y1 - y0 + 2.0 * LINE_CLEARANCE,
+        }
+    };
+    let near = Obstacles {
+        rects: obstacles.rects.clone(),
+        segments: obstacles
+            .segments
+            .iter()
+            .filter(|s| segment_in_rect(s.0, s.1, &zone))
+            .copied()
+            .collect(),
+    };
+    let obstacles = &near;
     // Every cost that depends on the card's own place changes only where the card begins or stops
     // touching something, so those places are tried as well as the steady steps: a clear gap that
     // is narrower than a step cannot be skipped.
@@ -424,8 +483,7 @@ fn card_for(
             }
         }
     }
-    let mut best: Option<(usize, f64, f64)> = None;
-    for a in stops {
+    let try_at = |a: f64| {
         let r = rect(a);
         let crowd = placed
             .iter()
@@ -433,9 +491,65 @@ fn card_for(
             .count();
         let joins = [tip[0].clamp(r.x, r.x + r.w), tip[1].clamp(r.y, r.y + r.h)];
         let c = obstacles.cost(&r) + CROWDED * crowd + obstacles.connector_cost(joins, tip);
-        let miss = (a - wanted).abs();
-        if best.is_none_or(|b| (c, miss) < (b.0, b.1)) {
-            best = Some((c, miss, a));
+        (c, (a - wanted).abs(), a)
+    };
+    let mut best: Option<(usize, f64, f64)> = None;
+    let consider = |best: &mut Option<(usize, f64, f64)>, t: (usize, f64, f64)| {
+        if best.is_none_or(|b| (t.0, t.1) < (b.0, b.1)) {
+            *best = Some(t);
+        }
+    };
+    for a in stops {
+        consider(&mut best, try_at(a));
+    }
+    if best.is_none_or(|b| b.0 > 0) {
+        // Nothing was clear yet. The line from the spot to the card changes what it touches only
+        // where it passes just clear of an end of a drawn line or a corner of an item, so those
+        // places are tried too, on both sides of each: a clear line is found if there is one.
+        let near_edge = if vertical {
+            tip[0].clamp(rect(along_lo).x, rect(along_lo).x + card)
+        } else {
+            tip[1].clamp(rect(along_lo).y, rect(along_lo).y + card)
+        };
+        let mut points: Vec<[f64; 2]> =
+            obstacles.segments.iter().flat_map(|s| [s.0, s.1]).collect();
+        for o in &obstacles.rects {
+            points.extend([
+                [o.x, o.y],
+                [o.x + o.w, o.y],
+                [o.x, o.y + o.h],
+                [o.x + o.w, o.y + o.h],
+            ]);
+        }
+        let mut more: Vec<f64> = Vec::new();
+        for e in points {
+            let (dx, dy) = (e[0] - tip[0], e[1] - tip[1]);
+            let len = dx.hypot(dy);
+            if len == 0.0 {
+                continue;
+            }
+            for off in [-1.6, 1.6] {
+                let q = [e[0] - dy / len * off, e[1] + dx / len * off];
+                let (qa, qc, ta) = if vertical {
+                    (q[0] - tip[0], q[1] - tip[1], near_edge - tip[0])
+                } else {
+                    (q[1] - tip[1], q[0] - tip[0], near_edge - tip[1])
+                };
+                if qa == 0.0 || ta / qa <= 0.0 {
+                    continue;
+                }
+                let reach = (if vertical { tip[1] } else { tip[0] }) + ta / qa * qc;
+                more.extend([reach, reach - card]);
+            }
+        }
+        more.retain(|a| *a >= along_lo && *a <= along_hi);
+        more.sort_by(f64::total_cmp);
+        more.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+        // A drawing so dense that thousands of places matter has no clear line to find: the places
+        // are thinned to a bounded number so a page still builds in good time.
+        let step = more.len().div_ceil(MAX_LEADER_TRIES).max(1);
+        for a in more.into_iter().step_by(step) {
+            consider(&mut best, try_at(a));
         }
     }
     let (c, _, a) = best.unwrap_or((0, 0.0, along_lo));
@@ -803,6 +917,62 @@ mod tests {
         let p = place(MapSide::Right, MAP, &[card], 40.0, &blocks);
         assert!(!p[0].covers, "the clear slot was found");
         assert!(!blocks.hits(&p[0].frame));
+    }
+
+    #[test]
+    fn a_line_that_starts_at_the_spot_and_runs_on_counts_beyond_the_spot() {
+        let tip = [100.0, 200.0];
+        let from_spot = Obstacles {
+            rects: Vec::new(),
+            segments: vec![([100.0, 200.0], [300.0, 200.0])],
+        };
+        // The card's leader runs along it for 200 pt.
+        assert!(from_spot.connector_cost([500.0, 200.0], tip) > 0);
+        // A pin's pointer, painted upwards from the spot along a line that starts at the spot.
+        let up = Obstacles {
+            rects: Vec::new(),
+            segments: vec![([100.0, 200.0], [100.0, 215.0])],
+        };
+        let frame = Rect {
+            x: 52.0,
+            y: 212.0,
+            w: 96.0,
+            h: 96.0,
+        };
+        assert!(up.tail_cost(pin_tail(&frame, tip, 11.5), tip) > 0);
+        // Only the exempt part: a short line ending inside the disc at the spot is no cost.
+        let short = Obstacles {
+            rects: Vec::new(),
+            segments: vec![([100.0, 200.0], [102.0, 200.0])],
+        };
+        assert_eq!(short.connector_cost([500.0, 200.0], tip), 0);
+    }
+
+    #[test]
+    fn a_card_finds_a_clear_leader_between_two_lines_that_never_reach_its_strip() {
+        let blocks = Obstacles {
+            rects: vec![
+                Rect {
+                    x: 504.0,
+                    y: 0.0,
+                    w: 88.0,
+                    h: 200.1,
+                },
+                Rect {
+                    x: 504.0,
+                    y: 318.0,
+                    w: 88.0,
+                    h: 82.0,
+                },
+            ],
+            segments: vec![
+                ([300.0, 200.05], [300.0, 200.3]),
+                ([300.0, 204.0], [300.0, 251.5]),
+            ],
+        };
+        let card = want(1, [100.0, 200.0], HighlightStyle::Cards);
+        let p = place(MapSide::Right, MAP, &[card], 40.0, &blocks);
+        assert!(!p[0].covers, "the clear leader was found");
     }
 
     #[test]
