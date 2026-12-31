@@ -59,18 +59,30 @@ impl Obstacles {
     }
 
     /// What the line joining a frame to its photo's spot covers: a large number for each item and
-    /// one for each drawing line it crosses.
-    fn connector_cost(&self, from: [f64; 2], to: [f64; 2]) -> usize {
+    /// one for each drawing line it crosses, touches or runs along.
+    fn connector_cost(&self, frame_end: [f64; 2], tip: [f64; 2]) -> usize {
+        // The last few points at the spot are left out: a photo that lies on a drawn line or
+        // point is touched there whatever is done.
+        let (dx, dy) = (frame_end[0] - tip[0], frame_end[1] - tip[1]);
+        let len = dx.hypot(dy);
+        let start = if len > 2.0 * SPOT_REACH {
+            [
+                tip[0] + dx / len * SPOT_REACH,
+                tip[1] + dy / len * SPOT_REACH,
+            ]
+        } else {
+            tip
+        };
         CROWDED
             * self
                 .rects
                 .iter()
-                .filter(|r| segment_in_rect(from, to, r))
+                .filter(|r| segment_in_rect(frame_end, start, r))
                 .count()
             + self
                 .segments
                 .iter()
-                .filter(|s| crosses(from, to, s.0, s.1))
+                .filter(|s| crosses(frame_end, start, s.0, s.1))
                 .count()
     }
 
@@ -191,6 +203,8 @@ pub struct Frame {
 }
 
 const CROWDED: usize = 1000;
+/// How far from its spot a line to a photo is left out of the count, in points.
+const SPOT_REACH: f64 = 3.0;
 /// A frame lying over a line weighs more than the thin line to a photo's spot crossing one.
 const FRAME_LINE: usize = 8;
 
@@ -248,7 +262,7 @@ fn pin_for(
                 // may cross a line (a spot inside an outline must), but that counts against the
                 // place, and a place where it does is reported as covering.
                 let edge = [x + side / 2.0, if above { y } else { y + side }];
-                let c = cost(obstacles, placed, &frame) + obstacles.connector_cost(tip, edge);
+                let c = cost(obstacles, placed, &frame) + obstacles.connector_cost(edge, tip);
                 let here = Placed {
                     id: want.id,
                     tip,
@@ -608,8 +622,8 @@ mod tests {
         let pin = want(2, [300.0, 200.0], HighlightStyle::Pins);
         let p = place(MapSide::Right, MAP, &[pin], 40.0, &touching);
         assert!(
-            p[0].tail < 0.0 && !p[0].covers,
-            "the pointer moves to the clear side"
+            !p[0].covers && !touching.hits(&p[0].frame),
+            "the pin moves clear of the line it would run along"
         );
         assert!(crosses(
             [300.0, 200.0],
