@@ -120,7 +120,8 @@ describe('PrintPanel', () => {
     expect(text()).toContain('My MapTiler plan includes printing');
     mounted!.destroy();
     mountPanel();
-    expect(printMap()).toBeNull();
+    // Greyed, not gone (owner, 2026-12-30).
+    expect((printMap() as HTMLInputElement).disabled).toBe(true);
   });
 
   it('shows labels and controls only, with no explanation of how the page is made', async () => {

@@ -1,7 +1,10 @@
 // Draws the list of every dropdown itself, straight under its button. macOS places a native list so
 // that the chosen item covers the button, which puts the list off to one side (owner, 2026-12-25).
-// The <select> stays: it keeps the value, the name and the screen-reader role, and picking here
+// A thin line stands where the select has an <hr>, and an option with `data-tip` shows it as a
+// tooltip. The <select> stays: it keeps the value, the name and the screen-reader role, and picking here
 // fires its usual input and change events. A list box with `size` or `multiple` is left alone.
+
+import { tooltip } from './tooltip';
 
 /** Space between the button and its list, and between the list and the window's edge. */
 const GAP = 4;
@@ -9,7 +12,7 @@ const EDGE = 8;
 /** How long typed letters keep adding to the same search. */
 const TYPE_MS = 700;
 
-type Open = { select: HTMLSelectElement; list: HTMLElement; rows: HTMLElement[] };
+type Open = { select: HTMLSelectElement; list: HTMLElement; rows: HTMLElement[]; tips: { destroy(): void }[] };
 
 const dropdownOf = (t: EventTarget | null): HTMLSelectElement | null =>
   t instanceof HTMLSelectElement && !t.disabled && !t.multiple && !(t.size > 1) ? t : null;
@@ -35,8 +38,9 @@ export function installDropdowns(doc: Document = document): () => void {
 
   function close(refocus: boolean) {
     if (!open) return;
-    const { select, list } = open;
+    const { select, list, tips } = open;
     open = null;
+    for (const t of tips) t.destroy();
     list.remove();
     select.removeAttribute('aria-expanded');
     if (refocus && select.isConnected) select.focus({ preventScroll: true });
@@ -53,7 +57,9 @@ export function installDropdowns(doc: Document = document): () => void {
     select.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  const usable = () => open!.rows.filter((r) => r.getAttribute('aria-disabled') !== 'true');
+  // A greyed choice that says why can be reached, to hear it, and still not picked.
+  const usable = () =>
+    open!.rows.filter((r) => r.getAttribute('aria-disabled') !== 'true' || r.hasAttribute('aria-description'));
 
   function show(select: HTMLSelectElement) {
     close(false);
@@ -62,17 +68,25 @@ export function installDropdowns(doc: Document = document): () => void {
     list.setAttribute('role', 'listbox');
     list.setAttribute('aria-label', nameOf(select));
     const rows: HTMLElement[] = [];
+    const tips: Open['tips'] = [];
     // `select.options` is in selectedIndex order, groups included.
-    let group: Element | null = null;
+    let last: Element | null = null;
     for (const option of select.options) {
       const parent = option.parentElement;
-      if (parent !== group && parent instanceof HTMLOptGroupElement) {
+      // The <hr> just before an option, or before the group it opens.
+      const lead = parent === select ? option : last?.parentElement === parent ? null : parent;
+      if (lead?.previousElementSibling?.tagName === 'HR') {
+        const line = list.appendChild(doc.createElement('div'));
+        line.className = 'pm-separator';
+        line.setAttribute('role', 'separator');
+      }
+      if (parent !== last?.parentElement && parent instanceof HTMLOptGroupElement) {
         const head = list.appendChild(doc.createElement('div'));
         head.className = 'pm-group';
         head.setAttribute('role', 'presentation');
         head.textContent = parent.label;
       }
-      group = parent;
+      last = option;
       const row = list.appendChild(doc.createElement('div'));
       row.className = 'pm-option';
       row.setAttribute('role', 'option');
@@ -81,12 +95,17 @@ export function installDropdowns(doc: Document = document): () => void {
       row.setAttribute('aria-selected', String(option.index === select.selectedIndex));
       if (option.disabled || (parent instanceof HTMLOptGroupElement && parent.disabled))
         row.setAttribute('aria-disabled', 'true');
+      const tip = option.dataset.tip;
+      if (tip) {
+        row.setAttribute('aria-description', tip);
+        tips.push(tooltip(row, tip));
+      }
       row.addEventListener('click', () => choose(row));
       row.addEventListener('pointermove', () => row.focus({ preventScroll: true }));
       rows.push(row);
     }
     doc.body.append(list);
-    open = { select, list, rows };
+    open = { select, list, rows, tips };
     select.setAttribute('aria-expanded', 'true');
 
     const at = select.getBoundingClientRect();

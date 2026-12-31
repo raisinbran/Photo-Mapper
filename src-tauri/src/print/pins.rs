@@ -1,6 +1,6 @@
 //! The photo pins on a printed map, the same as the Map page's: a picture in a white frame with a
 //! pointer down to the photo's spot. Photos whose pins would be mostly hidden share one, which
-//! carries their count. Every photo's dot is drawn after the pins, on its exact spot.
+//! carries their count. Every photo's dot is on its exact spot, under the pins.
 
 use super::furniture::Rect;
 use super::{text_width, Canvas, Jpeg};
@@ -136,6 +136,22 @@ fn frame(map: [f64; 4], tip: [f64; 2], side: f64) -> (Rect, f64) {
         h: side,
     };
     (square, if above { tail } else { -tail })
+}
+
+/// The pins' spots that a dot of `radius` can mark without lying on any pin's picture.
+pub(super) fn clear_tips(map: [f64; 4], pins: &[Pin], side: f64, radius: f64) -> Vec<[f64; 2]> {
+    let frames: Vec<Rect> = pins.iter().map(|p| frame(map, p.tip, side).0).collect();
+    pins.iter()
+        .map(|p| p.tip)
+        .filter(|&[x, y]| {
+            !frames.iter().any(|r| {
+                x + radius > r.x
+                    && x - radius < r.x + r.w
+                    && y + radius > r.y
+                    && y - radius < r.y + r.h
+            })
+        })
+        .collect()
 }
 
 /// The frame and its pointer as one filled shape, moved by `drop` points down the page.
@@ -299,6 +315,18 @@ mod tests {
         assert_eq!((r.x, r.y + r.h), (0.0, 595.0 + tail));
         let (r, tail) = frame(MAP, [538.0, 100.0], 40.0);
         assert_eq!((r.x + r.w, r.y - tail), (540.0, 100.0));
+    }
+
+    #[test]
+    fn a_spot_under_another_pins_picture_gets_no_dot_over_it() {
+        // The second pin's spot is inside the picture of the first, which stands above its own.
+        let pin = |id, tip| Pin {
+            id,
+            tip,
+            members: vec![id],
+        };
+        let pins = [pin(1, [100.0, 100.0]), pin(2, [100.0, 125.0])];
+        assert_eq!(clear_tips(MAP, &pins, 40.0, 3.0), [[100.0, 100.0]]);
     }
 
     #[test]

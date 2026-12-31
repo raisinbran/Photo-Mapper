@@ -102,3 +102,21 @@
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
+/* Parts the kinds of map in the picker. */
+.pm-separator {
+  margin: var(--space-1) 0;
+  border-top: 1px solid var(--color-border);
+}
+/* Holds the tooltip of a greyed control, which takes no pointer events of its own in every engine. */
+.tip-wrap {
+  display: flex;
+  min-width: 0;
+}
+.tip-wrap > :disabled {
+  pointer-events: none;
+}
+.tip-wrap > select,
+.tip-wrap > input:not([role='switch']) {
+  flex: 1;
+  min-width: 0;
+}

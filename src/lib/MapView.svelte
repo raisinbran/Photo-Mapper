@@ -11,7 +11,7 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
   import { onMount, untrack } from 'svelte';
-  import { EMBED_TOP_CUT, TERMS_HINT, leftCut, termsLink, termsPlace, type TermsPlace } from './embedCover';
+  import { EMBED_TOP_CUT, leftCut } from './embedCover';
   import { tooltip } from './tooltip';
   import MapControls from './MapControls.svelte';
   import { wrapBearing } from './turn';
@@ -124,13 +124,11 @@
    * depends on where the view is. A view whose two pages do not say they were split is not shown.
    * A print pictures pages of its own (`src/googleView.ts`).
    */
-  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; top: number; size: string; ready: boolean; answered?: ('map' | 'credit')[]; terms?: TermsPlace | null };
+  type EmbedPage = { key: number; src: string; lng: number; lat: number; zoom: number; cut: number; top: number; size: string; ready: boolean; answered?: ('map' | 'credit')[] };
   let embedPages = $state<EmbedPage[]>([]);
   let embedKey = 0;
   /** Waits for a window resize to settle before Google's page is reloaded for the new size. */
   let embedResizeTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The map's width, for the hint over Google's Terms link. */
-  let mapWidth = $state(0);
   let embedTimer: ReturnType<typeof setTimeout> | undefined;
   /** Google's page could not be lined up with the app's map. */
   let embedProblem = $state<string | null>(null);
@@ -172,43 +170,13 @@
   /** The frames of Google's pages, two for each of `embedPages`. */
   let embedBox = $state<HTMLDivElement | null>(null);
 
-  /** Google's page says it was split, and where its Terms link sits; other windows are ignored. */
+  /** Google's page says it was split; other windows are ignored. */
   function embedMessage(e: MessageEvent) {
     if (e.origin !== 'https://www.google.com' || !embedBox) return;
     const frame = [...embedBox.querySelectorAll('iframe')].find((f) => f.contentWindow === e.source);
     const page = embedPages.find((p) => String(p.key) === frame?.dataset.page);
     if (!frame || !page) return;
     if ((e.data as { pmReady?: unknown } | null)?.pmReady === true) pageAnswered(page.key, frame.classList.contains('under') ? 'map' : 'credit');
-    else if (!frame.classList.contains('under')) page.terms = termsPlace(e.data);
-  }
-
-  /** Where the hint over Google's Terms link goes, or null until a page has said. */
-  function termsHint() {
-    const at = embedPages.find((p) => p.ready)?.terms;
-    return at ? termsLink(mapWidth, at) : null;
-  }
-
-  /** The box of the hint above Google's Terms link, and the hint the pointer is over now. */
-  let hintsBox = $state<HTMLDivElement | null>(null);
-  let hintShown: Element | null = null;
-
-  /**
-   * Opens the hint under the pointer. The hints let pointer events through to the map, so they are
-   * found by position here and opened the way their tooltip opens on hover; a pressed button (a
-   * drag) closes them.
-   */
-  function hintPointer(e: PointerEvent) {
-    const over =
-      e.buttons === 0 && hintsBox
-        ? ([...hintsBox.children].find((el) => {
-            const r = el.getBoundingClientRect();
-            return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
-          }) ?? null)
-        : null;
-    if (over === hintShown) return;
-    hintShown?.dispatchEvent(new Event('pointerleave'));
-    hintShown = over;
-    over?.dispatchEvent(new Event('pointerenter'));
   }
 
   /** After a move while Google is shown: load the page for this view. The map is left where it is. */
@@ -1288,24 +1256,16 @@
 <div
   class="map"
   bind:this={container}
-  bind:clientWidth={mapWidth}
   role="region"
   aria-label={label}
-  onpointermove={hintPointer}
-  onpointerdown={hintPointer}
-  onpointerleave={hintPointer}
   use:twist
 ></div>
 <MapControls {bearing} locked={turnLocked} onzoom={zoomBy} onturn={turnTo} />
-{#if termsHint()}
-  {@const terms = termsHint()!}
-  <!-- Above the app's map, so pointing at Google's Terms link shows why it does nothing. -->
-  <div class="dead-hints" aria-hidden="true" bind:this={hintsBox}>
-    <div
-      use:tooltip={TERMS_HINT}
-      style="left: {terms.left}px; bottom: {terms.bottom}px; width: {terms.width}px; height: {terms.height}px;"
-    ></div>
-  </div>
+{#if !online}
+  <!-- Greyed rather than gone (owner, 2026-12-30). The wrapper says why, as the list can't. -->
+  <span class="basemap basemap-off" use:tooltip={'Off: turn on online maps in Settings.'}>
+    <select aria-label="Online map" disabled><option>Online maps are off</option></select>
+  </span>
 {/if}
 {#if online}
   <select
@@ -1318,7 +1278,7 @@
       {#if i}<hr />{/if}
       {#each group as b (b.id)}
         {@const allowed = permits(scope, b.id)}
-        <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
+        <option value={b.id} disabled={!allowed || b.needs !== null} data-tip={b.needs ?? (allowed ? null : 'Off: allow it in Settings.')}>{allowed || b.needs ? b.label : `${b.label} (allow in Settings)`}</option>
       {/each}
     {/each}
   </select>
@@ -1420,20 +1380,18 @@
     /* The app's map on top takes every click and gesture; Google's page only shows the imagery. */
     pointer-events: none;
   }
-  .dead-hints {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    pointer-events: none;
-  }
-  /* The hints take no pointer events, so a drag that starts on one still pans the map; the map's
-     own pointer moves open them (see `hintPointer`). */
-  .dead-hints > div {
-    position: absolute;
-    pointer-events: none;
-  }
   .embed iframe.loading {
     visibility: hidden;
+  }
+  .basemap-off {
+    display: flex;
+    opacity: 0.6;
+  }
+  .basemap-off select {
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
   }
   .basemap {
     position: absolute;
