@@ -417,6 +417,8 @@ export type SetView = {
     highlightStyle?: HighlightStyle;
     highlightSide?: MapSide;
     keepClear?: boolean;
+    highlights?: number[];
+    highlightSpots?: HighlightSpot[];
   };
 };
 /** Every setting of an area. A fixed-scale box is sized for its page around the box's centre. */

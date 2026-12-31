@@ -1,9 +1,9 @@
 //! What a sheet set remembers besides its areas: the filters, the map, the title and what is added
 //! to every page. The window sends it whole; every field is typed and bounded.
 
-use super::highlights::{HighlightStyle, MapSide};
+use super::highlights::{HighlightStyle, MapSide, MAX_HIGHLIGHTS};
 use super::logo::MAX_LOGOS;
-use super::{Corner, LogoSize, Places};
+use super::{Corner, HighlightSpot, LogoSize, Places};
 use serde::{Deserialize, Serialize};
 
 /// Longest stored form, in bytes. Far above what the fields' own limits reach in real use.
@@ -90,7 +90,7 @@ pub struct SavedItems {
     /// Sets saved before photo pages existed have none.
     #[serde(default)]
     pub photo_pages: bool,
-    /// How highlighted photos show; the photos themselves are chosen for one session.
+    /// How highlighted photos show.
     #[serde(default)]
     pub highlight_style: HighlightStyle,
     #[serde(default)]
@@ -98,6 +98,11 @@ pub struct SavedItems {
     /// Sets saved before highlights keep clear of drawings, as a new one does.
     #[serde(default = "yes")]
     pub keep_clear: bool,
+    /// The starred photos, and the style and place the person gave to single ones.
+    #[serde(default)]
+    pub highlights: Vec<i64>,
+    #[serde(default)]
+    pub highlight_spots: Vec<HighlightSpot>,
 }
 
 fn yes() -> bool {
@@ -132,6 +137,13 @@ impl SetView {
             || !area_ok
             || !notes_ok
             || self.items.logos.len() > MAX_LOGOS
+            || self.items.highlights.len() > MAX_HIGHLIGHTS
+            || self.items.highlight_spots.len() > MAX_HIGHLIGHTS
+            || self
+                .items
+                .highlight_spots
+                .iter()
+                .any(|s| s.at.is_some_and(|a| a.iter().any(|v| !v.is_finite())))
         {
             return None;
         }

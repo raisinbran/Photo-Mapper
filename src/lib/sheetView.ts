@@ -5,7 +5,7 @@ import type { ItemSettings } from './pageItems';
 
 export function captureView(title: string, filters: Filters, basemap: string, imagery: boolean, items: ItemSettings): SetView {
   const { camera, from, to, undated, tags, search, area } = filters;
-  const { count, dateRange, printDate, revised, caption, notes, corner, logos, logoSize, places, pictures, photoPages, highlightStyle, highlightSide, keepClear } = items;
+  const { count, dateRange, printDate, revised, caption, notes, corner, logos, logoSize, places, pictures, photoPages, highlightStyle, highlightSide, keepClear, highlights, highlightSpots } = items;
   return {
     title,
     basemap,
@@ -27,6 +27,8 @@ export function captureView(title: string, filters: Filters, basemap: string, im
       highlightStyle,
       highlightSide,
       keepClear,
+      highlights: [...highlights],
+      highlightSpots: highlightSpots.map((s) => ({ ...s })),
     },
   };
 }
@@ -43,6 +45,8 @@ export function viewItems(view: SetView, now: ItemSettings): ItemSettings {
     ...now,
     ...rest,
     places: { ...rest.places },
+    highlights: [...(rest.highlights ?? [])],
+    highlightSpots: (rest.highlightSpots ?? []).map((x) => ({ ...x })),
     // One for each kept logo, off where the set says nothing.
     logos: now.logos.map((_, i) => (logos[i] === 'left' || logos[i] === 'right' ? logos[i] : '')),
   };

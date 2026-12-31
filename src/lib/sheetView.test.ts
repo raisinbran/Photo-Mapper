@@ -13,6 +13,21 @@ describe('what a sheet set remembers', () => {
     expect(viewItems(view, { ...defaultItems(), logoVersion: 3 })).toEqual(items);
   });
 
+  it('keeps the starred photos and the places dragged to', () => {
+    const items = {
+      ...defaultItems(),
+      highlights: [4, 9],
+      highlightStyle: 'cards' as const,
+      highlightSide: 'top' as const,
+      highlightSpots: [{ id: 4, style: 'pins' as const, at: [0.2, 0.8] as [number, number] }],
+    };
+    const view = captureView('North', noFilters, 'usgs', false, items);
+    expect(viewItems(view, defaultItems())).toEqual(items);
+    // A set saved before highlights existed has none.
+    const { highlights: _a, highlightSpots: _b, ...old } = view.items;
+    expect(viewItems({ ...view, items: old }, defaultItems()).highlights).toEqual([]);
+  });
+
   it('leaves the filters alone for a set with nothing saved and no project', () => {
     const now = { ...noFilters, search: 'x' };
     expect(viewFilters(null, null, now)).toBe(now);

@@ -171,7 +171,7 @@ pub struct Places {
 }
 
 /// What the person set for one highlighted photo: its own style, and where they dragged it to.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HighlightSpot {
     pub id: i64,

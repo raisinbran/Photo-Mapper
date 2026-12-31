@@ -21,6 +21,8 @@ const view = {
     highlightStyle: 'off',
     highlightSide: 'right',
     keepClear: true,
+    highlights: [],
+    highlightSpots: [],
   },
 };
 
