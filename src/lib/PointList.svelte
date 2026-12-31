@@ -103,6 +103,7 @@
 
 <div
   class="viewport"
+  data-keep-viewer
   class:moving
   bind:this={viewport}
   bind:clientHeight={height}

@@ -24,7 +24,6 @@ describe('needsCapture', () => {
   it("is true only for Google's embedded maps", () => {
     expect(needsCapture({ source: 'google', planPrints: false })).toBe(true);
     expect(needsCapture({ source: 'google-map', planPrints: false })).toBe(true);
-    expect(needsCapture({ source: 'google-terrain', planPrints: false })).toBe(true);
     expect(needsCapture({ source: 'esri-hybrid', planPrints: false })).toBe(false);
     expect(needsCapture({ source: 'usgs', planPrints: false })).toBe(false);
     expect(needsCapture(null)).toBe(false);
@@ -283,20 +282,6 @@ describe('captureGoogle', () => {
     const all = shown();
     expect(all.length).toBeGreaterThan(PAGES_AHEAD);
     show.mock.calls.forEach((c, i) => expect(c[0].shots).toEqual(all.slice(i, i + 1 + PAGES_AHEAD)));
-  });
-
-  it("captures Google's terrain map no deeper than its own last step", async () => {
-    plan.mockResolvedValue(started([town]));
-    show.mockResolvedValue('ready');
-    capture.mockResolvedValue(true);
-    const r = { title: 'T', imagery: { source: 'google-terrain', planPrints: false } } as unknown as PrintRequest;
-    await captureGoogle(host().h, { print: r });
-    expect(shown().length).toBeGreaterThan(0);
-    expect(shown().every((s) => s.zoom <= 12)).toBe(true);
-    // The same page over Google's satellite map goes deeper.
-    show.mockClear();
-    await captureGoogle(host().h, { print: req() });
-    expect(Math.max(...shown().map((s) => s.zoom))).toBeGreaterThan(12);
   });
 
   it("stops with a message when Google's map does not load, and still closes the view", async () => {

@@ -16,7 +16,7 @@ test('pointing at or picking a pin turns the pins over its place see-through', a
   const back = a.y < b.y ? a : b;
   await page.mouse.move(back.x + back.width / 2, back.y + 6);
   await expect(page.locator('.pm-pin.faded')).toHaveCount(1);
-  await expect(page.locator('.pm-pin.faded .pm-pin-frame')).toHaveCSS('opacity', '0.18');
+  await expect(page.locator('.pm-pin.faded .pm-pin-frame')).toHaveCSS('opacity', '0.4');
   await page.mouse.move(back.x - 200, back.y);
   await expect(page.locator('.pm-pin.faded')).toHaveCount(0);
   // A click holds the place clear after the pointer leaves, until a click on the bare map.

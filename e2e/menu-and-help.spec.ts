@@ -16,7 +16,8 @@ test('the menu shrinks and opens without any button moving, and remembers it', a
   const wide = (await menu.boundingBox())!.width;
   await menu.getByRole('button', { name: 'Collapse menu' }).click();
   expect(await corners('Expand menu')).toEqual(open);
-  expect((await menu.boundingBox())!.width).toBeLessThan(wide / 2);
+  // The width eases to its new size, so it is read once it has arrived.
+  await expect.poll(async () => (await menu.boundingBox())!.width).toBeLessThan(wide / 2);
   await menu.getByRole('button', { name: 'Photos', exact: true }).hover();
   await expect(page.getByRole('tooltip')).toContainText('Photos:');
   await page.reload();

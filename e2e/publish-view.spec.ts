@@ -97,6 +97,8 @@ test('picking a photo in the list does not zoom the page', async ({ page }) => {
 });
 
 test('another page leaves Publish as it was', async ({ page }) => {
+  // Four rounds of waiting for the map to hold still: about 21 s alone, over the default 30 s on a slow runner.
+  test.setTimeout(75_000);
   await openApp(page);
   await mapSettled(page);
   await open(page);
