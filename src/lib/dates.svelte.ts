@@ -3,6 +3,9 @@ export const DATE_FORMATS = ['YYYY/MM/DD', 'YYYY-MM-DD', 'MM/DD/YYYY', 'MM/DD/YY
 export type DateFormat = (typeof DATE_FORMATS)[number];
 export const DEFAULT_DATE_FORMAT: DateFormat = 'YYYY/MM/DD';
 
+/** A format as people read it; `Mmm D, YYYY` is only the stored name. */
+export const formatName = (format: DateFormat): string => (format === 'Mmm D, YYYY' ? 'MMM DD, YYYY' : format);
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** `library` is the Map and Photos pages; `publish` is the Publish page and its PDFs. */
 export type DatePlace = 'library' | 'publish';
@@ -37,7 +40,7 @@ export function formatDate(iso: string, format: DateFormat): string {
     case 'DD/MM/YYYY':
       return `${d}/${mo}/${y}`;
     case 'Mmm D, YYYY':
-      return `${MONTHS[Number(mo) - 1]} ${Number(d)}, ${y}`;
+      return `${MONTHS[Number(mo) - 1]} ${d}, ${y}`;
   }
 }
 

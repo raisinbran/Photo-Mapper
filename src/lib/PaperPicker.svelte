@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { Paper } from './api';
+  import { tooltip } from './tooltip';
   import { customLimits, customPaper, PAPER_GROUPS, paperLabel, paperPoints, parseCustom, type CustomSize } from './paper';
 
   let {
@@ -25,6 +26,13 @@
 
   const custom = $derived(parseCustom(value) !== null);
   const limits = $derived(customLimits(typed.unit));
+  const inches = (v: number) => Math.round((v / 72) * 100) / 100;
+  /** What the size fields show: the typed size, or greyed, the named sheet's own. */
+  const sheet = $derived.by((): CustomSize => {
+    if (custom) return typed;
+    const [w, h] = paperPoints(value);
+    return { width: inches(w), height: inches(h), unit: 'in' };
+  });
 
   function pick(next: string) {
     if (next !== 'custom') return onchange(next as Paper);
@@ -63,27 +71,26 @@
     <option value="custom">Custom size…</option>
   </select>
 </label>
-{#if custom}
-  <div class="custom">
-    <label class="field">
-      <span>Width</span>
-      <input type="number" min={limits[0]} max={limits[1]} step="any" value={typed.width} onchange={(e) => type({ width: e.currentTarget.valueAsNumber })} {disabled} />
-    </label>
-    <label class="field">
-      <span>Height</span>
-      <input type="number" min={limits[0]} max={limits[1]} step="any" value={typed.height} onchange={(e) => type({ height: e.currentTarget.valueAsNumber })} {disabled} />
-    </label>
-    <label class="field">
-      <span>Unit</span>
-      <select value={typed.unit} onchange={(e) => convert(e.currentTarget.value as CustomSize['unit'])} {disabled}>
-        <option value="in">in</option>
-        <option value="mm">mm</option>
-      </select>
-    </label>
-  </div>
-  {#if customPaper(typed) === null}
-    <p class="error" role="alert">Use {limits[0]} to {limits[1]} {typed.unit} per side.</p>
-  {/if}
+<!-- Always there, so picking "Custom size…" moves nothing (owner, 2026-12-30). -->
+<div class="custom" use:tooltip={custom ? '' : 'Fixed: pick Custom size to change these.'}>
+  <label class="field">
+    <span>Width</span>
+    <input type="number" min={limits[0]} max={limits[1]} step="any" value={sheet.width} onchange={(e) => type({ width: e.currentTarget.valueAsNumber })} disabled={disabled || !custom} />
+  </label>
+  <label class="field">
+    <span>Height</span>
+    <input type="number" min={limits[0]} max={limits[1]} step="any" value={sheet.height} onchange={(e) => type({ height: e.currentTarget.valueAsNumber })} disabled={disabled || !custom} />
+  </label>
+  <label class="field">
+    <span>Unit</span>
+    <select value={sheet.unit} onchange={(e) => convert(e.currentTarget.value as CustomSize['unit'])} disabled={disabled || !custom}>
+      <option value="in">in</option>
+      <option value="mm">mm</option>
+    </select>
+  </label>
+</div>
+{#if custom && customPaper(typed) === null}
+  <p class="error" role="alert">Use {limits[0]} to {limits[1]} {typed.unit} per side.</p>
 {/if}
 
 <style>
@@ -104,6 +111,13 @@
     background: var(--color-card-inset);
     color: var(--color-text);
     font: inherit;
+  }
+  select:disabled,
+  input:disabled {
+    opacity: 0.6;
+  }
+  .custom :disabled {
+    pointer-events: none;
   }
   .custom {
     display: grid;

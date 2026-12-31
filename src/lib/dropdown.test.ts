@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDropdowns } from './dropdown';
 
 let remove: () => void;
@@ -110,4 +110,36 @@ it('opens and closes on F4, as Windows does, and leaves Alt+F4 to the window', (
   press('F4');
   expect(list()).toBeNull();
   expect(document.activeElement).toBe(select);
+});
+
+describe('dropdown separators and greyed choices', () => {
+  it('draws a line where the list has one, and says why a greyed choice is greyed', () => {
+    document.body.innerHTML =
+      '<select aria-label="Map"><option>Aerial</option><hr><option disabled data-tip="Unset: add your key in Settings.">Street</option></select>';
+    document.querySelector('select')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    const list = document.querySelector('.pm-dropdown')!;
+    expect([...list.children].map((el) => el.getAttribute('role'))).toEqual(['option', 'separator', 'option']);
+    const greyed = list.children[2] as HTMLElement;
+    greyed.dispatchEvent(new PointerEvent('pointerenter'));
+    expect(document.querySelector('.pm-tooltip.open')?.textContent).toBe('Unset: add your key in Settings.');
+    remove();
+    expect(document.querySelector('.pm-tooltip.open')).toBeNull();
+  });
+});
+
+describe('greyed choices from the keyboard', () => {
+  it('reaches one that says why, and cannot pick it', () => {
+    document.body.innerHTML =
+      '<select aria-label="Map"><option>Aerial</option><option disabled data-tip="Unset: add your key in Settings.">Street</option></select>';
+    const map = document.querySelector('select')!;
+    const press = (key: string) =>
+      (document.activeElement ?? map).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    map.focus();
+    press('Enter');
+    press('ArrowDown');
+    expect(document.activeElement?.textContent).toBe('Street');
+    press('Enter');
+    expect(map.selectedIndex).toBe(0);
+    remove();
+  });
 });

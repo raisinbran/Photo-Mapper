@@ -5,7 +5,7 @@
   import { restoreLines, type RestoreView } from './restoreJob';
   import { emptyLine, rootLine, type RelinkView } from './relinkJob';
   import type { ThemeSetting } from './theme';
-  import { DATE_FORMATS, dateFormats, formatDate, setDateFormat, type DateFormat } from './dates.svelte';
+  import { DATE_FORMATS, dateFormats, formatName, setDateFormat, type DateFormat } from './dates.svelte';
 
   type Props = {
     theme: ThemeSetting;
@@ -174,12 +174,12 @@
         <option value="dark">Dark</option>
       </select>
     </label>
-    {#each [['library', 'Dates on the Map and Photos pages'], ['publish', 'Dates on the Publish page and PDFs']] as const as [place, text] (place)}
+    {#each [['library', 'Date format on the Map and Photos pages'], ['publish', 'Date format on the Publish page and PDFs']] as const as [place, text] (place)}
       <label class="field">
         <span>{text}</span>
         <select value={dateFormats[place]} onchange={(e) => setDateFormat(place, e.currentTarget.value as DateFormat)}>
           {#each DATE_FORMATS as f (f)}
-            <option value={f}>{f === 'Mmm D, YYYY' ? formatDate('2026-12-25', f) : f}</option>
+            <option value={f}>{formatName(f)}</option>
           {/each}
         </select>
       </label>
@@ -202,7 +202,7 @@
     {/if}
     <p class="note">
       Map services see your network address and the area you view. Your project information and
-      photos are never sent.
+      photos are never shared.
     </p>
     {#if streetOnly}
       <p class="note" role="status">
@@ -230,7 +230,7 @@
     <div class="group">
       <h3 class="sub">Map services with your own key (optional)</h3>
       <p class="note">
-        Save a key from your own free account to add these maps to the list. Never add a payment
+        Save a key from your own free account to use these maps. Never add a payment
         method: without one, the maps just stop when the free allowance runs out. Keys are saved on
         this computer as readable text, not in backups.
       </p>
@@ -518,6 +518,11 @@
   select {
     border: 1px solid var(--color-border);
     min-width: 12rem;
+  }
+  /* One width for every dropdown under a heading, however long its words are. */
+  .field > select {
+    align-self: flex-start;
+    width: 12rem;
   }
   .button:disabled {
     opacity: 0.6;
