@@ -1066,7 +1066,7 @@ enum PrintGrant {
 
 /// Whether a print names one of Google's embedded maps, which are captured from the window.
 fn is_google(source: &str) -> bool {
-    matches!(source, "google" | "google-map" | "google-terrain")
+    matches!(source, "google" | "google-map")
 }
 
 fn print_grant(
@@ -1474,17 +1474,22 @@ fn set_pictures(
     draft: &mut print::job::Draft,
     asked: &print::PageItems,
 ) -> CmdResult<()> {
-    if !asked.pictures {
+    if !asked.pictures && !asked.photo_pages {
         return Ok(());
     }
     let taken = lock(state)?
         .photo_walls(&draft.photo_ids())
         .map_err(|e| e.to_string())?;
-    draft.set_pictures(taken, |id| {
+    let read = |id| {
         thumbs::get(&state.store, &state.thumbs_dir, id)
             .ok()
             .and_then(print::Jpeg::from_bytes)
-    })
+    };
+    if asked.photo_pages {
+        draft.set_photo_pages(taken, read)
+    } else {
+        draft.set_pictures(taken, read)
+    }
 }
 
 /// Asks for a picture file and keeps a copy of it as the logo in `slot`. `None` when the picker is closed.
@@ -2414,7 +2419,6 @@ mod tests {
         let consent = tiles::Consent::new(tiles::Scope::All);
         let choice = print::imagery::ImageryChoice {
             source: "osm".into(),
-
             capture: None,
         };
         // Taken when the command arrives, before it waits for the library or another print.
@@ -2449,11 +2453,10 @@ mod tests {
     }
 
     #[test]
-    fn a_print_over_esri_hybrid_takes_the_imagery_and_its_labels_and_terrain_is_googles() {
+    fn print_grants_distinguish_esri_hybrid_maptiler_topo_and_google_street() {
         let consent = tiles::Consent::new(tiles::Scope::All);
         let choice = |source: &str| print::imagery::ImageryChoice {
             source: source.into(),
-
             capture: None,
         };
         match print_grant(&consent, &choice("esri-hybrid")).unwrap() {
@@ -2471,7 +2474,7 @@ mod tests {
             PrintGrant::Google { .. } => panic!("a tile grant"),
         }
         assert!(matches!(
-            print_grant(&consent, &choice("google-terrain")).unwrap(),
+            print_grant(&consent, &choice("google-map")).unwrap(),
             PrintGrant::Google { .. }
         ));
         assert!(print_grant(&consent, &choice("esri-labels")).is_err());
@@ -2547,7 +2550,6 @@ mod tests {
         let session = google_session(5, epoch);
         let choice = |source: &str, capture| print::imagery::ImageryChoice {
             source: source.into(),
-
             capture,
         };
         let grant = match print_grant(&consent, &choice("google", Some(5))).unwrap() {

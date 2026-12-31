@@ -83,11 +83,16 @@
      does nothing for now is greyed out where it stands, so nothing moves (owner, 2026-12-30). -->
 <h3>On the page</h3>
 <fieldset {disabled} aria-label="On the page">
-  <label class="opt"><input type="checkbox" role="switch" bind:checked={items.pictures} /> Photo pins</label>
+  <label class="opt" use:tooltip={items.photoPages ? 'Replaced: numbered markers mark the photos while Photo pages is on.' : ''}>
+    <input type="checkbox" role="switch" bind:checked={items.pictures} disabled={items.photoPages} /> Photo pins
+  </label>
+  <label class="opt" use:tooltip={'Numbered markers on the map, and pages after the maps with each photo under its number.'}>
+    <input type="checkbox" role="switch" bind:checked={items.photoPages} /> Photo pages
+  </label>
   <!-- Takes effect when let go, so the page is not made again at every step of a drag. -->
   <label class="field">
     <span>Pin size</span>
-    <span class="tip-wrap" use:tooltip={items.pictures ? '' : 'Off: turn on Photo pins first.'}>
+    <span class="tip-wrap" use:tooltip={items.pictures || items.photoPages ? '' : 'Off: turn on Photo pins first.'}>
       <input
         type="range"
         min={PHOTO_SIZE_MIN}
@@ -95,7 +100,7 @@
         step={PHOTO_SIZE_STEP}
         value={pinSize}
         aria-valuetext="{Math.round(pinSize * 100)}%"
-        disabled={!items.pictures}
+        disabled={!items.pictures && !items.photoPages}
         onchange={(e) => onpinsize?.(Number(e.currentTarget.value))}
       />
     </span>

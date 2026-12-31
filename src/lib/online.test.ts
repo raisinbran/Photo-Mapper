@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   keyedService,
@@ -106,7 +107,6 @@ describe('basemap choice', () => {
       ['esri-dark-gray', 19],
       ['maptiler-streets', 19],
       ['maptiler-dataviz', 19],
-      ['google-terrain', 12],
       ['esri-outdoor', 19],
       ['usgs-topo', 16],
       ['maptiler-topo', 19],
@@ -116,12 +116,21 @@ describe('basemap choice', () => {
 });
 
 describe('basemapGroups', () => {
+  it('declares each picker ID exactly once in the Basemap union and the catalog', () => {
+    // TypeScript silently collapses duplicate union members before type checking.
+    const source = readFileSync(new URL('./online.ts', import.meta.url), 'utf8');
+    const union = source.match(/export type Basemap\s*=([^;]+);/)![1];
+    const declared = Array.from(union.matchAll(/'([^']+)'/g), (m) => m[1]);
+    const ids = [...BASEMAPS.map((map) => map.id), 'custom'];
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(declared.sort()).toEqual(ids.sort());
+  });
   it('parts aerial, street and terrain maps, the own source last', () => {
     const own = { host: 'tiles.example.com', credit: 'Synthetic', id: 'x' };
     expect(basemapGroups(own as never).map((g) => g.map((b) => b.id))).toEqual([
       ['usgs', 'eox2016', 'google', 'esri', 'esri-hybrid', 'maptiler', 'maptiler-hybrid'],
       ['osm', 'google-map', 'esri-streets', 'esri-light-gray', 'esri-dark-gray', 'maptiler-streets', 'maptiler-dataviz'],
-      ['google-terrain', 'esri-outdoor', 'usgs-topo', 'maptiler-topo', 'maptiler-outdoor'],
+      ['esri-outdoor', 'usgs-topo', 'maptiler-topo', 'maptiler-outdoor'],
       ['custom'],
     ]);
   });
@@ -213,10 +222,10 @@ describe('own imagery source', () => {
   });
   const own = { host: 'tiles.example.com', credit: 'Example Imagery Co.', id: 'a'.repeat(32) };
   it('is offered only while one is saved, labelled by host, with the credit the person entered', () => {
-    expect(basemapChoices(null).map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'google-terrain', 'usgs-topo']);
+    expect(basemapChoices(null).map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'usgs-topo']);
     const choices = basemapChoices(own);
-    expect(choices.map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'google-terrain', 'usgs-topo', 'custom']);
-    expect(choices[7]).toMatchObject({ label: 'Own source (tiles.example.com)', maxzoom: 19, credit: own.credit });
+    expect(choices.map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'usgs-topo', 'custom']);
+    expect(choices.at(-1)).toMatchObject({ label: 'Own source (tiles.example.com)', maxzoom: 19, credit: own.credit });
     expect(basemapInfo('custom', null).id).toBe('usgs');
   });
   it('addresses tiles by name only, never by a template or host', () => {
@@ -258,7 +267,6 @@ describe('services with your own key', () => {
       'esri-dark-gray',
       'maptiler-streets',
       'maptiler-dataviz',
-      'google-terrain',
       'esri-outdoor',
       'usgs-topo',
       'maptiler-topo',
@@ -316,7 +324,7 @@ describe('services with your own key', () => {
 
 describe('Google embed', () => {
   it('is the only map the window loads itself, and only with consent to every service', () => {
-    expect(BASEMAPS.filter((b) => b.embed).map((b) => b.id)).toEqual(['google', 'google-map', 'google-terrain']);
+    expect(BASEMAPS.filter((b) => b.embed).map((b) => b.id)).toEqual(['google', 'google-map']);
     expect(permits('street', 'google')).toBe(false);
     expect(permits('off', 'google')).toBe(false);
     expect(permits('all', 'google')).toBe(true);
@@ -327,12 +335,6 @@ describe('Google embed', () => {
       /^https:\/\/www\.google\.com\/maps\?ll=37\.50\d{4},-122\.25\d{4}&z=16&t=k&output=embed$/,
     );
     expect(googleEmbedUrl('google-map', 0, 0, 3)).toBe('https://www.google.com/maps?ll=0.000000,0.000000&z=4&t=m&output=embed');
-    expect(googleEmbedUrl('google-terrain', 0, 0, 3)).toBe('https://www.google.com/maps?ll=0.000000,0.000000&z=4&t=p&output=embed');
-  });
-  it('keeps the terrain map at its own deepest step', () => {
-    expect(embedView('google-terrain', 0, 0, 19).zoom).toBe(12);
-    expect(googleEmbedUrl('google-terrain', 0, 0, 19)).toMatch(/&z=13&t=p&/);
-    expect(embedView('google', 0, 0, 19).zoom).toBe(19);
   });
   it('keeps the address inside the page the security policy allows, with numbers only', () => {
     const url = googleEmbedUrl('google', 89, 540, 30);
@@ -356,7 +358,7 @@ describe('printableMap', () => {
     }
     expect(printableMap('maptiler-topo', null)).toMatchObject({ source: 'maptiler-topo', maptiler: true });
     expect(printableMap('esri-hybrid', null)).toMatchObject({ source: 'esri-hybrid', maptiler: false, google: false });
-    expect(printableMap('google-terrain', null)).toMatchObject({ source: 'google-terrain', google: true });
+    expect(printableMap('google-map', null)).toMatchObject({ source: 'google-map', google: true });
     expect(printableMap('custom', own)).toEqual({ source: `custom-${own.id}`, label: 'Own source (tiles.example.org)', maptiler: false, google: false });
   });
   it("marks Google's embedded maps, which are captured from the window", () => {

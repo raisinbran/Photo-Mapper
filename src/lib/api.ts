@@ -295,6 +295,8 @@ export type PageItems = {
   places: Record<'count' | 'dateRange' | 'printed' | 'revised', Slot>;
   /** A pin with each photo's picture, shared where pins would hide each other. */
   pictures: boolean;
+  /** Small numbered markers on the map, and pages after the maps showing each photo by number. */
+  photoPages: boolean;
   /** The Pin size setting, the same one as the Map page's. */
   pinSize?: number;
   /** How the dates under the map are written. */
@@ -396,6 +398,7 @@ export type SetView = {
     logoSize: LogoSize;
     places: PageItems['places'];
     pictures: boolean;
+    photoPages?: boolean;
   };
 };
 /** Every setting of an area. A fixed-scale box is sized for its page around the box's centre. */
