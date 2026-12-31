@@ -105,13 +105,12 @@ describe('imageryChoice', () => {
   const usgs = { source: 'usgs', label: 'Aerial photos (USGS, detailed in US only)', maptiler: false, google: false };
   const maptiler = { source: 'maptiler', label: 'MapTiler satellite (your key)', maptiler: true, google: false };
   it('asks for the shown map only while the person keeps it ticked', () => {
-    expect(imageryChoice(usgs, true, true)).toEqual({ source: 'usgs', planPrints: false });
-    expect(imageryChoice(usgs, false, true)).toBeNull();
-    expect(imageryChoice(null, true, true)).toBeNull();
+    expect(imageryChoice(usgs, true)).toEqual({ source: 'usgs' });
+    expect(imageryChoice(usgs, false)).toBeNull();
+    expect(imageryChoice(null, true)).toBeNull();
   });
-  it("sends the person's word on their MapTiler plan only for MapTiler", () => {
-    expect(imageryChoice(maptiler, true, true)).toEqual({ source: 'maptiler', planPrints: true });
-    expect(imageryChoice(maptiler, true, false)).toEqual({ source: 'maptiler', planPrints: false });
+  it('sends any online map, MapTiler included, with no plan word', () => {
+    expect(imageryChoice(maptiler, true)).toEqual({ source: 'maptiler' });
   });
 });
 

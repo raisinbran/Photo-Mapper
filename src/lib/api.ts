@@ -321,11 +321,9 @@ export type PrintRequest = {
 };
 /**
  * The online map to print under a page, named the way its map layer is (`usgs`, `custom-<id>`...).
- * `planPrints` is the person's word that their MapTiler plan includes printing.
  */
 export type ImageryChoice = {
   source: string;
-  planPrints: boolean;
   /** For Google's map, the number of the capture made for this print (`planGooglePrint`). */
   capture?: number;
 };

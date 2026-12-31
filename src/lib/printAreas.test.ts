@@ -149,7 +149,7 @@ describe('publishing a set', () => {
       drawings: [],
       imagery: null,
     });
-    const esri = { source: 'esri', planPrints: false };
+    const esri = { source: 'esri' };
     expect(buildPublishRequest(s, '', null, [], [], esri).imagery).toEqual(esri);
   });
 

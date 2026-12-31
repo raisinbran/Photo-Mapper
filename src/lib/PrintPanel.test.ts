@@ -47,7 +47,6 @@ function mountPanel(
     settings: defaultPrintSettings(),
     map,
     imagery: true,
-    planPrints: false,
     request,
     onareas,
     ondismiss,
@@ -80,7 +79,6 @@ function mountLive(
     settings: defaultPrintSettings(),
     map: null,
     imagery: true,
-    planPrints: false,
     request: () => {
       const r = current.current;
       return typeof r === 'string' ? r : { ...r, imagery: r.imagery && { ...r.imagery } };
@@ -92,7 +90,7 @@ function mountLive(
   });
   return now;
 }
-const google = (over: Partial<PrintRequest> = {}): PrintRequest => ({ ...req, imagery: { source: 'google', planPrints: false }, ...over });
+const google = (over: Partial<PrintRequest> = {}): PrintRequest => ({ ...req, imagery: { source: 'google' }, ...over });
 
 beforeEach(() => {
   prepare.mockReset();
@@ -107,7 +105,7 @@ afterEach(() => {
 });
 
 describe('PrintPanel', () => {
-  it('offers the shown map under the page, and asks about MapTiler plans only for MapTiler', async () => {
+  it('offers the shown map under the page for every online map, MapTiler included', async () => {
     mountPanel(undefined, undefined, undefined, { source: 'esri', label: 'Esri World Imagery (your key)', maptiler: false, google: false });
     const text = () => mounted!.target.textContent ?? '';
     const printMap = () => mounted!.target.querySelector('input[role="switch"][aria-label="Include the map imagery"]');
@@ -119,7 +117,8 @@ describe('PrintPanel', () => {
     for (const source of ['maptiler', 'maptiler-streets'] as const) {
       mountPanel(undefined, undefined, undefined, printableMap(source, null)!);
       expect((printMap() as HTMLInputElement).disabled).toBe(false);
-      expect(text()).toContain('My MapTiler plan includes printing');
+      // The plan box is gone (owner, 2026-12-30): MapTiler prints like the other services.
+      expect(text()).not.toContain('plan includes printing');
       mounted!.destroy();
     }
     mountPanel();

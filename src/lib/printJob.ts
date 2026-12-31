@@ -114,11 +114,11 @@ export function printArea(camera: CameraState | null): Bounds | string {
 
 /**
  * The map to print under the page: the one shown, when the person keeps "Include the map imagery"
- * ticked. MapTiler goes with the person's word on their plan; native code refuses it without.
+ * ticked.
  */
-export function imageryChoice(map: PrintableMap | null, wanted: boolean, planPrints: boolean): ImageryChoice | null {
+export function imageryChoice(map: PrintableMap | null, wanted: boolean): ImageryChoice | null {
   if (!map || !wanted) return null;
-  return { source: map.source, planPrints: map.maptiler && planPrints };
+  return { source: map.source };
 }
 
 /** Where the preview image stands: Save is offered only for a page the person has seen. */

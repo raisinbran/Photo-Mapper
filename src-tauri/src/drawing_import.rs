@@ -89,7 +89,7 @@ pub fn import(store: &Mutex<Store>, picked: &Path, converter: &Path) -> Result<I
         .map_err(|_| failed("The drawing could not be read.".into()))?;
     // The hash and size above are of the drawing on disk, not of its converted copy.
     if is_dwg {
-        bytes = dwg::to_dxf(converter, &bytes).map_err(&failed)?;
+        bytes = dwg::to_dxf(converter, bytes.as_slice()).map_err(failed)?;
     }
     let (drawing, crs_hint) = match format {
         DrawingFormat::Dxf => (

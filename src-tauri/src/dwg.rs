@@ -138,7 +138,11 @@ impl WorkDir {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
+        // Only Unix needs the mode call, so only Unix mutates the builder.
+        #[cfg(unix)]
         let mut builder = std::fs::DirBuilder::new();
+        #[cfg(not(unix))]
+        let builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
@@ -158,6 +162,7 @@ impl Drop for WorkDir {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::test_support::Scratch;
 
     /// A stand-in converter: a shell script run in the work folder.
