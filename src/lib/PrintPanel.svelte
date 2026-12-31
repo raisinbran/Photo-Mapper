@@ -34,6 +34,7 @@
     map,
     imagery = $bindable(),
     planPrints = $bindable(),
+    maptilerKey = false,
     request,
     before,
     captureNote = null,
@@ -57,6 +58,8 @@
     imagery: boolean;
     /** The person's word that their MapTiler plan includes printing. */
     planPrints: boolean;
+    /** Whether a MapTiler key is saved, so that its printing switch has a use. */
+    maptilerKey?: boolean;
     /**
      * The request for the map's view right now, or why there is nothing to print. The preview is
      * made again whenever something it reads changes.
@@ -408,7 +411,7 @@
           Portrait
         </label>
       </fieldset>
-      <ImageryOption {picker} {map} bind:use={imagery} bind:planPrints disabled={busy} />
+      <ImageryOption {picker} {map} {maptilerKey} bind:use={imagery} bind:planPrints disabled={busy} />
       <PageItemsFields bind:items={settings.items} disabled={busy} {pinSize} {onpinsize} />
       {#if error ?? (image === 'failed' && preview)}
         <p class="error" role="alert">{error ?? PREVIEW_FAILED}</p>

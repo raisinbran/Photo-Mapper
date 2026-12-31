@@ -21,4 +21,20 @@ describe('scroll bars', () => {
     document.querySelector('p')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
     expect(list.hasAttribute('data-scroll-bar')).toBe(false);
   });
+
+  // 92 px of content beside a bar with its own room, and 100 px under a bar laid over it.
+  it.each([92, 100])('stays when moving onto the bar reports leaving for nothing (%i px)', (clientWidth) => {
+    document.body.innerHTML = '<ul></ul>';
+    const list = document.querySelector('ul')!;
+    scroller(list);
+    Object.defineProperty(list, 'clientWidth', { value: clientWidth });
+    list.getBoundingClientRect = () => ({ left: 0, right: 100 }) as DOMRect;
+    document.elementFromPoint = () => list;
+    stop = installScrollBars();
+    list.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+    list.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, clientX: 96 }));
+    expect(list.hasAttribute('data-scroll-bar')).toBe(true);
+    list.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, clientX: 140 }));
+    expect(list.hasAttribute('data-scroll-bar')).toBe(false);
+  });
 });

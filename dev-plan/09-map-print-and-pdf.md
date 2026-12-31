@@ -60,6 +60,16 @@ Another planning agent (Claude Duet) summarised these from the project chat, and
 - A Google file takes at most 600 pictures, so large pages reach the limit sooner, and imagery gets less sharp on large sheets.
 - Google's embedded map is not known to support rotation on screen; how a rotated Google page is made is untested.
 
+- Owner, 2026-12-30: "Red dots should NOT appear on top of pins, it looks like mistaken z-axis display
+  setting design. However, i guess the dots are important to show fully and geographically
+  accurately. so idk the solution." Agent choice, not the owner's words: dots are drawn under the
+  pins, and each pin's own spot is marked again where no pin's picture lies over it. A photo that
+  shares a pin, or sits behind another, can have its dot covered.
+- Owner, 2026-12-30: "The logo needs more spacing/padding around it. it gets too close to other
+  elements, noticeably on its top side." Agent choice: 6 points over a logo and beside the caption.
+  The footer and the map keep their size, so a large logo under a detail line prints a little smaller.
+- The caption under the map is left justified (owner, 2026-12-30; quoted in
+  [UI and UX](04-ui-ux.md#text-alignment-and-settings-rows)).
 - The preview does not remake the map for text and logo changes (owner, 2026-12-29): "why does changing anything in the print preview not actually involved with the map, such as changing the title or changing the logo, cause the entire map to have to re-render? don't like that. adds friction to the printing process."
 
 ## Workflow

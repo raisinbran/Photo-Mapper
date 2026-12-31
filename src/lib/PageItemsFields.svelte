@@ -6,6 +6,7 @@
   import { CAPTION_MAX, CORNERS, LOGO_SIZES, NOTES_MAX, SLOTS, type ItemSettings, type LogoSide } from './pageItems';
   import { api, type CaptionCorner, type LogoSize, type PageItems, type Slot } from './api';
   import Counted from './Counted.svelte';
+  import { tooltip } from './tooltip';
 
   let {
     items = $bindable(),
@@ -63,27 +64,30 @@
   }
 </script>
 
-{#snippet place(key: keyof PageItems['places'], name: string)}
-  <select
-    class="place"
-    aria-label={`Place of the ${name}`}
-    value={items.places[key]}
-    onchange={(e) => (items.places[key] = e.currentTarget.value as Slot)}
-  >
-    {#each SLOTS as s (s.value)}
-      <option value={s.value}>{s.label}</option>
-    {/each}
-  </select>
+{#snippet place(key: keyof PageItems['places'], name: string, on: boolean, first: string)}
+  <span class="tip-wrap place" use:tooltip={on ? '' : first}>
+    <select
+      aria-label={`Place of the ${name}`}
+      disabled={!on}
+      value={items.places[key]}
+      onchange={(e) => (items.places[key] = e.currentTarget.value as Slot)}
+    >
+      {#each SLOTS as s (s.value)}
+        <option value={s.value}>{s.label}</option>
+      {/each}
+    </select>
+  </span>
 {/snippet}
 
-<!-- Always shown (owner, 2026-12-29); the panel scrolls where the window is small. -->
+<!-- Always shown (owner, 2026-12-29); the panel scrolls where the window is small. A control that
+     does nothing for now is greyed out where it stands, so nothing moves (owner, 2026-12-30). -->
 <h3>On the page</h3>
 <fieldset {disabled} aria-label="On the page">
   <label class="opt"><input type="checkbox" role="switch" bind:checked={items.pictures} /> Photo pins</label>
-  {#if items.pictures}
-    <!-- Takes effect when let go, so the page is not made again at every step of a drag. -->
-    <label class="field">
-      <span>Pin size</span>
+  <!-- Takes effect when let go, so the page is not made again at every step of a drag. -->
+  <label class="field">
+    <span>Pin size</span>
+    <span class="tip-wrap" use:tooltip={items.pictures ? '' : 'Off: turn on Photo pins first.'}>
       <input
         type="range"
         min={PHOTO_SIZE_MIN}
@@ -91,31 +95,36 @@
         step={PHOTO_SIZE_STEP}
         value={pinSize}
         aria-valuetext="{Math.round(pinSize * 100)}%"
+        disabled={!items.pictures}
         onchange={(e) => onpinsize?.(Number(e.currentTarget.value))}
       />
-    </label>
-  {/if}
-  <div class="row">
+    </span>
+  </label>
+  <div class="placed">
     <label class="opt"><input type="checkbox" role="switch" bind:checked={items.count} /> Photo count</label>
-    {#if items.count}{@render place('count', 'photo count')}{/if}
+    {@render place('count', 'photo count', items.count, 'Off: turn on Photo count first.')}
   </div>
-  <div class="row">
+  <div class="placed">
     <label class="opt"><input type="checkbox" role="switch" bind:checked={items.dateRange} /> Dates the photos were taken</label>
-    {#if items.dateRange}{@render place('dateRange', 'photo dates')}{/if}
+    {@render place('dateRange', 'photo dates', items.dateRange, 'Off: turn on the photo dates first.')}
   </div>
-  <div class="row">
+  <div class="placed">
     <label class="opt"><input type="checkbox" role="switch" bind:checked={items.printDate} /> Print date</label>
-    {#if items.printDate}{@render place('printed', 'print date')}{/if}
+    {@render place('printed', 'print date', items.printDate, 'Off: turn on Print date first.')}
   </div>
   <div class="field">
     <span aria-hidden="true">Last revised</span>
     <DateField label="Last revised" format={dateFormats.publish} bind:value={items.revised} />
+    {@render place('revised', 'last revised date', items.revised !== '', 'Empty: pick a date first.')}
   </div>
-  {#if items.revised}
-    <div class="row"><span>Its place</span>{@render place('revised', 'last revised date')}</div>
-  {/if}
   <div class="field" role="group" aria-label="Logos">
     <span>Logos</span>
+    <!-- Above the logos, so it stays put as they are added. -->
+    <div class="buttons">
+      <span class="tip-wrap" use:tooltip={free < 0 ? 'Full: remove a logo first.' : ''}>
+        <button type="button" class="btn" onclick={() => choose(free)} disabled={disabled || choosing || free < 0}>Add a logo…</button>
+      </span>
+    </div>
     {#each logos as logo, slot (slot)}
       {#if logo}
         <div class="logo">
@@ -136,35 +145,38 @@
         </div>
       {/if}
     {/each}
-    {#if free >= 0}
-      <div class="buttons">
-        <button type="button" class="btn" onclick={() => choose(free)} disabled={disabled || choosing}>Add a logo…</button>
-      </div>
-    {/if}
     {#if problem}<p class="error" role="alert">{problem}</p>{/if}
   </div>
-  {#if logos.some(Boolean)}
-    <label class="field">
-      <span>Logo size</span>
-      <select value={items.logoSize} onchange={(e) => (items.logoSize = e.currentTarget.value as LogoSize)}>
+  <label class="field">
+    <span>Logo size</span>
+    <span class="tip-wrap" use:tooltip={logos.some(Boolean) ? '' : 'Empty: add a logo first.'}>
+      <select
+        value={items.logoSize}
+        disabled={!logos.some(Boolean)}
+        onchange={(e) => (items.logoSize = e.currentTarget.value as LogoSize)}
+      >
         {#each LOGO_SIZES as s (s.value)}
           <option value={s.value}>{s.label}</option>
         {/each}
       </select>
-    </label>
-  {/if}
+    </span>
+  </label>
   <Counted label="Caption under the map" rows={2} max={CAPTION_MAX} placeholder="Optional" bind:value={items.caption} />
   <Counted label="Notes on the map" rows={3} max={NOTES_MAX} placeholder="Optional" bind:value={items.notes} />
-  {#if items.notes.trim()}
-    <label class="field">
-      <span>Notes position</span>
-      <select value={items.corner} onchange={(e) => (items.corner = e.currentTarget.value as CaptionCorner)}>
+  <label class="field">
+    <span>Notes position</span>
+    <span class="tip-wrap" use:tooltip={items.notes.trim() ? '' : 'Empty: type a note first.'}>
+      <select
+        value={items.corner}
+        disabled={!items.notes.trim()}
+        onchange={(e) => (items.corner = e.currentTarget.value as CaptionCorner)}
+      >
         {#each CORNERS as c (c.value)}
           <option value={c.value}>{c.label}</option>
         {/each}
       </select>
-    </label>
-  {/if}
+    </span>
+  </label>
 </fieldset>
 
 <style>
@@ -183,16 +195,17 @@
     gap: var(--space-1);
     align-items: center;
   }
-  .row {
+  /* A switch and its words, and under the words where its line prints. */
+  .placed {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
+    flex-direction: column;
+    gap: var(--space-1);
     min-height: var(--control-height);
   }
-  select.place {
-    flex: none;
+  .place {
+    align-self: flex-start;
     width: auto;
+    margin-left: calc(var(--switch-width) + var(--space-1));
   }
   .field {
     display: flex;
@@ -210,6 +223,11 @@
   }
   select {
     height: var(--control-height);
+  }
+  select:disabled,
+  input[type='range']:disabled {
+    cursor: default;
+    opacity: 0.6;
   }
   .logo {
     display: flex;

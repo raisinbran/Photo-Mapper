@@ -112,11 +112,20 @@ describe('basemapGroups', () => {
   it('parts aerial, street and terrain maps, the own source last', () => {
     const own = { host: 'tiles.example.com', credit: 'Synthetic', id: 'x' };
     expect(basemapGroups(own as never).map((g) => g.map((b) => b.id))).toEqual([
-      ['usgs', 'eox2016', 'google'],
+      ['usgs', 'eox2016', 'google', 'esri', 'esri-hybrid', 'maptiler', 'maptiler-hybrid'],
       ['osm', 'google-map'],
-      ['google-terrain'],
+      ['google-terrain', 'esri-outdoor', 'maptiler-topo', 'maptiler-outdoor'],
       ['custom'],
     ]);
+  });
+
+  it('lists a map without its key or source, saying what to do first', () => {
+    const all = basemapGroups(null, { esri: true, maptiler: false }).flat();
+    const needs = (id: string) => all.find((b) => b.id === id)!.needs;
+    expect(needs('esri')).toBeNull();
+    expect(needs('usgs')).toBeNull();
+    expect(needs('maptiler')).toBe('Unset: add your MapTiler key in Settings.');
+    expect(needs('custom')).toBe('Unset: add your source in Settings.');
   });
 });
 

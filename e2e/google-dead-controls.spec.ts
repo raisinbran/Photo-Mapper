@@ -7,6 +7,7 @@ import { test, expect, openApp } from './app';
 // the real window.
 const item = (inner: string, attrs = 'class="gm-style-cc"') => `<div ${attrs}><div></div><div>${inner}</div></div>`;
 const ROW = `<div class="gm-style"><div></div></div>
+<embed-place-card-element><a href="#">Ouvrir dans Maps</a></embed-place-card-element>
 <div style="display: inline-flex; position: absolute; right: 0; bottom: 0">
   <div class="gmnoprint">${item('<button type="button">Raccourcis clavier</button>')}</div>
   <div class="gmnoprint">${item('<button type="button" style="display: none">Données</button><span>Données ©2026 Google</span>')}</div>
@@ -26,31 +27,19 @@ async function openOnGoogle(page: Page, options = {}, row = ROW) {
   await expect(page.locator('.embed iframe:not(.under):not(.loading)')).toHaveCount(1);
 }
 
-/** Waits for the hint to lie on Google's Terms link, measuring both each time. */
-async function hintOverTerms(page: Page) {
-  const link = page.frameLocator('.embed iframe:not(.under):not(.loading)').locator('.gm-style-cc', { hasText: 'Conditions' });
-  await expect
-    .poll(async () => Math.abs((await page.locator('.dead-hints > div').boundingBox())!.x - (await link.boundingBox())!.x))
-    .toBeLessThan(1);
-}
-
 test('the live Google map hides its dead controls, draws nothing over them, and keeps the credit', async ({ page }) => {
   await openOnGoogle(page);
   const row = page.frameLocator('.embed iframe:not(.under):not(.loading)');
   await expect(row.getByText('Données ©2026 Google')).toBeVisible();
   await expect(row.getByText("Conditions d’utilisation")).toBeVisible();
-  for (const dead of ['Raccourcis clavier', 'Signaler une erreur', 'Plan', 'Caméra']) {
+  for (const dead of ['Raccourcis clavier', 'Signaler une erreur', 'Plan', 'Caméra', 'Ouvrir dans Maps']) {
     await expect(row.getByText(dead)).toBeHidden();
   }
   await expect(page.locator('.embed > :not(iframe)')).toHaveCount(0);
-  // The tooltip's box covers the whole link, whose width depends on Google's language.
-  await hintOverTerms(page);
+  // Terms has no tooltip (owner, 2026-12-30).
   const link = (await row.locator('.gm-style-cc', { hasText: 'Conditions' }).boundingBox())!;
-  expect(link.width).toBeGreaterThan(60);
-  const hint = page.locator('.dead-hints > div');
-  expect(Math.abs((await hint.boundingBox())!.width - link.width)).toBeLessThan(1);
   await page.mouse.move(link.x + 3, link.y + link.height / 2);
-  await expect(page.getByText(/^Nonfunctional: Google's Terms link/)).toBeVisible();
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
 });
 
 test('a page loaded for a print keeps Google’s whole row', async ({ page }) => {
@@ -74,5 +63,4 @@ test('in a right-to-left language the credit stays clear of the strip cut off th
   const map = (await page.locator('.map').boundingBox())!;
   const credit = (await row.locator('.gm-style-cc', { hasText: '©2026' }).boundingBox())!;
   expect(credit.x).toBeGreaterThanOrEqual(map.x);
-  await hintOverTerms(page);
 });

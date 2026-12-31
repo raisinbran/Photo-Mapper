@@ -9,6 +9,8 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
 /** Long enough for a smooth scroll to finish after its key. */
 const KEY_COUNTS_MS = 700;
 const KEY_SHOWS_MS = 1000;
+/** `--scrollbar-size` in tokens.css. */
+const BAR_PX = 8;
 
 const scrolls = (el: Element) => el.scrollHeight > el.clientHeight + 1;
 
@@ -17,6 +19,15 @@ export function installScrollBars(win: Window = window): () => void {
   const keyed = new Map<Element, ReturnType<typeof setTimeout>>();
   let lastKeyAt = -Infinity;
   const stop = new AbortController();
+
+  /** Whether the pointer is over the strip of a scrolling area's own scroll bar. */
+  const onBar = (e: PointerEvent) => {
+    const area = win.document.elementFromPoint?.(e.clientX, e.clientY);
+    if (!area || !scrolls(area)) return false;
+    const box = area.getBoundingClientRect();
+    // By the bar's own width, so it holds whether or not the bar takes room from the content.
+    return e.clientX >= box.right - BAR_PX && e.clientX <= box.right;
+  };
 
   const mark = (area: Element) => area.toggleAttribute('data-scroll-bar', hovered.has(area) || keyed.has(area));
 
@@ -37,8 +48,9 @@ export function installScrollBars(win: Window = window): () => void {
   listen('pointerover', (e) => {
     if (e.buttons === 0) hover(e.target);
   });
+  // Moving onto a scroll bar can also report that the pointer left for nothing; the bar stays then.
   listen('pointerout', (e) => {
-    if (e.buttons === 0 && e.relatedTarget === null) hover(null);
+    if (e.buttons === 0 && e.relatedTarget === null && !onBar(e)) hover(null);
   });
   // Releasing a scroll bar can send only the mouse event.
   listen('mouseup', (e) => hover(win.document.elementFromPoint?.(e.clientX, e.clientY) ?? null));

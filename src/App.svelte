@@ -201,6 +201,10 @@
   let publishKept: { view: () => void; filters: Filters; basemap: typeof basemap } | null = null;
   // The print window prints the current view, or several saved areas into one file.
   let printMode = $state<'view' | 'areas'>('view');
+  /** Why the Publish page's turn buttons are greyed, or null. */
+  const turnWhyNot = $derived(
+    printMode !== 'view' ? 'Nonfunctional: turn each area instead.' : pageOnlyTurn ? null : turnLock,
+  );
   let removing = $state(false);
   let removeNote = $state<{ text: string; error: boolean } | null>(null);
   // True from the moment a removal commits until a newer list load applies its rows: the list may
@@ -1026,13 +1030,17 @@
         {/if}
 {/snippet}
 {#snippet mapPicker()}
-  {#if onlineScope !== 'off'}
+  {#if onlineScope === 'off'}
+    <span class="pub-map-off" use:tooltip={'Off: turn on online maps in Settings.'}>
+      <select class="pub-map" aria-label="Map under the page" disabled><option>Online maps are off</option></select>
+    </span>
+  {:else}
     <select class="pub-map" aria-label="Map under the page" value={shownBasemap(mapScope, usableBasemap(basemap, custom, mapKeys))} onchange={(e) => (basemap = e.currentTarget.value as Basemap)}>
       {#each basemapGroups(custom, mapKeys) as group, i (group[0].id)}
         {#if i}<hr />{/if}
         {#each group as b (b.id)}
           {@const allowed = permits(mapScope, b.id)}
-          <option value={b.id} disabled={!allowed}>{allowed ? b.label : `${b.label} (allow in Settings)`}</option>
+          <option value={b.id} disabled={!allowed || b.needs !== null} data-tip={b.needs ?? (allowed ? null : 'Off: allow it in Settings.')}>{allowed || b.needs ? b.label : `${b.label} (allow in Settings)`}</option>
         {/each}
       {/each}
     </select>
@@ -1043,11 +1051,9 @@
   <span use:tooltip={'Zoom out'}><button type="button" aria-label="Zoom out" onclick={() => mapView?.zoomBy(-1)}>−</button></span>
   <span use:tooltip={'Zoom in'}><button type="button" aria-label="Zoom in" onclick={() => mapView?.zoomBy(1)}>+</button></span>
   <span use:tooltip={'Show every photo on the page'}><button type="button" onclick={() => mapView?.fitPoints()} disabled={plottable.length === 0}>Fit all photos</button></span>
-  {#if printMode === 'view'}
-    <span use:tooltip={(pageOnlyTurn ? null : turnLock) ?? 'Turn left 15°'}><button type="button" aria-label="Turn the page left" disabled={turnLock !== null && !pageOnlyTurn} onclick={() => turnPage(-15)}><Icon name="turnLeft" size={20} /></button></span>
-    <span use:tooltip={(pageOnlyTurn ? null : turnLock) ?? 'Turn right 15°'}><button type="button" aria-label="Turn the page right" disabled={turnLock !== null && !pageOnlyTurn} onclick={() => turnPage(15)}><Icon name="turnRight" size={20} /></button></span>
-    <span use:tooltip={(pageOnlyTurn ? null : turnLock) ?? 'Turn back to north up'}><button type="button" disabled={turnLock !== null && !pageOnlyTurn} onclick={() => turnPage(null)}>North up</button></span>
-  {/if}
+  <span use:tooltip={turnWhyNot ?? 'Turn left 15°'}><button type="button" aria-label="Turn the page left" disabled={turnWhyNot !== null} onclick={() => turnPage(-15)}><Icon name="turnLeft" size={20} /></button></span>
+  <span use:tooltip={turnWhyNot ?? 'Turn right 15°'}><button type="button" aria-label="Turn the page right" disabled={turnWhyNot !== null} onclick={() => turnPage(15)}><Icon name="turnRight" size={20} /></button></span>
+  <span use:tooltip={turnWhyNot ?? 'Turn back to north up'}><button type="button" disabled={turnWhyNot !== null} onclick={() => turnPage(null)}>North up</button></span>
 {/snippet}
 {#snippet sideButton()}
   <button type="button" class="side-button" aria-expanded={sideOpen} aria-controls="list-card" onclick={() => (sideOpen = !sideOpen)}>
@@ -1131,8 +1137,8 @@
           {/key}
         {/if}
         </div>
-        {#if framed.length > 0 && !publishing}
-          <label class="photo-size">
+        {#if !publishing}
+          <label class="photo-size" use:tooltip={framed.length === 0 ? 'Empty: add photos with a location first.' : ''}>
             Pin size
             <input
               type="range"
@@ -1141,6 +1147,7 @@
               step={PHOTO_SIZE_STEP}
               value={photoSize}
               aria-valuetext="{Math.round(photoSize * 100)}%"
+              disabled={framed.length === 0}
               oninput={(e) => (photoSize = applyPhotoSize(Number(e.currentTarget.value)))}
             />
           </label>
@@ -1184,6 +1191,7 @@
               map={printMap}
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
+              maptilerKey={mapKeys.maptiler}
               request={printRequest}
               pinSize={photoSize}
               onpinsize={(v) => (photoSize = applyPhotoSize(v))}
@@ -1211,6 +1219,7 @@
               map={printMap}
               bind:imagery={printImagery}
               bind:planPrints={maptilerPrints}
+              maptilerKey={mapKeys.maptiler}
               bind:items={printSettings.items}
               pinSize={photoSize}
               onpinsize={(v) => (photoSize = applyPhotoSize(v))}
@@ -1581,6 +1590,14 @@
     color: var(--color-text);
     white-space: nowrap;
     cursor: pointer;
+  }
+  .pub-map-off {
+    display: flex;
+    min-width: 0;
+  }
+  .pub-map-off select {
+    width: 100%;
+    opacity: 0.6;
   }
   .pub-map {
     height: var(--control-height);

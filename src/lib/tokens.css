@@ -27,6 +27,7 @@
   --map-controls-inset: 40px;
   --control-height: 30px;
   --scrollbar-size: var(--space-card-gap);
+  --switch-width: 34px;
   /* The focus ring's width and offset: scrolling boxes keep this much room around their controls. */
   --focus-room: 4px;
   --caret-size: 6px;
@@ -240,6 +241,11 @@ select:where(:not([size])) {
     background: transparent content-box;
     border: 1px solid transparent;
     border-radius: var(--scrollbar-size);
+  }
+  /* WebKit repaints a custom scroll bar only when the area's own style changes, not when only the
+     bar's rule starts or stops matching. This changes nothing in sight and is not inherited. */
+  [data-scroll-bar] {
+    column-rule-color: transparent;
   }
   [data-scroll-bar]::-webkit-scrollbar-thumb {
     background-color: color-mix(in srgb, var(--color-text-muted) 70%, transparent);
