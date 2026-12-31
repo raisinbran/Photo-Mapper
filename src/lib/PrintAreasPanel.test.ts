@@ -63,10 +63,9 @@ async function mountPanel(
   mounted = render(PrintAreasPanel, {
     host: null,
     camera: () => camera,
-    content: () => ({ photos: [{ id: 5, lon: 0.5, lat: 0.5 }], drawings: [], imagery: { source: 'usgs', planPrints: false } }),
+    content: () => ({ photos: [{ id: 5, lon: 0.5, lat: 0.5 }], drawings: [], imagery: { source: 'usgs' } }),
     map: { source: 'usgs', label: 'Aerial photos (USGS, detailed in US only)', maptiler: false, google: false },
     imagery: true,
-    planPrints: false,
     before,
     ...calls,
   });
@@ -193,7 +192,7 @@ describe('PrintAreasPanel', () => {
       ],
       photos: [{ id: 5, lon: 0.5, lat: 0.5 }],
       drawings: [],
-      imagery: { source: 'usgs', planPrints: false },
+      imagery: { source: 'usgs' },
       items: { count: true, dateRange: false, printed: null, revised: null, notes: null, caption: null, logos: [], logoSize: 'medium', places: { count: 'left', dateRange: 'left', printed: 'left', revised: 'left' }, pictures: true, photoPages: false, highlights: [], highlightStyle: 'off', highlightSide: 'right', keepClear: true, highlightSpots: [], pinSize: 1, dateFormat: 'YYYY/MM/DD' },
     }, expect.any(Function));
     expect(text()).toContain('Page 1 of 3: Key page');
@@ -492,7 +491,6 @@ describe('PrintAreasPanel', () => {
       content: () => ({ photos: shown.value, drawings: [], imagery: null }),
       map: null,
       imagery: false,
-      planPrints: false,
       onshow: vi.fn(),
       ondismiss: vi.fn(),
     });

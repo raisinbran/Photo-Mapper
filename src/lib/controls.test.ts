@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // These two pick items out of a list. Every other checkbox turns something on or off.
@@ -16,7 +16,7 @@ const files = [
 describe('on/off controls', () => {
   it('draws every on/off checkbox as a switch', () => {
     const plain = files.flatMap((f) =>
-      (readFileSync(f, 'utf8').match(/<input\s[^<]*?type="checkbox"[^<]*?\/>/g) ?? []).filter((tag) => !tag.includes('role="switch"')).map(() => f.split('/').pop()!),
+      (readFileSync(f, 'utf8').match(/<input\s[^<]*?type="checkbox"[^<]*?\/>/g) ?? []).filter((tag) => !tag.includes('role="switch"')).map(() => basename(f)),
     );
     expect(plain.sort()).toEqual(PICKS);
   });

@@ -7,8 +7,6 @@
     picker,
     map,
     use = $bindable(),
-    planPrints = $bindable(),
-    maptilerKey = false,
     disabled = false,
   }: {
     /** The list of maps, where online maps are on. */
@@ -17,10 +15,6 @@
     map: PrintableMap | null;
     /** Whether to print the map under the page. */
     use: boolean;
-    /** The person's word that their MapTiler plan includes printing. */
-    planPrints: boolean;
-    /** Whether a MapTiler key is saved, so that its printing switch has a use. */
-    maptilerKey?: boolean;
     disabled?: boolean;
   } = $props();
 </script>
@@ -34,12 +28,6 @@
   <span class="print-map" use:tooltip={map ? 'Print the map behind the photos.' : 'Off: turn on online maps to print one.'}>
     <input type="checkbox" role="switch" aria-label="Include the map imagery" bind:checked={use} disabled={disabled || !map} />
   </span>
-  {#if maptilerKey || map?.maptiler}
-    <label class="opt" use:tooltip={!map?.maptiler ? 'Unused: pick a MapTiler map first.' : use ? '' : 'Off: turn on the map imagery first.'}>
-      <input type="checkbox" role="switch" bind:checked={planPrints} disabled={disabled || !use || !map?.maptiler} />
-      My MapTiler plan includes printing
-    </label>
-  {/if}
 </div>
 
 <style>
@@ -61,11 +49,5 @@
     grid-column: 1;
     min-width: 0;
     width: 100%;
-  }
-  .opt {
-    display: flex;
-    gap: var(--space-1);
-    align-items: center;
-    grid-column: 1 / -1;
   }
 </style>

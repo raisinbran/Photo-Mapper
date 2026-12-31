@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   keyedService,
@@ -83,10 +84,16 @@ describe('basemap choice', () => {
     expect(basemapInfo('esri').credit).toMatch(/^Powered by Esri \| Esri, Vantor, Earthstar Geographics/);
     expect(basemapInfo('maptiler').credit).toBe('© MapTiler © OpenStreetMap contributors');
   });
+  it.each(['esri-streets', 'esri-light-gray', 'esri-dark-gray'] as const)('shows the full Esri item credit for %s', (id) => {
+    expect(basemapInfo(id).credit).toBe(
+      'Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community',
+    );
+  });
   it('shortens only the on-map line of the credits whose terms allow it', () => {
     expect(BASEMAPS.flatMap((b) => (b.short ? [[b.id, b.short]] : []))).toEqual([
       ['usgs', 'USDA, USGS The National Map'],
       ['eox2016', 'EOxCloudless by EOX (Copernicus Sentinel data 2016 & 2017), CC BY 4.0'],
+      ['usgs-topo', 'USGS The National Map'],
     ]);
   });
   it('matches the native zoom limits', () => {
@@ -100,7 +107,13 @@ describe('basemap choice', () => {
       ['maptiler-hybrid', 19],
       ['osm', 19],
       ['google-map', 19],
+      ['esri-streets', 19],
+      ['esri-light-gray', 19],
+      ['esri-dark-gray', 19],
+      ['maptiler-streets', 19],
+      ['maptiler-dataviz', 19],
       ['esri-outdoor', 19],
+      ['usgs-topo', 16],
       ['maptiler-topo', 19],
       ['maptiler-outdoor', 19],
     ]);
@@ -108,12 +121,21 @@ describe('basemap choice', () => {
 });
 
 describe('basemapGroups', () => {
+  it('declares each picker ID exactly once in the Basemap union and the catalog', () => {
+    // TypeScript silently collapses duplicate union members before type checking.
+    const source = readFileSync(new URL('./online.ts', import.meta.url), 'utf8');
+    const union = source.match(/export type Basemap\s*=([^;]+);/)![1];
+    const declared = Array.from(union.matchAll(/'([^']+)'/g), (m) => m[1]);
+    const ids = [...BASEMAPS.map((map) => map.id), 'custom'];
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(declared.sort()).toEqual(ids.sort());
+  });
   it('parts aerial, street and terrain maps, the own source last', () => {
     const own = { host: 'tiles.example.com', credit: 'Synthetic', id: 'x' };
     expect(basemapGroups(own as never).map((g) => g.map((b) => b.id))).toEqual([
       ['usgs', 'eox2016', 'google', 'esri', 'esri-hybrid', 'maptiler', 'maptiler-hybrid'],
-      ['osm', 'google-map'],
-      ['esri-outdoor', 'maptiler-topo', 'maptiler-outdoor'],
+      ['osm', 'google-map', 'esri-streets', 'esri-light-gray', 'esri-dark-gray', 'maptiler-streets', 'maptiler-dataviz'],
+      ['esri-outdoor', 'usgs-topo', 'maptiler-topo', 'maptiler-outdoor'],
       ['custom'],
     ]);
   });
@@ -157,6 +179,9 @@ describe('tile trouble', () => {
       'usgs',
       'maptiler',
       'maptiler-hybrid',
+      'maptiler-streets',
+      'maptiler-dataviz',
+      'usgs-topo',
       'maptiler-topo',
       'maptiler-outdoor',
     ]);
@@ -184,6 +209,13 @@ describe('tile trouble', () => {
     expect(tileTrouble('osm', missing)).toEqual({ kind: 'unavailable' });
     expect(tileTrouble('eox2016', missing)).toEqual({ kind: 'unavailable' });
   });
+  it('words a missing USGS topo tile as a US-only map and sends an Esri street map key problem to Basemaps', () => {
+    expect(tileTrouble('usgs-topo', missing)).toMatchObject({ kind: 'missing', note: expect.stringMatching(/US only/) });
+    expect(tileTrouble('esri-light-gray', KEY_REFUSED)).toMatchObject({ kind: 'key', note: expect.stringMatching(/Basemaps/) });
+    expect(parseTileUrl('pmtile://esri-dark-gray/3/1/2')).toEqual({ source: 'esri-dark-gray', z: 3, x: 1, y: 2 });
+    expect(printableMap('maptiler-streets', null)).toMatchObject({ source: 'maptiler-streets', maptiler: true });
+    expect(printableMap('esri-streets', null)).toMatchObject({ maptiler: false });
+  });
   it('ignores tiles the map stopped wanting', () => {
     expect(tileTrouble('usgs', 'AbortError: Tile no longer wanted.')).toBeNull();
   });
@@ -195,10 +227,10 @@ describe('own imagery source', () => {
   });
   const own = { host: 'tiles.example.com', credit: 'Example Imagery Co.', id: 'a'.repeat(32) };
   it('is offered only while one is saved, labelled by host, with the credit the person entered', () => {
-    expect(basemapChoices(null).map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map']);
+    expect(basemapChoices(null).map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'usgs-topo']);
     const choices = basemapChoices(own);
-    expect(choices.map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'custom']);
-    expect(choices[5]).toMatchObject({ label: 'Own source (tiles.example.com)', maxzoom: 19, credit: own.credit });
+    expect(choices.map((b) => b.id)).toEqual(['usgs', 'eox2016', 'google', 'osm', 'google-map', 'usgs-topo', 'custom']);
+    expect(choices.at(-1)).toMatchObject({ label: 'Own source (tiles.example.com)', maxzoom: 19, credit: own.credit });
     expect(basemapInfo('custom', null).id).toBe('usgs');
   });
   it('addresses tiles by name only, never by a template or host', () => {
@@ -235,7 +267,13 @@ describe('services with your own key', () => {
       'maptiler-hybrid',
       'osm',
       'google-map',
+      'esri-streets',
+      'esri-light-gray',
+      'esri-dark-gray',
+      'maptiler-streets',
+      'maptiler-dataviz',
       'esri-outdoor',
+      'usgs-topo',
       'maptiler-topo',
       'maptiler-outdoor',
     ]);
@@ -252,6 +290,11 @@ describe('services with your own key', () => {
       'esri-hybrid',
       'maptiler',
       'maptiler-hybrid',
+      'esri-streets',
+      'esri-light-gray',
+      'esri-dark-gray',
+      'maptiler-streets',
+      'maptiler-dataviz',
       'esri-outdoor',
       'maptiler-topo',
       'maptiler-outdoor',
@@ -314,7 +357,10 @@ describe('printableMap', () => {
   it('names the shown tile map the way its layer fetches tiles', () => {
     expect(printableMap('usgs', null)).toEqual({ source: 'usgs', label: 'Aerial photos (USGS, detailed in US only)', maptiler: false, google: false });
     expect(printableMap('esri', null)?.source).toBe('esri');
-    expect(printableMap('maptiler', null)?.maptiler).toBe(true);
+    for (const source of ['maptiler', 'maptiler-streets'] as const) {
+      expect(printableMap(source, null)).toMatchObject({ source, maptiler: true, google: false });
+      expect(parseTileUrl(`pmtile://${source}/3/1/2`)).toEqual({ source, z: 3, x: 1, y: 2 });
+    }
     expect(printableMap('maptiler-topo', null)).toMatchObject({ source: 'maptiler-topo', maptiler: true });
     expect(printableMap('esri-hybrid', null)).toMatchObject({ source: 'esri-hybrid', maptiler: false, google: false });
     expect(printableMap('google-map', null)).toMatchObject({ source: 'google-map', google: true });
