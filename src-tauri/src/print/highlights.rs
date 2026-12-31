@@ -58,15 +58,42 @@ impl Obstacles {
         self.cost(r) > 0
     }
 
-    /// A large number for each item the frame covers and one for each line.
-    fn cost(&self, r: &Rect) -> usize {
-        CROWDED * self.rects.iter().filter(|o| o.overlaps(r)).count()
+    /// What the line joining a frame to its photo's spot covers: a large number for each item and
+    /// one for each drawing line it crosses.
+    fn connector_cost(&self, from: [f64; 2], to: [f64; 2]) -> usize {
+        CROWDED
+            * self
+                .rects
+                .iter()
+                .filter(|r| segment_in_rect(from, to, r))
+                .count()
             + self
                 .segments
                 .iter()
-                .filter(|s| segment_in_rect(s.0, s.1, r))
+                .filter(|s| crosses(from, to, s.0, s.1))
                 .count()
     }
+
+    /// A large number for each item the frame covers and one for each line.
+    fn cost(&self, r: &Rect) -> usize {
+        CROWDED * self.rects.iter().filter(|o| o.overlaps(r)).count()
+            + FRAME_LINE
+                * self
+                    .segments
+                    .iter()
+                    .filter(|s| segment_in_rect(s.0, s.1, r))
+                    .count()
+    }
+}
+
+/// Whether the segment `a`-`b` crosses the segment `c`-`d`.
+fn crosses(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+    let side = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
+        (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    };
+    let (d1, d2) = (side(a, b, c), side(a, b, d));
+    let (d3, d4) = (side(c, d, a), side(c, d, b));
+    d1 * d2 < 0.0 && d3 * d4 < 0.0
 }
 
 /// Whether the segment touches the rectangle grown by the line clearance.
@@ -143,6 +170,8 @@ pub struct Frame {
 }
 
 const CROWDED: usize = 1000;
+/// A frame lying over a line weighs more than the thin line to a photo's spot crossing one.
+const FRAME_LINE: usize = 8;
 
 fn inside(map: [f64; 4], r: &Rect) -> bool {
     r.x >= map[0] && r.y >= map[1] && r.x + r.w <= map[0] + map[2] && r.y + r.h <= map[1] + map[3]
@@ -194,26 +223,11 @@ fn pin_for(
                 if !inside(map, &frame) {
                     continue;
                 }
-                // The pointer, as the box from the spot to the frame's near edge. It is thin, so
-                // it may cross a line (a spot inside an outline must), but not a scale bar.
-                let (py0, py1) = if above {
-                    (tip[1], y)
-                } else {
-                    (y + side, tip[1])
-                };
-                let pointer = Rect {
-                    x: tip[0].min(x + side / 2.0) - 1.0,
-                    y: py0,
-                    w: (tip[0] - (x + side / 2.0)).abs() + 2.0,
-                    h: (py1 - py0).max(0.0),
-                };
-                let c = cost(obstacles, placed, &frame)
-                    + CROWDED
-                        * obstacles
-                            .rects
-                            .iter()
-                            .filter(|o| o.overlaps(&pointer))
-                            .count();
+                // The pointer runs from the spot to the frame's near edge middle. It is thin, so it
+                // may cross a line (a spot inside an outline must), but that counts against the
+                // place, and a place where it does is reported as covering.
+                let edge = [x + side / 2.0, if above { y } else { y + side }];
+                let c = cost(obstacles, placed, &frame) + obstacles.connector_cost(tip, edge);
                 let here = Placed {
                     id: want.id,
                     tip,
@@ -305,7 +319,8 @@ fn card_for(
             .iter()
             .filter(|p| grown(&p.frame, GAP).overlaps(&r))
             .count();
-        let c = obstacles.cost(&r) + CROWDED * crowd;
+        let joins = [tip[0].clamp(r.x, r.x + r.w), tip[1].clamp(r.y, r.y + r.h)];
+        let c = obstacles.cost(&r) + CROWDED * crowd + obstacles.connector_cost(joins, tip);
         let miss = (a - wanted).abs();
         if best.is_none_or(|b| (c, miss) < (b.0, b.1)) {
             best = Some((c, miss, a));
@@ -531,6 +546,26 @@ mod tests {
     }
 
     #[test]
+    fn a_connector_that_crosses_a_line_counts_even_when_the_frame_is_clear() {
+        // A line from top to bottom between the spot and the cards on the right.
+        let wall = Obstacles {
+            rects: Vec::new(),
+            segments: vec![([300.0, 0.0], [300.0, 400.0])],
+        };
+        let behind = want(1, [100.0, 200.0], HighlightStyle::Cards);
+        let placed = place(MapSide::Right, MAP, &[behind], 40.0, &wall);
+        assert!(!wall.hits(&placed[0].frame), "the card itself is clear");
+        assert!(placed[0].covers, "its line to the spot crosses the wall");
+        // On the cards' own side of the wall nothing is crossed.
+        let near = want(2, [500.0, 200.0], HighlightStyle::Cards);
+        assert!(!place(MapSide::Right, MAP, &[near], 40.0, &wall)[0].covers);
+        // A pin whose spot has the wall right beside it picks a side of the wall it can reach.
+        let pin = want(3, [296.0, 200.0], HighlightStyle::Pins);
+        let p = place(MapSide::Right, MAP, &[pin], 40.0, &wall);
+        assert!(!p[0].covers || !wall.hits(&p[0].frame));
+    }
+
+    #[test]
     fn a_highlight_the_person_dragged_stays_exactly_there_over_anything() {
         let all = lines((0..200).map(|i| f64::from(i) * 2.0));
         let mut w = want(3, [300.0, 200.0], HighlightStyle::Pins);
@@ -556,10 +591,7 @@ mod tests {
             assert_eq!(placed.len(), 3, "{side:?}");
             for (i, a) in placed.iter().enumerate() {
                 assert!(inside(MAP, &a.frame));
-                assert!(
-                    !line.hits(&a.frame) && !a.covers,
-                    "{side:?} covers the line"
-                );
+                assert!(!line.hits(&a.frame), "{side:?} covers the line");
                 for b in &placed[i + 1..] {
                     assert!(!a.frame.overlaps(&b.frame));
                 }

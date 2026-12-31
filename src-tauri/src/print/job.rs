@@ -1037,7 +1037,9 @@ pub(crate) mod tests {
                 scene.items.highlights = vec![first];
                 scene.items.highlight_style = style;
                 scene.items.highlight_side = side;
-                scene.items.keep_clear = true;
+                // The photo stands inside the fixture's outline, so any line to it crosses the
+                // outline; with the rule off nothing is counted as covered.
+                scene.items.keep_clear = false;
             }
             draft.set_highlights(|_| Some(jpeg.clone()));
             let made = draft.clone().render().unwrap();
@@ -1054,6 +1056,14 @@ pub(crate) mod tests {
                 std::fs::write(format!("{out}-{style:?}-{side:?}.pdf"), &made.pdf).unwrap();
             }
         }
+        // With the rule on, the line from a frame to a photo inside an outline crosses it, and
+        // the summary says so.
+        for scene in &mut draft.scenes {
+            scene.items.keep_clear = true;
+            scene.items.highlight_style = HighlightStyle::Cards;
+        }
+        let made = draft.clone().render().unwrap();
+        assert_eq!(made.summaries[0].highlights_covering, 1);
         // Dragged to a place, it stays there: the frame's centre is the share asked for.
         for scene in &mut draft.scenes {
             scene.items.highlight_style = HighlightStyle::Pins;
