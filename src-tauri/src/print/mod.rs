@@ -61,7 +61,11 @@ const FOOTER_PT: f64 = 44.0;
 const WGS84_A: f64 = 6_378_137.0;
 const WGS84_E2: f64 = 0.006_694_379_990_14;
 const MARKER_COLOUR: [u8; 3] = [200, 48, 48];
-const MARKER_RADIUS: f64 = 3.0;
+/// A photo's mark: a red disc with a white camera and a white ring round it. The radius is the
+/// whole mark's, ring included, which is what the pins' pictures must keep clear.
+const MARKER_DISC: f64 = 4.5;
+const MARKER_RING: f64 = 1.25;
+const MARKER_RADIUS: f64 = MARKER_DISC + MARKER_RING;
 const FRAME_GREY: [u8; 3] = [140, 140, 140];
 const TEXT_BLACK: [u8; 3] = [0, 0, 0];
 
@@ -888,17 +892,33 @@ fn marker_points(v: &View, photos: &[Marker]) -> Vec<(i64, [f64; 2])> {
     points
 }
 
-/// Each circle is filled with the nonzero rule, so markers that overlap or coincide stay solid.
-fn draw_markers(c: &mut Canvas, points: &[[f64; 2]]) {
-    if points.is_empty() {
-        return;
-    }
+/// One photo's mark at `at`. The camera keeps a clear gap to the disc's edge at every corner.
+fn draw_marker(c: &mut Canvas, at: [f64; 2]) {
+    let [x, y] = at;
+    let r = MARKER_DISC;
+    c.fill_rgb([255, 255, 255]);
+    c.circle(at, MARKER_RADIUS);
+    c.fill_nonzero(false);
     c.fill_rgb(MARKER_COLOUR);
-    c.stroke_rgb([255, 255, 255]);
-    c.line_width(0.75);
+    c.circle(at, r);
+    c.fill_nonzero(false);
+    // The body, the bump on top, then the lens cut back to the disc's colour.
+    let (w, h) = (1.1 * r, 0.72 * r);
+    let cy = y + 0.05 * r;
+    c.fill_rgb([255, 255, 255]);
+    c.rect(x - w / 2.0, cy - h / 2.0, w, h);
+    c.fill_nonzero(false);
+    c.rect(x - 0.22 * w, cy + h / 2.0, 0.32 * w, 0.2 * r);
+    c.fill_nonzero(false);
+    c.fill_rgb(MARKER_COLOUR);
+    c.circle([x, cy], 0.22 * r);
+    c.fill_nonzero(false);
+}
+
+/// Marks drawn later cover the ones before, so overlapping marks stay whole discs.
+fn draw_markers(c: &mut Canvas, points: &[[f64; 2]]) {
     for at in points {
-        c.circle(*at, MARKER_RADIUS);
-        c.fill_nonzero(true);
+        draw_marker(c, *at);
     }
 }
 
@@ -1220,7 +1240,7 @@ fn detail_lines(
         let Some(slot) = slot else {
             continue;
         };
-        let indent = if legend == Some(slot) { 10.0 } else { 0.0 };
+        let indent = if legend == Some(slot) { 13.0 } else { 0.0 };
         let room = width - indent;
         let mut lines: Vec<String> = Vec::new();
         for (_, part) in parts.iter().filter(|p| p.0 == slot) {
@@ -1416,11 +1436,13 @@ fn around(scene: &Scene, map: [f64; 4], shown: &[i64]) -> Result<Around, PrintEr
 /// Draws the details of one band; `baseline` is that of its first row.
 fn draw_details(c: &mut Canvas, details: &Footer, left: f64, baseline: f64) {
     if let Some((dot, row)) = details.dot {
-        c.fill_rgb(MARKER_COLOUR);
-        c.stroke_rgb([255, 255, 255]);
-        c.line_width(0.75);
-        c.circle([left + dot + 3.0, baseline - ROW * row as f64 + 3.0], 3.0);
-        c.fill_nonzero(true);
+        draw_marker(
+            c,
+            [
+                left + dot + MARKER_RADIUS,
+                baseline - ROW * row as f64 + 3.0,
+            ],
+        );
     }
     c.fill_rgb(TEXT_BLACK);
     for (x, row, line) in &details.lines {
@@ -2434,10 +2456,11 @@ mod tests {
         ];
         let (text, summary) = pdf_text(&s);
         assert_eq!(summary.photos, 3);
-        // Each circle is painted on its own with the nonzero rule; even-odd would cancel them.
+        // Each mark's five shapes are painted on their own with the nonzero rule; even-odd would
+        // cancel marks that coincide.
         let map = &text[text.find("W n\n").unwrap()..text.find("\nQ\n").unwrap()];
-        assert_eq!(map.lines().filter(|l| *l == "B").count(), 3);
-        assert!(!text.contains("B*"));
+        assert_eq!(map.lines().filter(|l| *l == "f").count(), 3 * 5);
+        assert!(!text.contains("B*") && !map.contains("f*"));
     }
 
     #[test]
@@ -2967,7 +2990,7 @@ mod tests {
         assert_eq!(footer_at.lines[0].0, 0.0);
         assert_eq!(footer_at.lines[1].0, (700.0 - w(&parts[2].1)) / 2.0);
         assert_eq!(footer_at.lines[2].0, 700.0 - w("14 photos"));
-        assert_eq!(footer_at.dot, Some((700.0 - w("14 photos") - 10.0, 0)));
+        assert_eq!(footer_at.dot, Some((700.0 - w("14 photos") - 13.0, 0)));
         assert!(footer(&parts, 200.0).is_err());
     }
 
