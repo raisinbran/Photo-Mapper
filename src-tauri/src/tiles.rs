@@ -1,7 +1,7 @@
 //! The only route for map tiles to leave the app. It fetches tiles for a validated z/x/y from one
 //! of a fixed list of keyless services (OpenStreetMap streets, USGS aerial photos, EOX satellite
 //! 2016), from two optional services that work only with the person's own key (Esri: World
-//! Imagery, Outdoor and imagery labels; MapTiler: Satellite, Hybrid, Topo and Outdoor), or from the person's own source, each from its own fixed host over HTTPS, with no redirects, a bounded response, a
+//! Imagery, Outdoor and imagery labels; MapTiler: Satellite, Streets, Hybrid, Topo and Outdoor), or from the person's own source, each from its own fixed host over HTTPS, with no redirects, a bounded response, a
 //! conservative two requests at once per service, a pause after a service refuses us, and a disk
 //! cache per service that honours `Cache-Control` and revalidates stale tiles with
 //! `ETag`/`Last-Modified`. Callers pass a source name and numbers only; no URL, path or
@@ -72,6 +72,8 @@ pub enum Source {
     MapTiler,
     /// MapTiler's Satellite Hybrid: its imagery with labels, roads and borders. MapTiler key.
     MapTilerHybrid,
+    /// MapTiler Streets raster tiles.
+    MapTilerStreets,
     /// MapTiler's Topo map, with contour lines and shaded relief. MapTiler key.
     MapTilerTopo,
     /// MapTiler's Outdoor map, with terrain and contour lines. MapTiler key.
@@ -91,9 +93,10 @@ impl Source {
     /// The keyless sources with a fixed, built-in host.
     pub const ALL: [Source; 3] = [Source::Osm, Source::UsgsImagery, Source::Eox2016];
     /// The sources with a fixed host that are used only with the person's own key.
-    pub const KEYED: [Source; 7] = [
+    pub const KEYED: [Source; 8] = [
         Source::Esri,
         Source::MapTiler,
+        Source::MapTilerStreets,
         Source::MapTilerHybrid,
         Source::MapTilerTopo,
         Source::MapTilerOutdoor,
@@ -111,6 +114,7 @@ impl Source {
             "eox2016" => Some(Source::Eox2016),
             "esri" => Some(Source::Esri),
             "maptiler" => Some(Source::MapTiler),
+            "maptiler-streets" => Some(Source::MapTilerStreets),
             "maptiler-hybrid" => Some(Source::MapTilerHybrid),
             "maptiler-topo" => Some(Source::MapTilerTopo),
             "maptiler-outdoor" => Some(Source::MapTilerOutdoor),
@@ -132,6 +136,7 @@ impl Source {
             Source::Eox2016 => "tiles-eox-2016",
             Source::Esri => "tiles-esri-imagery",
             Source::MapTiler => "tiles-maptiler-satellite",
+            Source::MapTilerStreets => "tiles-maptiler-streets",
             Source::MapTilerHybrid => "tiles-maptiler-hybrid",
             Source::MapTilerTopo => "tiles-maptiler-topo",
             Source::MapTilerOutdoor => "tiles-maptiler-outdoor",
@@ -149,6 +154,7 @@ impl Source {
             Source::Eox2016 => "https://tiles.maps.eox.at",
             Source::Esri => "https://ibasemaps-api.arcgis.com",
             Source::MapTiler
+            | Source::MapTilerStreets
             | Source::MapTilerHybrid
             | Source::MapTilerTopo
             | Source::MapTilerOutdoor => "https://api.maptiler.com",
@@ -196,6 +202,7 @@ impl Source {
             // MapTiler's raster rendering of its Satellite map at 256 pixels, to match the layer.
             Source::MapTiler => format!("/maps/satellite/256/{z}/{x}/{y}.jpg"),
             // The same raster path for MapTiler's other maps, by the map's id in its catalog.
+            Source::MapTilerStreets => format!("/maps/streets-v4/256/{z}/{x}/{y}.png"),
             Source::MapTilerHybrid => format!("/maps/hybrid-v4/256/{z}/{x}/{y}.jpg"),
             Source::MapTilerTopo => format!("/maps/topo-v4/256/{z}/{x}/{y}.png"),
             Source::MapTilerOutdoor => format!("/maps/outdoor-v4/256/{z}/{x}/{y}.png"),
@@ -218,6 +225,7 @@ impl Source {
         match self {
             Source::Esri | Source::EsriOutdoor | Source::EsriLabels => Some(Source::Esri),
             Source::MapTiler
+            | Source::MapTilerStreets
             | Source::MapTilerHybrid
             | Source::MapTilerTopo
             | Source::MapTilerOutdoor => Some(Source::MapTiler),
@@ -242,6 +250,7 @@ impl Source {
         match self {
             Source::UsgsImagery => status == 404,
             Source::MapTiler
+            | Source::MapTilerStreets
             | Source::MapTilerHybrid
             | Source::MapTilerTopo
             | Source::MapTilerOutdoor => status == 204,
@@ -1417,7 +1426,7 @@ struct CustomEntry {
 
 struct ClientState {
     /// One slot per built-in source, keyless and keyed, by `Source::index`.
-    fixed: [Option<Arc<TileClient>>; 10],
+    fixed: [Option<Arc<TileClient>>; Source::ALL.len() + Source::KEYED.len()],
     custom: Option<CustomEntry>,
     keys: MapKeys,
 }
@@ -2432,6 +2441,7 @@ mod tests {
             Source::EsriOutdoor,
             Source::EsriLabels,
             Source::MapTiler,
+            Source::MapTilerStreets,
             Source::MapTilerHybrid,
             Source::MapTilerTopo,
             Source::MapTilerOutdoor,
@@ -2788,7 +2798,10 @@ mod tests {
         );
         // The window names its own source `custom-<id>`; the bare word is not a source.
         assert_eq!(Source::parse("custom"), None);
-        assert_eq!(Source::Custom.index(), 10);
+        assert_eq!(
+            Source::Custom.index(),
+            Source::ALL.len() + Source::KEYED.len()
+        );
         assert_eq!(Source::Custom.dir_name(), "tiles-custom");
     }
 
@@ -3923,7 +3936,7 @@ mod tests {
             .map(|s| s.dir_name())
             .chain([Source::Custom.dir_name()])
             .collect();
-        assert_eq!(dirs.len(), 11);
+        assert_eq!(dirs.len(), Source::ALL.len() + Source::KEYED.len() + 1);
         assert!(Scope::All.permits(Source::Esri) && Scope::All.permits(Source::MapTiler));
         assert!(!Scope::Street.permits(Source::Esri) && !Scope::Street.permits(Source::MapTiler));
     }
@@ -3932,6 +3945,7 @@ mod tests {
     fn the_other_esri_and_maptiler_maps_use_their_service_key_host_and_path() {
         let key = TileKey::new(Source::EsriOutdoor, 3, 1, 2).unwrap();
         for (name, source, owner, base, path) in [
+            ("maptiler-streets", Source::MapTilerStreets, Source::MapTiler, "https://api.maptiler.com", "/maps/streets-v4/256/3/1/2.png"),
             ("maptiler-hybrid", Source::MapTilerHybrid, Source::MapTiler, "https://api.maptiler.com", "/maps/hybrid-v4/256/3/1/2.jpg"),
             ("maptiler-topo", Source::MapTilerTopo, Source::MapTiler, "https://api.maptiler.com", "/maps/topo-v4/256/3/1/2.png"),
             ("maptiler-outdoor", Source::MapTilerOutdoor, Source::MapTiler, "https://api.maptiler.com", "/maps/outdoor-v4/256/3/1/2.png"),

@@ -18,6 +18,7 @@ export type Basemap =
   | 'esri-outdoor'
   | 'maptiler'
   | 'maptiler-hybrid'
+  | 'maptiler-streets'
   | 'maptiler-topo'
   | 'maptiler-outdoor'
   | 'custom';
@@ -31,7 +32,7 @@ export type KeyedService = 'esri' | 'maptiler';
 /** The service whose key a map uses (Esri or MapTiler), or null for a map that needs none. */
 export function keyedService(id: Basemap | null): KeyedService | null {
   if (id === 'esri' || id === 'esri-hybrid' || id === 'esri-outdoor') return 'esri';
-  if (id === 'maptiler' || id === 'maptiler-hybrid' || id === 'maptiler-topo' || id === 'maptiler-outdoor') return 'maptiler';
+  if (id === 'maptiler' || id === 'maptiler-hybrid' || id === 'maptiler-streets' || id === 'maptiler-topo' || id === 'maptiler-outdoor') return 'maptiler';
   return null;
 }
 
@@ -212,6 +213,16 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     gaps: false,
     embed: true,
     needsKey: false,
+  },
+  {
+    id: 'maptiler-streets',
+    kind: 'street',
+    label: 'MapTiler streets (your key)',
+    maxzoom: 19,
+    credit: MAPTILER_CREDIT,
+    gaps: true,
+    embed: false,
+    needsKey: true,
   },
   {
     id: 'google-terrain',
@@ -411,7 +422,7 @@ export const KEY_REFUSED = 'the service refused the key, or its free allowance i
 /** Source, z, x and y from a `pmtile://source/z/x/y` URL, or null for anything else. */
 export function parseTileUrl(url: string): { source: string; z: number; x: number; y: number } | null {
   const m =
-    /^pmtile:\/\/(usgs|eox2016|osm|esri|esri-outdoor|esri-labels|maptiler|maptiler-hybrid|maptiler-topo|maptiler-outdoor|custom-[0-9a-f]{32})\/(\d{1,2})\/(\d{1,10})\/(\d{1,10})$/.exec(url);
+    /^pmtile:\/\/(usgs|eox2016|osm|esri|esri-outdoor|esri-labels|maptiler|maptiler-hybrid|maptiler-streets|maptiler-topo|maptiler-outdoor|custom-[0-9a-f]{32})\/(\d{1,2})\/(\d{1,10})\/(\d{1,10})$/.exec(url);
   if (!m) return null;
   return { source: m[1], z: Number(m[2]), x: Number(m[3]), y: Number(m[4]) };
 }

@@ -518,6 +518,7 @@ pub fn service_name(source: Source) -> &'static str {
         Source::Eox2016 => "satellite",
         Source::Esri | Source::EsriOutdoor | Source::EsriLabels => "Esri",
         Source::MapTiler
+        | Source::MapTilerStreets
         | Source::MapTilerHybrid
         | Source::MapTilerTopo
         | Source::MapTilerOutdoor => "MapTiler",
@@ -545,6 +546,7 @@ pub fn credit(source: Source) -> &'static str {
             "Powered by Esri | Esri, Vantor, Earthstar Geographics, and the GIS User Community"
         }
         Source::MapTiler
+        | Source::MapTilerStreets
         | Source::MapTilerHybrid
         | Source::MapTilerTopo
         | Source::MapTilerOutdoor => "\u{a9} MapTiler \u{a9} OpenStreetMap contributors",
@@ -845,6 +847,14 @@ mod tests {
         // The labels alone are not a map to print over.
         assert_eq!(print_layers("esri-labels"), None);
         assert_eq!(print_layers("hybrid"), None);
+        for (id, source) in [
+            ("maptiler", Source::MapTiler),
+            ("maptiler-streets", Source::MapTilerStreets),
+        ] {
+            assert_eq!(print_layers(id), Some((source, None)));
+            assert_eq!(source.key_owner(), Some(Source::MapTiler));
+            assert_eq!(credit(source), credit(Source::MapTiler));
+        }
         assert_eq!(credit(Source::MapTilerHybrid), credit(Source::MapTiler));
         assert_eq!(service_name(Source::EsriOutdoor), "Esri");
     }

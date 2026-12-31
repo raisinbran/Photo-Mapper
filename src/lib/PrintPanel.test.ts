@@ -6,7 +6,7 @@ import PrintPanel from './PrintPanel.svelte';
 import { api, type PrintPreview, type PrintRequest } from './api';
 import type { PagesProgress } from './jobProgress';
 import { defaultPrintSettings, PREVIEW_DELAY_MS } from './printJob';
-import type { PrintableMap } from './online';
+import { printableMap, type PrintableMap } from './online';
 
 vi.mock('./api', () => ({ api: { preparePrint: vi.fn(), savePrint: vi.fn() } }));
 
@@ -116,9 +116,12 @@ describe('PrintPanel', () => {
     expect(text()).not.toContain('Include the map imagery');
     expect(text()).not.toContain('MapTiler plan');
     mounted!.destroy();
-    mountPanel(undefined, undefined, undefined, { source: 'maptiler', label: 'MapTiler satellite (your key)', maptiler: true, google: false });
-    expect(text()).toContain('My MapTiler plan includes printing');
-    mounted!.destroy();
+    for (const source of ['maptiler', 'maptiler-streets'] as const) {
+      mountPanel(undefined, undefined, undefined, printableMap(source, null)!);
+      expect((printMap() as HTMLInputElement).disabled).toBe(false);
+      expect(text()).toContain('My MapTiler plan includes printing');
+      mounted!.destroy();
+    }
     mountPanel();
     // Greyed, not gone (owner, 2026-12-30).
     expect((printMap() as HTMLInputElement).disabled).toBe(true);

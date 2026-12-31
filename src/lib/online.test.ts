@@ -100,6 +100,7 @@ describe('basemap choice', () => {
       ['maptiler-hybrid', 19],
       ['osm', 19],
       ['google-map', 19],
+      ['maptiler-streets', 19],
       ['google-terrain', 12],
       ['esri-outdoor', 19],
       ['maptiler-topo', 19],
@@ -113,7 +114,7 @@ describe('basemapGroups', () => {
     const own = { host: 'tiles.example.com', credit: 'Synthetic', id: 'x' };
     expect(basemapGroups(own as never).map((g) => g.map((b) => b.id))).toEqual([
       ['usgs', 'eox2016', 'google', 'esri', 'esri-hybrid', 'maptiler', 'maptiler-hybrid'],
-      ['osm', 'google-map'],
+      ['osm', 'google-map', 'maptiler-streets'],
       ['google-terrain', 'esri-outdoor', 'maptiler-topo', 'maptiler-outdoor'],
       ['custom'],
     ]);
@@ -158,6 +159,7 @@ describe('tile trouble', () => {
       'usgs',
       'maptiler',
       'maptiler-hybrid',
+      'maptiler-streets',
       'maptiler-topo',
       'maptiler-outdoor',
     ]);
@@ -236,6 +238,7 @@ describe('services with your own key', () => {
       'maptiler-hybrid',
       'osm',
       'google-map',
+      'maptiler-streets',
       'google-terrain',
       'esri-outdoor',
       'maptiler-topo',
@@ -254,6 +257,7 @@ describe('services with your own key', () => {
       'esri-hybrid',
       'maptiler',
       'maptiler-hybrid',
+      'maptiler-streets',
       'esri-outdoor',
       'maptiler-topo',
       'maptiler-outdoor',
@@ -322,7 +326,10 @@ describe('printableMap', () => {
   it('names the shown tile map the way its layer fetches tiles', () => {
     expect(printableMap('usgs', null)).toEqual({ source: 'usgs', label: 'Aerial photos (USGS, detailed in US only)', maptiler: false, google: false });
     expect(printableMap('esri', null)?.source).toBe('esri');
-    expect(printableMap('maptiler', null)?.maptiler).toBe(true);
+    for (const source of ['maptiler', 'maptiler-streets'] as const) {
+      expect(printableMap(source, null)).toMatchObject({ source, maptiler: true, google: false });
+      expect(parseTileUrl(`pmtile://${source}/3/1/2`)).toEqual({ source, z: 3, x: 1, y: 2 });
+    }
     expect(printableMap('maptiler-topo', null)).toMatchObject({ source: 'maptiler-topo', maptiler: true });
     expect(printableMap('esri-hybrid', null)).toMatchObject({ source: 'esri-hybrid', maptiler: false, google: false });
     expect(printableMap('google-terrain', null)).toMatchObject({ source: 'google-terrain', google: true });
