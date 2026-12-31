@@ -45,22 +45,29 @@
     localStorage.setItem(KEY, String(collapsed));
   }
 
-  const TOP: { page: Page; label: string; icon: IconName; tip: string }[] = [
-    { page: 'map', label: 'Map', icon: 'map', tip: 'See your photos on the map.' },
+  const TOP: { page: Page; label: string; icon: IconName; tip: string | null }[] = [
+    { page: 'map', label: 'Map', icon: 'map', tip: 'Show map and any geolocated photos & CAD.' },
     { page: 'photos', label: 'Photos', icon: 'photos', tip: 'Manage photos.' },
-    { page: 'drawings', label: 'Drawings', icon: 'drawing', tip: 'Add CAD drawings and place them.' },
-    { page: 'publish', label: 'Publish', icon: 'publish', tip: 'Make a PDF of this map.' },
+    { page: 'drawings', label: 'Drawings', icon: 'drawing', tip: 'Import CAD drawings' },
+    { page: 'publish', label: 'Publish', icon: 'publish', tip: 'Export one or more map areas.' },
   ];
+  /** Empty text shows no bubble. */
+  function tipText(i: (typeof TOP)[number], why: string | null): string {
+    const text = why ?? i.tip;
+    if (icons) return text ? `${i.label}: ${text}` : i.label;
+    return text ?? '';
+  }
   const BOTTOM: typeof TOP = [
-    { page: 'settings', label: 'Settings', icon: 'settings', tip: 'Change the theme, online map and library.' },
-    { page: 'help', label: 'Help', icon: 'help', tip: 'Read how to use the app.' },
+    { page: 'settings', label: 'Settings', icon: 'settings', tip: null },
+    { page: 'help', label: 'Help', icon: 'help', tip: null },
   ];
 </script>
 
 {#snippet item(i: (typeof TOP)[number])}
   {@const why = i.page === 'publish' ? publishWhyNot : null}
   <!-- The tooltip sits on a wrapper, so a greyed-out button can still say why. -->
-  <span class="wrap" use:tooltipRight={icons ? `${i.label}: ${why ?? i.tip}` : (why ?? i.tip)}>
+  <!-- Settings and Help say nothing when the names show; in the narrow menu the name is all they say. -->
+  <span class="wrap" use:tooltipRight={tipText(i, why)}>
     <button
       type="button"
       class="nav"
@@ -104,6 +111,21 @@
   .sidebar.icons {
     width: calc(var(--rail-item) + 2 * var(--space-2));
   }
+  /* Eases in and out like the macOS sidebar; the names fade while the width glides. */
+  .sidebar {
+    transition: width 260ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .brand,
+  .label {
+    transition: opacity 160ms ease;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sidebar,
+    .brand,
+    .label {
+      transition: none;
+    }
+  }
   .brand {
     flex: none;
     overflow: hidden;
@@ -113,7 +135,7 @@
   }
   /* Keeps its height, so the buttons under it stay where they are. */
   .icons .brand {
-    visibility: hidden;
+    opacity: 0;
   }
   .grow {
     flex: 1;
@@ -149,13 +171,9 @@
     opacity: 0.6;
     cursor: default;
   }
-  /* Hidden from sight only: the name stays the button's name. */
+  /* Faded and clipped by the narrow rail: the name stays the button's name. */
   .icons .label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+    opacity: 0;
   }
   .toggle-wrap {
     align-self: flex-start;

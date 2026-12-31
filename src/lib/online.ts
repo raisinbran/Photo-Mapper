@@ -12,7 +12,6 @@ export type Basemap =
   | 'osm'
   | 'google'
   | 'google-map'
-  | 'google-terrain'
   | 'esri'
   | 'esri-hybrid'
   | 'esri-outdoor'
@@ -22,8 +21,8 @@ export type Basemap =
   | 'maptiler-outdoor'
   | 'custom';
 
-/** Google's embedded maps: satellite, street and terrain. */
-export type GoogleMap = 'google' | 'google-map' | 'google-terrain';
+/** Google's embedded maps: satellite and street. Its embedded page has no terrain layer to turn on. */
+export type GoogleMap = 'google' | 'google-map';
 
 /** The tile services that need the person's own key; native code keeps the key. */
 export type KeyedService = 'esri' | 'maptiler';
@@ -91,16 +90,9 @@ export type BasemapInfo = {
  */
 export const GOOGLE_MAXZOOM = 19;
 
-/**
- * Deepest app zoom used with Google's terrain map (Google's step 13). In the Windows V1 run (PR 244)
- * Google's terrain page showed relief at app zoom 8 and 10, faintly at 12, and flat land cover with
- * no relief from 13 on, so the map stops where the terrain still shows.
- */
-export const GOOGLE_TERRAIN_MAXZOOM = 12;
-
 /** Deepest app zoom used with one of Google's embedded maps. */
-export function googleMaxZoom(id: GoogleMap): number {
-  return id === 'google-terrain' ? GOOGLE_TERRAIN_MAXZOOM : GOOGLE_MAXZOOM;
+export function googleMaxZoom(_id: GoogleMap): number {
+  return GOOGLE_MAXZOOM;
 }
 
 /** Esri's credit for its Outdoor map and its imagery labels, as its service metadata gives it. */
@@ -208,16 +200,6 @@ export const BASEMAPS: readonly BasemapInfo[] = [
     kind: 'street',
     label: 'Google street map',
     maxzoom: GOOGLE_MAXZOOM,
-    credit: 'Google',
-    gaps: false,
-    embed: true,
-    needsKey: false,
-  },
-  {
-    id: 'google-terrain',
-    kind: 'terrain',
-    label: 'Google terrain',
-    maxzoom: GOOGLE_TERRAIN_MAXZOOM,
     credit: 'Google',
     gaps: false,
     embed: true,
@@ -523,7 +505,7 @@ export function embedCorner(lat: number, lng: number, zoom: number): { lat: numb
  * Google's embedded map page centred on `lat`, `lng`, at the app's zoom `zoom`. Google's map pages
  * use 256-pixel steps and the app's map 512-pixel ones, so Google's step is the app's plus one; the
  * app keeps a whole zoom step while Google is shown, so the two line up. `t=k` is satellite,
- * `t=m` the street map and `t=p` the terrain map. This is Google's plain embed page, which needs no key; its address format
+ * and `t=m` the street map. This is Google's plain embed page, which needs no key; its address format
  * is not documented by Google. The centre is rounded to the grid first (`snapEmbedCentre`), so
  * Google is not sent the exact place, such as a photo's position after Show on map. The centre returned is the
  * one the address sends, kept within Google's range and to the six decimals written, so photos,
@@ -537,7 +519,7 @@ export function embedView(id: GoogleMap, lat: number, lng: number, zoom: number)
   const snapped = snapEmbedCentre(embedLat(finite(lat)), wrapped, app);
   const la = embedLat(snapped.lat).toFixed(6);
   const ln = (snapped.lng >= 180 ? snapped.lng - 360 : snapped.lng).toFixed(6);
-  const t = id === 'google' ? 'k' : id === 'google-terrain' ? 'p' : 'm';
+  const t = id === 'google' ? 'k' : 'm';
   return {
     src: `https://www.google.com/maps?ll=${la},${ln}&z=${Math.max(1, app + 1)}&t=${t}&output=embed`,
     lat: Number(la),

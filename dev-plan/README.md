@@ -20,6 +20,7 @@ A desktop application for organizing geographically tagged photographs, viewing 
 - [Map print and PDF](09-map-print-and-pdf.md): extents, layout, composition and provider rights.
 - [CAD feasibility trial](10-cad-feasibility-trial.md): measured Linux results, exact synthetic test scripts, limitations and follow-up gates.
 - [CRS and map-print proof](11-crs-and-print-proof.md): measured follow-up tests, remaining gates and platform-agent instructions.
+- [After V1](13-after-v1.md): decided or wanted work that is not in V1.
 
 ## Requirement ownership
 

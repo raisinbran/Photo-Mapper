@@ -1122,7 +1122,11 @@
                 // The Publish list is the page's own; a pin does not narrow it, then or afterwards.
                 pinIds = printOpen ? null : ids;
               }}
-              onbaremap={() => (pinIds = null)}
+              onbaremap={() => {
+                // A click on bare ground puts the picked photo down, so no pin stays blue.
+                pinIds = null;
+                selectedId = null;
+              }}
               onbounds={(b) => {
                 bounds = b;
                 mapMoving = false;
@@ -1279,8 +1283,13 @@
           {/if}
           <div class="list-tools">
             <div class="segmented" role="group" aria-label="List scope">
-              <button aria-pressed={scope === 'all'} onclick={() => (scope = 'all')}>All</button>
-              <button aria-pressed={scope === 'view'} onclick={() => (scope = 'view')}>In current view</button>
+              <button aria-pressed={!pinIds && scope === 'all'} onclick={() => { pinIds = null; scope = 'all'; }}>All</button>
+              <button aria-pressed={!pinIds && scope === 'view'} onclick={() => { pinIds = null; scope = 'view'; }}>In current view</button>
+              <!-- Always there, greyed until a pin is picked, so nothing moves. -->
+              <span class="seg-wrap" use:tooltip={pinIds ? 'Only the photos at the picked pin' : 'Unavailable: pick a pin on the map first.'}>
+                <!-- Greyed but focusable (aria-disabled), so its reason can be reached by keyboard. -->
+                <button aria-pressed={pinIds !== null} aria-disabled={pinIds === null}>This pin</button>
+              </span>
             </div>
             {#if !fixtures && points.length > 1}
               <label class="sort">
@@ -1316,7 +1325,7 @@
         {#if !publishing && selected}
           <div class="chosen">
             {#if !fixtures}
-              <button class="enlarge" aria-label="View {selected.label} larger" use:tooltip={'View larger'} onclick={() => (viewing = true)}>
+              <button class="enlarge" data-keep-viewer aria-label="View {selected.label} larger" aria-pressed={viewing} use:tooltip={viewing ? 'Close large view' : 'View larger'} onclick={() => (viewing = !viewing)}>
                 <PhotoPreview id={selected.id} rev={selected.rev} label={selected.label} />
               </button>
             {/if}
@@ -1337,12 +1346,6 @@
         {/if}
         <!-- Outside the header, which scrolls and gives up height to the list: the note keeps its whole height. -->
         <InterruptedExportNote found={info?.interruptedExport ?? null} />
-        {#if pinIds && !printOpen}
-          <div class="pin-head">
-            <span class="hint">{inList.length} {inList.length === 1 ? 'photo' : 'photos'} at this pin</span>
-            <button onclick={() => (pinIds = null)}>All photos</button>
-          </div>
-        {/if}
         {#if inList.length > 0}
           <PointList
             items={inList}
@@ -1662,8 +1665,7 @@
     align-items: center;
     gap: var(--space-2);
   }
-  .page-tools button,
-  .pin-head button {
+  .page-tools button {
     height: var(--control-height);
     padding: 0 var(--space-3);
     border: none;
@@ -1703,12 +1705,6 @@
     border: none;
     background: none;
     cursor: zoom-in;
-  }
-  .pin-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
   }
   .photo-size {
     position: absolute;
@@ -1860,7 +1856,7 @@
     color: var(--color-text-muted);
     font: inherit;
     font-size: var(--text-sm);
-    cursor: help;
+    cursor: default;
   }
   h1 {
     font-size: var(--text-lg);
@@ -1901,6 +1897,17 @@
   .segmented button {
     flex: 1 1 auto;
     padding: 0 var(--space-2);
+  }
+  .seg-wrap {
+    display: flex;
+    flex: 1 1 auto;
+  }
+  .seg-wrap button {
+    flex: 1;
+  }
+  .segmented button[aria-disabled='true'] {
+    opacity: 0.6;
+    cursor: default;
   }
   .segmented button[aria-pressed='true'] {
     background: var(--color-card);

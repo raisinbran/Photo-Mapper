@@ -155,7 +155,7 @@ pub(super) fn clear_tips(map: [f64; 4], pins: &[Pin], side: f64, radius: f64) ->
 }
 
 /// The frame and its pointer as one filled shape, moved by `drop` points down the page.
-fn shape(c: &mut Canvas, r: Rect, tip: [f64; 2], tail: f64, drop: f64, colour: [u8; 3]) {
+pub(super) fn shape(c: &mut Canvas, r: Rect, tip: [f64; 2], tail: f64, drop: f64, colour: [u8; 3]) {
     c.fill_rgb(colour);
     c.rounded(r.x, r.y - drop, r.w, r.h, r.w * RADIUS);
     c.fill_nonzero(false);
