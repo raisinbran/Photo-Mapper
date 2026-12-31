@@ -61,7 +61,11 @@ const FOOTER_PT: f64 = 44.0;
 const WGS84_A: f64 = 6_378_137.0;
 const WGS84_E2: f64 = 0.006_694_379_990_14;
 const MARKER_COLOUR: [u8; 3] = [200, 48, 48];
-const MARKER_RADIUS: f64 = 3.0;
+/// A photo's mark: a red disc with a white camera and a white ring round it. The radius is the
+/// whole mark's, ring included, which is what the pins' pictures must keep clear.
+const MARKER_DISC: f64 = 4.5;
+const MARKER_RING: f64 = 1.25;
+const MARKER_RADIUS: f64 = MARKER_DISC + MARKER_RING;
 const FRAME_GREY: [u8; 3] = [140, 140, 140];
 const TEXT_BLACK: [u8; 3] = [0, 0, 0];
 
@@ -888,17 +892,33 @@ fn marker_points(v: &View, photos: &[Marker]) -> Vec<(i64, [f64; 2])> {
     points
 }
 
-/// Each circle is filled with the nonzero rule, so markers that overlap or coincide stay solid.
-fn draw_markers(c: &mut Canvas, points: &[[f64; 2]]) {
-    if points.is_empty() {
-        return;
-    }
+/// One photo's mark at `at`. The camera keeps a clear gap to the disc's edge at every corner.
+fn draw_marker(c: &mut Canvas, at: [f64; 2]) {
+    let [x, y] = at;
+    let r = MARKER_DISC;
+    c.fill_rgb([255, 255, 255]);
+    c.circle(at, MARKER_RADIUS);
+    c.fill_nonzero(false);
     c.fill_rgb(MARKER_COLOUR);
-    c.stroke_rgb([255, 255, 255]);
-    c.line_width(0.75);
+    c.circle(at, r);
+    c.fill_nonzero(false);
+    // The body, the bump on top, then the lens cut back to the disc's colour.
+    let (w, h) = (1.1 * r, 0.72 * r);
+    let cy = y + 0.05 * r;
+    c.fill_rgb([255, 255, 255]);
+    c.rect(x - w / 2.0, cy - h / 2.0, w, h);
+    c.fill_nonzero(false);
+    c.rect(x - 0.22 * w, cy + h / 2.0, 0.32 * w, 0.2 * r);
+    c.fill_nonzero(false);
+    c.fill_rgb(MARKER_COLOUR);
+    c.circle([x, cy], 0.22 * r);
+    c.fill_nonzero(false);
+}
+
+/// Marks drawn later cover the ones before, so overlapping marks stay whole discs.
+fn draw_markers(c: &mut Canvas, points: &[[f64; 2]]) {
     for at in points {
-        c.circle(*at, MARKER_RADIUS);
-        c.fill_nonzero(true);
+        draw_marker(c, *at);
     }
 }
 
@@ -1133,8 +1153,6 @@ fn place(scene: &Scene, v: &View, bar: &Bar) -> Result<furniture::Layout, PrintE
     Ok(layout)
 }
 
-/// Widest a logo is printed, in points.
-const LOGO_MAX_W: f64 = 180.0;
 /// Space between two logos, and between anything else that shares a row.
 const APART: f64 = 8.0;
 /// Space between the map and what is under it, and the height of a row of details.
@@ -1180,7 +1198,7 @@ fn corner_logos<'a>(
         .iter()
         .map(|l| {
             let shape = f64::from(l.width.max(1)) / f64::from(l.height.max(1));
-            let width = (height * shape).min(LOGO_MAX_W);
+            let width = height * shape;
             [width, width / shape]
         })
         .collect();
@@ -1222,7 +1240,7 @@ fn detail_lines(
         let Some(slot) = slot else {
             continue;
         };
-        let indent = if legend == Some(slot) { 10.0 } else { 0.0 };
+        let indent = if legend == Some(slot) { 13.0 } else { 0.0 };
         let room = width - indent;
         let mut lines: Vec<String> = Vec::new();
         for (_, part) in parts.iter().filter(|p| p.0 == slot) {
@@ -1352,14 +1370,16 @@ fn around(scene: &Scene, map: [f64; 4], shown: &[i64]) -> Result<Around, PrintEr
         let logo_top = top - rows(&columns[2 * k]) as f64 * ROW - LOGO_PAD;
         let height = scene.items.logo_size.height().min(logo_top - m);
         let (sized, total) = corner_logos(&here, height, mw / 2.0 - APART);
-        corners[k] = (total, logo_top);
+        // Logos stand on the margin line, bottom justified (owner, 2026-12-31).
+        let tallest = sized.iter().map(|s| s.1[1]).fold(0.0, f64::max);
+        corners[k] = (total, m + tallest);
         let mut x = if side == Side::Left {
             mx
         } else {
             mx + mw - total
         };
         for (logo, [width, height]) in sized {
-            logos.push((logo.clone(), [x, logo_top - height, width, height]));
+            logos.push((logo.clone(), [x, m, width, height]));
             x += width + APART;
         }
     }
@@ -1416,11 +1436,13 @@ fn around(scene: &Scene, map: [f64; 4], shown: &[i64]) -> Result<Around, PrintEr
 /// Draws the details of one band; `baseline` is that of its first row.
 fn draw_details(c: &mut Canvas, details: &Footer, left: f64, baseline: f64) {
     if let Some((dot, row)) = details.dot {
-        c.fill_rgb(MARKER_COLOUR);
-        c.stroke_rgb([255, 255, 255]);
-        c.line_width(0.75);
-        c.circle([left + dot + 3.0, baseline - ROW * row as f64 + 3.0], 3.0);
-        c.fill_nonzero(true);
+        draw_marker(
+            c,
+            [
+                left + dot + MARKER_RADIUS,
+                baseline - ROW * row as f64 + 3.0,
+            ],
+        );
     }
     c.fill_rgb(TEXT_BLACK);
     for (x, row, line) in &details.lines {
@@ -2434,10 +2456,11 @@ mod tests {
         ];
         let (text, summary) = pdf_text(&s);
         assert_eq!(summary.photos, 3);
-        // Each circle is painted on its own with the nonzero rule; even-odd would cancel them.
+        // Each mark's five shapes are painted on their own with the nonzero rule; even-odd would
+        // cancel marks that coincide.
         let map = &text[text.find("W n\n").unwrap()..text.find("\nQ\n").unwrap()];
-        assert_eq!(map.lines().filter(|l| *l == "B").count(), 3);
-        assert!(!text.contains("B*"));
+        assert_eq!(map.lines().filter(|l| *l == "f").count(), 3 * 5);
+        assert!(!text.contains("B*") && !map.contains("f*"));
     }
 
     #[test]
@@ -2550,10 +2573,11 @@ mod tests {
         s.items.places.count = Slot::Right;
         let a = placed(&s);
         let [left, right] = [a.logos[0].1, a.logos[1].1];
-        // Nothing over it on the left, so it starts under the map with its clear space.
-        assert_eq!(left, [mx, my - UNDER - LOGO_PAD - 32.0, 96.0, 32.0]);
-        // The right one stands under the details, flush with the map's right side.
-        assert_eq!(right[1] + right[3], my - UNDER - ROW - LOGO_PAD);
+        // Both stand on the margin line, bottom justified.
+        assert_eq!(left, [mx, m, 96.0, 32.0]);
+        // The right one stays under the details, flush with the map's right side.
+        assert_eq!(right[1], m);
+        assert!(right[1] + right[3] <= my - UNDER - ROW - LOGO_PAD + 1e-9);
         assert!((right[0] + right[2] - (mx + mw)).abs() < 1e-9);
         assert!(left[1] >= m && right[1] >= m);
         // The details end where the map does: no room is kept for the logo beside them.
@@ -2574,13 +2598,16 @@ mod tests {
         let end = a.logos[2].1[0] + a.logos[2].1[2] - a.logos[0].1[0];
         assert!(end <= mw / 2.0 - APART + 1e-9, "{end}");
         assert!(a.logos[1].1[0] >= a.logos[0].1[0] + a.logos[0].1[2] + APART - 1e-9);
-        // Made to fit the corner, and over the widest a logo prints, they keep their shape.
+        // Made to fit the corner, they keep their shape.
         for (_, [_, _, w, h]) in &a.logos {
             assert!((w / h - 6.0).abs() < 1e-9, "{w} x {h}");
         }
+        // A very wide logo is not capped in width: it keeps the chosen height (owner, 2026-12-31).
         s.items.logos = vec![(Side::Left, logo(1000, 100))];
         let [_, _, w, h] = placed(&s).logos[0].1;
-        assert!((w - LOGO_MAX_W).abs() < 1e-9 && (w / h - 10.0).abs() < 1e-9);
+        // Only the corner's room limits it, so it prints wider than the old 180 pt cap.
+        assert!(w > 180.0 && w <= mw / 2.0 - APART + 1e-9, "{w} x {h}");
+        assert!((w / h - 10.0).abs() < 1e-9);
     }
 
     #[test]
@@ -2963,7 +2990,7 @@ mod tests {
         assert_eq!(footer_at.lines[0].0, 0.0);
         assert_eq!(footer_at.lines[1].0, (700.0 - w(&parts[2].1)) / 2.0);
         assert_eq!(footer_at.lines[2].0, 700.0 - w("14 photos"));
-        assert_eq!(footer_at.dot, Some((700.0 - w("14 photos") - 10.0, 0)));
+        assert_eq!(footer_at.dot, Some((700.0 - w("14 photos") - 13.0, 0)));
         assert!(footer(&parts, 200.0).is_err());
     }
 
