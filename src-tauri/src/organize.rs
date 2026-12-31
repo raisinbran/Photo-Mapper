@@ -50,6 +50,8 @@ pub struct PhotoGroup {
     pub name: String,
     /// Member photo ids, ascending.
     pub photo_ids: Vec<i64>,
+    /// Member drawing ids, ascending. Only projects have any; a tag's list is always empty.
+    pub drawing_ids: Vec<i64>,
 }
 
 /// The name as stored (trimmed, NFC) and its comparison key. Names differing only in letter case
@@ -113,6 +115,7 @@ impl Store {
                 kind,
                 name,
                 photo_ids: Vec::new(),
+                drawing_ids: Vec::new(),
             });
         }
         let index: std::collections::HashMap<i64, usize> =
@@ -125,6 +128,16 @@ impl Store {
             let (group, photo) = link?;
             if let Some(&i) = index.get(&group) {
                 groups[i].photo_ids.push(photo);
+            }
+        }
+        let mut stmt = conn.prepare(
+            "SELECT project_id, drawing_id FROM project_drawing ORDER BY project_id, drawing_id",
+        )?;
+        let links = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+        for link in links {
+            let (group, drawing) = link?;
+            if let Some(&i) = index.get(&group) {
+                groups[i].drawing_ids.push(drawing);
             }
         }
         Ok(groups)
@@ -144,6 +157,7 @@ impl Store {
             kind,
             name,
             photo_ids: Vec::new(),
+            drawing_ids: Vec::new(),
         })
     }
 
@@ -206,6 +220,43 @@ impl Store {
                     return Err(StoreError::UnknownId(photo));
                 }
                 changed += change.execute(params![id, photo])?;
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    /// Adds (`member`) or removes the named drawings in a project, all or nothing, like
+    /// `set_group_members`. Returns how many links changed.
+    pub fn set_project_drawings(
+        &mut self,
+        project_id: i64,
+        drawing_ids: &[i64],
+        member: bool,
+    ) -> Result<usize> {
+        if drawing_ids.len() > MAX_BATCH {
+            return Err(StoreError::InvalidValue(
+                "At most 10,000 drawings can be changed at once.",
+            ));
+        }
+        let mut ids = drawing_ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        self.require_group(GroupKind::Project, project_id)?;
+        let tx = self.conn_mut().transaction()?;
+        let mut changed = 0;
+        {
+            let mut exists = tx.prepare("SELECT 1 FROM drawing WHERE id = ?1")?;
+            let mut change = tx.prepare(if member {
+                "INSERT OR IGNORE INTO project_drawing (project_id, drawing_id) VALUES (?1, ?2)"
+            } else {
+                "DELETE FROM project_drawing WHERE project_id = ?1 AND drawing_id = ?2"
+            })?;
+            for &drawing in &ids {
+                if !exists.exists([drawing])? {
+                    return Err(StoreError::UnknownId(drawing));
+                }
+                changed += change.execute(params![project_id, drawing])?;
             }
         }
         tx.commit()?;

@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::tiles::Scope;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 17;
+pub const SCHEMA_VERSION: i64 = 18;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -351,6 +351,14 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     // v17: the map window has clean dimensions and no area is held to a fixed scale. Each keeps
     // its box as it was saved; only the scale is let go.
     "UPDATE print_area SET scale = NULL, revision = revision + 1 WHERE scale IS NOT NULL;",
+    // v18: a drawing can belong to any number of projects, like a photo. A drawing in no project
+    // is shown with every project. Deleting a project or a drawing removes only the link.
+    "CREATE TABLE project_drawing (
+         project_id INTEGER NOT NULL REFERENCES photo_group(id) ON DELETE CASCADE,
+         drawing_id INTEGER NOT NULL REFERENCES drawing(id) ON DELETE CASCADE,
+         PRIMARY KEY (project_id, drawing_id)
+     ) WITHOUT ROWID;
+     CREATE INDEX project_drawing_drawing ON project_drawing (drawing_id);",
 ];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.

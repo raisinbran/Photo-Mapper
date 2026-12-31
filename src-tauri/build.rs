@@ -81,6 +81,7 @@ const COMMANDS: &[&str] = &[
     "rename_group",
     "delete_group",
     "set_group_members",
+    "set_project_drawings",
     "remove_photos",
 ];
 

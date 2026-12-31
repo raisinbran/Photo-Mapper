@@ -1,10 +1,13 @@
 <script lang="ts">
-  import type { Control, DrawingInfo, Registration, UnitChoice } from './api';
+  import type { Control, DrawingInfo, PhotoGroup, Registration, UnitChoice } from './api';
   import type { CrsApi } from './KnownCrsPicker.svelte';
   import DrawingCard from './DrawingCard.svelte';
 
   type Props = {
     drawings: DrawingInfo[];
+    /** Every project, with the drawings in each. */
+    projects: PhotoGroup[];
+    onproject: (projectId: number, drawingId: number, member: boolean) => void | Promise<void>;
     /** Ids that could not be loaded onto the map. */
     broken: number[];
     /** Why each broken drawing failed, by id. */
@@ -32,7 +35,7 @@
     onzoom: (id: number) => void;
     onremove: (id: number) => void;
   };
-  let { drawings, broken, reasons, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onunit, onregister, crs, placing, onclear, drawn, onzoom, onremove }: Props =
+  let { drawings, projects, onproject, broken, reasons, dropped, busy, note, onimport, onvisible, onopacity, onlayer, onpreview, onunit, onregister, crs, placing, onclear, drawn, onzoom, onremove }: Props =
     $props();
 </script>
 
@@ -59,6 +62,8 @@
   {#each drawings as d (d.id)}
     <DrawingCard
       drawing={d}
+      {projects}
+      onproject={(projectId, member) => onproject(projectId, d.id, member)}
       broken={broken.includes(d.id)}
       reason={reasons[d.id] ?? ''}
       onvisible={(on) => onvisible(d.id, on)}

@@ -16,7 +16,7 @@ function card() {
   const onunit = vi.fn();
   const m = render(DrawingCard, {
     get drawing() { return drawing.value; },
-    locked: false, crs: { list: async () => [] }, onunit,
+    locked: false, projects: [], crs: { list: async () => [] }, onunit,
   } as never);
   const select = m.target.querySelector('select')!;
   function choose(value: string) {

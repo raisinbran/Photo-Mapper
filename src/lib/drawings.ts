@@ -301,6 +301,21 @@ export type MapResult = {
  * cache for the next call, containing only entries for drawings still on the map, so an answer
  * that arrives too late to be used cannot leave anything behind.
  */
+/**
+ * The most the map draws at once, over all drawings together. One drawing may be nearly this big
+ * by itself (the backend limit is 250,000 lines and 1,500,000 points each); this keeps many
+ * drawings from adding up to more than the screen can hold.
+ */
+export const MAP_TOTAL_LINES = 500_000;
+export const MAP_TOTAL_POINTS = 3_000_000;
+
+const pointsIn = (lines: LineCollection) =>
+  lines.features.reduce((n, f) => n + f.geometry.coordinates.length, 0) +
+  lines.areas.features.reduce((n, a) => n + a.geometry.coordinates.reduce((m, r) => m + r.length, 0), 0);
+
+export const TOO_MUCH_TOGETHER =
+  'Too much is drawn on the map together, so this drawing was left off. Switch off another drawing or some layers to show it.';
+
 export async function mapDrawings(
   list: DrawingInfo[],
   fetchGeometry: (id: number) => Promise<DrawingFeature[]>,
@@ -311,6 +326,8 @@ export async function mapDrawings(
   const failed: number[] = [];
   const reasons: Record<number, string> = {};
   let dropped = 0;
+  let drawnLines = 0;
+  let drawnPoints = 0;
   for (const d of plottable(list)) {
     const key = placementKey(d);
     let features = cache.get(key);
@@ -325,6 +342,17 @@ export async function mapDrawings(
     }
     next.set(key, features);
     const lines = toLines(features, hiddenLayers(d));
+    // Drawings are taken in list order; one that would push the total over the limit is left off
+    // and reported, so many large drawings cannot add up to a map that cannot be drawn.
+    const size = pointsIn(lines);
+    if (drawnLines + lines.features.length > MAP_TOTAL_LINES || drawnPoints + size > MAP_TOTAL_POINTS) {
+      failed.push(d.id);
+      reasons[d.id] = TOO_MUCH_TOGETHER;
+      next.delete(key);
+      continue;
+    }
+    drawnLines += lines.features.length;
+    drawnPoints += size;
     dropped += lines.dropped;
     drawings.push({ id: d.id, key, display: d.display, opacity: d.opacity, lines });
   }

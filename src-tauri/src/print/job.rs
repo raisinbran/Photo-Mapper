@@ -1423,6 +1423,140 @@ pub(crate) mod tests {
         assert_eq!(prepare(&s, &west).unwrap().summaries[0].paths, 3);
     }
 
+    /// A drawing of one 200 m square whose south-west corner is at the given grid position.
+    fn grid_square(s: &mut Store, root: i64, rel: &str, hash: &str, e: f64, n: f64) -> i64 {
+        let drawing = Drawing {
+            units: Units::Meters,
+            layers: vec![Layer {
+                name: "SITE".into(),
+                visible: true,
+            }],
+            features: vec![Feature {
+                layer: "SITE".into(),
+                points: vec![
+                    [e, n],
+                    [e + 200.0, n],
+                    [e + 200.0, n + 200.0],
+                    [e, n + 200.0],
+                ],
+                closed: true,
+                fill: Fill::None,
+            }],
+            warnings: vec![],
+            bounds: Some([e, n, e + 200.0, n + 200.0]),
+        };
+        s.add_drawing(&NewDrawing {
+            root_id: root,
+            rel_path: rel,
+            size_bytes: 1,
+            content_hash: hash,
+            format: DrawingFormat::Dxf,
+            drawing: &drawing,
+            crs_hint: None,
+        })
+        .unwrap()
+        .id
+    }
+
+    #[test]
+    fn drawings_in_different_systems_sit_at_their_own_places_and_print_together() {
+        use crate::cad::crs::Confirmation;
+        let dir = Scratch::new("print-two-systems");
+        let mut s = store(&dir);
+        let root = s.add_root("Site", "/fabricated/site").unwrap();
+        s.import_batch(root, &[]).unwrap();
+        // One near New York (UTM 18N) and one near Seattle (UTM 10N): two projects, two grids.
+        let ny = grid_square(&mut s, root, "ny.dxf", "n1", 585_000.0, 4_511_000.0);
+        let sea = grid_square(&mut s, root, "sea.dxf", "s1", 550_000.0, 5_272_000.0);
+        s.set_drawing_known_crs(
+            ny,
+            "EPSG:32618",
+            Confirmation::Region {
+                region: [-74.1, 40.6, -73.8, 40.9],
+            },
+            &revision(&s, ny),
+        )
+        .unwrap();
+        let ny_before = s.drawing_map_geometry(ny).unwrap().unwrap();
+        s.set_drawing_known_crs(
+            sea,
+            "EPSG:32610",
+            Confirmation::Region {
+                region: [-122.6, 47.4, -122.1, 47.8],
+            },
+            &revision(&s, sea),
+        )
+        .unwrap();
+        // Placing the second leaves the first where it was.
+        assert_eq!(s.drawing_map_geometry(ny).unwrap().unwrap(), ny_before);
+        let near = |g: &[Feature], lon: f64, lat: f64| {
+            g[0].points
+                .iter()
+                .all(|p| (p[0] - lon).abs() < 0.2 && (p[1] - lat).abs() < 0.2)
+        };
+        assert!(near(&ny_before, -74.0, 40.75));
+        assert!(near(
+            &s.drawing_map_geometry(sea).unwrap().unwrap(),
+            -122.3,
+            47.6
+        ));
+
+        let request = |extent: Extent, ids: &[i64]| PrintRequest {
+            title: "Two".into(),
+            subtitle: String::new(),
+            paper: Paper::Letter,
+            landscape: true,
+            margin: Margin::In050,
+            bearing: 0.0,
+            extent,
+            photos: vec![],
+            imagery: None,
+            drawings: ids
+                .iter()
+                .map(|&id| DrawingRef {
+                    id,
+                    display: display(&s, id),
+                })
+                .collect(),
+            items: Default::default(),
+        };
+        // Both chosen for a page over each place: only the one there is drawn, with no error.
+        let ny_page = Extent {
+            west: -74.01,
+            south: 40.74,
+            east: -73.97,
+            north: 40.77,
+        };
+        let sea_page = Extent {
+            west: -122.35,
+            south: 47.59,
+            east: -122.31,
+            north: 47.62,
+        };
+        assert_eq!(
+            prepare(&s, &request(ny_page, &[ny, sea]))
+                .unwrap()
+                .summaries[0]
+                .paths,
+            1
+        );
+        assert_eq!(
+            prepare(&s, &request(sea_page, &[ny, sea]))
+                .unwrap()
+                .summaries[0]
+                .paths,
+            1
+        );
+        // The same two drawings chosen together are both read without either disturbing the other.
+        assert_eq!(
+            prepare(&s, &request(ny_page, &[sea, ny]))
+                .unwrap()
+                .summaries[0]
+                .paths,
+            1
+        );
+    }
+
     #[test]
     fn an_area_and_its_holes_are_unwrapped_as_one_run() {
         let ring = |lons: [f64; 4]| Feature {

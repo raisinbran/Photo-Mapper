@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import {
     api,
@@ -21,7 +21,7 @@
   } from './lib/api';
   import FilterBar from './lib/FilterBar.svelte';
   import { mapReady, mapStarted, type Readiness } from './lib/readyText';
-  import { applyFilters, areaFromCamera, cameras, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
+  import { applyFilters, areaFromCamera, cameras, drawingsForProject, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
   import PhotosScreen from './lib/PhotosScreen.svelte';
   import { SORTS, isSortKey, sortPoints, type SortKey } from './lib/sort';
   import type { PictureTimingOutcome } from './lib/pictureBench';
@@ -222,6 +222,8 @@
   /** Photos whose original is missing are shown unless the person hides them. */
   const unfiltered = $derived(withMissing(points, showMissing));
   const groupIndex = $derived(indexGroups(groups));
+  /** The drawings the project filter lets through (all of them with no project chosen). */
+  const projectDrawings = $derived(drawingsForProject(drawings, filters.project, groupIndex));
   const shown = $derived(applyFilters(unfiltered, filters, groupIndex));
   const cameraList = $derived(cameras(points));
   // A camera that left the catalogue can't stay selected: the picker would show blank while filtering.
@@ -417,7 +419,8 @@
     const seq = ++drawingSeq;
     try {
       const list = await api.listDrawings();
-      const result = await mapDrawings(list, (id) => api.drawingMapGeometry(id), geometryCache);
+      // The project filter decides which drawings are drawn; the Drawings page lists them all.
+      const result = await mapDrawings(drawingsForProject(list, filters.project, groupIndex), (id) => api.drawingMapGeometry(id), geometryCache);
       if (seq !== drawingSeq) return;
       geometryCache = result.cache;
       drawings = list;
@@ -429,6 +432,13 @@
       if (seq === drawingSeq) drawingNote = { text: `Drawings could not be loaded: ${e}`, error: true };
     }
   }
+
+  // Choosing another project, or changing which drawings are in one, changes which are drawn.
+  $effect(() => {
+    filters.project;
+    groupIndex;
+    untrack(() => void refreshDrawings());
+  });
 
   /** Runs one drawing change, then reloads; a failure is shown and the list is reloaded anyway. */
   async function changeDrawing(action: () => Promise<unknown>) {
@@ -1382,10 +1392,10 @@
             {/if}
           </p>
         {/if}
-        {#if publishing && drawings.length > 0}
+        {#if publishing && projectDrawings.length > 0}
           <fieldset class="pub-drawings">
             <legend>Drawings</legend>
-            {#each drawings as d (d.id)}
+            {#each projectDrawings as d (d.id)}
               <label class="toggle">
                 <input type="checkbox" role="switch" checked={d.visible} onchange={(e) => changeDrawing(() => api.setDrawingVisible(d.id, e.currentTarget.checked))} />
                 {d.relPath.split('/').pop()}
@@ -1399,6 +1409,10 @@
     {#if screen === 'drawings'}
       <DrawingsScreen
         {drawings}
+        projects={groups.filter((g) => g.kind === 'project')}
+        onproject={async (projectId, drawingId, member) => {
+          await changeGroups(() => api.setProjectDrawings(projectId, [drawingId], member));
+        }}
         broken={brokenDrawings}
         reasons={brokenReasons}
         dropped={droppedFeatures}

@@ -8,9 +8,9 @@ import type { PhotoGroup } from './api';
 import type { Bounds } from './geo';
 
 const groups: PhotoGroup[] = [
-  { id: 1, kind: 'project', name: 'Site A', photoIds: [] },
-  { id: 2, kind: 'tag', name: 'Damage', photoIds: [] },
-  { id: 3, kind: 'tag', name: 'Roof', photoIds: [] },
+  { id: 1, kind: 'project', name: 'Site A', photoIds: [], drawingIds: [] },
+  { id: 2, kind: 'tag', name: 'Damage', photoIds: [], drawingIds: [] },
+  { id: 3, kind: 'tag', name: 'Roof', photoIds: [], drawingIds: [] },
 ];
 
 it('filters by project and tags, and Clear removes them too', async () => {

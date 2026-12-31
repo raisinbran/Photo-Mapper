@@ -2152,6 +2152,20 @@ fn set_group_members(
         .map_err(|e| e.to_string())
 }
 
+/// Adds or removes the listed drawings in a project, all or nothing. Returns how many links
+/// changed.
+#[tauri::command]
+fn set_project_drawings(
+    state: tauri::State<'_, AppState>,
+    project_id: i64,
+    drawing_ids: Vec<i64>,
+    member: bool,
+) -> CmdResult<usize> {
+    lock(&state)?
+        .set_project_drawings(project_id, &drawing_ids, member)
+        .map_err(|e| e.to_string())
+}
+
 /// Cancels a staged restore; the current library stays as it is.
 #[tauri::command]
 fn discard_restore(state: tauri::State<'_, AppState>) -> CmdResult<()> {
@@ -2375,6 +2389,7 @@ pub fn run() {
             rename_group,
             delete_group,
             set_group_members,
+            set_project_drawings,
             remove_photos,
             preview_registration,
             register_drawing,

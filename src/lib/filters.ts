@@ -76,19 +76,53 @@ export function areaFromCamera(camera: CameraState | null): Bounds | string {
 }
 
 /** Member photo ids of each project and tag, and every photo in at least one project. */
-export type GroupIndex = { members: Map<number, Set<number>>; inAProject: Set<number> };
+export type GroupIndex = {
+  members: Map<number, Set<number>>;
+  inAProject: Set<number>;
+  /** Drawing ids of each project, and every drawing in at least one project. */
+  drawingMembers: Map<number, Set<number>>;
+  drawingInAProject: Set<number>;
+};
 
 export function indexGroups(groups: readonly PhotoGroup[]): GroupIndex {
   const members = new Map<number, Set<number>>();
   const inAProject = new Set<number>();
+  const drawingMembers = new Map<number, Set<number>>();
+  const drawingInAProject = new Set<number>();
   for (const g of groups) {
     members.set(g.id, new Set(g.photoIds));
-    if (g.kind === 'project') for (const id of g.photoIds) inAProject.add(id);
+    if (g.kind === 'project') {
+      for (const id of g.photoIds) inAProject.add(id);
+      drawingMembers.set(g.id, new Set(g.drawingIds));
+      for (const id of g.drawingIds) drawingInAProject.add(id);
+    }
   }
-  return { members, inAProject };
+  return { members, inAProject, drawingMembers, drawingInAProject };
 }
 
-const noGroups: GroupIndex = { members: new Map(), inAProject: new Set() };
+const noGroups: GroupIndex = {
+  members: new Map(),
+  inAProject: new Set(),
+  drawingMembers: new Map(),
+  drawingInAProject: new Set(),
+};
+
+/**
+ * The drawings the project filter lets through. With no project chosen every drawing stays, so
+ * drawings of different projects show together. With a project chosen, its own drawings stay, and
+ * so does a drawing that is in no project (it is not held back from any). "In no project" keeps
+ * only the drawings in none.
+ */
+export function drawingsForProject<T extends { id: number }>(
+  drawings: readonly T[],
+  project: Filters['project'],
+  groups: GroupIndex = noGroups,
+): T[] {
+  if (project === null) return [...drawings];
+  if (project === 'none') return drawings.filter((d) => !groups.drawingInAProject.has(d.id));
+  const mine = groups.drawingMembers.get(project) ?? new Set<number>();
+  return drawings.filter((d) => mine.has(d.id) || !groups.drawingInAProject.has(d.id));
+}
 
 /**
  * The filters without any project or tag that no longer exists, and whether the project filter was

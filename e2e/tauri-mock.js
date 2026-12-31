@@ -50,7 +50,7 @@
     list_roots: () => [],
     list_drawings: () => opts.drawings || [],
     list_known_crs: () => [],
-    list_groups: () => opts.groups || [],
+    list_groups: () => (opts.groups || []).map((g) => ({ drawingIds: [], ...g })),
     list_print_sets: () => opts.printSets || [],
     save_print_set_view: () => null,
     set_print_set_project: ({ id, project }) => void ((opts.printSets || []).find((s) => s.id === id).project = project),
