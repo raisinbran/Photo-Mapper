@@ -163,12 +163,62 @@ impl Store {
 
     /// Removes the group and its links. Its photos stay in the library.
     pub fn delete_group(&self, kind: GroupKind, id: i64) -> Result<()> {
-        let changed = self.conn().execute(
+        // The renames of a project's sets and the delete stand or fall together.
+        let tx = self.conn().unchecked_transaction()?;
+        if kind == GroupKind::Project {
+            self.free_set_names_for(id)?;
+        }
+        let changed = tx.execute(
             "DELETE FROM photo_group WHERE id = ?1 AND kind = ?2",
             params![id, kind.as_str()],
         )?;
         if changed == 0 {
             return Err(StoreError::UnknownId(id));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Before a project goes, its sheet sets are left without one, and a set name need be new
+    /// only within its project, so a set whose name an unassigned set already has is renamed
+    /// "<name> (2)", "(3)" and on, to a name that is free. Nothing else changes.
+    fn free_set_names_for(&self, project: i64) -> Result<()> {
+        let mut stmt = self.conn().prepare(
+            "SELECT id, name, name_key FROM print_set WHERE project_id = ?1 ORDER BY id",
+        )?;
+        let sets: Vec<(i64, String, String)> = stmt
+            .query_map([project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        drop(stmt);
+        let taken = |key: &str| -> Result<bool> {
+            Ok(self
+                .conn()
+                .prepare("SELECT 1 FROM print_set WHERE name_key = ?1 AND project_id IS NULL")?
+                .exists([key])?)
+        };
+        for (id, name, key) in sets {
+            if !taken(&key)? {
+                // Later sets of this project may share a name with each other only if they
+                // already differ in key, which they do.
+                self.conn()
+                    .execute("UPDATE print_set SET project_id = NULL WHERE id = ?1", [id])?;
+                continue;
+            }
+            for n in 2.. {
+                let suffix = format!(" ({n})");
+                let base: String = name
+                    .chars()
+                    .take(MAX_NAME_CHARS - suffix.chars().count())
+                    .collect();
+                let (new_name, new_key) = clean_name(&format!("{base}{suffix}"))?;
+                if !taken(&new_key)? {
+                    self.conn().execute(
+                        "UPDATE print_set SET name = ?2, name_key = ?3, project_id = NULL WHERE id = ?1",
+                        params![id, new_name, new_key],
+                    )?;
+                    break;
+                }
+            }
         }
         Ok(())
     }
