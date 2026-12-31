@@ -72,7 +72,8 @@ test('the preview opens the photo large over the map, and arrows and Escape work
   const viewer = page.getByRole('dialog', { name: first! });
   await expect(viewer).toBeVisible();
   const card = (await page.locator('.map-card').boundingBox())!;
-  expect((await viewer.boundingBox())!.width).toBeGreaterThan(card.width - 40);
+  // The view eases open from 96%, so its size is read once it has finished.
+  await expect.poll(async () => (await viewer.boundingBox())!.width).toBeGreaterThan(card.width - 40);
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('.sel-label')).not.toHaveText(first!);
   await page.keyboard.press('Escape');
