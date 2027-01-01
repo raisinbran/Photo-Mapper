@@ -124,3 +124,26 @@ test('Publish stays off when the drawing list cannot be read after choosing a pr
   await page.getByRole('button', { name: 'Map', exact: true }).click();
   await expect(publish).toBeEnabled();
 });
+
+test('Publish stays off while the project list is being read after a saved change', async ({ page }) => {
+  await openApp(page, placedTwo);
+  const publish = page.getByRole('button', { name: 'Publish', exact: true });
+  await expect(publish).toBeEnabled();
+  await page.getByRole('button', { name: 'Drawings', exact: true }).click();
+  await page.getByText(/^Projects \(1\)/).first().click();
+  // The write will work; the read after it is held.
+  await page.evaluate(() => {
+    const w = window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: unknown) => Promise<unknown> }; __release: () => void };
+    const real = w.__TAURI_INTERNALS__.invoke.bind(w.__TAURI_INTERNALS__);
+    const gate = new Promise<void>((r) => (w.__release = r));
+    w.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === 'list_groups') await gate;
+      return real(cmd, args);
+    };
+  });
+  await page.getByRole('switch', { name: 'Bridge' }).first().evaluate((el: HTMLInputElement) => el.click());
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  await expect(publish).toBeDisabled();
+  await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  await expect(publish).toBeEnabled();
+});

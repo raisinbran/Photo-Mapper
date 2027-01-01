@@ -183,14 +183,17 @@
   /** The layers last loaded; `mapLayers` is what the current project filter lets through. */
   let loadedLayers = $state.raw<MapDrawing[]>([]);
   /** The newest drawing reload has not finished: the layers may lack drawings the filter allows. */
-  /** The newest project and tag reload worked, so `groups` is what is saved. */
-  let groupsFresh = $state(true);
+  /**
+   * The project and tag list: `ready` once the newest read worked (so `groups` is what is saved),
+   * `loading` from the moment a read starts until the newest one settles, `stale` after a failure.
+   */
+  let groupsState = $state<'ready' | 'loading' | 'stale'>('ready');
   let drawingsLoading = $state(false);
   /** The newest drawing list read failed, so the layers are not confirmed for the filter. */
   let drawingsFailed = $state(false);
   /** What Publish may rely on: the drawings, and the projects that decide which of them show. */
   const drawingsState = $derived<DrawingsState>(
-    drawingsLoading ? 'loading' : drawingsFailed || !groupsFresh ? 'stale' : 'ready',
+    drawingsLoading || groupsState === 'loading' ? 'loading' : drawingsFailed || groupsState === 'stale' ? 'stale' : 'ready',
   );
   let brokenDrawings = $state.raw<number[]>([]);
   let brokenReasons = $state.raw<Record<number, string>>({});
@@ -407,15 +410,16 @@
   let groupSeq = 0;
   async function refreshGroups() {
     const seq = ++groupSeq;
+    groupsState = 'loading';
     try {
       const list = await api.listGroups();
       if (seq !== groupSeq) return;
       groupNote = null;
-      groupsFresh = true;
+      groupsState = 'ready';
       groups = list;
     } catch (e) {
       if (seq === groupSeq) {
-        groupsFresh = false;
+        groupsState = 'stale';
         groupNote = `Projects and tags could not be loaded: ${e}`;
       }
     }
@@ -461,7 +465,7 @@
   $effect(() => {
     if (screen !== 'map' && screen !== 'drawings') return;
     untrack(() => {
-      if (!groupsFresh) void refreshGroups();
+      if (groupsState === 'stale') void refreshGroups();
       if (drawingsFailed) void refreshDrawings();
     });
   });
@@ -1448,7 +1452,7 @@
           try {
             await changeGroups(() => api.setProjectDrawings(projectId, [drawingId], member));
             // Saved, but the reload failed: the boxes show the older state, so say so.
-            if (!groupsFresh) {
+            if (groupsState === 'stale') {
               drawingNote = { text: `The change was saved, but the list of projects could not be reloaded, so the boxes may be out of date. ${groupNote ?? ''}`, error: true };
             }
           } catch (e) {
