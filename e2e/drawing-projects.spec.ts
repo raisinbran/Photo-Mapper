@@ -17,3 +17,36 @@ test('a failed project change says so and leaves the box as saved', async ({ pag
   await expect(note).toBeVisible();
   await expect(box).not.toBeChecked();
 });
+
+const placed = (id: number, relPath: string) => ({
+  ...drawing, id, relPath, registration: { scale: 1 }, revision: `r${id}`, display: `d${id}`,
+});
+
+test('Publish waits for the drawings of a newly chosen project', async ({ page }) => {
+  await openApp(page, {
+    drawings: [placed(1, 'A_site.dxf'), placed(2, 'B_site.dxf')],
+    groups: [
+      { id: 5, kind: 'project' as const, name: 'Bridge', photoIds: [], drawingIds: [2] },
+      { id: 6, kind: 'project' as const, name: 'Harbour', photoIds: [], drawingIds: [1] },
+    ],
+  });
+  const publish = page.getByRole('button', { name: 'Publish', exact: true });
+  // Start on A's project, so B's drawing is not loaded yet.
+  await page.getByRole('button', { name: 'More filters' }).click();
+  await page.getByLabel('Project').selectOption({ label: 'Harbour' });
+  await expect(publish).toBeEnabled();
+  // Hold the geometry of B's drawing, then choose B's project.
+  await page.evaluate(() => {
+    const w = window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: { id?: number }) => Promise<unknown> }; __release: () => void };
+    const real = w.__TAURI_INTERNALS__.invoke.bind(w.__TAURI_INTERNALS__);
+    const gate = new Promise<void>((r) => (w.__release = r));
+    w.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === 'drawing_map_geometry' && args?.id === 2) await gate;
+      return real(cmd, args);
+    };
+  });
+  await page.getByLabel('Project').selectOption({ label: 'Bridge' });
+  await expect(publish).toBeDisabled();
+  await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  await expect(publish).toBeEnabled();
+});

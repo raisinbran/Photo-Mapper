@@ -49,6 +49,7 @@
     restore_state: () => ({ staged: null, applied: null }),
     list_roots: () => [],
     list_drawings: () => opts.drawings || [],
+    drawing_map_geometry: () => [],
     list_known_crs: () => [],
     list_groups: () => (opts.groups || []).map((g) => ({ drawingIds: [], ...g })),
     list_print_sets: () => opts.printSets || [],

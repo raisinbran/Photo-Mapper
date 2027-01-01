@@ -89,9 +89,11 @@ export function frameFor(b: Bounds, width: number, height: number): { lng: numbe
  * never printed; with no map there is nothing to print. Whether the map is ready is checked again
  * when the page is made, from the camera at that moment (see `printArea`).
  */
-export function printBlocked(fixtures: boolean, hasMap: boolean): string | null {
+export function printBlocked(fixtures: boolean, hasMap: boolean, drawingsLoading = false): string | null {
   if (fixtures) return 'Publishing is for your photo library, not the fixture points.';
   if (!hasMap) return 'Nothing is on the map to publish.';
+  // The drawings for the chosen project are still being read: a page made now could miss some.
+  if (drawingsLoading) return 'Loading: the drawings for this project are still being read.';
   return null;
 }
 

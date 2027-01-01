@@ -79,6 +79,7 @@ describe('printBlocked', () => {
     expect(printBlocked(true, true)).toMatch(/fixture/);
     expect(printBlocked(false, false)).toMatch(/Nothing/);
     expect(printBlocked(false, true)).toBeNull();
+    expect(printBlocked(false, true, true)).toMatch(/Loading/);
   });
 });
 
