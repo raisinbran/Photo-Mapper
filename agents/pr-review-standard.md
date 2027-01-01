@@ -181,6 +181,15 @@ terminal user-visible result. Absence of an error while work remains pending
 does not prove recovery. Check already displayed output and every route that
 can re-admit work during invalidation.
 
+When an asynchronous refresh or read controls whether map, export, publish or
+other output is current or eligible, reviewers must record a small state table
+covering pre-request, pending, success, failure and superseded/out-of-order
+states. For each state, name the source of truth, every relevant output
+consumer and the gate or reconciliation that keeps its output correct. When a
+mutation can commit before its confirming refresh settles, inspect or test that
+pending interval explicitly; tests of only settled success and failure do not
+establish pending-state safety. Mark a state inapplicable with a reason.
+
 Before the first verdict, perform a separate integration sweep after the
 file-by-file pass: look for assumptions that break across modules, consumers
 or lifecycles. For changes involving shared asynchronous resources, destructive
