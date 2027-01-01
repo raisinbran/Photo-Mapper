@@ -1551,7 +1551,7 @@ mod tests {
             included: true,
         };
         let mut store = Store::open(&src.path().join(LIBRARY)).unwrap();
-        let set = store.create_print_set("Sheets").unwrap().id;
+        let set = store.create_print_set("Sheets", None).unwrap().id;
         let a = store.add_print_area(set, &area("A", 0.0)).unwrap().id;
         let b = store.add_print_area(set, &area("B", 1.0)).unwrap().id;
         let expected = store.print_sets().unwrap();
@@ -1841,7 +1841,7 @@ mod tests {
         let bk = Scratch::new("rs-bk");
         let file = backup_with_drawings(bk.path(), false);
         // Turn the backup back into a v7 library: the drawing table as v7 defined it (DXF only,
-        // no hint column), with the same rows, and no v10, v12 or v18 tables. Foreign keys are turned off first, so replacing
+        // no hint column), with the same rows, and no v10, v12 or v19 tables. Foreign keys are turned off first, so replacing
         // the table leaves the layer rows alone.
         {
             let v8 = crate::db::MIGRATIONS[7];

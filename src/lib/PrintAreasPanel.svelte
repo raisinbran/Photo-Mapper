@@ -15,6 +15,12 @@
     NAME_MAX,
     newAreaName,
     newSetName,
+    newSetProject,
+    scopeFrom,
+    scopeValue,
+    startScope,
+    visibleSets,
+    type SetScope,
     pageName,
     newAreaPage,
     atScale,
@@ -117,6 +123,10 @@
 
   let sets = $state.raw<PrintSet[]>([]);
   let setId = $state<number | null>(null);
+  /** Which sets the picker lists, and the search text that narrows them. */
+  let scope = $state<SetScope>(untrack(() => startScope(filters.project)));
+  let query = $state('');
+  const listed = $derived(visibleSets(sets, scope, query, setId));
   let areaId = $state<number | null>(null);
   let drawing = $state(false);
   let busy = $state(false);
@@ -232,6 +242,7 @@
     run(async () => {
       if (!set) return;
       await api.setPrintSetProject(set.id, project);
+      scope = project ?? 'none';
       onrestore?.({ ...filters, project }, null);
     });
 
@@ -314,7 +325,9 @@
 
   const newSet = () =>
     run(async () => {
-      const s = await api.createPrintSet(newSetName(sets));
+      const project = newSetProject(scope, filters.project);
+      const s = await api.createPrintSet(newSetName(sets.filter((x) => x.project === project)), project);
+      query = '';
       setId = s.id;
       areaId = null;
     });
@@ -330,7 +343,8 @@
     return run(async () => {
       let s = set;
       if (!s) {
-        s = await api.createPrintSet(newSetName(sets));
+        const project = newSetProject(scope, filters.project);
+        s = await api.createPrintSet(newSetName(sets.filter((x) => x.project === project)), project);
         setId = s.id;
       }
       if (s.areas.length >= MAX_AREAS) throw new Error(`A sheet set can hold at most ${MAX_AREAS} areas.`);
@@ -542,11 +556,27 @@
       <button class="btn" onclick={retryLoad}>Reload sheet sets</button>
     {/if}
     <div class="row">
+      <label class="field">
+        <span>Show sets of</span>
+        <select value={scopeValue(scope)} onchange={(e) => (scope = scopeFrom(e.currentTarget.value))} disabled={locked}>
+          <option value="all">All projects</option>
+          <option value="none">No project</option>
+          {#each projects as p (p.id)}
+            <option value={p.id}>{p.name}</option>
+          {/each}
+        </select>
+      </label>
       <label class="field grow">
-        <span>Sheet set</span>
+        <span>Search sets</span>
+        <input type="search" placeholder="Part of a set name" bind:value={query} disabled={locked} />
+      </label>
+    </div>
+    <div class="row">
+      <label class="field grow">
+        <span>Sheet set ({listed.length} of {sets.length})</span>
         <select value={setId} onchange={(e) => (setId = Number(e.currentTarget.value), areaId = null)} disabled={locked || sets.length === 0}>
           {#if sets.length === 0}<option value={null}>No sets yet</option>{/if}
-          {#each sets as s (s.id)}
+          {#each listed as s (s.id)}
             <option value={s.id}>{s.name}</option>
           {/each}
         </select>
@@ -853,6 +883,7 @@
     font-size: var(--text-sm);
   }
   .field input[type='text'],
+  .field input[type='search'],
   .field select {
     height: var(--control-height);
     padding: 0 var(--space-2);

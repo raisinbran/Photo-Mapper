@@ -6,6 +6,7 @@ import { scaleOf } from './printAreas';
 import PrintAreasPanel from './PrintAreasPanel.svelte';
 import { api, type PrintArea, type PrintPreview, type PrintSet, type PublishRequest } from './api';
 import type { CameraState } from './printJob';
+import { noFilters } from './filters';
 
 vi.mock('./api', () => ({
   api: {
@@ -350,7 +351,7 @@ describe('PrintAreasPanel', () => {
     button('Delete set').click();
     await mounted!.settle();
     expect(text()).toContain('Delete “Site” and its 3 areas?');
-    const picker = mounted!.target.querySelector('select') as HTMLSelectElement;
+    const picker = mounted!.target.querySelectorAll('select')[1] as HTMLSelectElement;
     picker.value = '2';
     picker.dispatchEvent(new Event('change', { bubbles: true }));
     await mounted!.settle();
@@ -478,8 +479,65 @@ describe('PrintAreasPanel', () => {
     expect(text()).toContain('No sets yet');
     button('Add current view').click();
     await mounted!.settle();
-    expect(m.createPrintSet).toHaveBeenCalledWith('Sheet set 1');
+    expect(m.createPrintSet).toHaveBeenCalledWith('Sheet set 1', null);
     expect(m.addPrintArea).toHaveBeenCalledWith(7, expect.objectContaining({ name: 'Area 1' }));
+  });
+
+  it('lists the sets of the project the filter is on, and a search narrows them', async () => {
+    const set = (id: number, name: string, project: number | null): PrintSet => ({ id, name, project, view: null, areas: [area(id * 10, { setId: id })] });
+    m.listPrintSets.mockResolvedValue([set(1, 'Final', 4), set(2, 'Final', 5), set(3, 'Draft plan', 4), set(4, 'Loose', null)]);
+    mounted = render(PrintAreasPanel, {
+      host: null,
+      camera: () => still,
+      content: () => ({ photos: [], drawings: [], imagery: null }),
+      map: null,
+      imagery: false,
+      projects: [
+        { id: 4, name: 'North' },
+        { id: 5, name: 'South' },
+      ],
+      filters: { ...noFilters, project: 4 },
+      onshow: vi.fn(),
+      ondismiss: vi.fn(),
+    });
+    await mounted.settle();
+    const picker = () => mounted!.target.querySelectorAll('select')[1] as HTMLSelectElement;
+    const names = () => [...picker().options].map((o) => o.textContent);
+    // Only North's sets are listed.
+    expect(names()).toEqual(['Final', 'Draft plan']);
+    expect(text()).toContain('Sheet set (2 of 4)');
+    // Another project's sets, then every set, by the scope.
+    const scope = mounted.target.querySelectorAll('select')[0] as HTMLSelectElement;
+    scope.value = 'all';
+    scope.dispatchEvent(new Event('change', { bubbles: true }));
+    await mounted.settle();
+    expect(names()).toEqual(['Final', 'Final', 'Draft plan', 'Loose']);
+    // Searching keeps the matches, and the chosen set stays in the list.
+    const box = mounted.target.querySelector('input[type="search"]') as HTMLInputElement;
+    box.value = 'LOOS';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await mounted.settle();
+    expect(names()).toEqual(['Final', 'Loose']);
+  });
+
+  it('puts a new set in the project the list is on', async () => {
+    m.listPrintSets.mockResolvedValue([site]);
+    m.createPrintSet.mockResolvedValue({ id: 8, name: 'Sheet set 2', project: 5, view: null, areas: [] });
+    mounted = render(PrintAreasPanel, {
+      host: null,
+      camera: () => still,
+      content: () => ({ photos: [], drawings: [], imagery: null }),
+      map: null,
+      imagery: false,
+      projects: [{ id: 5, name: 'South' }],
+      filters: { ...noFilters, project: 5 },
+      onshow: vi.fn(),
+      ondismiss: vi.fn(),
+    });
+    await mounted.settle();
+    button('New set').click();
+    await mounted.settle();
+    expect(m.createPrintSet).toHaveBeenCalledWith('Sheet set 1', 5);
   });
 
   it('goes back to the areas when the photos change after the pages were made', async () => {

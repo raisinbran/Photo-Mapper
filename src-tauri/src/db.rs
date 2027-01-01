@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::tiles::Scope;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 18;
+pub const SCHEMA_VERSION: i64 = 19;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -351,7 +351,24 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     // v17: the map window has clean dimensions and no area is held to a fixed scale. Each keeps
     // its box as it was saved; only the scale is let go.
     "UPDATE print_area SET scale = NULL, revision = revision + 1 WHERE scale IS NOT NULL;",
-    // v18: a drawing can belong to any number of projects, like a photo. A drawing in no project
+    // v18: a sheet set's name is unique within its project (and among the sets with none), not
+    // across the whole library. SQLite cannot drop a UNIQUE column constraint, so the table is
+    // rebuilt with the same ids; `migrate` runs this step with foreign keys off, as SQLite's
+    // table-rebuild procedure requires, so dropping the old table does not delete the areas that
+    // refer to it.
+    "CREATE TABLE print_set_v18 (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+         name_key TEXT NOT NULL CHECK (name_key <> ''),
+         project_id INTEGER REFERENCES photo_group(id) ON DELETE SET NULL,
+         view TEXT
+     );
+     INSERT INTO print_set_v18 (id, name, name_key, project_id, view)
+     SELECT id, name, name_key, project_id, view FROM print_set;
+     DROP TABLE print_set;
+     ALTER TABLE print_set_v18 RENAME TO print_set;
+     CREATE UNIQUE INDEX print_set_name ON print_set (COALESCE(project_id, 0), name_key);",
+    // v19: a drawing can belong to any number of projects, like a photo. A drawing in no project
     // is shown with every project. Deleting a project or a drawing removes only the link.
     "CREATE TABLE project_drawing (
          project_id INTEGER NOT NULL REFERENCES photo_group(id) ON DELETE CASCADE,
@@ -360,6 +377,10 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
      ) WITHOUT ROWID;
      CREATE INDEX project_drawing_drawing ON project_drawing (drawing_id);",
 ];
+
+/// Steps that rebuild a table other tables refer to, run with foreign keys off (the list holds
+/// the step's index in `MIGRATIONS`).
+const REBUILD_STEPS: [usize; 1] = [17];
 
 /// The library's only connection. Callers hold it behind one mutex, so there is a single writer.
 pub struct Store {
@@ -387,13 +408,32 @@ impl Store {
             return Err(StoreError::NewerSchema(version));
         }
         for (target, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
-            let tx = self.conn.transaction()?;
-            tx.execute_batch(sql)?;
-            if target == 12 {
-                crate::print::areas::resize_fixed_boxes(&tx)?;
+            let rebuild = REBUILD_STEPS.contains(&target);
+            if rebuild {
+                self.conn.pragma_update(None, "foreign_keys", false)?;
             }
-            tx.pragma_update(None, "user_version", target as i64 + 1)?;
-            tx.commit()?;
+            let done = (|| -> Result<()> {
+                let tx = self.conn.transaction()?;
+                tx.execute_batch(sql)?;
+                if target == 12 {
+                    crate::print::areas::resize_fixed_boxes(&tx)?;
+                }
+                if rebuild {
+                    let broken = tx.prepare("PRAGMA foreign_key_check")?.exists([])?;
+                    if broken {
+                        return Err(StoreError::InvalidValue(
+                            "A library step left a link to something that no longer exists.",
+                        ));
+                    }
+                }
+                tx.pragma_update(None, "user_version", target as i64 + 1)?;
+                tx.commit()?;
+                Ok(())
+            })();
+            if rebuild {
+                self.conn.pragma_update(None, "foreign_keys", true)?;
+            }
+            done?;
         }
         Ok(())
     }
