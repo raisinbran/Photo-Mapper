@@ -50,6 +50,7 @@
     list_roots: () => [],
     list_drawings: () => opts.drawings || [],
     drawing_map_geometry: () => [],
+    set_project_drawings: () => 1,
     list_known_crs: () => [],
     list_groups: () => (opts.groups || []).map((g) => ({ drawingIds: [], ...g })),
     list_print_sets: () => opts.printSets || [],

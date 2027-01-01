@@ -50,3 +50,23 @@ test('Publish waits for the drawings of a newly chosen project', async ({ page }
   await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
   await expect(publish).toBeEnabled();
 });
+
+test('a saved change whose reload fails says the boxes may be out of date', async ({ page }) => {
+  await openApp(page, { drawings: [drawing], groups });
+  await page.getByRole('button', { name: 'Drawings', exact: true }).click();
+  await page.getByText(/^Projects \(0\)/).click();
+  // The write will work; the reload after it will not.
+  await page.evaluate(() => {
+    const w = window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: unknown) => Promise<unknown> } };
+    const real = w.__TAURI_INTERNALS__.invoke.bind(w.__TAURI_INTERNALS__);
+    w.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === 'list_groups') throw 'offline';
+      return real(cmd, args);
+    };
+  });
+  const box = page.getByRole('switch', { name: 'Bridge' });
+  await box.evaluate((el: HTMLInputElement) => el.click());
+  const note = page.getByRole('alert').filter({ hasText: 'The change was saved, but the list of projects could not be reloaded' });
+  await expect(note).toBeVisible();
+  await expect(box).not.toBeChecked();
+});

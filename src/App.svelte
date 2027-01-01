@@ -397,15 +397,21 @@
 
   // Each change reloads the list; only the newest request may apply its answer.
   let groupSeq = 0;
+  /** The newest project and tag reload worked, so `groups` is what is saved. */
+  let groupsFresh = true;
   async function refreshGroups() {
     const seq = ++groupSeq;
     try {
       const list = await api.listGroups();
       if (seq !== groupSeq) return;
       groupNote = null;
+      groupsFresh = true;
       groups = list;
     } catch (e) {
-      if (seq === groupSeq) groupNote = `Projects and tags could not be loaded: ${e}`;
+      if (seq === groupSeq) {
+        groupsFresh = false;
+        groupNote = `Projects and tags could not be loaded: ${e}`;
+      }
     }
   }
 
@@ -1422,6 +1428,10 @@
           drawingNote = null;
           try {
             await changeGroups(() => api.setProjectDrawings(projectId, [drawingId], member));
+            // Saved, but the reload failed: the boxes show the older state, so say so.
+            if (!groupsFresh) {
+              drawingNote = { text: `The change was saved, but the list of projects could not be reloaded, so the boxes may be out of date. ${groupNote ?? ''}`, error: true };
+            }
           } catch (e) {
             drawingNote = { text: `The project was not changed: ${e}`, error: true };
           }
