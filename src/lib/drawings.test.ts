@@ -22,6 +22,8 @@ import {
   shownPlacement,
   hiddenLayers,
   mapDrawings,
+  layersForDrawings,
+  type MapDrawing,
   MAP_TOTAL_POINTS,
   TOO_MUCH_TOGETHER,
   drawingBounds,
@@ -330,6 +332,17 @@ describe('mapDrawings', () => {
     expect(r.reasons[3]).toBe(TOO_MUCH_TOGETHER);
     // It is not kept in the cache, so a later smaller map fetches it afresh.
     expect(r.cache.size).toBe(2);
+  });
+});
+
+describe('layers and the project filter', () => {
+  it('drops a layer the moment its drawing is filtered out, before any reload', () => {
+    const layer = (id: number) => ({ id, key: `k${id}`, display: `d${id}`, opacity: 1 }) as unknown as MapDrawing;
+    const loaded = [layer(1), layer(2), layer(3)];
+    expect(layersForDrawings(loaded, [{ id: 1 }, { id: 3 }]).map((l) => l.id)).toEqual([1, 3]);
+    expect(layersForDrawings(loaded, [])).toEqual([]);
+    // A drawing the filter now allows but that is not loaded yet is simply not there until loaded.
+    expect(layersForDrawings(loaded, [{ id: 9 }])).toEqual([]);
   });
 });
 

@@ -302,6 +302,16 @@ export type MapResult = {
  * that arrives too late to be used cannot leave anything behind.
  */
 /**
+ * The loaded map layers that belong to the given drawings. Used right away when the project
+ * filter changes, so a drawing the filter now excludes leaves the map and any print at once,
+ * before the reload that follows has finished.
+ */
+export function layersForDrawings(layers: MapDrawing[], allowed: readonly { id: number }[]): MapDrawing[] {
+  const ids = new Set(allowed.map((d) => d.id));
+  return layers.filter((l) => ids.has(l.id));
+}
+
+/**
  * The most the map draws at once, over all drawings together. One drawing may be nearly this big
  * by itself (the backend limit is 250,000 lines and 1,500,000 points each); this keeps many
  * drawings from adding up to more than the screen can hold.

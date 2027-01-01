@@ -251,7 +251,17 @@
         {#each projects as p (p.id)}
           <li>
             <label class="check">
-              <input type="checkbox" role="switch" checked={p.drawingIds.includes(drawing.id)} disabled={locked} onchange={(e) => onproject(p.id, e.currentTarget.checked)} />
+              <input type="checkbox" role="switch" checked={p.drawingIds.includes(drawing.id)} disabled={locked} onchange={async (e) => {
+                  const box = e.currentTarget;
+                  try {
+                    await onproject(p.id, box.checked);
+                  } catch {
+                    // The screen that made the change reports why it failed.
+                  } finally {
+                    // Whatever happened, the box shows what is saved.
+                    box.checked = p.drawingIds.includes(drawing.id);
+                  }
+                }} />
               {p.name}
             </label>
           </li>

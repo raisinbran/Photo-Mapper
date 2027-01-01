@@ -56,7 +56,7 @@
   import { keepSpots } from './lib/highlightSpots';
   import { buildPrintRequest, defaultPrintSettings, imageryChoice, landscapeFor, printArea, printBlocked } from './lib/printJob';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
-  import { createPlacementGuards, drawingFrame, holdsMap, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
+  import { createPlacementGuards, drawingFrame, holdsMap, layersForDrawings, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
@@ -180,7 +180,8 @@
     changed: () => loadPoints(),
   };
   let drawings = $state.raw<DrawingInfo[]>([]);
-  let mapLayers = $state.raw<MapDrawing[]>([]);
+  /** The layers last loaded; `mapLayers` is what the current project filter lets through. */
+  let loadedLayers = $state.raw<MapDrawing[]>([]);
   let brokenDrawings = $state.raw<number[]>([]);
   let brokenReasons = $state.raw<Record<number, string>>({});
   let droppedFeatures = $state(0);
@@ -224,6 +225,8 @@
   const groupIndex = $derived(indexGroups(groups));
   /** The drawings the project filter lets through (all of them with no project chosen). */
   const projectDrawings = $derived(drawingsForProject(drawings, filters.project, groupIndex));
+  /** At once follows the filter, even while the reload for a change is still running. */
+  const mapLayers = $derived(layersForDrawings(loadedLayers, projectDrawings));
   const shown = $derived(applyFilters(unfiltered, filters, groupIndex));
   const cameraList = $derived(cameras(points));
   // A camera that left the catalogue can't stay selected: the picker would show blank while filtering.
@@ -425,7 +428,7 @@
       geometryCache = result.cache;
       drawings = list;
       droppedFeatures = result.dropped;
-      mapLayers = result.drawings;
+      loadedLayers = result.drawings;
       brokenDrawings = result.failed;
       brokenReasons = result.reasons;
     } catch (e) {
@@ -1411,7 +1414,12 @@
         {drawings}
         projects={groups.filter((g) => g.kind === 'project')}
         onproject={async (projectId, drawingId, member) => {
-          await changeGroups(() => api.setProjectDrawings(projectId, [drawingId], member));
+          drawingNote = null;
+          try {
+            await changeGroups(() => api.setProjectDrawings(projectId, [drawingId], member));
+          } catch (e) {
+            drawingNote = { text: `The project was not changed: ${e}`, error: true };
+          }
         }}
         broken={brokenDrawings}
         reasons={brokenReasons}
