@@ -54,7 +54,7 @@
   import { boxStyle, pageLayout } from './lib/publishView';
   import { MAX_HIGHLIGHTS } from './lib/pageItems';
   import { keepSpots } from './lib/highlightSpots';
-  import { buildPrintRequest, defaultPrintSettings, imageryChoice, landscapeFor, printArea, printBlocked } from './lib/printJob';
+  import { buildPrintRequest, defaultPrintSettings, imageryChoice, landscapeFor, printArea, printBlocked, type DrawingsState } from './lib/printJob';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
   import { createPlacementGuards, drawingFrame, holdsMap, layersForDrawings, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
@@ -183,7 +183,15 @@
   /** The layers last loaded; `mapLayers` is what the current project filter lets through. */
   let loadedLayers = $state.raw<MapDrawing[]>([]);
   /** The newest drawing reload has not finished: the layers may lack drawings the filter allows. */
+  /** The newest project and tag reload worked, so `groups` is what is saved. */
+  let groupsFresh = $state(true);
   let drawingsLoading = $state(false);
+  /** The newest drawing list read failed, so the layers are not confirmed for the filter. */
+  let drawingsFailed = $state(false);
+  /** What Publish may rely on: the drawings, and the projects that decide which of them show. */
+  const drawingsState = $derived<DrawingsState>(
+    drawingsLoading ? 'loading' : drawingsFailed || !groupsFresh ? 'stale' : 'ready',
+  );
   let brokenDrawings = $state.raw<number[]>([]);
   let brokenReasons = $state.raw<Record<number, string>>({});
   let droppedFeatures = $state(0);
@@ -316,7 +324,7 @@
   const printLayout = $derived(
     publishing && printMode === 'view' ? pageLayout(stageW, stageH, printSettings.paper, printSettings.landscape, printSettings.margin) : null,
   );
-  const printWhyNot = $derived(printBlocked(fixtures, hasContent, drawingsLoading));
+  const printWhyNot = $derived(printBlocked(fixtures, hasContent, drawingsState));
 
   $effect(() => applyTheme(theme));
   $effect(() => localStorage.setItem('pm.scope', scope));
@@ -397,8 +405,6 @@
 
   // Each change reloads the list; only the newest request may apply its answer.
   let groupSeq = 0;
-  /** The newest project and tag reload worked, so `groups` is what is saved. */
-  let groupsFresh = true;
   async function refreshGroups() {
     const seq = ++groupSeq;
     try {
@@ -437,15 +443,28 @@
       geometryCache = result.cache;
       drawings = list;
       droppedFeatures = result.dropped;
+      drawingsFailed = false;
       loadedLayers = result.drawings;
       brokenDrawings = result.failed;
       brokenReasons = result.reasons;
     } catch (e) {
-      if (seq === drawingSeq) drawingNote = { text: `Drawings could not be loaded: ${e}`, error: true };
+      if (seq === drawingSeq) {
+        drawingsFailed = true;
+        drawingNote = { text: `Drawings could not be loaded: ${e}`, error: true };
+      }
     } finally {
       if (seq === drawingSeq) drawingsLoading = false;
     }
   }
+
+  // After a failed read, coming back to the Map or Drawings page tries the reads again.
+  $effect(() => {
+    if (screen !== 'map' && screen !== 'drawings') return;
+    untrack(() => {
+      if (!groupsFresh) void refreshGroups();
+      if (drawingsFailed) void refreshDrawings();
+    });
+  });
 
   // Choosing another project, or changing which drawings are in one, changes which are drawn.
   $effect(() => {
@@ -641,7 +660,7 @@
 
   function printRequest() {
     void bounds;
-    const why = printBlocked(fixtures, hasContent, drawingsLoading);
+    const why = printBlocked(fixtures, hasContent, drawingsState);
     if (why) return why;
     const camera = mapView?.camera() ?? null;
     const area = printArea(camera);
@@ -652,7 +671,7 @@
 
   /** What the map draws now, for publishing a sheet set; each sheet keeps what is inside its area. */
   function printContent() {
-    const why = printBlocked(fixtures, hasContent, drawingsLoading);
+    const why = printBlocked(fixtures, hasContent, drawingsState);
     if (why) return why;
     return {
       photos: onPage.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),

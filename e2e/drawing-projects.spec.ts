@@ -19,7 +19,7 @@ test('a failed project change says so and leaves the box as saved', async ({ pag
 });
 
 const placed = (id: number, relPath: string) => ({
-  ...drawing, id, relPath, registration: { scale: 1 }, revision: `r${id}`, display: `d${id}`,
+  ...drawing, id, relPath, registration: { origin: [0, 0], a: [1, 0], b: [0, 1], scale: 1, rotationDeg: 0, residualsM: [0, 0], rmsM: 0, maxM: 0, redundant: 0 }, revision: `r${id}`, display: `d${id}`,
 });
 
 test('Publish waits for the drawings of a newly chosen project', async ({ page }) => {
@@ -69,4 +69,58 @@ test('a saved change whose reload fails says the boxes may be out of date', asyn
   const note = page.getByRole('alert').filter({ hasText: 'The change was saved, but the list of projects could not be reloaded' });
   await expect(note).toBeVisible();
   await expect(box).not.toBeChecked();
+});
+
+const placedTwo = {
+  drawings: [placed(1, 'A_site.dxf'), placed(2, 'B_site.dxf')],
+  groups: [
+    { id: 5, kind: 'project' as const, name: 'Bridge', photoIds: [], drawingIds: [2] },
+    { id: 6, kind: 'project' as const, name: 'Harbour', photoIds: [], drawingIds: [1] },
+  ],
+};
+const failOn = (page: import('@playwright/test').Page, cmd: string) =>
+  page.evaluate((c) => {
+    const w = window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: unknown) => Promise<unknown> }; __fail: Set<string> };
+    if (!w.__fail) {
+      w.__fail = new Set();
+      const real = w.__TAURI_INTERNALS__.invoke.bind(w.__TAURI_INTERNALS__);
+      w.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (w.__fail.has(cmd)) throw 'offline';
+        return real(cmd, args);
+      };
+    }
+    w.__fail.add(c);
+  }, cmd);
+const healed = (page: import('@playwright/test').Page, cmd: string) =>
+  page.evaluate((c) => (window as unknown as { __fail: Set<string> }).__fail.delete(c), cmd);
+
+test('Publish stays off after a saved change whose project reload failed, and comes back once it reloads', async ({ page }) => {
+  await openApp(page, placedTwo);
+  const publish = page.getByRole('button', { name: 'Publish', exact: true });
+  await expect(publish).toBeEnabled();
+  await page.getByRole('button', { name: 'Drawings', exact: true }).click();
+  await page.getByText(/^Projects \(1\)/).first().click();
+  await failOn(page, 'list_groups');
+  await page.getByRole('switch', { name: 'Bridge' }).first().evaluate((el: HTMLInputElement) => el.click());
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  await expect(publish).toBeDisabled();
+  await healed(page, 'list_groups');
+  // Leaving and coming back reads the projects again.
+  await page.getByRole('button', { name: 'Drawings', exact: true }).click();
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  await expect(publish).toBeEnabled();
+});
+
+test('Publish stays off when the drawing list cannot be read after choosing a project', async ({ page }) => {
+  await openApp(page, placedTwo);
+  const publish = page.getByRole('button', { name: 'Publish', exact: true });
+  await expect(publish).toBeEnabled();
+  await failOn(page, 'list_drawings');
+  await page.getByRole('button', { name: 'More filters' }).click();
+  await page.getByLabel('Project').selectOption({ label: 'Bridge' });
+  await expect(publish).toBeDisabled();
+  await healed(page, 'list_drawings');
+  await page.getByRole('button', { name: 'Drawings', exact: true }).click();
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  await expect(publish).toBeEnabled();
 });
