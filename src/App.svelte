@@ -1334,6 +1334,11 @@
           {#if groupNote}
             <p class="hint" role="status">{groupNote}</p>
           {/if}
+          {#if drawingsFailed}
+            <p class="hint" role="status">
+              The drawings could not be reloaded, so the drawings on the map may be out of date. Switch to another page and back to try again.
+            </p>
+          {/if}
           <div class="list-tools">
             <div class="segmented" role="group" aria-label="List scope">
               <button aria-pressed={!pinIds && scope === 'all'} onclick={() => { pinIds = null; scope = 'all'; }}>All</button>

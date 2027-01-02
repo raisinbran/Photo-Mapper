@@ -119,6 +119,8 @@ test('Publish stays off when the drawing list cannot be read after choosing a pr
   await page.getByRole('button', { name: 'More filters' }).click();
   await page.getByLabel('Project').selectOption({ label: 'Bridge' });
   await expect(publish).toBeDisabled();
+  // The map keeps its last drawings, and says they may be out of date.
+  await expect(page.getByText('the drawings on the map may be out of date')).toBeVisible();
   await healed(page, 'list_drawings');
   await page.getByRole('button', { name: 'Drawings', exact: true }).click();
   await page.getByRole('button', { name: 'Map', exact: true }).click();
