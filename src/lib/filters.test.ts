@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PhotoGroup, Point } from './api';
-import { applyFilters, areaFromCamera, cameras, indexGroups, isActive, nameMatcher, noFilters, pruneGroups } from './filters';
+import { applyFilters, areaFromCamera, cameras, drawingsForProject, indexGroups, isActive, nameMatcher, noFilters, pruneGroups } from './filters';
 
 const pt = (id: number, camera: string | null, taken: string | null): Point => ({
   id, label: `p${id}`, lon: 0, lat: 0, flagged: false, missing: false, rev: null, camera, taken,
@@ -49,10 +49,10 @@ describe('applyFilters', () => {
 });
 
 const groups: PhotoGroup[] = [
-  { id: 10, kind: 'project', name: 'Site A', photoIds: [1, 2] },
-  { id: 11, kind: 'project', name: 'Site B', photoIds: [2] },
-  { id: 20, kind: 'tag', name: 'Damage', photoIds: [2, 3] },
-  { id: 21, kind: 'tag', name: 'Roof', photoIds: [3, 4] },
+  { id: 10, kind: 'project', name: 'Site A', photoIds: [1, 2], drawingIds: [] },
+  { id: 11, kind: 'project', name: 'Site B', photoIds: [2], drawingIds: [] },
+  { id: 20, kind: 'tag', name: 'Damage', photoIds: [2, 3], drawingIds: [] },
+  { id: 21, kind: 'tag', name: 'Roof', photoIds: [3, 4], drawingIds: [] },
 ];
 const index = indexGroups(groups);
 
@@ -146,5 +146,29 @@ describe('file name search and map area', () => {
 describe('cameras', () => {
   it('lists distinct recorded cameras, sorted', () => {
     expect(cameras(all)).toEqual(['Canon R5', 'Pixel 8']);
+  });
+});
+
+describe('drawings and the project filter', () => {
+  const g: PhotoGroup[] = [
+    { id: 1, kind: 'project', name: 'Bridge', photoIds: [], drawingIds: [10, 11] },
+    { id: 2, kind: 'project', name: 'Harbour', photoIds: [], drawingIds: [11, 12] },
+    { id: 9, kind: 'tag', name: 'Old', photoIds: [], drawingIds: [] },
+  ];
+  const all = [10, 11, 12, 13].map((id) => ({ id }));
+  const ids = (project: number | 'none' | null) =>
+    drawingsForProject(all, project, indexGroups(g)).map((d) => d.id);
+
+  it('shows every drawing with no project chosen, so projects show together', () => {
+    expect(ids(null)).toEqual([10, 11, 12, 13]);
+  });
+
+  it('keeps a project\'s own drawings and those in no project', () => {
+    expect(ids(1)).toEqual([10, 11, 13]);
+    expect(ids(2)).toEqual([11, 12, 13]);
+  });
+
+  it('shows only drawings in no project for "in no project"', () => {
+    expect(ids('none')).toEqual([13]);
   });
 });

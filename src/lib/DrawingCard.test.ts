@@ -16,7 +16,7 @@ function card() {
   const onunit = vi.fn();
   const m = render(DrawingCard, {
     get drawing() { return drawing.value; },
-    locked: false, crs: { list: async () => [] }, onunit,
+    locked: false, projects: [], crs: { list: async () => [] }, onunit,
   } as never);
   const select = m.target.querySelector('select')!;
   function choose(value: string) {
@@ -55,6 +55,25 @@ it('requires confirmation before a unit change removes a placement', async () =>
     expect(m.target.textContent).toContain('removes this placement');
     [...m.target.querySelectorAll('button')].find(b => b.textContent === 'Change unit')!.click();
     expect(m.onunit).toHaveBeenCalledWith('us_survey_feet', 'r1');
+  } finally {
+    m.destroy();
+  }
+});
+
+it('leaves a project box at its saved value when the change fails', async () => {
+  const drawing = { id: 1, relPath: 's.dxf', filePresent: true, revision: 'r1', units: 'meters', canOverrideUnits: false, opacity: 1,
+    controls: [], warnings: [], layers: [], registration: null, knownCrs: null, crsHint: null } as unknown as DrawingInfo;
+  const projects = [{ id: 5, kind: 'project', name: 'Bridge', photoIds: [], drawingIds: [] }];
+  const onproject = vi.fn(async () => { throw new Error('refused'); });
+  const m = render(DrawingCard, { drawing, projects, onproject, locked: false, crs: { list: async () => [] } } as never);
+  try {
+    const box = [...m.target.querySelectorAll('input[type=checkbox]')].find((b) => b.closest('label')?.textContent?.includes('Bridge')) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    box.checked = true;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+    await m.settle();
+    expect(onproject).toHaveBeenCalledWith(5, true);
+    expect(box.checked).toBe(false);
   } finally {
     m.destroy();
   }

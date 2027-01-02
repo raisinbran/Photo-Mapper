@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import {
     api,
@@ -21,7 +21,7 @@
   } from './lib/api';
   import FilterBar from './lib/FilterBar.svelte';
   import { mapReady, mapStarted, type Readiness } from './lib/readyText';
-  import { applyFilters, areaFromCamera, cameras, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
+  import { applyFilters, areaFromCamera, cameras, drawingsForProject, indexGroups, noFilters, pruneGroups, type Filters } from './lib/filters';
   import PhotosScreen from './lib/PhotosScreen.svelte';
   import { SORTS, isSortKey, sortPoints, type SortKey } from './lib/sort';
   import type { PictureTimingOutcome } from './lib/pictureBench';
@@ -54,9 +54,9 @@
   import { boxStyle, pageLayout } from './lib/publishView';
   import { MAX_HIGHLIGHTS } from './lib/pageItems';
   import { keepSpots } from './lib/highlightSpots';
-  import { buildPrintRequest, defaultPrintSettings, imageryChoice, landscapeFor, printArea, printBlocked } from './lib/printJob';
+  import { buildPrintRequest, defaultPrintSettings, imageryChoice, landscapeFor, printArea, printBlocked, type DrawingsState } from './lib/printJob';
   import DrawingsScreen from './lib/DrawingsScreen.svelte';
-  import { createPlacementGuards, drawingFrame, holdsMap, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
+  import { createPlacementGuards, drawingFrame, holdsMap, layersForDrawings, mapDrawings, zoomableIds, type GeometryCache, type MapDrawing } from './lib/drawings';
   import ImportPanel from './lib/ImportPanel.svelte';
   import { libraryLine, offMapLine } from './lib/importText';
   import MapView from './lib/MapView.svelte';
@@ -180,7 +180,21 @@
     changed: () => loadPoints(),
   };
   let drawings = $state.raw<DrawingInfo[]>([]);
-  let mapLayers = $state.raw<MapDrawing[]>([]);
+  /** The layers last loaded; `mapLayers` is what the current project filter lets through. */
+  let loadedLayers = $state.raw<MapDrawing[]>([]);
+  /** The newest drawing reload has not finished: the layers may lack drawings the filter allows. */
+  /**
+   * The project and tag list: `ready` once the newest read worked (so `groups` is what is saved),
+   * `loading` from the moment a read starts until the newest one settles, `stale` after a failure.
+   */
+  let groupsState = $state<'ready' | 'loading' | 'stale'>('ready');
+  let drawingsLoading = $state(false);
+  /** The newest drawing list read failed, so the layers are not confirmed for the filter. */
+  let drawingsFailed = $state(false);
+  /** What Publish may rely on: the drawings, and the projects that decide which of them show. */
+  const drawingsState = $derived<DrawingsState>(
+    drawingsLoading || groupsState === 'loading' ? 'loading' : drawingsFailed || groupsState === 'stale' ? 'stale' : 'ready',
+  );
   let brokenDrawings = $state.raw<number[]>([]);
   let brokenReasons = $state.raw<Record<number, string>>({});
   let droppedFeatures = $state(0);
@@ -222,6 +236,10 @@
   /** Photos whose original is missing are shown unless the person hides them. */
   const unfiltered = $derived(withMissing(points, showMissing));
   const groupIndex = $derived(indexGroups(groups));
+  /** The drawings the project filter lets through (all of them with no project chosen). */
+  const projectDrawings = $derived(drawingsForProject(drawings, filters.project, groupIndex));
+  /** At once follows the filter, even while the reload for a change is still running. */
+  const mapLayers = $derived(layersForDrawings(loadedLayers, projectDrawings));
   const shown = $derived(applyFilters(unfiltered, filters, groupIndex));
   const cameraList = $derived(cameras(points));
   // A camera that left the catalogue can't stay selected: the picker would show blank while filtering.
@@ -309,7 +327,7 @@
   const printLayout = $derived(
     publishing && printMode === 'view' ? pageLayout(stageW, stageH, printSettings.paper, printSettings.landscape, printSettings.margin) : null,
   );
-  const printWhyNot = $derived(printBlocked(fixtures, hasContent));
+  const printWhyNot = $derived(printBlocked(fixtures, hasContent, drawingsState));
 
   $effect(() => applyTheme(theme));
   $effect(() => localStorage.setItem('pm.scope', scope));
@@ -392,13 +410,18 @@
   let groupSeq = 0;
   async function refreshGroups() {
     const seq = ++groupSeq;
+    groupsState = 'loading';
     try {
       const list = await api.listGroups();
       if (seq !== groupSeq) return;
       groupNote = null;
+      groupsState = 'ready';
       groups = list;
     } catch (e) {
-      if (seq === groupSeq) groupNote = `Projects and tags could not be loaded: ${e}`;
+      if (seq === groupSeq) {
+        groupsState = 'stale';
+        groupNote = `Projects and tags could not be loaded: ${e}`;
+      }
     }
   }
 
@@ -415,20 +438,44 @@
   let drawingSeq = 0;
   async function refreshDrawings() {
     const seq = ++drawingSeq;
+    drawingsLoading = true;
     try {
       const list = await api.listDrawings();
-      const result = await mapDrawings(list, (id) => api.drawingMapGeometry(id), geometryCache);
+      // The project filter decides which drawings are drawn; the Drawings page lists them all.
+      const result = await mapDrawings(drawingsForProject(list, filters.project, groupIndex), (id) => api.drawingMapGeometry(id), geometryCache);
       if (seq !== drawingSeq) return;
       geometryCache = result.cache;
       drawings = list;
       droppedFeatures = result.dropped;
-      mapLayers = result.drawings;
+      drawingsFailed = false;
+      loadedLayers = result.drawings;
       brokenDrawings = result.failed;
       brokenReasons = result.reasons;
     } catch (e) {
-      if (seq === drawingSeq) drawingNote = { text: `Drawings could not be loaded: ${e}`, error: true };
+      if (seq === drawingSeq) {
+        drawingsFailed = true;
+        drawingNote = { text: `Drawings could not be loaded: ${e}`, error: true };
+      }
+    } finally {
+      if (seq === drawingSeq) drawingsLoading = false;
     }
   }
+
+  // After a failed read, coming back to the Map or Drawings page tries the reads again.
+  $effect(() => {
+    if (screen !== 'map' && screen !== 'drawings') return;
+    untrack(() => {
+      if (groupsState === 'stale') void refreshGroups();
+      if (drawingsFailed) void refreshDrawings();
+    });
+  });
+
+  // Choosing another project, or changing which drawings are in one, changes which are drawn.
+  $effect(() => {
+    filters.project;
+    groupIndex;
+    untrack(() => void refreshDrawings());
+  });
 
   /** Runs one drawing change, then reloads; a failure is shown and the list is reloaded anyway. */
   async function changeDrawing(action: () => Promise<unknown>) {
@@ -617,7 +664,7 @@
 
   function printRequest() {
     void bounds;
-    const why = printBlocked(fixtures, hasContent);
+    const why = printBlocked(fixtures, hasContent, drawingsState);
     if (why) return why;
     const camera = mapView?.camera() ?? null;
     const area = printArea(camera);
@@ -628,7 +675,7 @@
 
   /** What the map draws now, for publishing a sheet set; each sheet keeps what is inside its area. */
   function printContent() {
-    const why = printBlocked(fixtures, hasContent);
+    const why = printBlocked(fixtures, hasContent, drawingsState);
     if (why) return why;
     return {
       photos: onPage.map((p) => ({ id: p.id, lon: p.lon, lat: p.lat })),
@@ -1287,6 +1334,11 @@
           {#if groupNote}
             <p class="hint" role="status">{groupNote}</p>
           {/if}
+          {#if drawingsFailed}
+            <p class="hint" role="status">
+              The drawings could not be reloaded, so the drawings on the map may be out of date. Switch to another page and back to try again.
+            </p>
+          {/if}
           <div class="list-tools">
             <div class="segmented" role="group" aria-label="List scope">
               <button aria-pressed={!pinIds && scope === 'all'} onclick={() => { pinIds = null; scope = 'all'; }}>All</button>
@@ -1382,10 +1434,10 @@
             {/if}
           </p>
         {/if}
-        {#if publishing && drawings.length > 0}
+        {#if publishing && projectDrawings.length > 0}
           <fieldset class="pub-drawings">
             <legend>Drawings</legend>
-            {#each drawings as d (d.id)}
+            {#each projectDrawings as d (d.id)}
               <label class="toggle">
                 <input type="checkbox" role="switch" checked={d.visible} onchange={(e) => changeDrawing(() => api.setDrawingVisible(d.id, e.currentTarget.checked))} />
                 {d.relPath.split('/').pop()}
@@ -1399,6 +1451,19 @@
     {#if screen === 'drawings'}
       <DrawingsScreen
         {drawings}
+        projects={groups.filter((g) => g.kind === 'project')}
+        onproject={async (projectId, drawingId, member) => {
+          drawingNote = null;
+          try {
+            await changeGroups(() => api.setProjectDrawings(projectId, [drawingId], member));
+            // Saved, but the reload failed: the boxes show the older state, so say so.
+            if (groupsState === 'stale') {
+              drawingNote = { text: `The change was saved, but the list of projects could not be reloaded, so the boxes may be out of date. ${groupNote ?? ''}`, error: true };
+            }
+          } catch (e) {
+            drawingNote = { text: `The project was not changed: ${e}`, error: true };
+          }
+        }}
         broken={brokenDrawings}
         reasons={brokenReasons}
         dropped={droppedFeatures}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tooltip } from './tooltip';
   import { untrack } from 'svelte';
-  import type { Control, CrsConfirmation, DrawingInfo, KnownPlacement, Registration, UnitChoice } from './api';
+  import type { Control, CrsConfirmation, DrawingInfo, KnownPlacement, PhotoGroup, Registration, UnitChoice } from './api';
   import KnownCrsPicker, { type CrsApi } from './KnownCrsPicker.svelte';
   import {
     controlsSnapshot,
@@ -20,6 +20,9 @@
 
   type Props = {
     drawing: DrawingInfo;
+    /** Every project, with the drawings in each. */
+    projects: PhotoGroup[];
+    onproject: (projectId: number, member: boolean) => void | Promise<void>;
     /** The drawing could not be loaded for the map. */
     broken: boolean;
     /** Why it could not be loaded, when known. */
@@ -39,7 +42,7 @@
     zoomable: boolean;
     onremove: () => void;
   };
-  let { drawing, broken, reason, onvisible, onopacity, onlayer, onpreview, onunit, onregister, crs, locked, onclear, onzoom, zoomable, onremove }: Props =
+  let { drawing, projects, onproject, broken, reason, onvisible, onopacity, onlayer, onpreview, onunit, onregister, crs, locked, onclear, onzoom, zoomable, onremove }: Props =
     $props();
 
   const blank = (): ControlText => ({ x: '', y: '', lon: '', lat: '' });
@@ -234,6 +237,38 @@
       {/each}
     </ul>
   {/if}
+
+  <details>
+    <summary>Projects ({projects.filter((p) => p.drawingIds.includes(drawing.id)).length})</summary>
+    {#if projects.length === 0}
+      <p class="muted">No projects yet. Make one with + in the Photos page's left column.</p>
+    {:else}
+      <p class="muted">
+        Choosing a project on the map shows this drawing only if it is in that project or in none.
+        With no project chosen, every drawing shows.
+      </p>
+      <ul class="layers">
+        {#each projects as p (p.id)}
+          <li>
+            <label class="check">
+              <input type="checkbox" role="switch" checked={p.drawingIds.includes(drawing.id)} disabled={locked} onchange={async (e) => {
+                  const box = e.currentTarget;
+                  try {
+                    await onproject(p.id, box.checked);
+                  } catch {
+                    // The screen that made the change reports why it failed.
+                  } finally {
+                    // Whatever happened, the box shows what is saved.
+                    box.checked = p.drawingIds.includes(drawing.id);
+                  }
+                }} />
+              {p.name}
+            </label>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </details>
 
   {#if drawing.layers.length > 0}
     <details>

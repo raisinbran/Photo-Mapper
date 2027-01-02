@@ -22,6 +22,10 @@ import {
   shownPlacement,
   hiddenLayers,
   mapDrawings,
+  layersForDrawings,
+  type MapDrawing,
+  MAP_TOTAL_POINTS,
+  TOO_MUCH_TOGETHER,
   drawingBounds,
   drawingFrame,
   zoomableIds,
@@ -307,6 +311,38 @@ describe('mapDrawings', () => {
     expect(r.drawings.map((d) => d.id)).toEqual([4]);
     expect(r.failed).toEqual([3]);
     expect(r.reasons[3]).toBe('Error: boom');
+  });
+
+  it('draws drawings from different places together, each from its own geometry', async () => {
+    const ny = [feat('A', [[-74, 40.7], [-73.9, 40.8]])];
+    const sea = [feat('B', [[-122.4, 47.5], [-122.3, 47.6]])];
+    const r = await mapDrawings([info(1), info(2)], async (id) => (id === 1 ? ny : sea), new Map());
+    expect(r.drawings.map((d) => d.id)).toEqual([1, 2]);
+    expect(r.drawings[0].lines.features[0].geometry.coordinates[0]).toEqual([-74, 40.7]);
+    expect(r.drawings[1].lines.features[0].geometry.coordinates[0]).toEqual([-122.4, 47.5]);
+  });
+
+  it('leaves off a drawing that would push the total over the limit and says why', async () => {
+    const big = Array.from({ length: MAP_TOTAL_POINTS / 2 - 10 }, (_, i) => [i / 1e6, 0] as [number, number]);
+    const g = [feat('A', big)];
+    const r = await mapDrawings([info(1), info(2), info(3)], async () => g, new Map());
+    // Two fit; the third would be over, and is reported rather than silently missing.
+    expect(r.drawings.map((d) => d.id)).toEqual([1, 2]);
+    expect(r.failed).toEqual([3]);
+    expect(r.reasons[3]).toBe(TOO_MUCH_TOGETHER);
+    // It is not kept in the cache, so a later smaller map fetches it afresh.
+    expect(r.cache.size).toBe(2);
+  });
+});
+
+describe('layers and the project filter', () => {
+  it('drops a layer the moment its drawing is filtered out, before any reload', () => {
+    const layer = (id: number) => ({ id, key: `k${id}`, display: `d${id}`, opacity: 1 }) as unknown as MapDrawing;
+    const loaded = [layer(1), layer(2), layer(3)];
+    expect(layersForDrawings(loaded, [{ id: 1 }, { id: 3 }]).map((l) => l.id)).toEqual([1, 3]);
+    expect(layersForDrawings(loaded, [])).toEqual([]);
+    // A drawing the filter now allows but that is not loaded yet is simply not there until loaded.
+    expect(layersForDrawings(loaded, [{ id: 9 }])).toEqual([]);
   });
 });
 

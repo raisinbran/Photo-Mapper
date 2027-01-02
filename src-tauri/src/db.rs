@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::tiles::Scope;
 
 /// Bumped only with a migration; an unknown newer version is refused rather than guessed at.
-pub const SCHEMA_VERSION: i64 = 18;
+pub const SCHEMA_VERSION: i64 = 19;
 pub const FIXTURE_COUNT: usize = 1000;
 /// Most synthetic points a measurement run may ask for.
 pub const MAX_FIXTURES: usize = 20_000;
@@ -368,6 +368,14 @@ pub(crate) const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
      DROP TABLE print_set;
      ALTER TABLE print_set_v18 RENAME TO print_set;
      CREATE UNIQUE INDEX print_set_name ON print_set (COALESCE(project_id, 0), name_key);",
+    // v19: a drawing can belong to any number of projects, like a photo. A drawing in no project
+    // is shown with every project. Deleting a project or a drawing removes only the link.
+    "CREATE TABLE project_drawing (
+         project_id INTEGER NOT NULL REFERENCES photo_group(id) ON DELETE CASCADE,
+         drawing_id INTEGER NOT NULL REFERENCES drawing(id) ON DELETE CASCADE,
+         PRIMARY KEY (project_id, drawing_id)
+     ) WITHOUT ROWID;
+     CREATE INDEX project_drawing_drawing ON project_drawing (drawing_id);",
 ];
 
 /// Steps that rebuild a table other tables refer to, run with foreign keys off (the list holds

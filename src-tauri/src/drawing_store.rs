@@ -1446,6 +1446,103 @@ mod tests {
     }
 
     #[test]
+    fn a_v18_library_with_sets_and_areas_upgrades_and_can_link_drawings() {
+        use crate::db::MIGRATIONS;
+        let dir = Scratch::new("drw-v18");
+        let path = dir.path().join("library.sqlite3");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.pragma_update(None, "foreign_keys", true).unwrap();
+            for step in &MIGRATIONS[..18] {
+                conn.execute_batch(step).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 18).unwrap();
+            conn.execute_batch(
+                "INSERT INTO photo_group (id, kind, name, name_key) VALUES (1, 'project', 'P', 'p');
+                 INSERT INTO print_set (id, name, name_key, project_id, view)
+                     VALUES (5, 'Final', 'final', 1, NULL);
+                 INSERT INTO print_area (set_id, position, name, name_key, west, south, east, north,
+                     paper, landscape, scale, included, revision, margin, bearing)
+                     VALUES (5, 0, 'North', 'north', -74, 40, -73, 41, 'letter', 1, NULL, 1, 1, '0.5in', 0);
+                 INSERT INTO source_root (id, path, label) VALUES (1, '/data/site', 'Site');
+                 INSERT INTO drawing (id, root_id, rel_path, format, size_bytes, content_hash, units,
+                     reader_version, feature_count, warnings, geometry)
+                     VALUES (3, 1, 'a.dxf', 'dxf', 1, 'h', '\"meters\"', 1, 0, '[]', x'00');",
+            )
+            .unwrap();
+        }
+        let mut s = Store::open(&path).unwrap();
+        assert_eq!(s.schema_version().unwrap(), crate::db::SCHEMA_VERSION);
+        let sets = s.print_sets().unwrap();
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0].areas.len(), 1, "the upgrade keeps the areas");
+        assert!(s.groups().unwrap()[0].drawing_ids.is_empty());
+        assert_eq!(s.set_project_drawings(1, &[3], true).unwrap(), 1);
+        assert_eq!(s.groups().unwrap()[0].drawing_ids, [3]);
+    }
+
+    #[test]
+    fn a_drawing_can_be_in_several_projects_and_a_removed_one_leaves_no_link() {
+        use crate::organize::GroupKind;
+        let dir = Scratch::new("drw-projects");
+        let mut s = open(&dir);
+        let root = s.add_root("Site", "/data/site").unwrap();
+        let a = add_f(
+            &mut s,
+            root,
+            "a.dxf",
+            &drawing(&[("ROAD", true)], 0.0),
+            "p1",
+            DrawingFormat::Dxf,
+            None,
+        )
+        .id;
+        let b = add_f(
+            &mut s,
+            root,
+            "b.dxf",
+            &drawing(&[("ROAD", true)], 5.0),
+            "p2",
+            DrawingFormat::Dxf,
+            None,
+        )
+        .id;
+        let one = s.create_group(GroupKind::Project, "Bridge").unwrap().id;
+        let two = s.create_group(GroupKind::Project, "Harbour").unwrap().id;
+        let tag = s.create_group(GroupKind::Tag, "Old").unwrap().id;
+        assert_eq!(s.set_project_drawings(one, &[a, b, a], true).unwrap(), 2);
+        assert_eq!(s.set_project_drawings(two, &[a], true).unwrap(), 1);
+        // Repeating changes nothing; a tag is not a project; an unknown drawing changes nothing.
+        assert_eq!(s.set_project_drawings(two, &[a], true).unwrap(), 0);
+        assert!(s.set_project_drawings(tag, &[a], true).is_err());
+        assert!(s.set_project_drawings(two, &[b, 999], true).is_err());
+        let ids = |s: &Store, g: i64| {
+            s.groups()
+                .unwrap()
+                .into_iter()
+                .find(|x| x.id == g)
+                .unwrap()
+                .drawing_ids
+        };
+        assert_eq!(ids(&s, one), [a, b]);
+        assert_eq!(ids(&s, two), [a]);
+        assert!(ids(&s, tag).is_empty());
+        assert_eq!(s.set_project_drawings(one, &[b], false).unwrap(), 1);
+        assert_eq!(ids(&s, one), [a]);
+        // Removing a drawing or a project removes only the links.
+        s.remove_drawing(a).unwrap();
+        assert!(ids(&s, one).is_empty() && ids(&s, two).is_empty());
+        s.set_project_drawings(one, &[b], true).unwrap();
+        s.delete_group(GroupKind::Project, one).unwrap();
+        assert_eq!(s.drawings().unwrap().len(), 1);
+        let left: i64 = s
+            .conn()
+            .query_row("SELECT count(*) FROM project_drawing", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
     fn a_known_system_places_the_drawing_only_after_confirmation_and_replaces_a_fit() {
         let dir = Scratch::new("drw-crs");
         let id;

@@ -35,6 +35,8 @@ export type PhotoGroup = {
   name: string;
   /** Member photo ids, ascending. Fixture points are never members. */
   photoIds: number[];
+  /** Member drawing ids, ascending. Only projects have any. */
+  drawingIds: number[];
 };
 
 export type AppInfo = {
@@ -613,6 +615,9 @@ export const api = {
   /** Adds or removes up to 10,000 photos, all or nothing; resolves to how many links changed. */
   setGroupMembers: (kind: GroupKind, id: number, photoIds: number[], member: boolean) =>
     invoke<number>('set_group_members', { kind, id, photoIds, member }),
+  /** Adds or removes drawings in a project, all or nothing. Returns how many links changed. */
+  setProjectDrawings: (projectId: number, drawingIds: number[], member: boolean) =>
+    invoke<number>('set_project_drawings', { projectId, drawingIds, member }),
   /**
    * Removes up to 10,000 photos from the library, all or nothing; their files are not touched.
    * Resolves to how many were removed. Refused while a file job runs.

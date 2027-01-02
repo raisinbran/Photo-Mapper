@@ -1841,7 +1841,7 @@ mod tests {
         let bk = Scratch::new("rs-bk");
         let file = backup_with_drawings(bk.path(), false);
         // Turn the backup back into a v7 library: the drawing table as v7 defined it (DXF only,
-        // no hint column), with the same rows, and no v10 or v12 tables. Foreign keys are turned off first, so replacing
+        // no hint column), with the same rows, and no v10, v12 or v19 tables. Foreign keys are turned off first, so replacing
         // the table leaves the layer rows alone.
         {
             let v8 = crate::db::MIGRATIONS[7];
@@ -1866,6 +1866,7 @@ mod tests {
                  FROM drawing;
                  DROP TABLE drawing;
                  ALTER TABLE drawing_v7 RENAME TO drawing;
+                 DROP TABLE project_drawing;
                  DROP TABLE photo_group_member;
                  DROP TABLE photo_group;
                  DROP TABLE print_area;
